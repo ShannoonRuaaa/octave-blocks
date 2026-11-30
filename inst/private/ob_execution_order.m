@@ -30,11 +30,15 @@ function [order, edges, stateful, loops] = ob_execution_order (model, allow_loop
     if (n == 0), order = []; endif
     return;
   endif
+  [components, membership] = strongly_connected (n, direct);
   if (! allow_loops)
-    error ("ob_execution_order: algebraic loop without a stateful block");
+    % Name the blocks of the first loop (a cyclic component).
+    self_loop = direct(direct(:,1) == direct(:,2), 1);
+    cyclic = find (cellfun (@numel, components) > 1 | cellfun (@(ids) any (ismember (ids, self_loop)), components), 1);
+    names = arrayfun (@(id) ob_block_label (model.blocks, id), sort (components{cyclic}), 'UniformOutput', false);
+    error ("ob_execution_order: algebraic loop without a stateful block through %s", strjoin (names, ", "));
   endif
 
-  [components, membership] = strongly_connected (n, direct);
   dag = unique ([membership(direct(:, 1))' membership(direct(:, 2))'], 'rows');
   dag = dag(dag(:, 1) != dag(:, 2), :);
   indegree = zeros (1, numel (components));
@@ -52,7 +56,7 @@ function [order, edges, stateful, loops] = ob_execution_order (model, allow_loop
     if (cyclic)
       for id = ids
         if (! any (strcmp (types{id}, allowed)))
-          error ("ob_execution_order: algebraic loop contains unsupported block %d (%s)", id, types{id});
+          error ("ob_execution_order: algebraic loop contains unsupported %s", ob_block_label (model.blocks, id));
         endif
       endfor
       loops{end + 1} = ids;

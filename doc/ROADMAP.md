@@ -224,7 +224,8 @@ acceptance criterion and a size (S/M/L/XL).
   `inst/ob_accelerate.m` and the `add_block`/`set_param`/`sim` parameter
   handling in `inst/ob_simulink.m`. A full sweep of every error is not
   required. **M**
-- [ ] Validation errors name the block. Acceptance: model-validation errors
+- [x] Validation errors name the block (`inst/private/ob_block_label.m`;
+  asserted in `test_ob_run`). Acceptance: model-validation errors
   (`ob_validate_model`, unconnected inputs, dimension mismatches,
   algebraic-loop rejection) name the block and port, and a test asserts the
   name appears. **S–M**

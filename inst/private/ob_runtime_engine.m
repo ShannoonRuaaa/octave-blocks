@@ -186,7 +186,7 @@ function runtime = advance (runtime, next_time)
   if (any (captures))
     for id = reshape (find (captures), 1, [])
       source = block_source (runtime, id, plan);
-      runtime.pending{id} = capture (runtime.types{id}, runtime.states{id}, runtime.current{source}, dt, id);
+      runtime.pending{id} = capture (runtime.types{id}, runtime.states{id}, runtime.current{source}, dt, id, runtime.model.blocks);
       runtime.pending_valid(id) = true;
     endfor
   endif
@@ -376,7 +376,7 @@ function runtime = process_hits (runtime, time, at_output, inherited_interval = 
   for id = reshape (find (due & runtime.delayed), 1, [])
     source = block_source (runtime, id, plan);
     runtime.pending{id} = capture (runtime.types{id}, runtime.states{id}, ...
-                                  runtime.current{source}, runtime.rates(id, 1), id);
+                                  runtime.current{source}, runtime.rates(id, 1), id, runtime.model.blocks);
     runtime.pending_valid(id) = true;
   endfor
   for id = reshape (find (due), 1, [])
@@ -532,7 +532,7 @@ function runtime = execute_child (runtime, time, signals, interval, continuous =
   for id = reshape (find (runtime.inherited & runtime.delayed), 1, [])
     if (interval == 0), continue; endif
     source = block_source (runtime,id);
-    runtime.pending{id} = capture (runtime.types{id}, runtime.states{id}, captured{source}, interval, id);
+    runtime.pending{id} = capture (runtime.types{id}, runtime.states{id}, captured{source}, interval, id, runtime.model.blocks);
     runtime.pending_valid(id) = true;
   endfor
   runtime = process_hits (runtime, time, true, interval, events);
@@ -633,10 +633,11 @@ function ids = conditional_ids (runtime)
   ids = reshape(find(strcmp(runtime.types,'Conditional Subsystem')),1,[]);
 endfunction
 
-function next = capture (type, state, input, interval, id)
+function next = capture (type, state, input, interval, id, blocks)
   if (! isnumeric (input) || ! isreal (input) || ! size_equal (state, input) ...
       || any (! isfinite (input(:))))
-    error ('ob_run: discrete input at block %d must be finite, real, and match its state shape', id);
+    error ('ob_run: discrete input at %s must be finite, real, and match its state shape', ...
+           ob_block_label (blocks, id));
   endif
   if (strcmp (type, 'Unit Delay')), next = input;
   else next = state + interval * input; endif

@@ -15,8 +15,8 @@ function model = ob_backlash (width = 1, initial_output = 0, Ts = 0, offset = 0)
 %   repmat(0, 1, n) where Simulink would take its default scalar 0: the
 %   engine's Unit Delay state does not expand a scalar initial condition,
 %   so a scalar INITIAL_OUTPUT with a vector input stops the run with
-%   "ob_run: discrete input at block N must be finite, real, and match its
-%   state shape".  WIDTH is a scalar applied to every element.
+%   "ob_run: discrete input at block N 'NAME' (Unit Delay) must be finite,
+%   real, and match its state shape".  WIDTH is a scalar applied to every element.
 %
 %   With an inherited rate the play state advances once per ob_run output
 %   (or integration) step, like Simulink under a fixed-step solver at that

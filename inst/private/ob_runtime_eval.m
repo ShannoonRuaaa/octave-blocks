@@ -93,15 +93,15 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
     % keeps the input-count check and message of the named dispatch.
     if (code == 5)
       % Gain
-      if (numel (sources) != 1), require_inputs (sources, 1, blocks(id).type); endif
+      if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       current{id} = blocks(id).value * current{sources};
     elseif (code == 6)
       % Sum
-      if (numel (sources) != 2), require_inputs (sources, 2, blocks(id).type); endif
+      if (numel (sources) != 2), require_inputs (sources, 2, blocks, id); endif
       current{id} = current{sources(1)} + current{sources(2)};
     elseif (code == 12)
       % Scope, Inport, Outport
-      if (numel (sources) != 1), require_inputs (sources, 1, blocks(id).type); endif
+      if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       current{id} = current{sources};
     elseif (code == 8 || code == 9 || code == 10)
       % Saturation, Dead Zone, Switch
@@ -119,19 +119,19 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       current{id} = feval (blocks(id).name, current{sources});
     elseif (code == 7)
       % Product
-      if (numel (sources) != 2), require_inputs (sources, 2, blocks(id).type); endif
+      if (numel (sources) != 2), require_inputs (sources, 2, blocks, id); endif
       current{id} = current{sources(1)} * current{sources(2)};
     elseif (code == 2)
       % Constant
-      if (! isempty (sources)), require_inputs (sources, 0, blocks(id).type); endif
+      if (! isempty (sources)), require_inputs (sources, 0, blocks, id); endif
       current{id} = blocks(id).value;
     elseif (code == 3)
       % Time
-      if (! isempty (sources)), require_inputs (sources, 0, blocks(id).type); endif
+      if (! isempty (sources)), require_inputs (sources, 0, blocks, id); endif
       current{id} = time;
     elseif (code == 4)
       % Step
-      if (! isempty (sources)), require_inputs (sources, 0, blocks(id).type); endif
+      if (! isempty (sources)), require_inputs (sources, 0, blocks, id); endif
       value = blocks(id).value;
       if (! isnumeric (value) || numel (value) != 3)
         error ("ob_run: Step value must be [time initial final]");
@@ -143,7 +143,7 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       endif
     elseif (code == 1)
       % External Input
-      if (! isempty (sources)), require_inputs (sources, 0, blocks(id).type); endif
+      if (! isempty (sources)), require_inputs (sources, 0, blocks, id); endif
       current{id} = ob_input_value (model.inputs{blocks(id).value}, time, left_limit);
     elseif (code == 19)
       params = ob_runtime_parameters (model, id);
@@ -156,17 +156,17 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       current{id} = returned;
     elseif (code == 14)
       % Function Output
-      if (numel (sources) != 1), require_inputs (sources, 1, blocks(id).type); endif
+      if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       current{id} = current{sources}{blocks(id).value};
     elseif (code == 16)
       % Conditional Output
-      if (numel (sources) != 1), require_inputs (sources, 1, blocks(id).type); endif
+      if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       current{id} = current{sources}.outputs{blocks(id).value};
     elseif (code == 17)
       % Rate Transition
-      if (numel (sources) != 1), require_inputs (sources, 1, blocks(id).type); endif
+      if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       if (! isempty (sample) && sample(id))
-        validate_discrete_input (states{id}, current{sources}, id);
+        validate_discrete_input (states{id}, current{sources}, id, blocks);
         states{id} = current{sources};
       endif
       current{id} = states{id};
@@ -278,15 +278,16 @@ function code = type_code (type)
   endswitch
 endfunction
 
-function validate_discrete_input (state, input, id)
+function validate_discrete_input (state, input, id, blocks)
   if (! isnumeric (input) || ! isreal (input) || ! size_equal (state, input) ...
       || any (! isfinite (input(:))))
-    error ("ob_run: discrete input at block %d must be finite, real, and match its state shape", id);
+    error ("ob_run: discrete input at %s must be finite, real, and match its state shape", ...
+           ob_block_label (blocks, id));
   endif
 endfunction
 
-function require_inputs (inputs, count, type)
+function require_inputs (inputs, count, blocks, id)
   if (numel (inputs) != count)
-    error ("ob_run: %s needs %d input(s); got %d", type, count, numel (inputs));
+    error ("ob_run: %s needs %d input(s); got %d", ob_block_label (blocks, id), count, numel (inputs));
   endif
 endfunction
