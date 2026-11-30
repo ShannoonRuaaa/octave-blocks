@@ -31,9 +31,14 @@ writes marker 1. Files with malformed markers are rejected with
 `ob_load_model:InvalidFormatVersion`. Markers greater than 1 are rejected
 with `ob_load_model:UnsupportedFormatVersion` before the model is inspected.
 
-This is a guarded loader, not a complete migration framework: historical
-fixtures saved by every prior release, command-API settings roundtrips,
-and future 1.x compatibility still need the roadmap's validation.
+Models saved by every earlier release load and reproduce their outputs:
+`tests/fixtures/models/` holds editor, conditional, multirate and `ode45`
+models saved by `v0.2.0-preview.1`, `v0.2.1-preview.1` and `v0.3.0` (plus a
+command-API model saved with `save_system` by 0.3.0), each with the Scope
+traces its release computed, and `test_ob_model_fixtures` compares them on
+every gate run (1e-12 relative for rk4 and discrete models, 10·RelTol for
+adaptive ones). The 0.9.0 release candidate adds its set, re-saved by 1.0.0
+as the reference for 1.x.
 
 ## Save replacement and limits
 
