@@ -281,7 +281,8 @@ acceptance criterion and a size (S/M/L/XL).
   Octave `ode45` derivation documented and the original MIT grant kept
   ([LICENSING.md](LICENSING.md), [NOTICE](../NOTICE)). `Test-Package.ps1`
   asserts the SPDX header in generated adaptive C.
-- [ ] One user-facing limitations page. Acceptance: `doc/LIMITATIONS.md`
+- [x] One user-facing limitations page ([LIMITATIONS.md](LIMITATIONS.md)).
+  Acceptance: `doc/LIMITATIONS.md`
   states:
   - the platform matrix and the Octave-version policy for `ode45`
   - the C export and accelerator subsets (accelerated `ode45` only for flat

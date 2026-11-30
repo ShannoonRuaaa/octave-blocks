@@ -9,9 +9,9 @@ Detailed feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
 
 | Platform | Evidence and remaining work |
 | --- | --- |
-| Windows x86_64 | Earlier 0.3.0 gates are recorded in [VALIDATION.md](VALIDATION.md). This branch has only the focused checks listed in [V1_PROPOSAL_REVIEW.md](archive/V1_PROPOSAL_REVIEW.md); another-machine verification is pending. |
-| Linux x86_64 | Earlier Octave 11.3.0/SUNDIALS gates are recorded in VALIDATION.md. New CI uses an official Octave 11.3.0 image; its result must be checked separately from prior results. |
-| macOS | Unverified. No new platform claim is made. |
+| Windows x86_64 | Verified with Octave 11.3.0: every gate stage, the editor, the release smoke test and both PowerShell launchers ([VALIDATION.md](VALIDATION.md), release-candidate integration). |
+| Linux x86_64 | Verified with Octave 11.3.0 (every non-editor stage, smoke test, CI in the pinned official image) and 11.1.0 (smoke test, ode45 agreement and the stages without `ode15s`). The editor is not verified on Linux. |
+| macOS | macOS: unverified. No platform claim is made. |
 
 The package depends on GNU Octave 11.1.0 or newer, the oldest version in
 [VALIDATION.md](VALIDATION.md#tested-octave-versions). With double settings,
@@ -33,9 +33,10 @@ and user `.m` callbacks on its flat path. Typed ode45, algebraic loops,
 and Transport Delay/Limited Integrator inside conditional/event exports
 remain gaps. `accelerate='auto'` can fall back on unsupported/unavailable
 builds or exhausted delay capacity. C-mapped nonfinite results still fail;
-nonfinite user Function results can fall back. Raw `ob_run` does not add a
-fallback-reason result field; command-API simulation records fallback
-diagnostics in `SimulationMetadata.ExecutionInfo`.
+nonfinite user Function results can fall back. Every fallback is recorded:
+`ob_run` results carry `accelerated` and `accelerate_fallback` (the error
+identifier and message), and command-API simulation also notes it in
+`SimulationMetadata.ExecutionInfo`.
 
 `smoke_release` checks only a small installed model set. Skipping MEX with
 `OB_SKIP_ACCELERATOR` is reported as a skip, not a tested fallback or a full
@@ -48,13 +49,27 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
 | Simulink `.slx`/`.mdl` files | Unsupported; use Octave Blocks MAT models. |
 | Buses and broader signal types | Full bus/type support is absent; use explicit numeric signals and Mux/Demux where appropriate. Relational/logical builders produce double 0/1. |
 | Fixed-step `ode1`/`ode2`/`ode3` | Rejected. Use `ode4` (RK4) or supported adaptive solvers. |
-| Other solver names | `ode23`/`ode113` map to `ode45`, `ode23s`/`ode23t`/`ode23tb` to `ode15s`, and `FixedStepAuto` to RK4. The proposed identified substitution warning is still absent. |
+| Other solver names | `ode23`/`ode113` map to `ode45`, `ode23s`/`ode23t`/`ode23tb` to `ode15s`, and `FixedStepAuto` to RK4; with continuous states `sim` raises `ob_simulink:SolverSubstituted` naming the solver that ran. Choose a supported solver to avoid the substitution. |
 | Rate Transition modes | Require explicit input/output rates through the builder or API extension. Integrity-off continuous consumers still see an output-rate hold. |
 | Function-call and broader subsystem families | Not implemented; sampled/continuous enable, trigger and supported reset modes cover only their documented cases. |
-| General inline MATLAB code | Unsupported; use `.m` Functions on the Octave path, with exporter limitations. |
-| Unconnected required inputs | Rejected; connect an explicit input such as a Constant. |
+| Fcn expressions and the MATLAB Function block | An Fcn `Expr` must be a function name or `name(u)`, and MATLAB Fcn names a function; general expressions and MATLAB Function block code are unsupported. Write the expression as an `.m` function on the Octave path (C export maps only supported builtins). |
+| Atomic, If/If Action and Switch Case subsystems | Not implemented. Use virtual subsystems, enabled/triggered/resettable subsystems, or Switch and Multiport Switch blocks to select signals. |
+| Unconnected required inputs | Rejected with the block and port named; connect an explicit input such as a Constant or Ground. |
+| Nonfinite signals | The interpreter passes NaN and Inf to Scopes; C export and the accelerator stop on a nonfinite C-mapped signal (`octave_blocks:accelerate_runtime`, also under `'auto'`). Guard the signal (for example with Saturation) or run interpreted. |
+| Options rejected on existing blocks | `set_param` edits only blocks created by `add_block` (edit loaded editor models in the editor), and a subsystem's execution mode changes only by adding Enable, Trigger or Reset blocks. |
 | Dataset-like results in MAT files | Function handles must be removed and rebuilt with `ob_simulink('dataset', s)`, or use Octave binary/text serialization. |
-| Historical model compatibility | Synthetic legacy cases are covered; real model fixtures from every old release and future 1.x guarantees remain unverified. |
+| Historical model compatibility | Models saved by 0.2.0-preview.1, 0.2.1-preview.1 and 0.3.0 load and reproduce their outputs (`tests/fixtures/models`); the 1.x fixture set is made at the 0.9.0 release candidate. |
+
+## Editor
+
+- No zoom or pan: the canvas shows the unit square, so large diagrams need
+  their blocks placed within it (or are built and run as scripts).
+- Library builders (`ob_backlash`, `ob_mux`, ... and the command API's
+  library paths) are script-only: the editor has no library insertion and
+  shows a builder's result as a virtual subsystem.
+- A builder's parameters cannot be re-edited in the editor; edit its inner
+  blocks, or rebuild it from a script.
+- Wires are routed automatically and cannot be shaped by hand.
 
 Proposed stability and deprecation rules are in [API.md](API.md). Remaining
 release criteria are tracked in [ROADMAP.md](ROADMAP.md).
