@@ -1,24 +1,19 @@
-# Public API inventory and proposed stability policy
+# Public API and stability policy
 
-**Development draft: not a 1.0 release or a frozen API contract.** The 1.0
-candidate's verification is recorded in [VALIDATION.md](VALIDATION.md); the
-choice of which candidates become stable is still open.
+The inventory below covers every installed function. **Stable** functions
+are the 1.x public API. **Experimental** functions and example topologies
+may change in any release. Verification of the 1.0 release is recorded in
+[VALIDATION.md](VALIDATION.md).
 
-The inventory below covers every installed function. A **candidate** is
-proposed for stability at a future 1.0 release; it remains a development API
-until the roadmap's compatibility and validation gates are satisfied.
-**Experimental** functions and example topologies may change.
-
-The proposed 1.x policy is to preserve documented signatures, options and
-result fields, and change default numerical results only for documented
-bug fixes recorded in [NEWS](../NEWS). Removal would require a major release
-after at least one minor release with an identified deprecation warning.
-This describes the target policy, not evidence of completed compatibility
-verification.
+Within 1.x, stable functions keep their documented signatures, options and
+result fields, and their default numerical results change only for
+documented bug fixes recorded in [NEWS](../NEWS). A removal requires a major
+release after at least one minor release with an identified deprecation
+warning ([RELEASING.md](RELEASING.md#version-numbers)).
 
 ## Data structures
 
-These structures are part of the proposed stable API: within 1.x their
+These structures are part of the stable API: within 1.x their
 documented fields keep their names and meaning (the rules are in
 [RELEASING.md](RELEASING.md#version-numbers)). New fields may be added.
 `test_ob_api_contract` checks that every field in the tables below exists.
@@ -92,60 +87,60 @@ Command wrappers in `inst/simulink/` are available only after
 
 | Function | Status | Location |
 | --- | --- | --- |
-| `ob_accelerate` | candidate | `inst/` |
+| `ob_accelerate` | stable | `inst/` |
 | `ob_atomic_feedthrough` | experimental | `inst/` |
-| `ob_backlash` | candidate | `inst/` |
-| `ob_bode` | candidate | `inst/` |
-| `ob_c2d_state_space` | candidate | `inst/` |
-| `ob_chirp` | candidate | `inst/` |
-| `ob_codegen` | candidate | `inst/` |
-| `ob_connect` | candidate | `inst/` |
-| `ob_coulomb_viscous_friction` | candidate | `inst/` |
-| `ob_dead_zone_dynamic` | candidate | `inst/` |
-| `ob_demux` | candidate | `inst/` |
-| `ob_disconnect` | candidate | `inst/` |
-| `ob_discrete_state_space` | candidate | `inst/` |
-| `ob_discrete_transfer_function` | candidate | `inst/` |
-| `ob_edges` | candidate | `inst/` |
-| `ob_findop` | candidate | `inst/` |
-| `ob_first_order_filter` | candidate | `inst/` |
-| `ob_input_signal` | candidate | `inst/` |
-| `ob_input_value` | candidate | `inst/` |
-| `ob_linearize` | candidate | `inst/` |
-| `ob_load_model` | candidate | `inst/` |
-| `ob_logical_operator` | candidate | `inst/` |
-| `ob_lookup_table_1d` | candidate | `inst/` |
-| `ob_minmax` | candidate | `inst/` |
-| `ob_model_at` | candidate | `inst/` |
-| `ob_multiport_switch` | candidate | `inst/` |
-| `ob_mux` | candidate | `inst/` |
-| `ob_pid_controller` | candidate | `inst/` |
-| `ob_pulse_generator` | candidate | `inst/` |
-| `ob_quantizer` | candidate | `inst/` |
-| `ob_rate_limiter` | candidate | `inst/` |
-| `ob_rate_transition` | candidate | `inst/` |
-| `ob_relational_operator` | candidate | `inst/` |
-| `ob_relay` | candidate | `inst/` |
-| `ob_run` | candidate | `inst/` |
-| `ob_runtime_init` | candidate | `inst/` |
-| `ob_runtime_outputs` | candidate | `inst/` |
-| `ob_runtime_step` | candidate | `inst/` |
-| `ob_saturation_dynamic` | candidate | `inst/` |
-| `ob_save_model` | candidate | `inst/` |
-| `ob_scope_data` | candidate | `inst/` |
-| `ob_scope_paths` | candidate | `inst/` |
-| `ob_second_order_integrator` | candidate | `inst/` |
-| `ob_set_model_at` | candidate | `inst/` |
-| `ob_sign` | candidate | `inst/` |
-| `ob_signal_values` | candidate | `inst/` |
-| `ob_simulink_setup` | candidate | `inst/` |
-| `ob_simulink` | candidate | `inst/` |
-| `ob_state_space` | candidate | `inst/` |
-| `ob_stepinfo` | candidate | `inst/` |
-| `ob_subsystem_template` | candidate | `inst/` |
-| `ob_transfer_function` | candidate | `inst/` |
-| `ob_zero_pole` | candidate | `inst/` |
-| `octave_blocks` | candidate | `inst/` |
+| `ob_backlash` | stable | `inst/` |
+| `ob_bode` | stable | `inst/` |
+| `ob_c2d_state_space` | stable | `inst/` |
+| `ob_chirp` | stable | `inst/` |
+| `ob_codegen` | stable | `inst/` |
+| `ob_connect` | stable | `inst/` |
+| `ob_coulomb_viscous_friction` | stable | `inst/` |
+| `ob_dead_zone_dynamic` | stable | `inst/` |
+| `ob_demux` | stable | `inst/` |
+| `ob_disconnect` | stable | `inst/` |
+| `ob_discrete_state_space` | stable | `inst/` |
+| `ob_discrete_transfer_function` | stable | `inst/` |
+| `ob_edges` | stable | `inst/` |
+| `ob_findop` | stable | `inst/` |
+| `ob_first_order_filter` | stable | `inst/` |
+| `ob_input_signal` | stable | `inst/` |
+| `ob_input_value` | stable | `inst/` |
+| `ob_linearize` | stable | `inst/` |
+| `ob_load_model` | stable | `inst/` |
+| `ob_logical_operator` | stable | `inst/` |
+| `ob_lookup_table_1d` | stable | `inst/` |
+| `ob_minmax` | stable | `inst/` |
+| `ob_model_at` | stable | `inst/` |
+| `ob_multiport_switch` | stable | `inst/` |
+| `ob_mux` | stable | `inst/` |
+| `ob_pid_controller` | stable | `inst/` |
+| `ob_pulse_generator` | stable | `inst/` |
+| `ob_quantizer` | stable | `inst/` |
+| `ob_rate_limiter` | stable | `inst/` |
+| `ob_rate_transition` | stable | `inst/` |
+| `ob_relational_operator` | stable | `inst/` |
+| `ob_relay` | stable | `inst/` |
+| `ob_run` | stable | `inst/` |
+| `ob_runtime_init` | stable | `inst/` |
+| `ob_runtime_outputs` | stable | `inst/` |
+| `ob_runtime_step` | stable | `inst/` |
+| `ob_saturation_dynamic` | stable | `inst/` |
+| `ob_save_model` | stable | `inst/` |
+| `ob_scope_data` | stable | `inst/` |
+| `ob_scope_paths` | stable | `inst/` |
+| `ob_second_order_integrator` | stable | `inst/` |
+| `ob_set_model_at` | stable | `inst/` |
+| `ob_sign` | stable | `inst/` |
+| `ob_signal_values` | stable | `inst/` |
+| `ob_simulink_setup` | stable | `inst/` |
+| `ob_simulink` | stable | `inst/` |
+| `ob_state_space` | stable | `inst/` |
+| `ob_stepinfo` | stable | `inst/` |
+| `ob_subsystem_template` | stable | `inst/` |
+| `ob_transfer_function` | stable | `inst/` |
+| `ob_zero_pole` | stable | `inst/` |
+| `octave_blocks` | stable | `inst/` |
 | `ob_algebraic_example` | experimental | `inst/examples/` |
 | `ob_combined_continuous_example` | experimental | `inst/examples/` |
 | `ob_combined_control_example` | experimental | `inst/examples/` |
@@ -171,21 +166,21 @@ Command wrappers in `inst/simulink/` are available only after
 | `ob_subsystem_example` | experimental | `inst/examples/` |
 | `ob_tutorial` | experimental | `inst/examples/` |
 | `ob_zero_crossing_example` | experimental | `inst/examples/` |
-| `add_block` | candidate | `inst/simulink/` |
-| `add_line` | candidate | `inst/simulink/` |
-| `bdclose` | candidate | `inst/simulink/` |
-| `bdIsLoaded` | candidate | `inst/simulink/` |
-| `close_system` | candidate | `inst/simulink/` |
-| `delete_block` | candidate | `inst/simulink/` |
-| `delete_line` | candidate | `inst/simulink/` |
-| `find_system` | candidate | `inst/simulink/` |
-| `get_param` | candidate | `inst/simulink/` |
-| `load_system` | candidate | `inst/simulink/` |
-| `new_system` | candidate | `inst/simulink/` |
-| `open_system` | candidate | `inst/simulink/` |
-| `save_system` | candidate | `inst/simulink/` |
-| `set_param` | candidate | `inst/simulink/` |
-| `sim` | candidate | `inst/simulink/` |
+| `add_block` | stable | `inst/simulink/` |
+| `add_line` | stable | `inst/simulink/` |
+| `bdclose` | stable | `inst/simulink/` |
+| `bdIsLoaded` | stable | `inst/simulink/` |
+| `close_system` | stable | `inst/simulink/` |
+| `delete_block` | stable | `inst/simulink/` |
+| `delete_line` | stable | `inst/simulink/` |
+| `find_system` | stable | `inst/simulink/` |
+| `get_param` | stable | `inst/simulink/` |
+| `load_system` | stable | `inst/simulink/` |
+| `new_system` | stable | `inst/simulink/` |
+| `open_system` | stable | `inst/simulink/` |
+| `save_system` | stable | `inst/simulink/` |
+| `set_param` | stable | `inst/simulink/` |
+| `sim` | stable | `inst/simulink/` |
 
 ## Saved models
 

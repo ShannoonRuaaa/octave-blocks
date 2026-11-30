@@ -22,7 +22,7 @@
 
 - [Licensing and solver provenance](LICENSING.md): GPL distribution and retained MIT notices.
 - [Package layout](PACKAGE_LAYOUT.md): where code belongs and why.
-- [API inventory and proposed stability policy](API.md),
+- [Public API and stability policy](API.md),
   [model file format](MODEL_FORMAT.md), [user-facing limitations](LIMITATIONS.md).
 - [Release proposal review and another-machine verification](archive/V1_PROPOSAL_REVIEW.md).
 - [Review guide](REVIEW_GUIDE.md), [validation](VALIDATION.md),

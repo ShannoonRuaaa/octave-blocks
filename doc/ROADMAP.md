@@ -226,7 +226,7 @@ acceptance criterion and a size (S/M/L/XL).
   `v0.2.0-preview.1`, `v0.2.1-preview.1` and 0.3.0 with their outputs,
   reproduced exactly by `test_ob_model_fixtures` (release-contract stage).
   Open: the 0.9.0 release-candidate set and its 1.0.0 re-save.
-- [ ] Frozen public API. Acceptance:
+- [x] Frozen public API. Acceptance:
   - `doc/API.md` marks every function in `inst/`, `inst/simulink/` and
     `inst/examples/` as stable or experimental.
   - It documents the model struct, the `ob_run` result struct, the `sim`
@@ -245,8 +245,8 @@ acceptance criterion and a size (S/M/L/XL).
   (model, `ob_run` result, `ob_scope_data`, `sim` output with the Dataset
   layout) and the deprecation rule ([RELEASING.md](RELEASING.md#version-numbers))
   are documented, and `test_ob_api_contract` checks the inventory and every
-  documented field. Open: deciding which `candidate` entries become
-  `stable` (the rest `experimental`), which is the freeze itself.
+  documented field. Frozen for 1.0.0: every former candidate is
+  `stable`; the experimental entries stay experimental.
 - [x] Help text (usage, inputs, outputs and an example for every API.md
   candidate; `test_ob_help_text` in the release-contract stage). Acceptance: every stable function returns at least a usage
   line, inputs, outputs and one example from `help`, and a test enforces it.

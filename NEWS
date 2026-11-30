@@ -1,17 +1,19 @@
-Octave Blocks 0.9.0 (release candidate)
+Octave Blocks 1.0.0
 
-The 1.0 release candidate: stability contracts (versioned model files with
+The first stable release. doc/API.md marks the 1.x public API stable; the
+model file format, result fields and identified errors are covered by the
+versioning rules in doc/RELEASING.md.
+
+Since 0.3.0: stability contracts (versioned model files with
 fixtures from earlier releases, an API inventory with help text, identified
 errors, no silent solver substitutions), Linux and portable smoke testing,
-the 1.0 command-API targets and editor library insertion. Only bug and
-documentation fixes are accepted until 1.0.0.
+the 1.0 command-API targets and editor library insertion.
 
 New model saves include format_version=1; the loader accepts legacy
 unversioned files and rejects malformed or newer schema markers with
 identified errors. Add a Qt availability diagnostic, Windows PowerShell 5.1
 launcher quoting, an installed-package smoke check, focused format/API tests,
-and release preparation CI. The API policy remains a proposal
-until the 1.0 freeze.
+and release preparation CI.
 
 Hide control-mode helpers in inst/private/ and keep one ob_example definition
 in inst/examples/. Complete the INDEX and Contents catalogs, including the
