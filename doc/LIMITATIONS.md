@@ -9,7 +9,7 @@ Detailed feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
 
 | Platform | Evidence and remaining work |
 | --- | --- |
-| Windows x86_64 | Earlier 0.3.0 gates are recorded in [VALIDATION.md](VALIDATION.md). This branch has only the focused checks listed in [V1_PROPOSAL_REVIEW.md](V1_PROPOSAL_REVIEW.md); another-machine verification is pending. |
+| Windows x86_64 | Earlier 0.3.0 gates are recorded in [VALIDATION.md](VALIDATION.md). This branch has only the focused checks listed in [V1_PROPOSAL_REVIEW.md](archive/V1_PROPOSAL_REVIEW.md); another-machine verification is pending. |
 | Linux x86_64 | Earlier Octave 11.3.0/SUNDIALS gates are recorded in VALIDATION.md. New CI uses an official Octave 11.3.0 image; its result must be checked separately from prior results. |
 | macOS | Unverified. No new platform claim is made. |
 

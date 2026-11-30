@@ -3,7 +3,7 @@
 Octave Blocks is an Octave-native block editor, simulation runtime, and C99
 exporter. This guide explains how to review changes. It does not establish
 full MATLAB or Simulink compatibility. The current tested scope and remaining
-work are recorded in [ADVANCED_PLAN.md](ADVANCED_PLAN.md); behavior references
+work are recorded in [ADVANCED_PLAN.md](archive/ADVANCED_PLAN.md); behavior references
 and the limits of the MATLAB/REA evidence are in
 [SIMULINK_REFERENCE.md](SIMULINK_REFERENCE.md).
 
@@ -58,7 +58,7 @@ functions; use a fresh Octave process for reproducible UI checks.
 | Model validation | [ob_validate_model.m](../inst/private/ob_validate_model.m), [ob_edges.m](../inst/ob_edges.m), [ob_block_ports.m](../inst/private/ob_block_ports.m), [ob_execution_options.m](../inst/private/ob_execution_options.m) | Draft versus complete diagrams, port cardinality/order, hierarchy and parameter contracts. |
 | Compilation | [ob_compile_model.m](../inst/private/ob_compile_model.m), [ob_execution_order.m](../inst/private/ob_execution_order.m) | Virtual flattening, atomic/multiple-output proxies, dependency order, public-to-internal paths. |
 | Scheduler | [private/ob_runtime_engine.m](../inst/private/ob_runtime_engine.m), [private/ob_nested_clocks.m](../inst/private/ob_nested_clocks.m), [private/ob_clock_rebase.m](../inst/private/ob_clock_rebase.m) | Pending commits, hidden events, global clock phase, lazy children and transaction boundaries. |
-| Compiled runtime metadata | [private/ob_prepare_runtime_model.m](../inst/private/ob_prepare_runtime_model.m), [private/ob_runtime_execution.m](../inst/private/ob_runtime_execution.m), [private/ob_event_execution.m](../inst/private/ob_event_execution.m), [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) | Immutable routing/options versus dynamic data checks, trusted context metadata, cache-free checkpoint fallback and measured cost. |
+| Compiled runtime metadata | [private/ob_prepare_runtime_model.m](../inst/private/ob_prepare_runtime_model.m), [private/ob_runtime_execution.m](../inst/private/ob_runtime_execution.m), [private/ob_event_execution.m](../inst/private/ob_event_execution.m), [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) | Immutable routing/options versus dynamic data checks, trusted context metadata, cache-free checkpoint fallback and measured cost. |
 | Flow and integration | [private/ob_runtime_eval.m](../inst/private/ob_runtime_eval.m), [private/ob_conditional_eval.m](../inst/private/ob_conditional_eval.m), [private/ob_conditional_flow.m](../inst/private/ob_conditional_flow.m), [private/ob_runtime_integrate.m](../inst/private/ob_runtime_integrate.m) | Major-hit mutation versus minor-stage flow, shared continuous state vector, left-limit endpoints. |
 | Algebraic constraints | [private/ob_algebraic_solve.m](../inst/private/ob_algebraic_solve.m), [private/ob_direct_output.m](../inst/private/ob_direct_output.m), [ALGEBRAIC.md](ALGEBRAIC.md) | Simultaneous residuals, fixed shapes, per-context guesses, singularity and independent residual checks; no lifecycle operations inside iteration. |
 | Zero-crossing events | [private/ob_zc_snapshot.m](../inst/private/ob_zc_snapshot.m), [private/ob_flow_segment.m](../inst/private/ob_flow_segment.m), [private/ob_integrate_events.m](../inst/private/ob_integrate_events.m), [ZERO_CROSSINGS.md](ZERO_CROSSINGS.md) | Frozen incoming regimes, accepted-step monitors, canonical event-state reconstruction, outgoing-mode settling and checkpointed boundary history; no extra discrete hits. |
@@ -84,7 +84,7 @@ For drag changes, inspect write provenance as well as graphics. Internal
 writes invalidate trust. Only verified native motion may use the moved-block
 hint directly. Missing observation retains full scene checks. These graphics
 details belong to editor state, never model files or Undo snapshots. See
-[PR2_AUDIT.md](PR2_AUDIT.md) for the measured scope and fallback tests.
+[PR2_AUDIT.md](archive/PR2_AUDIT.md) for the measured scope and fallback tests.
 
 `model.blocks` is a struct array with `type`, `value`, `name`, `x`, and `y`.
 Subsystem `value` holds a child model; interface block `value` holds a numbered
@@ -185,4 +185,4 @@ Keep generated-C text distinct from the Octave code that selects and assembles
 it. Comments should explain timing, ownership, and compatibility decisions.
 Avoid unrelated formatting in a behavior change: extract a bounded helper,
 preserve regression evidence, then improve the next boundary. Concrete
-follow-ups from this review are in [STYLE_REVIEW.md](STYLE_REVIEW.md).
+follow-ups from this review are in [STYLE_REVIEW.md](archive/STYLE_REVIEW.md).

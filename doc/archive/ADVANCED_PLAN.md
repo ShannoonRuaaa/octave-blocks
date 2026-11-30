@@ -15,17 +15,17 @@ measured scope and limits.
 The 2026-11-17 combined-control milestone is in development on
 `development/combined-controls`. Runtime and generated C support two trailing controls,
 three trigger directions, held/reset policies, and separate continuous guards.
-See [COMBINED_CONTROLS.md](COMBINED_CONTROLS.md) for the contract, reference
+See [COMBINED_CONTROLS.md](../COMBINED_CONTROLS.md) for the contract, reference
 limitations, and checks. The registered checks passed in separate numerical/C
 and desktop-enabled Qt runs: 27 Octave suites, 25 BIST checks and 269 strict
-C99 cases. See [VALIDATION.md](VALIDATION.md) for the restricted Qt launch
+C99 cases. See [VALIDATION.md](../VALIDATION.md) for the restricted Qt launch
 limitation. The broad goal remains active.
 
 The subsequent 2026-11-16 report review and fixes passed a fresh uninterrupted
 full gate: 23 Octave suites, 25 BIST checks and 241 strict C99 cases, including
 220 numerical models with worst scaled error 0. The audit disproves the claimed
 inverted initializer check, fixes confirmed issues and records performance
-tradeoffs. See [PR2_AUDIT.md](PR2_AUDIT.md) and [VALIDATION.md](VALIDATION.md).
+tradeoffs. See [PR2_AUDIT.md](PR2_AUDIT.md) and [VALIDATION.md](../VALIDATION.md).
 The broad compatibility scope below remains incomplete.
 
 Development continues on `development/event-c-integration`, combining the saved
@@ -37,7 +37,7 @@ API harnesses passed. This includes independent edge and multi-level hierarchy
 checks and two exact editor-exported models. The original gate's process handle
 became unavailable after Qt callbacks; its completed stages were retained and
 the final Qt/C stage and BIST were explicitly rerun successfully. Full evidence
-and command coverage are in [VALIDATION.md](VALIDATION.md).
+and command coverage are in [VALIDATION.md](../VALIDATION.md).
 
 The public route uses RK4, fixed shapes and the documented C Function subset;
 continuous controls require `zero_crossings=true`. The continuous-control demo
@@ -49,7 +49,7 @@ sequential runtime references preserve the documented delayed plateau-report
 contract. No runtime change was made for that test-oracle correction.
 
 This completes the event-enabled RK4 C milestone. The earlier pause records
-below are historical. [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) is the
+below are historical. [COMPATIBILITY_GAPS.md](../COMPATIBILITY_GAPS.md) is the
 current gap ledger and acceptance roadmap; the broader goal remains active.
 
 ## Event C implementation pause checkpoint (2026-11-12)
@@ -59,7 +59,7 @@ frozen primitive modes through nested/shared stages, static clock/guard
 inventories, accepted lifecycle/reconciliation and transactional context APIs.
 These are implementation changes under test, not a completed compatibility
 milestone. The public `ob_codegen` rejection checks remain in place. See
-[EVENT_CODEGEN_DEVELOPMENT.md](EVENT_CODEGEN_DEVELOPMENT.md) for the internal
+[EVENT_CODEGEN_DEVELOPMENT.md](../EVENT_CODEGEN_DEVELOPMENT.md) for the internal
 opt-in, architecture and remaining acceptance work.
 
 Verification completed before pausing:
@@ -86,7 +86,7 @@ Verification completed before pausing:
 
 No engine or UI implementation files changed in this increment. The previous
 complete application gate is the published 2026-11-11 record in
-[VALIDATION.md](VALIDATION.md). The supported C gate above preceded the final
+[VALIDATION.md](../VALIDATION.md). The supported C gate above preceded the final
 negative-literal parenthesization; the two focused checks exercised that fix.
 
 Resume by rerunning `Test-EventCodegen.ps1 -ExperimentalTyped` from clean
@@ -122,8 +122,8 @@ Native selection, port clicks, dragging, Undo, settings and Run were checked.
 
 The public project uses the MIT license. Local tool caches, generated GUI
 exports and raw machine-specific REA bundles are excluded; a sanitized
-[reference summary](REFERENCE_EVIDENCE.md) preserves their evidentiary limits.
-See [VALIDATION.md](VALIDATION.md) for commands, feature coverage and artifacts.
+[reference summary](../REFERENCE_EVIDENCE.md) preserves their evidentiary limits.
+See [VALIDATION.md](../VALIDATION.md) for commands, feature coverage and artifacts.
 This verification/publication task does not complete or resume the paused
 advanced implementation goal. Event-enabled C integration remains unfinished.
 ## Pause checkpoint (2026-11-10)
@@ -292,7 +292,7 @@ tests retain child hits `.25,.5,.75` for a positive Switch pulse at equality,
 with unchanged peer and inherited clocks. Continuous trigger plateau arming
 does not depend on extra output requests. Numeric `initial_control=0` retains
 the existing startup falling-edge convention; explicitly prearmed tests cover
-startup suppression. See [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md).
+startup suppression. See [CONTINUOUS_CONTROLS.md](../CONTINUOUS_CONTROLS.md).
 
 Validated runtime metadata caches routing, loop membership and conditional
 options/classification. Dynamic input, guard, derivative and output checks stay
@@ -354,7 +354,7 @@ and MAT checkpoints. Regression-driven fixes cover zero plateaus, initial-zero
 departures, returns to zero, decimal step tails, tiny intervals, large origins,
 deep feedforward control cascades, and transactional failure. A plateau ending
 at a requested stop can be reported on the next successful advance with that
-stop's timestamp. See [ZERO_CROSSINGS.md](ZERO_CROSSINGS.md).
+stop's timestamp. See [ZERO_CROSSINGS.md](../ZERO_CROSSINGS.md).
 
 The setting is available in the native Settings dialog, defaults off, and is
 saved with the model. Event-enabled C export is rejected before file replacement.
@@ -368,10 +368,10 @@ ownership and one selection callback; wires cannot intercept clicks. A five-pixe
 canvas fallback handles missed edges while skipping already-owned parts.
 Expanded Qt checks cover each part and preserved retained handles. Native mouse
 checks covered faces, labels, ports, numbers and edges, plus a traced drag and
-Undo. The diagnostic [ob_trace_editor_clicks.m](../tools/ob_trace_editor_clicks.m) records
+Undo. The diagnostic [ob_trace_editor_clicks.m](../../tools/ob_trace_editor_clicks.m) records
 actual picked owners and model positions without replacing the original dispatch.
 Existing editor processes retain old callbacks and need a fresh process after
-saving work. See [UI_PERFORMANCE.md](UI_PERFORMANCE.md).
+saving work. See [UI_PERFORMANCE.md](../UI_PERFORMANCE.md).
 
 Final verification: `Launch-Blocks.ps1 -SelfTest` passed all sixteen Octave
 suites, 167 strict C99 compilation/API cases, all ten API harnesses, and the
@@ -417,7 +417,7 @@ finite fixed-shape values, and a nonsingular finite-difference Jacobian.
 Singular initial/intermediate/final candidates fail with block-path/time
 diagnostics. This numerical guard does not guarantee convergence or uniqueness;
 general DAE support, zero crossings, sparse Jacobians, and large-loop
-optimization remain gaps. See [ALGEBRAIC.md](ALGEBRAIC.md).
+optimization remain gaps. See [ALGEBRAIC.md](../ALGEBRAIC.md).
 
 The final `Launch-Blocks.ps1 -SelfTest` passed fifteen Octave suites, 167 strict
 C99 compilation/API cases, all ten API harnesses, and Qt editor checks.
@@ -477,7 +477,7 @@ nonzero realization state, and zero numerators. Zero D branches are omitted
 to preserve state-breaking feedback. Analytical checks cover all three solvers,
 and compiled fixtures exercise the supported static-double RK4 subset.
 These builders are not a claim of full native Simulink block/file parity.
-See [LINEAR_SYSTEMS.md](LINEAR_SYSTEMS.md).
+See [LINEAR_SYSTEMS.md](../LINEAR_SYSTEMS.md).
 
 UI investigation measured a complete diagram rebuild twice per ordinary click.
 The editor now retains graphics during selection/drag, updates only the moved
@@ -487,7 +487,7 @@ independent fresh-process run measured 0.085 s/click. Qt regression checks
 preserve port routing, loopback wires, Undo/Redo, cache invalidation, and
 navigation. Model files/history exclude graphics handles. Initial scene
 construction and structural edits still rebuild; simulation Run remains
-synchronous. See [UI_PERFORMANCE.md](UI_PERFORMANCE.md).
+synchronous. See [UI_PERFORMANCE.md](../UI_PERFORMANCE.md).
 
 The final `Launch-Blocks.ps1 -SelfTest` passed fourteen Octave suites, 167
 strict C99 compilation/API cases, and the Qt retained-graphics regression suite.
@@ -496,7 +496,7 @@ error 0, and ten C API harnesses passed. This includes the deeper nested-pause
 correction and autonomous linear systems. Generated sources/traces and Qt logs
 are retained in the gate's reported temporary artifact directories.
 
-[REVIEW_GUIDE.md](REVIEW_GUIDE.md) maps execution entrypoints, schema/index
+[REVIEW_GUIDE.md](../REVIEW_GUIDE.md) maps execution entrypoints, schema/index
 conventions, setup commands, and review invariants. [STYLE_REVIEW.md](STYLE_REVIEW.md)
 records concrete maintainability findings and the resolved interval-flag issue.
 Full sample-time propagation, nested policy parity, general events/algebraic
@@ -540,7 +540,7 @@ regressions in both emitters, while enabled inner-clock C export remains open.
 The example follows the documented MathWorks discrete timing case: inner
 periods .125/.25, enabled on [.375,.875), with the slower block executing at
 .5 and .75. This is analytical/documentation evidence, not a live Simulink run.
-See [CONDITIONAL.md](CONDITIONAL.md) for the example and reference link.
+See [CONDITIONAL.md](../CONDITIONAL.md) for the example and reference link.
 
 Native editor verification opened `ob_enabled_multirate_example`, clicked Run,
 and inspected both Scope traces reaching .375 and .25 before holding through
@@ -623,7 +623,7 @@ supported subset; they do not claim continuous enabled-body C support.
 Native editor verification opened `ob_enabled_continuous_example`, clicked Run,
 and inspected its Scope: the ramp reached 1 at t=1, paused until t=2, rose to 2
 at t=3, then held through t=10. The existing editor controls required no new
-configuration schema. See [CONDITIONAL.md](CONDITIONAL.md) for the example.
+configuration schema. See [CONDITIONAL.md](../CONDITIONAL.md) for the example.
 
 The continuous behavior is implemented with sampled enable decisions. General
 enable zero crossings,
@@ -646,7 +646,7 @@ The typed C exporter supports exactly two outputs from one-input builtin
 size/max/min calls, including default reduction dimensions, first-occurrence
 one-based indices, and signed-zero ties. Arbitrary Octave functions continue
 to run in simulation; unsupported export signatures and shadowed functions
-fail before replacing the destination file. See [MULTIOUTPUT.md](MULTIOUTPUT.md).
+fail before replacing the destination file. See [MULTIOUTPUT.md](../MULTIOUTPUT.md).
 
 The complete `Launch-Blocks.ps1 -SelfTest` gate passed all eleven Octave suites
 and 107 strict C99 compilation/API cases. Every numeric channel of 99 compiled
@@ -680,8 +680,8 @@ matrix and nested routing, port order, discrete timing, invalid datasets,
 partial diagrams, and model-file persistence. Compiled comparisons and API
 harnesses verify default/host inputs, port packing, callbacks, and rollback.
 GUI verification changed the demo pulse from `[0;1;0]` to `[0;2;0]` and observed
-its integrated plateau change to 1. See [INPUTS.md](INPUTS.md) and
-[CODEGEN.md](CODEGEN.md).
+its integrated plateau change to 1. See [INPUTS.md](../INPUTS.md) and
+[CODEGEN.md](../CODEGEN.md).
 
 ## Multirate milestone verification (2026-11-06)
 
@@ -703,7 +703,7 @@ GUI verification loaded Rate demo, observed the integral reach 0.375 at one
 second, changed the transition period from 0.25 to 0.5 using Sample time,
 observed the result reach 0.25, then undid the edit and observed 0.375 again.
 The supported semantics and epsilon-relative event rule are in
-[MULTIRATE.md](MULTIRATE.md). This is the numerical sample/hold subset of rate
+[MULTIRATE.md](../MULTIRATE.md). This is the numerical sample/hold subset of rate
 crossings; asynchronous tasks, target-specific buffering, full sample-time
 propagation, and additional Simulink Rate Transition policies remain gaps.
 
@@ -735,7 +735,7 @@ the Switch threshold from 2 to 3 moved the observed transition from two seconds
 to three; Undo restored the transition to two seconds. A touching pair of demo
 blocks was spaced apart after visual inspection.
 
-See [CONTROLS.md](CONTROLS.md) for equations and the public MathWorks references.
+See [CONTROLS.md](../CONTROLS.md) for equations and the public MathWorks references.
 These checks use analytical expected values and Octave/C comparisons, not a
 running Simulink reference. General zero-crossing detection, other Switch
 criteria, data-branch scalar expansion, dynamic limits, saturation status
@@ -766,7 +766,7 @@ compilation/API cases. All channels of 50 compiled models matched Octave
 (worst scaled error 0 on the verified Windows toolchain).
 
 This foundation is now used by the sampled conditional implementation below.
-The broader conditional milestone remains unchecked. See [RUNTIME.md](RUNTIME.md).
+The broader conditional milestone remains unchecked. See [RUNTIME.md](../RUNTIME.md).
 
 ## Conditional Octave execution increment (2026-11-06)
 
@@ -799,11 +799,11 @@ to reset made it 0, and Undo restored 2 on the next run. The six-field settings
 dialog, mode/control-pin label, and ordinary run flow were visually inspected.
 
 MATLAB R2026b Update 1 was launched to attempt a Simulink comparison. The
-recorded [probe](../tests/reference/matlab-environment.json) confirms MATLAB runs but Simulink is
+recorded [probe](../../tests/reference/matlab-environment.json) confirms MATLAB runs but Simulink is
 not installed and `load_system` is missing, despite a positive license test.
-The reproducible [comparison harness](../tests/reference/reference_ob_conditional.m) is retained;
+The reproducible [comparison harness](../../tests/reference/reference_ob_conditional.m) is retained;
 no live Simulink trace agreement is claimed. REA 6.8.0 inspected the local
-support directory, retaining [237 observed entries and its limitations](REFERENCE_EVIDENCE.md#rea-installation-inspection).
+support directory, retaining [237 observed entries and its limitations](../REFERENCE_EVIDENCE.md#rea-installation-inspection).
 That installation scan does not establish runtime behavior.
 
 Conditional C generation was added in the following increment. Continuous enabled
@@ -811,7 +811,7 @@ simulation and its C export were subsequently added, followed by independent
 inner clocks in Octave. Their C export,
 combined enable-and-trigger modes, general zero crossings, and data feedback
 across atomic boundaries remain required compatibility work. See
-[CONDITIONAL.md](CONDITIONAL.md).
+[CONDITIONAL.md](../CONDITIONAL.md).
 
 ## Conditional C generation and timing correction (2026-11-07)
 
@@ -878,7 +878,7 @@ dimensions/types, mismatched state shapes, and algebraic loops.
 GUI verification: Export C was used to write a model into a separately selected
 folder; its success message and destination were inspected. That exact source
 compiled and its 101 output samples matched the configured Time → Gain → Scope
-model. The callable API and CSV runner are documented in [CODEGEN.md](CODEGEN.md).
+model. The callable API and CSV runner are documented in [CODEGEN.md](../CODEGEN.md).
 
 This completes the initial C generation milestone, not full Simulink parity.
 Current C limits include real full double arrays, static dimensions, the RK4
@@ -924,7 +924,7 @@ be grounded in documented interfaces and reproducible numerical checks.
 The `octave_blocks_all_outputs.zip` review adds reusable control and signal
 builders, a structural feedthrough diagnostic, and sampled resettable
 subsystems. Keep the broader Simulink compatibility objective open.
-See [Advanced extensions](ADVANCED_EXTENSIONS.md) for scope and tests.
+See [Advanced extensions](../ADVANCED_EXTENSIONS.md) for scope and tests.
 
 1. **Resettable subsystems:** the sampled discrete body is implemented.
    Add continuous reset localization and continuous state resets; define
@@ -958,9 +958,9 @@ zero-crossing runs and conditional bodies, so those remain open. So do
 event-located integrator resets and a bounded C history buffer.
 `test_ob_delay_integrator` (36 analytical cases) and `test_ob_delay_matlab`
 (MATLAB R2026b `dde23` references) cover them; see
-[ADVANCED_EXTENSIONS.md](ADVANCED_EXTENSIONS.md).
+[ADVANCED_EXTENSIONS.md](../ADVANCED_EXTENSIONS.md).
 
-[SIMULINK_API.md](SIMULINK_API.md) adds Simulink's programmatic commands over
+[SIMULINK_API.md](../SIMULINK_API.md) adds Simulink's programmatic commands over
 Octave Blocks models. `test_ob_simulink_api` covers 26 cases, including a
 strict-C99 export of an API-built model. (Superseded below: Simulink was in
 fact installed; the earlier probe relied on a license test alone.)
@@ -984,7 +984,7 @@ Seven `reference_ob_*.m` producers write the checked-in references, all
 regenerated in one MATLAB session. `test_ob_simulink_conditional`,
 `test_ob_simulink_delay_integrator` and `test_ob_simulink_api_reference`
 compare against them without MATLAB. Remaining live-evidence gaps are listed
-in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
+in [COMPATIBILITY_GAPS.md](../COMPATIBILITY_GAPS.md).
 
 ## Speed, accelerator, adaptive C and extended Simulink evidence (2026-11-22)
 
@@ -995,7 +995,7 @@ This round added, each with its own track document:
   Octave 11.3's `ode45` without per-call option handling
   (`private/ob_dormand_prince.m`). 2.74x geometric mean on the shared
   nine-case benchmark, with bit-identical results.
-- **Accelerator** ([CODEGEN.md](CODEGEN.md#accelerated-simulation)):
+- **Accelerator** ([CODEGEN.md](../CODEGEN.md#accelerated-simulation)):
   `ob_accelerate` and the `ob_run` option `accelerate` compile the C export
   into a cached MEX file. Flat rk4/ode45 models, typed rk4 models and user
   `.m` Functions in flat models run compiled with results equal to the
@@ -1003,17 +1003,17 @@ This round added, each with its own track document:
 - **C export** of Transport Delay and Limited Integrator on the flat path
   (roadmap items 2 and 3), and adaptive `ode45` export for flat models, a port of
   Octave's own algorithm (part of roadmap item 4).
-- **Conditional subsystems** ([CONDITIONAL.md](CONDITIONAL.md)): all four
+- **Conditional subsystems** ([CONDITIONAL.md](../CONDITIONAL.md)): all four
   InitialTriggerSignalState values including `compatibility`, per-port
   OutputWhenDisabled, scalar InitialOutput expansion, and Simulink's Outport
   timing for enabled bodies with inner clocks, in Octave and both C exporters.
-- **Simulink evidence** ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-references)):
+- **Simulink evidence** ([REFERENCE_EVIDENCE.md](../REFERENCE_EVIDENCE.md#live-simulink-references)):
   five new producers (continuous controls and crossings, multiple outputs,
   inner clocks, Outport timing, shared benchmarks). The 13 producers other
   than the benchmark one were rerun in one MATLAB session on 2026-11-21 with
   identical results apart from timing fields.
 
-Final gate ([VALIDATION.md](VALIDATION.md)): `test_ob_simulink_conditional`
+Final gate ([VALIDATION.md](../VALIDATION.md)): `test_ob_simulink_conditional`
 304 matched with no documented differences; `test_ob_simulink_extended` 75 of
 78 agree (3 documented Rate Transition differences);
 `test_ob_simulink_benchmarks` 4 agree and 5 documented; `test_ob_accelerate`
@@ -1027,4 +1027,4 @@ exports; Simulink's
 deterministic and integrity-off Rate Transition modes; event-located
 integrator resets; live traces for function-call triggers, resettable
 subsystems and continuous combined controls. See
-[COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
+[COMPATIBILITY_GAPS.md](../COMPATIBILITY_GAPS.md).

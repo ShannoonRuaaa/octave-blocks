@@ -79,7 +79,7 @@ The isolated `development/optimized-release` publication branch subsequently pas
 the same complete gate with exit 0, including the 167 supported C cases and Qt
 checks, without the experimental C event-runtime changes. Its local log is
 `.validation-artifacts/optimization-publication-full-gate.log`; details are in
-[VALIDATION.md](VALIDATION.md).
+[VALIDATION.md](../VALIDATION.md).
 
 Tests additionally cover 49 exact shape-equivalence cases, accepted numeric
 query types above the binary-search cutoff, sparse large-table boundary queries,
@@ -111,8 +111,8 @@ resolution. Small cases are roughly unchanged with a small dispatch overhead;
 they are not presented as wins. Runtime outputs, integration steps and event
 counts matched. These few local workloads do not predict every model's speed.
 
-[Recorded samples](../tests/benchmarks/optimization-20261113.json) and
-[reproduction instructions](../tests/benchmarks/README.md) are checked in. Runtime
+[Recorded samples](../../tests/benchmarks/optimization-20261113.json) and
+[reproduction instructions](../../tests/benchmarks/README.md) are checked in. Runtime
 CPU-time medians corroborated the direction of the three runtime improvements.
 The baseline's benchmarked files also match published release `2ae43f3`.
 

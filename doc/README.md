@@ -24,18 +24,18 @@
 - [Package layout](PACKAGE_LAYOUT.md): where code belongs and why.
 - [API inventory and proposed stability policy](API.md),
   [model file format](MODEL_FORMAT.md), [user-facing limitations](LIMITATIONS.md).
-- [Release proposal review and another-machine verification](V1_PROPOSAL_REVIEW.md).
+- [Release proposal review and another-machine verification](archive/V1_PROPOSAL_REVIEW.md).
 - [Review guide](REVIEW_GUIDE.md), [validation](VALIDATION.md),
   [release packaging](RELEASING.md).
 - [Road to 1.0](ROADMAP.md): release criteria, intermediate releases and scope.
-- [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan](ADVANCED_PLAN.md).
+- [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan](archive/ADVANCED_PLAN.md).
 - [C event runtime architecture](EVENT_CODEGEN_DEVELOPMENT.md): the typed
   event runtime behind `ob_codegen` and its regression guide.
-- [Runtime performance](RUNTIME_PERFORMANCE.md), [UI performance](UI_PERFORMANCE.md),
+- [Runtime performance](archive/RUNTIME_PERFORMANCE.md), [UI performance](UI_PERFORMANCE.md),
   [benchmark reproduction](../tests/benchmarks/README.md).
-- Historical reviews: [optimization audit](OPTIMIZATION_AUDIT.md),
-  [PR2 audit](PR2_AUDIT.md), [built-ins](BUILTIN_REVIEW.md),
+- Historical reviews: [optimization audit](archive/OPTIMIZATION_AUDIT.md),
+  [PR2 audit](archive/PR2_AUDIT.md), [built-ins](archive/BUILTIN_REVIEW.md),
   [reference evidence](REFERENCE_EVIDENCE.md),
-  [style review](STYLE_REVIEW.md) (2026-11-10),
-  [reorganization review](PROJECT_REVIEW_20261122.md) (2026-11-22),
-  [first release record](RELEASE_PLAN.md).
+  [style review](archive/STYLE_REVIEW.md) (2026-11-10),
+  [reorganization review](archive/PROJECT_REVIEW_20261122.md) (2026-11-22),
+  [first release record](archive/RELEASE_PLAN.md).

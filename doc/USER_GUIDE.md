@@ -556,4 +556,4 @@ clocks; copies can continue independently and failed steps preserve the prior
 context. See [RUNTIME.md](RUNTIME.md) for hierarchy-aware reads and MAT
 checkpoint examples. `ob_run` collects samples using this same scheduler;
 runtime execution caches immutable routing and conditional metadata (see
-[RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md)).
+[RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md)).

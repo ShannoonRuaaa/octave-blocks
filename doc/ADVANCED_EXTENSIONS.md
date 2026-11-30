@@ -293,7 +293,7 @@ MATLAB session running part of the time):
 equivalent Simulink models. Medians of 7 warm `sim()` runs take 0.10–0.14 s,
 and 0.026–0.046 s with Fast Restart (`simulink-benchmark-reference.json`).
 After the speed work the interpreter is roughly 25–165 times slower than warm
-`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) run D,
+`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) run D,
 32–165 in the final gate of [VALIDATION.md](VALIDATION.md)). Warm accelerated
 calls (`ob_accelerate`) take 0.14–0.30 times Simulink's warm `sim()` time;
 the Mackey-Glass cases, whose production term is an `.m` Function called back

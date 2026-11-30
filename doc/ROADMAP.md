@@ -3,7 +3,7 @@
 Status: **draft**, reviewed 2026-11-24. Current version: 0.3.0 (tagged
 `v0.3.0`; earlier tags are `v0.2.0-preview.1` and `v0.2.1-preview.1`).
 
-The reviewed [release preparation proposal](V1_PROPOSAL_REVIEW.md) adds a
+The reviewed [release preparation proposal](archive/V1_PROPOSAL_REVIEW.md) adds a
 schema guard, API inventory and verification helpers. Those development
 changes are not fully tested and will be verified on another machine;
 milestones below still require their complete acceptance evidence.
@@ -78,7 +78,7 @@ acceptance criterion and a size (S/M/L/XL).
   **M**
 - [ ] Performance claims. Acceptance: every speed or timing figure in
   [CODEGEN.md](CODEGEN.md), [VALIDATION.md](VALIDATION.md) and
-  [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) (for example 2.74x
+  [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) (for example 2.74x
   interpreted, 66–261x accelerated, the warm-call timings) is remeasured with
   the committed benchmark scripts, at least 5 repetitions with the median
   reported and the CPU, OS, Octave and compiler recorded in JSON under
@@ -173,7 +173,7 @@ acceptance criterion and a size (S/M/L/XL).
   `new_system`, unloads, and checks that the API is gone.
 - [x] Accelerator diagnostics. Writable-cache fallback and actionable load
   errors are implemented
-  ([PROJECT_REVIEW_20261122.md](PROJECT_REVIEW_20261122.md), follow-up
+  ([PROJECT_REVIEW_20261122.md](archive/PROJECT_REVIEW_20261122.md), follow-up
   resolution).
 - [x] Editor-stage preflight. `tests/Test-Editor.ps1` fails with an
   explanation in session 0 or before Octave's first-run wizard instead of
@@ -192,7 +192,7 @@ acceptance criterion and a size (S/M/L/XL).
 
 - [x] Models are validated before loading or saving. An invalid file leaves
   the current diagram intact, and saving writes a temporary file and renames
-  it ([RELEASE_PLAN.md](RELEASE_PLAN.md); `inst/ob_save_model.m`).
+  it ([RELEASE_PLAN.md](archive/RELEASE_PLAN.md); `inst/ob_save_model.m`).
 - [ ] Versioned model files. Acceptance:
   - `ob_save_model` writes `format_version`. `ob_load_model` migrates files
     without the field and rejects newer ones with an identified error.
@@ -309,7 +309,8 @@ acceptance criterion and a size (S/M/L/XL).
   tracked text files are valid UTF-8, that relative links resolve, and that
   [doc/README.md](README.md) links every doc
   ([VALIDATION.md](VALIDATION.md), 2026-11-23 entry).
-- [ ] Structured user guide. Acceptance:
+- [x] Structured user guide ([USER_GUIDE.md](USER_GUIDE.md); dated audits and
+  plans in `doc/archive/`, excluded from release archives). Acceptance:
   - [USER_GUIDE.md](USER_GUIDE.md) has sections for install (Windows, Linux),
     first model (editor), first model (script), results (including saving
     Dataset output), C export, the accelerator, upgrade and uninstall
@@ -326,7 +327,8 @@ acceptance criterion and a size (S/M/L/XL).
 
   Status: the guide has every listed section, `ob_tutorial` is run by
   `test_ob_user_guide` (engine stage), and the developer material is in
-  tests/README.md. Open: moving dated audits and plans to `doc/archive/`.
+  tests/README.md. Nine dated audits, reviews and plans are in `doc/archive/`
+  with `.gitattributes` `export-ignore`.
 
 ### Release mechanics
 
@@ -428,7 +430,7 @@ orders it before 1.0.0. Full gates run on the desktop test machine only.
 
 The "Next acceptance milestones" in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md)
 and sections 2–5 of "Next work" in
-[PROJECT_REVIEW_20261122.md](PROJECT_REVIEW_20261122.md) continue as post-1.0
+[PROJECT_REVIEW_20261122.md](archive/PROJECT_REVIEW_20261122.md) continue as post-1.0
 tracks. All items below are additive in a 1.x release unless noted.
 
 - Further library mappings: Discrete Filter, Discrete Zero-Pole, Transfer Fcn

@@ -97,11 +97,11 @@ development toolchain so GCC and mkoctfile are on PATH.
    `Launch-Blocks.ps1 -SelfTest` delegation with PowerShell 7 installed.
 
 5. For release readiness, run the full platform gate from
-   [tests/README.md](../tests/README.md). Preserve revision-bound logs and
+   [tests/README.md](../../tests/README.md). Preserve revision-bound logs and
    skips. Add real historical model fixtures, failure-path cleanup cases
    for the new smoke helper, another Octave version, and filesystem-specific
    save replacement checks before expanding compatibility claims.
 
 CI provides a Linux smoke environment and Windows launcher checks. It does
 not replace testing on the user's other machine, a live Qt desktop gate,
-or the remaining [roadmap criteria](ROADMAP.md).
+or the remaining [roadmap criteria](../ROADMAP.md).

@@ -8,7 +8,7 @@ measurements.
 
 `optimization-20261113.json` contains the recorded timing samples, analytical
 checksums, CPU times, integration steps and event counts used in
-[OPTIMIZATION_AUDIT.md](../../doc/OPTIMIZATION_AUDIT.md). Version 1 is baseline `8aeec48`;
+[OPTIMIZATION_AUDIT.md](../../doc/archive/OPTIMIZATION_AUDIT.md). Version 1 is baseline `8aeec48`;
 version 2 is the optimized source. The baseline's benchmarked runtime, graph,
 input and editor files also match the published `2ae43f3` release. Use that public
 commit as the reproduction baseline; `8aeec48` identifies the original local
@@ -61,7 +61,7 @@ in the recorded run; these measurements are not a universal gain claim.
 and the printed sample precision. It shows an indexing improvement but no
 material total generation gain. The overlay isolates indexing from the event,
 input and UI changes; it does not benchmark the whole PR as one transformation.
-See [PR2_AUDIT.md](../../doc/PR2_AUDIT.md) for findings and measured scope.
+See [PR2_AUDIT.md](../../doc/archive/PR2_AUDIT.md) for findings and measured scope.
 
 ## Shared engine benchmark set (2026-11-21)
 
@@ -93,7 +93,7 @@ times. Fields named in `'ignore_fields'` (default `runtime_info` and
 times, ratios, the geometric-mean speedup and whether the versions were
 bit-identical.
 
-Final measurements are in [RUNTIME_PERFORMANCE.md](../../doc/RUNTIME_PERFORMANCE.md):
+Final measurements are in [RUNTIME_PERFORMANCE.md](../../doc/archive/RUNTIME_PERFORMANCE.md):
 2.74x geometric mean against the engine before the speed work (2.1–4.9x per
 case, 1.5x for `conditional_rk4`), 1.28x for the second pass over the first,
 bit-identical results.

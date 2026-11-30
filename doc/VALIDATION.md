@@ -354,7 +354,7 @@ Performance on the final code:
 - Interpreter (`benchmarks/benchmark_ob_engine`, interleaved, bit-identical
   results): 2.74x geometric mean against the engine before the speed work,
   2.1–4.9x per case except `conditional_rk4` (1.5x); the second pass added
-  1.28x over the first. See [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md).
+  1.28x over the first. See [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md).
 - Accelerator (`benchmarks/benchmark_ob_accelerator`): 8 of the 9 benchmark
   cases are accelerated (`control_zc_ode45`, ode45 with zero crossings, stays
   interpreted), 66–261 times faster than the interpreter, scaled error 0
@@ -362,7 +362,7 @@ Performance on the final code:
 - Against Simulink 26.2 (`simulink-benchmark-reference.json`): warm `sim()`
   0.10–0.14 s, Fast Restart 0.026–0.046 s. The interpreter is roughly 25–165
   times slower than warm `sim()` (32–165 in this gate's run, 25–142 in
-  [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) run D; Mackey-Glass is
+  [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) run D; Mackey-Glass is
   the slowest case). Warm accelerated calls take 0.14–0.30 times
   Simulink's warm `sim()` time, except Mackey-Glass, whose `.m` Function is
   called back into Octave (about 2.2 times).
@@ -456,7 +456,7 @@ superseded before adopting the validated standard-library lookup adapter.
 Final Qt artifacts: `<TEMP>/octave-blocks-editor-eee29f3da33f4bac98b7d562b7c98bc8`.
 Expected throwing-listener errors and ill-posed algebraic test warnings occur
 inside intentional failure tests; the registered recovery assertions passed.
-See [BUILTIN_REVIEW.md](BUILTIN_REVIEW.md) for accurate recommendations, installed
+See [BUILTIN_REVIEW.md](archive/BUILTIN_REVIEW.md) for accurate recommendations, installed
 library availability, conditional backend proposals and measured scope.
 
 ## PR #2 audit verification — 2026-11-16
@@ -489,7 +489,7 @@ exit 0 and unchanged sources; `source-hashes.json` records SHA256 fingerprints.
 Each C stage prints its artifact directory. Final Qt artifacts:
 `<TEMP>/octave-blocks-editor-75bdfe052e824215af2a7ec6dbffef44`.
 This fresh run supersedes the earlier staged verification for the updated code.
-See [PR2_AUDIT.md](PR2_AUDIT.md) for disputed findings, measurements and limits.
+See [PR2_AUDIT.md](archive/PR2_AUDIT.md) for disputed findings, measurements and limits.
 
 ## Event-enabled C milestone — 2026-11-14
 
@@ -554,7 +554,7 @@ The local full-gate/BIST logs are in
 `.validation-artifacts/performance-audit-20261113/`. C artifacts:
 `<TEMP>/octave-blocks-codegen-a7307632e8f0436e9225ce7e064e689e`; Qt log:
 `<TEMP>/octave-blocks-editor-fc58d1bebb2f48548702f9e0439b0918/editor.log`.
-See [OPTIMIZATION_AUDIT.md](OPTIMIZATION_AUDIT.md) for measured results and
+See [OPTIMIZATION_AUDIT.md](archive/OPTIMIZATION_AUDIT.md) for measured results and
 [benchmarks/README.md](../tests/benchmarks/README.md) for reproducible timing comparisons.
 
 The isolated publication branch `development/optimized-release`, based on `2ae43f3`
@@ -693,4 +693,4 @@ temporary directory. They are not included in the repository:
 
 See [CODEGEN.md](CODEGEN.md), [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md),
 [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md) and
-[ADVANCED_PLAN.md](ADVANCED_PLAN.md) for precise contracts and remaining work.
+[ADVANCED_PLAN.md](archive/ADVANCED_PLAN.md) for precise contracts and remaining work.

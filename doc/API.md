@@ -2,7 +2,7 @@
 
 **Development draft: not a 1.0 release or a frozen API contract.** These
 changes are not fully tested and will be verified on another machine.
-See [proposal review and verification plan](V1_PROPOSAL_REVIEW.md).
+See [proposal review and verification plan](archive/V1_PROPOSAL_REVIEW.md).
 
 The inventory below covers every installed function. A **candidate** is
 proposed for stability at a future 1.0 release; it remains a development API

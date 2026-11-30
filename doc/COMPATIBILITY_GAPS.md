@@ -4,7 +4,7 @@ Status: **active and incomplete**, reviewed 2026-11-22. The goal is to extend
 Octave Blocks toward full Simulink functionality, including subsystems,
 variable-step solvers and code generation. Passing a milestone does not complete
 that goal. This ledger describes current scope; dated entries in
-[ADVANCED_PLAN.md](ADVANCED_PLAN.md) retain historical evidence.
+[ADVANCED_PLAN.md](archive/ADVANCED_PLAN.md) retain historical evidence.
 [ROADMAP.md](ROADMAP.md) defines what 1.0 requires from this ledger and
 which gaps are deferred or out of scope.
 

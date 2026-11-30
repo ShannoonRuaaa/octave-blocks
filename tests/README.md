@@ -72,7 +72,7 @@ report and generated files remain in a new `tests/.artifacts/` directory
 `OB_SKIP_ACCELERATOR` skips MEX checks without claiming fallback was tested.
 A successful smoke check with skips is not a full backend pass. The complete
 release gates and another-machine run remain required before a release claim;
-see [the review plan](../doc/V1_PROPOSAL_REVIEW.md).
+see [the review plan](../doc/archive/V1_PROPOSAL_REVIEW.md).
 
 On Linux, `tests/run-tests-linux.sh REPO OUTDIR [JOBS] [STAGE...]` runs the
 same Octave stages, ports the strict C99 stages and the package check to
@@ -121,10 +121,10 @@ Moved from the user guide:
   [EVENT_CODEGEN_DEVELOPMENT.md](../doc/EVENT_CODEGEN_DEVELOPMENT.md) and
   [SIMULINK_REFERENCE.md](../doc/SIMULINK_REFERENCE.md) (the feature
   cross-reference).
-- Audits and plans: [OPTIMIZATION_AUDIT.md](../doc/OPTIMIZATION_AUDIT.md),
-  [PR2_AUDIT.md](../doc/PR2_AUDIT.md),
-  [BUILTIN_REVIEW.md](../doc/BUILTIN_REVIEW.md),
-  [ADVANCED_PLAN.md](../doc/ADVANCED_PLAN.md) and
+- Audits and plans: [OPTIMIZATION_AUDIT.md](../doc/archive/OPTIMIZATION_AUDIT.md),
+  [PR2_AUDIT.md](../doc/archive/PR2_AUDIT.md),
+  [BUILTIN_REVIEW.md](../doc/archive/BUILTIN_REVIEW.md),
+  [ADVANCED_PLAN.md](../doc/archive/ADVANCED_PLAN.md) and
   [benchmarks/README.md](benchmarks/README.md) for reproducing the
   before/after comparisons.
 - `test_ob_user_guide` (engine stage) runs the user guide's tutorials.

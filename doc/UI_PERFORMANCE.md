@@ -103,7 +103,7 @@ Every sample, including early stalls, was retained. A bounded small-scene
 diagnostic confirms extra callback work; no universal speedup is claimed.
 An earlier deep-equality prototype was discarded after measured regressions.
 These are callback/render timings, not OS input latency. See
-[PR2_AUDIT.md](PR2_AUDIT.md) and its raw-data links for protocol and limits.
+[PR2_AUDIT.md](archive/PR2_AUDIT.md) and its raw-data links for protocol and limits.
 
 ## Earlier audited changes (2026-11-13)
 
@@ -125,7 +125,7 @@ with twelve clicks plus `drawnow` per sample:
 The expanded Qt regression passed external model/settings/saved-state changes,
 dirty markers, deleted graphics, nonincident-wire stability, ordinary selection,
 drag/Undo and Run. These timings measure callbacks/rendering, not OS mouse-event
-delivery. See [OPTIMIZATION_AUDIT.md](OPTIMIZATION_AUDIT.md) and
+delivery. See [OPTIMIZATION_AUDIT.md](archive/OPTIMIZATION_AUDIT.md) and
 [benchmarks/README.md](../tests/benchmarks/README.md) for samples, protocol and limits.
 
 ## Earlier retained-graphics measurements
