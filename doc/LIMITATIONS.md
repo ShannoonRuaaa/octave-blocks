@@ -13,12 +13,13 @@ Detailed feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
 | Linux x86_64 | Earlier Octave 11.3.0/SUNDIALS gates are recorded in VALIDATION.md. New CI uses an official Octave 11.3.0 image; its result must be checked separately from prior results. |
 | macOS | Unverified. No new platform claim is made. |
 
-The package depends on GNU Octave 11.3.0 or newer. The bundled optimized
-Dormand-Prince implementation is selected only on the exact version it
-reproduces, 11.3.0, and for supported double settings. Other versions use
-the host `ode45`. Removing that guard would require numerical comparisons
-on each added version; this branch retains it. `ode15s` also needs SUNDIALS
-IDA in the host Octave build. The editor requires a desktop Qt session.
+The package depends on GNU Octave 11.1.0 or newer, the oldest version in
+[VALIDATION.md](VALIDATION.md#tested-octave-versions). With double settings,
+interpreted `ode45` runs the bundled Dormand-Prince implementation (Octave
+11.3's algorithm) on every version, the algorithm exported and accelerated C
+use; `test_ob_ode45_agreement` compares the three on each tested version.
+`ode15s` also needs SUNDIALS IDA in the host Octave build. The editor
+requires a desktop Qt session.
 
 ## C export and acceleration
 

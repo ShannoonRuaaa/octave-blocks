@@ -38,6 +38,7 @@ Examples
  ob_combined_control_example ob_combined_continuous_example
  ob_multirate_example ob_zero_crossing_example ob_gated_outputs_example
  ob_scalar_initial_example ob_staggered_enables_example ob_algebraic_example
+ ob_tutorial
 Example signal functions
  ob_demo_function ob_demo_multi_function
  ob_combined_enable_wave ob_combined_trigger_wave

@@ -35,7 +35,7 @@ function test_ob_api_contract ()
   else
     disp ('Qt is available; headless preflight rejection is not exercised in this session');
   endif
-  % The optimized solver remains conditional on the version it reproduces.
-  assert (ob_dormand_prince ('available'), strcmp (OCTAVE_VERSION, '11.3.0'));
+  % Interpreted ode45 uses ob_dormand_prince on every Octave version; its
+  % agreement with exported and accelerated C is test_ob_ode45_agreement.
   disp ('API inventory, reachable help, runtime result fields and Qt preflight passed');
 endfunction

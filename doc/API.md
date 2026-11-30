@@ -100,6 +100,7 @@ Command wrappers in `inst/simulink/` are available only after
 | `ob_scalar_initial_example` | experimental | `inst/examples/` |
 | `ob_staggered_enables_example` | experimental | `inst/examples/` |
 | `ob_subsystem_example` | experimental | `inst/examples/` |
+| `ob_tutorial` | experimental | `inst/examples/` |
 | `ob_zero_crossing_example` | experimental | `inst/examples/` |
 | `add_block` | candidate | `inst/simulink/` |
 | `add_line` | candidate | `inst/simulink/` |

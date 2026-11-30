@@ -82,6 +82,7 @@
 ## Examples
 ##   ob_example                  - Time--Gain--Scope diagram
 ##   ob_oscillator               - Harmonic oscillator
+##   ob_tutorial                 - First-order lag from the user guide tutorial
 ##   ob_function_example         - Ordinary Octave Function block
 ##   ob_multioutput_example      - Function with several output ports
 ##   ob_input_example            - Integrator driven by an external input
