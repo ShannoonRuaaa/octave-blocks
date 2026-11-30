@@ -308,8 +308,8 @@ acceptance criterion and a size (S/M/L/XL).
     `ode3`, Fcn expressions and the MATLAB Function block,
     function-call/atomic/If/Switch Case subsystems, `.slx`/`.mdl`, unconnected
     inputs, non-finite signals, and options rejected on existing blocks
-  - editor limits: no zoom or pan, builder and library blocks script-only
-    unless library insertion lands, no re-editing of builder parameters
+  - editor limits: no zoom or pan, builder functions script-only (library
+    blocks through Library...), no re-editing of builder parameters
   - saving Dataset results: MAT files need the handles removed and
     `ob_simulink ('dataset', s)` to rebuild them
 

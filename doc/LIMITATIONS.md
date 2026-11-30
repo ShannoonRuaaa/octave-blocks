@@ -66,9 +66,9 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
 
 - No zoom or pan: the canvas shows the unit square, so large diagrams need
   their blocks placed within it (or are built and run as scripts).
-- Library builders (`ob_backlash`, `ob_mux`, ... and the command API's
-  library paths) are script-only: the editor has no library insertion and
-  shows a builder's result as a virtual subsystem.
+- **Library...** inserts the command API's library blocks; the `ob_*`
+  builder functions (`ob_backlash`, `ob_mux`, ...) themselves are
+  script-only. A library or builder block shows as a virtual subsystem.
 - A builder's parameters cannot be re-edited in the editor; edit its inner
   blocks, or rebuild it from a script.
 - Wires are routed automatically and cannot be shaped by hand.
