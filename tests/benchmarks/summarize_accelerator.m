@@ -12,6 +12,11 @@ function summary = summarize_accelerator (runs, environment_file, output)
   % environment file (CPU, OS, compiler) is copied in. Use at least five
   % runs (doc/ROADMAP.md, "Performance claims").
   reports = cellfun (@(file) jsondecode (fileread (file)), runs, 'UniformOutput', false);
+  % Simulink's recorded sim() times (tests/reference), when a run lacks them.
+  recorded = struct ();
+  reference = fullfile (fileparts (fileparts (fileparts (mfilename ('fullpath')))), ...
+                        'tests', 'reference', 'simulink-benchmark-reference.json');
+  if (exist (reference, 'file')), recorded = jsondecode (fileread (reference)).cases; endif
   environment = jsondecode (fileread (environment_file));
   names = {reports{1}.cases.name};
   cases = struct ('name', {}, 'supported', {}, 'samples', {}, 'runs', {}, ...
@@ -30,6 +35,10 @@ function summary = summarize_accelerator (runs, environment_file, output)
                    'max_scaled_error', NaN, 'simulink_seconds', rows(1).simulink_seconds, ...
                    'simulink_fast_restart_seconds', rows(1).simulink_fast_restart_seconds, ...
                    'reason', rows(1).reason);
+    if (isfield (recorded, names{k}) && (isempty (item.simulink_seconds) || isnan (item.simulink_seconds)))
+      item.simulink_seconds = recorded.(names{k}).median_seconds;
+      item.simulink_fast_restart_seconds = recorded.(names{k}).fast_restart_median_seconds;
+    endif
     if (item.supported)
       interpreted = cellfun (@(x) x(:), {rows.interpreted_samples}, 'UniformOutput', false);
       accelerated = cellfun (@(x) x(:), {rows.accelerated_samples}, 'UniformOutput', false);

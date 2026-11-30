@@ -17,6 +17,9 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
   % or explains it).  All cases but control_zc_ode45 (zero crossings with
   % ode45) are accelerated.
   root = fileparts (fileparts (mfilename ('fullpath')));
+  % In the package tree this file is in tests/benchmarks/.
+  [unused, folder] = fileparts (root);
+  if (strcmp (folder, 'tests')), root = fileparts (root); endif
   addpath (root);
   reference = fullfile (root, 'simulink-benchmark-reference.json');
   if (exist (fullfile (root, 'ob_setup.m'), 'file'))
