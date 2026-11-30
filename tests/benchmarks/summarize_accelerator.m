@@ -31,7 +31,9 @@ function summary = summarize_accelerator (runs, environment_file, output)
                    'simulink_fast_restart_seconds', rows(1).simulink_fast_restart_seconds, ...
                    'reason', rows(1).reason);
     if (item.supported)
-      interpreted = [rows.interpreted_samples]; accelerated = [rows.accelerated_samples];
+      interpreted = cellfun (@(x) x(:), {rows.interpreted_samples}, 'UniformOutput', false);
+      accelerated = cellfun (@(x) x(:), {rows.accelerated_samples}, 'UniformOutput', false);
+      interpreted = vertcat (interpreted{:}); accelerated = vertcat (accelerated{:});
       item.export_seconds = median ([rows.export_seconds]);
       item.compile_seconds = median ([rows.compile_seconds]);
       item.interpreted_seconds = median (interpreted); item.interpreted_count = numel (interpreted);
