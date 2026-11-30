@@ -14,4 +14,5 @@ License: GPL-3.0-or-later
 Url: https://github.com/ShannoonRuaaa/octave-blocks
 Tracker: https://github.com/ShannoonRuaaa/octave-blocks/issues
 SystemRequirements: Qt graphics for the editor; a C99 compiler for exported code
- and the accelerator; SUNDIALS IDA in Octave for the ode15s solver
+ and the accelerator; SUNDIALS IDA in Octave for the ode15s solver.
+ Verified on Windows and Linux; macOS: unverified.

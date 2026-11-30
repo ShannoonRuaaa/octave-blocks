@@ -37,6 +37,12 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_model_format(); test_ob_api_contract(); test_ob_package_layout(); test_ob_docs();" 2>&1 | tee /tmp/ob-ci/contracts.log
+      - name: Run the headless command API and builder suites
+        run: |
+          set -euo pipefail
+          # The Linux accelerator passes the smoke test, so the accelerated cases
+          # run too (OB_SKIP_ACCELERATOR is not set).
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_nonlinear_builders(); test_ob_routing_builders();" 2>&1 | tee /tmp/ob-ci/suites.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -26,7 +26,8 @@ in the diagram, and inspect scalar, vector or matrix signals in a Scope.
 
 ## Start in a minute
 
-Install **GNU Octave with Qt**. Verified on Octave 11.3.0 on Windows.
+Install **GNU Octave with Qt**. Verified on Octave 11.3.0 (Windows and Linux)
+and 11.1.0 (Linux); the editor is verified on Windows. macOS: unverified.
 Download and extract a source release, or clone this repository.
 Octave is installed separately; the download is not a standalone application.
 
