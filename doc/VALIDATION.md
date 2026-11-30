@@ -61,6 +61,14 @@ The integrated candidate (`1c4b989`):
 - `tests/smoke_release.m` passes completely, accelerator step included, on
   Windows (Octave 11.3.0 with its MinGW gcc, Octave's own `tar` on the
   path) and on Linux with Octave 11.1.0 and 11.3.0.
+- Launcher (`bb89d96`): from the signed-in session, `Launch-Blocks.ps1` started with
+  Windows PowerShell 5.1.26100 and with PowerShell 7.7.0 each opened the
+  "Octave Blocks" editor window and exited 0. `tests/*.ps1` and
+  `tools/*.ps1` start with `#Requires -Version 7`, except
+  `Test-Launcher.ps1`, which CI runs under both PowerShells.
+- Model fixtures (#23, `04c88c4`): all 16 models saved by `v0.2.0-preview.1`,
+  `v0.2.1-preview.1` and `v0.3.0` reload and reproduce their recorded
+  outputs exactly.
 
 This is pre-release evidence for a candidate, not the release gate: the
 1.0 gate runs on the commit where `DESCRIPTION` says 1.0.0.

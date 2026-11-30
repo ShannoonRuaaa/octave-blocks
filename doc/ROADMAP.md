@@ -97,7 +97,9 @@ acceptance criterion and a size (S/M/L/XL).
   `ode45` agreement test, plus accelerated where the accelerator is supported
   on that platform, and the `DESCRIPTION` `Depends` lower bound equals the
   oldest listed version. **M**
-- [ ] Portable smoke test. Acceptance: `tests/smoke_release.m`, which needs
+- [x] Portable smoke test (passes on Windows 11.3.0 and Linux 11.1.0 and
+  11.3.0, and in CI in the pinned Octave 11.3.0 image; [VALIDATION.md](VALIDATION.md)).
+  Acceptance: `tests/smoke_release.m`, which needs
   no PowerShell, passes on Windows and on Linux with the tested Octave
   version(s), on Linux from a pinned container image or build named in
   [VALIDATION.md](VALIDATION.md). It covers:
@@ -118,7 +120,8 @@ acceptance criterion and a size (S/M/L/XL).
 
   The Linux run (distro, Octave and compiler versions) is recorded in
   [VALIDATION.md](VALIDATION.md). **M**
-- [ ] Linux accelerator. Acceptance: the POSIX-threads gateway branch in
+- [x] Linux accelerator (the smoke test's `accelerate` `'on'` step passes on
+  Linux; [VALIDATION.md](VALIDATION.md)). Acceptance: the POSIX-threads gateway branch in
   `inst/private/ob_accelerate_gateway.m` compiles, loads and matches
   interpreted runs in the smoke test's `accelerate` `'on'` step. If it cannot, `ob_accelerate` raises an
   identified error off Windows, `'auto'` falls back, and the limitations page
@@ -128,8 +131,9 @@ acceptance criterion and a size (S/M/L/XL).
   interpreter on Linux: the accelerator stage of `tests/run-tests-linux.sh`
   passes on WSL 2 Ubuntu 26.04.1 with Octave 11.3.0
   ([VALIDATION.md](VALIDATION.md), 2026-11-24; 74 cases, including the
-  worker-thread path, in a 2026-11-26 run). Open: the smoke test's
-  `accelerate` `'on'` step, which waits on the smoke test.
+  worker-thread path, in a 2026-11-26 run). The smoke test's `accelerate`
+  `'on'` step, with the cache miss after a model edit, passes on Linux with
+  Octave 11.1.0 and 11.3.0 (2026-11-30).
 - [ ] Continuous integration. Acceptance: a `.github/workflows/` job on
   Ubuntu, with the Octave version pinned as in the smoke test, runs
   `tests/smoke_release.m` and the headless api and builders suites on every
@@ -140,10 +144,19 @@ acceptance criterion and a size (S/M/L/XL).
   commits is linked from [VALIDATION.md](VALIDATION.md); making it a required
   check is recommended. Today `.github/` holds only issue and pull request
   templates. **M–L**
-- [ ] macOS decision. Acceptance: a recorded passing smoke run on macOS, or
+
+  Status: `.github/workflows/ci.yml` (PR #14, extended on the 1.0 candidate)
+  runs `smoke_release.m`, the contract suites and the headless api and
+  builders suites in the pinned `ghcr.io/gnu-octave/octave:11.3.0` image on
+  every pull request to main, with the accelerated cases enabled (the Linux
+  accelerator criterion passes). Open: passing runs on the 0.9.0 and 1.0.0
+  tag commits, linked from VALIDATION.md.
+- [x] macOS decision (unverified, stated in `DESCRIPTION`, the README and
+  [LIMITATIONS.md](LIMITATIONS.md)). Acceptance: a recorded passing smoke run on macOS, or
   `DESCRIPTION` `SystemRequirements`, the README and the limitations page
   state "macOS: unverified". **S**
-- [ ] Launcher and runner requirements. Acceptance: `Launch-Blocks.ps1` works
+- [x] Launcher and runner requirements (the editor launches from both
+  PowerShells; [VALIDATION.md](VALIDATION.md)). Acceptance: `Launch-Blocks.ps1` works
   on Windows PowerShell 5.1 (today it uses `ProcessStartInfo.ArgumentList`),
   or a `.cmd` launcher ships. `tests/*.ps1` and `tools/*.ps1` start with
   `#Requires -Version 7`. The launcher result is recorded in
@@ -170,7 +183,8 @@ acceptance criterion and a size (S/M/L/XL).
   `ob_simulink_setup ()` after `pkg load`, and `Test-Package.ps1` builds and
   simulates a 3-block `add_block`/`add_line`/`sim` model after `pkg install`
   ([VALIDATION.md](VALIDATION.md), 2026-11-23 entry).
-- [ ] Qt check. Acceptance: `octave_blocks` raises an identified error with
+- [x] Qt check (`octave_blocks:QtUnavailable`, asserted headless by
+  `test_ob_api_contract`). Acceptance: `octave_blocks` raises an identified error with
   remediation text when Qt graphics are not available, and a headless
   `octave-cli` test asserts the identifier. **S**
 
