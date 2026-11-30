@@ -217,8 +217,8 @@ acceptance criterion and a size (S/M/L/XL).
   **S**
 - [x] Identified rejections (listed in [SIMULINK_API.md](SIMULINK_API.md#error-identifiers)
   and [CODEGEN.md](CODEGEN.md#error-identifiers) until `doc/API.md` exists;
-  enforced by `test_ob_error_identifiers` in the audit stage). Acceptance: errors for unsupported library
-  paths, unsupported parameters and backend-subset refusals carry identifiers
+  enforced by `test_ob_error_identifiers` in the audit stage). Acceptance:
+  errors for unsupported library paths, unsupported parameters and backend-subset refusals carry identifiers
   listed in `doc/API.md`, including the known per-backend gap (MinMax
   `Inputs` 1 runs in Octave and the accelerator but is not exported by
   `ob_codegen`). A static test fails on unidentified errors in
