@@ -1,5 +1,7 @@
 function model = ob_pulse_generator (amplitude = 1, period = 10, pulse_width = 5, phase_delay = 0)
 % OB_PULSE_GENERATOR  Build a Simulink-style time-based Pulse Generator source.
+%   model = ob_pulse_generator (amplitude, period, pulse_width, phase_delay)
+%
 %   MODEL = OB_PULSE_GENERATOR([AMP[, PERIOD[, WIDTH[, DELAY]]]]) outputs AMP
 %   for PHASE_DELAY + k*PERIOD <= t < PHASE_DELAY + (k + WIDTH/100)*PERIOD,
 %   k = 0, 1, 2, ..., and 0 otherwise, including before PHASE_DELAY.
@@ -26,6 +28,29 @@ function model = ob_pulse_generator (amplitude = 1, period = 10, pulse_width = 5
 %   check and simply samples the pulse at the solver's steps.
 %   Built from native Time, Constant, Gain, Sum, floor/abs Function and
 %   Switch blocks for strict C99 ob_codegen and ob_accelerate parity.
+%
+%   Inputs (all optional):
+%     amplitude    AMP, a finite real array; the output has its shape
+%                  (default 1)
+%     period       PERIOD in seconds, a positive scalar (default 10)
+%     pulse_width  WIDTH in percent of the period, 0 < WIDTH < 100
+%                  (default 5)
+%     phase_delay  DELAY in seconds, a finite real scalar (default 0)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: no Inports, Outport 1 is
+%            the pulse y.
+%
+%   Example:
+%     % Amplitude 2, period 1 s, on for the first 25% of each period
+%     m.blocks = struct ('type', {'Subsystem', 'Scope'}, ...
+%                        'value', {ob_pulse_generator(2, 1, 25), []}, ...
+%                        'name', {'Pulse', 'y'}, ...
+%                        'x', {0.3, 0.8}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:0.05:3);
+%     y = ob_scope_data (result, 2);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/pulsegenerator.html

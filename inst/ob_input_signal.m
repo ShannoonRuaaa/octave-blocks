@@ -1,5 +1,35 @@
 function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh')
-  % One row per sample; components reshape into the declared column-order shape.
+  % Validate and normalize an external input signal for a root Inport.
+  %
+  %   signal = ob_input_signal (t, values, shape, method)
+  %   signal = ob_input_signal (s)
+  %
+  % One row per sample; components reshape into the declared column-order
+  % shape.  Assign the result to model.inputs{port} (see doc/INPUTS.md).
+  %
+  % Inputs:
+  %   t       Sample times: a nonempty, finite, strictly increasing real
+  %           vector.  Alternatively a scalar struct s with fields t and
+  %           values and optional shape and method (no other fields).
+  %   values  Full, finite, real double matrix with one row per time; each
+  %           row is one complete sample flattened in column order.
+  %   shape   [rows cols] of each sample; prod (shape) must equal
+  %           columns (values) (default [1 columns(values)]).
+  %   method  'zoh' (default, hold the preceding sample) or 'linear'.
+  %
+  % Outputs:
+  %   signal  Struct with fields t (column vector), values, shape (row)
+  %           and method.
+  %
+  % Example:
+  %   model = ob_example ();
+  %   model.blocks(1).type = 'Inport';
+  %   model.blocks(1).value = 1;
+  %   model.inputs = {ob_input_signal([0 0.5 1], [0; 1; 0], [1 1], 'zoh')};
+  %   result = ob_run (model, 0:0.1:1);
+  %   plot (result.t, ob_scope_data (result, 3));
+  %
+  % See also: ob_input_value, ob_run.
   if (nargin == 1 && isstruct (t) && isscalar (t))
     input = t;
     if (! all (isfield (input, {'t', 'values'})) ...

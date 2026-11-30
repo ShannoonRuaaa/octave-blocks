@@ -1,5 +1,72 @@
 function result = ob_run (model, t, options = struct ())
-  % Collect a run using the same resumable scheduler exposed to host code.
+  % Simulate a model and collect its outputs at the requested times.
+  %
+  %   result = ob_run (model, t, options)
+  %   result = ob_run (model, t)
+  %   result = ob_run (model)
+  %
+  % The run uses the same resumable scheduler exposed to host code
+  % (ob_runtime_init, ob_runtime_step, ob_runtime_outputs), or, when
+  % options.accelerate asks for it, compiled C through ob_accelerate.
+  %
+  % Inputs:
+  %   model    Octave Blocks model struct (blocks, edges, optional inputs).
+  %   t        Output times: a nonempty, strictly increasing, finite numeric
+  %            vector (default 0:0.1:10).  The run starts at t(1).
+  %   options  Optional scalar struct of solver settings; omitted fields
+  %            take their defaults and unknown fields are an error:
+  %     solver          'rk4' (default, fixed-step), 'ode45' or 'ode15s'.
+  %     reltol          Relative tolerance of adaptive solvers (1e-6).
+  %     abstol          Absolute tolerance of adaptive solvers (1e-9).
+  %     maxstep         Largest internal step, positive or Inf (Inf); it
+  %                     also bounds zero-crossing search segments.
+  %     zero_crossings  true locates control-guard events (false).
+  %     accelerate      false (default) interprets the model; true runs it
+  %                     as compiled C (ob_accelerate) and raises an error if
+  %                     that is impossible; 'auto' compiles when supported
+  %                     and otherwise falls back to interpretation.
+  %
+  % Outputs:
+  %   result  Struct with these fields:
+  %     t                    Output times as a column vector.
+  %     values               Cell array values{sample, block}: the first
+  %                          output of each root block at each time.
+  %     order                Execution order of the compiled (flat) blocks.
+  %     solver               Name of the solver used.
+  %     solver_options       Normalized options struct (all six fields).
+  %     integration_steps    Integration intervals taken, summed across
+  %                          solver restarts.
+  %     flat_values          Cell array of every compiled block's first
+  %                          output, one row per output time.
+  %     signal_map           Struct array mapping hierarchy paths to
+  %                          flat_values columns (path, outputs).
+  %     block_paths          Hierarchy path of each compiled block.
+  %     compiled_model       The flattened model that was executed.
+  %     inputs               Normalized external input tables
+  %                          (see ob_input_signal).
+  %     sample_hits          Cell row of discrete hit times for each
+  %                          compiled block (empty for algebraic and
+  %                          continuous blocks).
+  %     sample_times         [period offset] row of each compiled block.
+  %     events               Located zero-crossing events (empty unless
+  %                          zero_crossings is true).
+  %     accelerated          true when compiled C produced the result.
+  %     accelerate_fallback  Empty, or, after accelerate = 'auto' fell back
+  %                          to interpretation, a struct with the
+  %                          identifier and message of the accelerator
+  %                          error.
+  %   Read signals with ob_scope_data (numeric traces) or ob_signal_values
+  %   (cell samples of any output port and hierarchy path).
+  %
+  % Example:
+  %   result = ob_run (ob_oscillator (), 0:0.1:10);
+  %   plot (result.t, ob_scope_data (result, 4));
+  %
+  %   options = struct ('solver', 'ode45', 'reltol', 1e-8, 'maxstep', 0.2);
+  %   result = ob_run (ob_oscillator (), [0 0.5 4 10], options);
+  %
+  % See also: ob_scope_data, ob_signal_values, ob_runtime_init,
+  % ob_accelerate, ob_save_model.
   if (nargin < 2), t = 0:0.1:10; endif
   options = ob_solver_options (options);
   if (! isvector (t) || ! isnumeric (t) || ! isreal (t) || isempty (t) ...

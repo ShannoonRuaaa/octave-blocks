@@ -14,6 +14,11 @@ modeling utilities and examples, and make the editor's help reachable.
 Package layout checks now enforce unique function names, matching catalogs
 and available help.
 
+ ** The help of every proposed stable function (doc/API.md candidates)
+    gives a usage line, its inputs, outputs and a runnable example, and
+    ob_run documents every option and result field; test_ob_help_text
+    enforces it.
+
  ** The editor routes wires automatically so that different signals no
     longer run on top of each other. Wires are drawn as horizontal and
     vertical segments; parallel segments move into separate lanes, and

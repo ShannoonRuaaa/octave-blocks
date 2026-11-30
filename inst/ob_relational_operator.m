@@ -1,5 +1,7 @@
 function model = ob_relational_operator (op = '<=')
 % OB_RELATIONAL_OPERATOR  Build a Simulink-style Relational Operator subsystem.
+%   model = ob_relational_operator (op)
+%
 %   MODEL = OB_RELATIONAL_OPERATOR([OP]) compares Inport 1 (u1) with
 %   Inport 2 (u2) element by element, OP being '==', '~=' (or '!='), '<',
 %   '<=' (Simulink's default), '>=' or '>', and outputs 1 where the
@@ -22,6 +24,25 @@ function model = ob_relational_operator (op = '<=')
 %   (and abs for '==' and '~=') Functions for full
 %   Octave, strict C99 ob_codegen and ob_accelerate parity; the Switch
 %   registers a zero-crossing guard (Simulink's ZeroCross = on).
+%
+%   Inputs (optional):
+%     op  '==', '~=' (or '!='), '<', '<=', '>=' or '>' (default '<=')
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inports 1 and 2 are u1
+%            and u2, Outport 1 is the 0/1 output y.
+%
+%   Example:
+%     % Is t > 2?
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[], 2, ob_relational_operator('>'), []}, ...
+%       'name', {'t', 'limit', 't > 2', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:0.5:4);
+%     y = ob_scope_data (result, 4)'    % 0 0 0 0 0 1 1 1 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/relationaloperator.html

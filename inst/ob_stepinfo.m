@@ -1,5 +1,10 @@
 function info = ob_stepinfo (y, t, varargin)
 % OB_STEPINFO  Step-response characteristics of sampled response data.
+%   info = ob_stepinfo (y, t)
+%   info = ob_stepinfo (y, t, yfinal, yinit)
+%   info = ob_stepinfo (y, t, yfinal, yinit, name, value, ...)
+%   info = ob_stepinfo (y, t, yfinal, yinit, options)
+%
 %   INFO = OB_STEPINFO(Y, T) computes rise time, settling time and the other
 %   characteristics of MATLAB stepinfo(y,t) for a response Y sampled at
 %   strictly increasing times T.
@@ -31,9 +36,37 @@ function info = ob_stepinfo (y, t, varargin)
 %   unsettled response is measured against its last sample, which may
 %   understate overshoot; supply the true final value when it is known.
 %
+%   Inputs:
+%     y        finite real response: a vector or an NS-by-NY matrix with
+%              one row per time sample (required)
+%     t        strictly increasing finite times, at least two (required)
+%     yfinal   steady-state value, scalar or one per channel (default []:
+%              the last sample of each channel)
+%     yinit    initial value, scalar or one per channel (default []: 0)
+%     name, value or options  'SettlingTimeThreshold' (default 0.02) and
+%              'RiseTimeLimits' (default [0.1 0.9]), as pairs or as fields
+%              of one scalar struct
+%
+%   Outputs:
+%     info  struct (NY-by-1 struct array for several channels) with the
+%           fields RiseTime, TransientTime, SettlingTime, SettlingMin,
+%           SettlingMax, Overshoot, Undershoot, Peak, PeakTime and
+%           SteadyState described above
+%
 %   Example:
-%     result = ob_run (model, 0:0.01:10);
-%     info = ob_stepinfo (ob_scope_data (result, 3), result.t);
+%     t = 0:0.01:10;
+%     info = ob_stepinfo (1 - exp (-t), t, 1);   % RiseTime = log(9) s
+%
+%     % from a simulation: the step response of 1/(s^2 + s + 1)
+%     H = ob_transfer_function (1, [1 1 1]);
+%     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+%                        'value', {[0 0 1], H, []}, ...
+%                        'name', {'u', 'H', 'y'}, ...
+%                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.01:20);
+%     info = ob_stepinfo (ob_scope_data (result, 3), result.t, 1);
+%     info.Overshoot              % about 16.3 percent
 %
 %   Reference:
 %     https://www.mathworks.com/help/control/ref/dynamicsystem.stepinfo.html

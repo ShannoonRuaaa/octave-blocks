@@ -7,9 +7,32 @@ function traces = ob_scope_data (result, id, port = 1)
   ## Signal elements become columns in column-major order.  Samples must
   ## be real numeric values of a fixed, nonempty shape.
   ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item result
+  ## Result struct from @code{ob_run}.
+  ## @item id
+  ## Root block index, or a row of block indices through the hierarchy
+  ## (e.g. @code{[1 2]} for block 2 inside root subsystem 1).
+  ## @item port
+  ## Output port number (default 1).
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item traces
+  ## Numeric matrix with one row per output time and one column per signal
+  ## element.
+  ## @end table
+  ##
+  ## Example:
+  ##
   ## @example
-  ## r = ob_run (ob_oscillator (), 0:0.1:1);
+  ## r = ob_run (ob_oscillator (), 0:0.1:10);
   ## traces = ob_scope_data (r, 4);
+  ## plot (r.t, traces);
   ## @end example
   ## @seealso{ob_signal_values, ob_scope_paths}
   ## @end deftypefn

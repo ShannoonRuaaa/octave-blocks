@@ -1,5 +1,7 @@
 function model = ob_saturation_dynamic ()
 % OB_SATURATION_DYNAMIC  Build a Simulink-style Saturation Dynamic subsystem.
+%   model = ob_saturation_dynamic ()
+%
 %   MODEL = OB_SATURATION_DYNAMIC() limits a signal to bounds supplied as
 %   signals, with Simulink's port order:
 %     Inport 1: up (upper limit)
@@ -20,6 +22,27 @@ function model = ob_saturation_dynamic ()
 %   Their controls are finite signals with the exact sign of u - lo and
 %   up - u (0.5*a - 0.5*b + atan(a) - atan(b)), so any finite limits work,
 %   including +-realmax as "no limit".
+%
+%   Inputs:
+%     none; the limits are signals on the subsystem's Inports (above).
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inports 1-3 are up, u and
+%            lo, Outport 1 is y.
+%
+%   Example:
+%     % A sine limited to [-0.25, 0.5]
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Time', 'Function', 'Constant', ...
+%                'Subsystem', 'Scope'}, ...
+%       'value', {0.5, [], [], -0.25, ob_saturation_dynamic(), []}, ...
+%       'name', {'up', 't', 'sin', 'lo', 'Saturation', 'y'}, ...
+%       'x', {0.1, 0.1, 0.3, 0.1, 0.6, 0.9}, ...
+%       'y', {0.8, 0.5, 0.5, 0.2, 0.5, 0.5});
+%     m.edges = [1 1 5 1; 2 1 3 1; 3 1 5 2; 4 1 5 3; 5 1 6 1];
+%     result = ob_run (m, 0:0.05:10);
+%     y = ob_scope_data (result, 6);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/saturationdynamic.html

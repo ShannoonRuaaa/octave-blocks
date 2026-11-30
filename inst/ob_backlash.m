@@ -1,5 +1,7 @@
 function model = ob_backlash (width = 1, initial_output = 0, Ts = 0, offset = 0)
 % OB_BACKLASH  Build a Simulink-style Backlash (mechanical play) subsystem.
+%   model = ob_backlash (width, initial_output, Ts, offset)
+%
 %   MODEL = OB_BACKLASH([WIDTH[, INITIAL_OUTPUT[, Ts[, OFFSET]]]]) models
 %   play of total width WIDTH >= 0 centred on the output:
 %       y = y_prev + deadzone_[-WIDTH/2, WIDTH/2](u - y_prev)
@@ -29,6 +31,31 @@ function model = ob_backlash (width = 1, initial_output = 0, Ts = 0, offset = 0)
 %   Simulink.  Built from native primitives (Unit Delay, Dead Zone or
 %   Functions, Sum) for full Octave, strict C99 ob_codegen and
 %   ob_accelerate parity.
+%
+%   Inputs (all optional):
+%     width           total play width, a real scalar >= 0 (default 1)
+%     initial_output  starting output y_prev; its shape fixes the signal
+%                     shape (default 0)
+%     Ts              sample time: 0 or -1 inherits the rate, Ts > 0
+%                     samples and holds the output (default 0)
+%     offset          sample-time offset, 0 <= offset < Ts; must be 0 when
+%                     the rate is inherited (default 0)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges, execution and,
+%            for Ts > 0, sample_times) for the value of a Subsystem block:
+%            Inport 1 is the input u, Outport 1 the output y.
+%
+%   Example:
+%     % A sine driving play of width 0.5
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Function', 'Subsystem', 'Scope'}, ...
+%       'value', {[], [], ob_backlash(0.5), []}, ...
+%       'name', {'t', 'sin', 'Backlash', 'y'}, ...
+%       'x', {0.1, 0.3, 0.6, 0.9}, 'y', {0.5, 0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
+%     result = ob_run (m, 0:0.01:10);
+%     y = ob_scope_data (result, 4);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/backlash.html

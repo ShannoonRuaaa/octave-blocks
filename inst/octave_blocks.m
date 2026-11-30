@@ -7,6 +7,22 @@ function fig = octave_blocks (initial_model = ob_example ())
   ## Changes in the editor belong to the figure; use its Save button to persist
   ## them.  A Qt graphics session is required.
   ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item initial_model
+  ## Octave Blocks model struct to open (default: @code{ob_example ()}).
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item fig
+  ## Handle of the editor figure.
+  ## @end table
+  ##
+  ## Example:
+  ##
   ## @example
   ## fig = octave_blocks (ob_oscillator ());
   ## @end example

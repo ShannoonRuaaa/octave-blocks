@@ -10,8 +10,32 @@ function [model, config, options, format_version] = ob_load_model (file)
   ## in memory and receive version 1 when saved again.  Invalid versions
   ## and versions newer than 1 are rejected before model validation.
   ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item file
+  ## Path of an existing Octave Blocks MAT file (a nonempty character row).
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## The validated model struct.
+  ## @item config
+  ## Output grid @code{[start stop step]}.
+  ## @item options
+  ## Normalized solver options struct, as accepted by @code{ob_run}.
+  ## @item format_version
+  ## File schema version: 1, or 0 for a legacy unversioned file.
+  ## @end table
+  ##
+  ## Example:
+  ##
   ## @example
-  ## [m, config, options] = ob_load_model ("model.mat");
+  ## file = fullfile (tempdir (), "model.mat");
+  ## ob_save_model (file, ob_oscillator (), [0 10 0.1]);
+  ## [m, config, options] = ob_load_model (file);
   ## @end example
   ## @seealso{ob_save_model, ob_run}
   ## @end deftypefn

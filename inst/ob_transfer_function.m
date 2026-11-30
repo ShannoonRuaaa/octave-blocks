@@ -1,7 +1,10 @@
 function model = ob_transfer_function (numerator, denominator, x0 = [])
   % OB_TRANSFER_FUNCTION  Build a proper continuous SISO transfer function.
-  %   MODEL = OB_TRANSFER_FUNCTION(NUM,DEN[,X0]) returns an ordinary virtual
-  %   subsystem implementing H(s)=NUM(s)/DEN(s). Coefficient row or column
+  %   model = ob_transfer_function (numerator, denominator)
+  %   model = ob_transfer_function (numerator, denominator, x0)
+  %
+  %   Returns an ordinary virtual subsystem implementing H(s)=NUM(s)/DEN(s)
+  %   (NUM = numerator, DEN = denominator). Coefficient row or column
   %   vectors use descending powers of s. Leading zeros are removed before
   %   order checks; DEN must contain a nonzero coefficient, and the effective
   %   numerator order cannot exceed the denominator order. Coefficients must
@@ -19,8 +22,34 @@ function model = ob_transfer_function (numerator, denominator, x0 = [])
   %
   %   The optional nonzero X0 is a builder extension: Simulink's Transfer Fcn
   %   block uses zero initial states and directs nonzero-state models toward
-  %   a State-Space realization. This builder uses OB_STATE_SPACE and does not
-  %   claim identical internal state order to MATLAB tf2ss or native block parity.
+  %   a State-Space realization. This builder uses OB_STATE_SPACE and does
+  %   not claim identical internal state order to MATLAB tf2ss or native
+  %   block parity.
+  %
+  %   Inputs:
+  %     numerator    NUM, real coefficient vector in descending powers of s
+  %                  (required; nonempty, finite)
+  %     denominator  DEN, real coefficient vector in descending powers of s
+  %                  (required; at least one nonzero coefficient)
+  %     x0           n-by-1 initial state of the realization above, n the
+  %                  denominator order (default [], meaning zeros(n,1))
+  %
+  %   Outputs:
+  %     model  virtual subsystem model (struct with fields blocks, edges and
+  %            execution) for the value of a Subsystem block: Inport 1 is u,
+  %            Outport 1 is y.
+  %
+  %   Example:
+  %     % step response of H(s) = 1/(s^2 + 2s + 1)
+  %     H = ob_transfer_function (1, [1 2 1]);
+  %     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+  %                        'value', {[0 0 1], H, []}, ...
+  %                        'name', {'u', 'H', 'y'}, ...
+  %                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+  %     m.edges = [1 1 2 1; 2 1 3 1];
+  %     result = ob_run (m, 0:0.1:10);
+  %     y = ob_scope_data (result, 3);   % 1 - (1 + t).*exp(-t)
+  %
   %   Public coefficient convention and properness reference:
   %   https://www.mathworks.com/help/simulink/slref/transferfcn.html
   if (nargin < 2 || nargin > 3)

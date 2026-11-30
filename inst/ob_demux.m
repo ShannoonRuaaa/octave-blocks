@@ -1,5 +1,7 @@
 function model = ob_demux (outputs = 2, input_width = [])
 % OB_DEMUX  Build a Simulink-style Demux subsystem (column vector -> signals).
+%   model = ob_demux (outputs, input_width)
+%
 %   MODEL = OB_DEMUX(N) splits an N-by-1 column vector input into N scalar
 %   Outports.
 %   MODEL = OB_DEMUX(N, M) splits an M-by-1 input into N outputs the way
@@ -24,6 +26,29 @@ function model = ob_demux (outputs = 2, input_width = [])
 %   Output k is the matching block of identity rows times the input (a
 %   native Gain), so it works with ob_run, zero crossings, strict C99
 %   ob_codegen and ob_accelerate.
+%
+%   Inputs (all optional):
+%     outputs      number of outputs N, a positive integer (default 2), or
+%                  a vector of two or more positive output widths
+%     input_width  input width M, a positive integer: at least N, or equal
+%                  to SUM(WIDTHS) (default [], meaning N or SUM(WIDTHS))
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inport 1 is the M-by-1
+%            input u, Outports 1..N the outputs y1..yN.
+%
+%   Example:
+%     % Split [1; 2; 3] into [1; 2] and 3
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope', 'Scope'}, ...
+%       'value', {[1; 2; 3], ob_demux([2 1]), [], []}, ...
+%       'name', {'u', 'Demux', 'y1', 'y2'}, ...
+%       'x', {0.1, 0.5, 0.9, 0.9}, 'y', {0.5, 0.5, 0.3, 0.7});
+%     m.edges = [1 1 2 1; 2 1 3 1; 2 2 4 1];
+%     result = ob_run (m, 0:1);
+%     y1 = ob_scope_data (result, 3)    % [1 2] at each sample
+%     y2 = ob_scope_data (result, 4)    % 3 at each sample
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/demux.html

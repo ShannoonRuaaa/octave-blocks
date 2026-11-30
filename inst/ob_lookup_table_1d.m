@@ -1,8 +1,10 @@
 function model = ob_lookup_table_1d (breakpoints, table_data, extrapolate = 'clip')
 % OB_LOOKUP_TABLE_1D  Build a Simulink-style 1-D Lookup Table subsystem.
-%   MODEL = OB_LOOKUP_TABLE_1D(BREAKPOINTS, TABLE_DATA[, EXTRAPOLATE])
-%   realizes a piecewise-linear 1-D lookup table using only Constant, Sum,
-%   Saturation, and Gain blocks:
+%   model = ob_lookup_table_1d (breakpoints, table_data)
+%   model = ob_lookup_table_1d (breakpoints, table_data, extrapolate)
+%
+%   The returned subsystem realizes a piecewise-linear 1-D lookup table
+%   using only Constant, Sum, Saturation, and Gain blocks:
 %       f(u) = y_1 + sum_{k=1}^{M-1} m_k * sat_{[0, dx_k]}(u - x_k)
 %   where dx_k = x_{k+1} - x_k and m_k = (y_{k+1} - y_k) / dx_k.
 %
@@ -13,6 +15,28 @@ function model = ob_lookup_table_1d (breakpoints, table_data, extrapolate = 'cli
 %
 %   EXTRAPOLATE: 'clip' (default, clamp outside [x_1, x_M]) or 'linear'
 %   (extend the first and last segment slopes outside the breakpoint range).
+%
+%   Inputs:
+%     breakpoints  x_1 < x_2 < ... < x_M, a finite real vector with M >= 2
+%                  strictly increasing values (required)
+%     table_data   y_1 ... y_M, a finite real vector with one value per
+%                  breakpoint (required)
+%     extrapolate  'clip' (default) or 'linear', as described above
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges and
+%            execution) for the value of a Subsystem block: Inport 1 is u,
+%            Outport 1 is f(u), element by element.
+%
+%   Example:
+%     lut = ob_lookup_table_1d ([0 1 2], [0 1 4]);
+%     m.blocks = struct ('type', {'Time', 'Subsystem', 'Scope'}, ...
+%                        'value', {[], lut, []}, ...
+%                        'name', {'t', 'Lookup', 'y'}, ...
+%                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.5:3);
+%     y = ob_scope_data (result, 3);   % 0, 0.5, 1, 2.5, 4, 4, 4
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/1dlookuptable.html

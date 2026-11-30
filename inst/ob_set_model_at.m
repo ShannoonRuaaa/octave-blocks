@@ -7,6 +7,26 @@ function model = ob_set_model_at (model, path, diagram)
   ## validated before indexing; the replacement diagram is validated when
   ## the model is run, saved, or otherwise explicitly validated.
   ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## Root Octave Blocks model struct.
+  ## @item path
+  ## Row of Subsystem block indices from the root; empty selects the root.
+  ## @item diagram
+  ## Replacement model struct for that subsystem (or the whole model).
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## The root model with the diagram at @var{path} replaced.
+  ## @end table
+  ##
+  ## Example:
+  ##
   ## @example
   ## m = ob_example ();
   ## m = ob_set_model_at (m, [], ob_oscillator ());

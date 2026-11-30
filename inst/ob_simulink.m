@@ -1,19 +1,47 @@
 function varargout = ob_simulink (command, varargin)
   % OB_SIMULINK  Simulink-style programmatic modelling commands.
-  %   Implements new_system, load_system, open_system, save_system,
-  %   close_system, bdclose, add_block, delete_block, add_line, delete_line,
-  %   set_param, get_param, find_system and sim on top of Octave Blocks
-  %   models.  Run ob_simulink_setup () to put the project's simulink folder
-  %   on the path and call these commands by their Simulink names, e.g.
+  %   ob_simulink (COMMAND, ARG1, ARG2, ...)
+  %   [OUT1, ...] = ob_simulink (COMMAND, ARG1, ARG2, ...)
   %
+  %   Implements new_system, load_system, open_system, save_system,
+  %   close_system, bdclose, bdIsLoaded, add_block, delete_block, add_line,
+  %   delete_line, set_param, get_param, find_system and sim on top of
+  %   Octave Blocks models.  Run ob_simulink_setup () (after pkg load
+  %   octave-blocks; in a source checkout, ob_setup ('simulink') does it)
+  %   to put the package's simulink folder on the path and call these
+  %   commands by their Simulink names.  Without it, call them through
+  %   ob_simulink, e.g. ob_simulink ('new_system', 'demo').
+  %
+  %   Inputs:
+  %     COMMAND  one of the command names above, or an Octave Blocks
+  %              extra: 'get_model' ([model, config, options] behind a
+  %              loaded system), 'list' (cell of loaded system names) or
+  %              'dataset' (rebuild a Dataset-like struct whose function
+  %              handles were removed, from its Name and Elements fields).
+  %     ARG1, ARG2, ...  the arguments of that command, as documented in
+  %              its help (help add_block, help sim, ...).
+  %
+  %   Outputs:
+  %     OUT1, ...  the outputs of that command (for example the path from
+  %              add_block, or the simulation output struct from sim).
+  %
+  %   Errors carry ob_simulink:* identifiers (NotFound, NameInUse,
+  %   InvalidName, UnknownParameter, InvalidParameter, UnsupportedBlock,
+  %   UnsupportedSolver, UnsavedChanges, Usage, ...); see SIMULINK_API.md.
+  %
+  %   Example:
   %     ob_simulink_setup ();
   %     new_system ('demo');
   %     add_block ('simulink/Sources/Sine Wave', 'demo/Sine');
   %     add_block ('simulink/Continuous/Integrator', 'demo/Int');
   %     add_block ('simulink/Sinks/Out1', 'demo/Out1');
-  %     add_line ('demo', 'Sine/1', 'Int/1'); add_line ('demo', 'Int/1', 'Out1/1');
+  %     add_line ('demo', 'Sine/1', 'Int/1');
+  %     add_line ('demo', 'Int/1', 'Out1/1');
   %     set_param ('demo', 'StopTime', '5');
   %     out = sim ('demo');  plot (out.tout, out.yout);
+  %     % the same calls without the wrappers:
+  %     out = ob_simulink ('sim', 'demo', 'StopTime', '2');
+  %     ob_simulink ('bdclose', 'demo');
   %
   %   With set_param (name, 'SaveFormat', 'Dataset'), out.yout (root
   %   Outports) and out.logsout (Scopes) are Dataset-like structs:

@@ -1,5 +1,7 @@
 function model = ob_first_order_filter (kind, tau, gain = 1, Ts = 0, method = 'zoh', x0 = 0, offset = 0)
 % OB_FIRST_ORDER_FILTER  Build a continuous or discretized first-order filter.
+%   model = ob_first_order_filter (kind, tau, gain, Ts, method, x0, offset)
+%
 %   MODEL = OB_FIRST_ORDER_FILTER(KIND, TAU[, GAIN[, Ts[, METHOD[, X0[, OFFSET]]]]])
 %   builds one of
 %     'lowpass'   H(s) = GAIN / (TAU*s + 1)
@@ -24,6 +26,36 @@ function model = ob_first_order_filter (kind, tau, gain = 1, Ts = 0, method = 'z
 %   Order', 'Transfer Fcn Lead or Lag' and 'Transfer Fcn Real Zero' blocks
 %   are parameterized by their z-domain pole and zero instead; build those
 %   with ob_discrete_transfer_function.
+%
+%   Inputs (kind and tau are required):
+%     kind    'lowpass', 'highpass' or 'leadlag'
+%     tau     time constant TAU > 0, or [TZ TP] with TP > 0 for 'leadlag'
+%     gain    finite real scalar GAIN (default 1)
+%     Ts      0 for the continuous filter, Ts > 0 to discretize (default 0)
+%     method  'zoh' (default) or 'tustin', used when Ts > 0
+%     x0      initial value of the lag state (default 0)
+%     offset  sample-time offset, 0 <= offset < Ts; must be 0 when Ts = 0
+%             (default 0)
+%
+%   Outputs:
+%     model  subsystem model from ob_state_space (Ts = 0) or
+%            ob_discrete_state_space (Ts > 0) for the value of a Subsystem
+%            block: Inport 1 is the input u, Outport 1 the output y.
+%
+%   Example:
+%     % Unit step into a lowpass with TAU = 0.5
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {1, ob_first_order_filter('lowpass', 0.5), []}, ...
+%       'name', {'step', 'Lowpass', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.1:3);
+%     y = ob_scope_data (result, 3);    % 1 - exp(-t/0.5)
+%     % A lead-lag discretized with Tustin at Ts = 0.1
+%     m.blocks(2).value = ob_first_order_filter ('leadlag', [2 0.5], 1, ...
+%                                                0.1, 'tustin');
+%     result = ob_run (m, 0:0.1:3);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/transferfcn.html

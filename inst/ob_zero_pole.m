@@ -1,6 +1,10 @@
 function model = ob_zero_pole (zeros_vec, poles_vec, gain = 1, x0 = [])
 % OB_ZERO_POLE  Build a Simulink-style Zero-Pole transfer function subsystem.
-%   MODEL = OB_ZERO_POLE(Z,P[,K[,X0]]) implements
+%   model = ob_zero_pole (zeros_vec, poles_vec)
+%   model = ob_zero_pole (zeros_vec, poles_vec, gain, x0)
+%
+%   With Z = zeros_vec, P = poles_vec and K = gain, the returned subsystem
+%   implements
 %       H(s) = K * prod(s - Z_j) / prod(s - P_i)
 %   supporting both SISO (Z vector, K scalar) and SIMO (Z matrix with one
 %   column per output, K scalar or length-p vector matching columns(Z))
@@ -9,6 +13,32 @@ function model = ob_zero_pole (zeros_vec, poles_vec, gain = 1, x0 = [])
 %   Complex poles and zeros must occur in complex-conjugate pairs so that
 %   the resulting polynomial coefficients are real. The number of zeros per
 %   output must not exceed the number of poles (proper systems only).
+%
+%   Inputs:
+%     zeros_vec  Z, finite zeros: a vector (SISO) or a matrix with one
+%                column per output (SIMO); [] for no zeros (required).  A
+%                row vector with a vector gain is one zero per output.
+%     poles_vec  P, finite poles shared by all outputs: a vector, or []
+%                for a static gain (required)
+%     gain       K, finite real scalar or one value per output (default 1)
+%     x0         n-by-1 initial state of the companion realization used by
+%                ob_transfer_function, n = numel(P) (default [], zeros)
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges and
+%            execution) for the value of a Subsystem block: Inport 1 is
+%            the scalar u, Outport 1 is y (p-by-1 for SIMO systems).
+%
+%   Example:
+%     % H(s) = 2 (s + 1) / ((s + 2)(s + 3)), unit step response
+%     H = ob_zero_pole (-1, [-2 -3], 2);
+%     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+%                        'value', {[0 0 1], H, []}, ...
+%                        'name', {'u', 'H', 'y'}, ...
+%                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.1:5);
+%     y = ob_scope_data (result, 3);   % settles at 2*1/6 = 1/3
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/zeropole.html

@@ -8,6 +8,23 @@ function edges = ob_edges (model)
   ## This checks connection syntax; block and port existence are validated
   ## by model operations such as @code{ob_connect}.
   ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## Octave Blocks model struct; only its @code{edges} field is read.
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item edges
+  ## N-by-4 matrix with one
+  ## @code{[source source_port target target_port]} row per connection.
+  ## @end table
+  ##
+  ## Example:
+  ##
   ## @example
   ## edges = ob_edges (ob_example ());
   ## @end example

@@ -1,5 +1,8 @@
 function model = ob_rate_transition (input_rate, output_rate, initial_condition = 0, deterministic = true, integrity = true, signal_size = [])
 % OB_RATE_TRANSITION  Build a Simulink-style Rate Transition subsystem.
+%   model = ob_rate_transition (input_rate, output_rate, initial_condition,
+%                               deterministic, integrity, signal_size)
+%
 %   MODEL = OB_RATE_TRANSITION(IN_RATE, OUT_RATE[, IC[, DET[, INTEGRITY[, SIZE]]]])
 %   transfers a signal produced at IN_RATE to OUT_RATE with Simulink's
 %   single-tasking Rate Transition semantics.  IN_RATE is the sample time
@@ -46,6 +49,31 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   Transition) is a plain sample and hold with no Integrity or
 %   Deterministic options; this subsystem uses it, with Unit Delay blocks,
 %   so it keeps strict C99 ob_codegen and ob_accelerate parity.
+%
+%   Inputs (input_rate and output_rate are required):
+%     input_rate         IN_RATE: 0 (continuous), Ts or [Ts offset]
+%     output_rate        OUT_RATE: Ts or [Ts offset] with Ts > 0
+%     initial_condition  IC, a finite real array (default 0)
+%     deterministic      DET, a logical scalar (default true)
+%     integrity          INTEGRITY, a logical scalar (default true)
+%     signal_size        SIZE, a width n or [rows cols] that a scalar IC
+%                        expands to (default [], no expansion)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges, execution and
+%            sample_times) for the value of a Subsystem block: Inport 1 is
+%            the input u, Outport 1 the output y.
+%
+%   Example:
+%     % Sample a continuous sine every 0.5 s and hold it
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Function', 'Subsystem', 'Scope'}, ...
+%       'value', {[], [], ob_rate_transition(0, 0.5), []}, ...
+%       'name', {'t', 'sin', 'Rate Transition', 'y'}, ...
+%       'x', {0.1, 0.3, 0.6, 0.9}, 'y', {0.5, 0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
+%     result = ob_run (m, 0:0.1:2);
+%     y = ob_scope_data (result, 4)'    % sin(t) held from t = 0, 0.5, ...
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/ratetransition.html

@@ -1,5 +1,10 @@
 function [op, sys] = ob_findop (model, varargin)
 % OB_FINDOP  Find a steady-state operating point of a continuous model (trim).
+%   op = ob_findop (model)
+%   op = ob_findop (model, x0, u0)
+%   op = ob_findop (model, x0, u0, y0, ix, iu, iy)
+%   [op, sys] = ob_findop (model, ..., name, value, ...)
+%
 %   OP = OB_FINDOP(MODEL, X0, U0) searches for states x and inputs u with
 %   dx/dt = 0, starting from X0 and U0 ([] selects the model's initial states
 %   and zero inputs).  As in Simulink trim, states and inputs are free unless
@@ -37,9 +42,39 @@ function [op, sys] = ob_findop (model, varargin)
 %   +-10, u = 20 held, trim returns x = 10.67 and moves u to 10; OP.x is
 %   10 with u = 20).
 %
+%   Inputs:
+%     model  ordinary model struct (blocks, edges, ...) whose root Inports
+%            are the inputs u and root Outports the outputs y (required)
+%     x0     initial guess for the state vector (default []: the model's
+%            initial states)
+%     u0     initial guess for the input vector, or a cell {u1, u2, ...}
+%            per root Inport (default []: zeros)
+%     y0     output targets, one per output element (default []: none;
+%            required when IY is given)
+%     ix, iu, iy  indices of held states, held inputs and constrained
+%            outputs (default []: all states and inputs free, no output
+%            constraint); distinct positive integers
+%     name, value  the options listed above
+%
+%   Outputs:
+%     op   operating point struct with the fields listed above; check
+%          op.converged before using it
+%     sys  linearization at OP, the struct ob_linearize returns (fields
+%          A, B, C, D, x0, u0, y0, dx0, t0, state_names, ...)
+%
 %   Example:
-%     op = ob_findop (model, [0; 0.5], 0.5, [], [], 1, []);   % hold u = 0.5
-%     sys = ob_linearize (model, op.x, op.u);
+%     % x' = -x + u, y = x: hold u = 0.5 and solve dx/dt = 0 (x = 0.5)
+%     model.blocks = struct ('type', {'Inport', 'Sum', 'Integrator', ...
+%                                     'Gain', 'Outport'}, ...
+%                            'value', {1, [], 0, -1, 1}, ...
+%                            'name', {'u', 'sum', 'x', 'neg', 'y'}, ...
+%                            'x', {0.1, 0.3, 0.5, 0.5, 0.9}, ...
+%                            'y', {0.5, 0.5, 0.5, 0.8, 0.5});
+%     model.edges = [1 1 2 1; 4 1 2 2; 2 1 3 1; 3 1 4 1; 3 1 5 1];
+%     [op, sys] = ob_findop (model, [], 0.5, [], [], 1, []);
+%     op.x                  % 0.5
+%     sys.A                 % -1
+%
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/trim.html

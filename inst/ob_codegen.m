@@ -1,6 +1,36 @@
 function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (), build = struct ())
   % Export a validated static real-double model as standalone, allocation-free C99.
   %
+  %   info = ob_codegen (model, file, config, options)
+  %
+  % The whole root model, including nested subsystems, becomes one C99
+  % source file with a callable model API; compile it with -DOB_STANDALONE
+  % to add a CSV runner over the config output grid.  An existing file is
+  % replaced only after validation and generation succeed.  Models outside
+  % the C subset raise identified errors (ob_codegen:Unsupported, ...);
+  % see doc/CODEGEN.md for the supported blocks, the C API and limits.
+  %
+  % Inputs:
+  %   model    Octave Blocks model struct.
+  %   file     Output path ending in .c; its folder must exist.
+  %   config   [start stop step] output grid for the standalone runner
+  %            (default [0 10 0.1]).
+  %   options  Optional solver settings struct, as for ob_run.  solver
+  %            must be rk4, or ode45 for flat models (default rk4).
+  %   build    Internal build options (see below).
+  %
+  % Outputs:
+  %   info  Export metadata struct: source (the file), paths and shapes of
+  %         the compiled blocks, offsets, value_count, state_count,
+  %         continuous_state_count, signal_map, solver, input_shapes,
+  %         input_offsets, input_value_count, sample_times, clock_count,
+  %         clocks, typed_conditional, zero_crossings, event_guard_count.
+  %
+  % Example:
+  %   file = fullfile (tempdir (), 'oscillator.c');
+  %   info = ob_codegen (ob_oscillator (), file, [0 10 0.1]);
+  %   % then: gcc -std=c99 -O2 -DOB_STANDALONE oscillator.c -lm -o model
+  %
   % build is internal (used by ob_accelerate); its optional fields are
   %   record_times  host step times used to size Transport Delay histories
   %                 (default: the config output grid)

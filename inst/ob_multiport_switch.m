@@ -1,5 +1,7 @@
 function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-based contiguous', default_port = 'Last data port')
 % OB_MULTIPORT_SWITCH  Build a Simulink-style Multiport Switch subsystem.
+%   model = ob_multiport_switch (n_data_ports, data_port_order, default_port)
+%
 %   MODEL = OB_MULTIPORT_SWITCH([N[, ORDER[, DEFAULT]]]) routes one of N >= 2
 %   data inputs to the output.  Inport 1 is the scalar control, Inports
 %   2..N+1 are the data inputs and, when DEFAULT is 'Additional data port',
@@ -29,6 +31,32 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
 %   default port.  A NaN control is rejected by ob_run (Switch inputs must be
 %   finite).  'Specify indices' and Inputs = 1 (Index Vector mode) are not
 %   supported.
+%
+%   Inputs (all optional):
+%     n_data_ports     number of data inputs N, an integer >= 2 (default 3)
+%     data_port_order  ORDER: 'One-based contiguous' (default) or
+%                      'Zero-based contiguous'
+%     default_port     DEFAULT: 'Last data port' (default) or 'Additional
+%                      data port' (also 'last' or 'additional')
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inport 1 is the control,
+%            Inports 2..N+1 the data inputs, Inport N+2 the default input
+%            (with 'Additional data port'), Outport 1 is y.
+%
+%   Example:
+%     % Control t selects 10, 20 or 30 (one-based; 30 outside 1 <= t < 4)
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Constant', 'Constant', 'Constant', ...
+%                'Subsystem', 'Scope'}, ...
+%       'value', {[], 10, 20, 30, ob_multiport_switch(3), []}, ...
+%       'name', {'control', 'a', 'b', 'c', 'Switch', 'y'}, ...
+%       'x', {0.1, 0.1, 0.1, 0.1, 0.5, 0.9}, ...
+%       'y', {0.9, 0.7, 0.5, 0.3, 0.5, 0.5});
+%     m.edges = [1 1 5 1; 2 1 5 2; 3 1 5 3; 4 1 5 4; 5 1 6 1];
+%     result = ob_run (m, 0:0.5:4);
+%     y = ob_scope_data (result, 6)'    % 30 30 10 10 20 20 30 30 30
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/multiportswitch.html

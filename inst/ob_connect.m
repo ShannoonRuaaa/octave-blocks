@@ -6,6 +6,31 @@ function model = ob_connect (model, source, target, source_port = 1, target_port
   ## port defaults to 1; an omitted or empty target port selects the first
   ## unused input port.  Validate the input model and the selected ports.
   ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## Octave Blocks model struct.
+  ## @item source
+  ## Index of the block whose output drives the connection.
+  ## @item target
+  ## Index of the block that receives it.
+  ## @item source_port
+  ## Output port of @var{source} (default 1).
+  ## @item target_port
+  ## Input port of @var{target}; empty or omitted selects the first unused
+  ## input port.
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## The model with the new connection appended to @code{model.edges}.
+  ## @end table
+  ##
+  ## Example:
+  ##
   ## @example
   ## m = ob_example ();
   ## m = ob_disconnect (m, 1, 2);

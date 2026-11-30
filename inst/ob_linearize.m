@@ -1,5 +1,9 @@
 function sys = ob_linearize (model, varargin)
 % OB_LINEARIZE  Linearize a continuous model about an operating point (linmod).
+%   sys = ob_linearize (model)
+%   sys = ob_linearize (model, x0, u0)
+%   sys = ob_linearize (model, x0, u0, name, value, ...)
+%
 %   SYS = OB_LINEARIZE(MODEL) linearizes MODEL about its initial states with
 %   zero root inputs at time 0, as Simulink linmod(sys) does.
 %   SYS = OB_LINEARIZE(MODEL, X0, U0) uses state vector X0 and input U0
@@ -43,9 +47,31 @@ function sys = ob_linearize (model, varargin)
 %   (dx = -x^2 at x = 1 gives A = -2, where 'v5' gives -2 - 1.001*DEL) and
 %   give the mean of the one-sided slopes at a kink (0.5 for that Saturation).
 %
+%   Inputs:
+%     model  ordinary model struct (blocks, edges, ...) whose root Inports
+%            are the inputs u and root Outports the outputs y (required)
+%     x0     state vector, one element per state (default []: the model's
+%            initial states)
+%     u0     input vector, or a cell {u1, u2, ...} with one value per root
+%            Inport (default []: zeros)
+%     name, value  'Time' (default 0), 'Perturbation' (default 1e-5) and
+%            'Method' ('central', default, or 'v5') as described above
+%
+%   Outputs:
+%     sys  struct with the fields listed above: the matrices A, B, C, D,
+%          the operating point x0, u0, y0, dx0, t0, and the state, input
+%          and output bookkeeping fields
+%
 %   Example:
-%     sys = ob_linearize (model, [], 0.5, 'Time', 0);
-%     sys5 = ob_linearize (model, [], 0.5, 'Method', 'v5');   % as linmod 'v5'
+%     % x' = -x + u, y = x, wrapped as Inport -> plant -> Outport
+%     plant = ob_transfer_function (1, [1 1]);
+%     model.blocks = struct ('type', {'Inport', 'Subsystem', 'Outport'}, ...
+%                            'value', {1, plant, 1}, ...
+%                            'name', {'u', 'plant', 'y'}, ...
+%                            'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     model.edges = [1 1 2 1; 2 1 3 1];
+%     sys = ob_linearize (model, [], 0.5, 'Time', 0);  % A = -1, B = C = 1
+%     sys5 = ob_linearize (model, [], 0.5, 'Method', 'v5');  % linmod 'v5'
 %     resp = ob_bode (sys);
 %
 %   Reference:

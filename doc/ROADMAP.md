@@ -234,7 +234,8 @@ acceptance criterion and a size (S/M/L/XL).
     list the same functions, and that the documented result fields exist.
 
   **M**
-- [ ] Help text. Acceptance: every stable function returns at least a usage
+- [x] Help text (usage, inputs, outputs and an example for every API.md
+  candidate; `test_ob_help_text` in the release-contract stage). Acceptance: every stable function returns at least a usage
   line, inputs, outputs and one example from `help`, and a test enforces it.
   `ob_run` documents every option and result field. The 2026-11-24 package
   cleanup filled the missing help blocks and made `octave_blocks` help

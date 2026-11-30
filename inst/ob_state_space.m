@@ -1,21 +1,49 @@
 function model = ob_state_space (A, B, C, D, x0 = [])
   % OB_STATE_SPACE  Build a continuous linear system as a virtual subsystem.
-  %   MODEL = OB_STATE_SPACE(A,B,C,D[,X0]) implements
+  %   model = ob_state_space (A, B, C, D)
+  %   model = ob_state_space (A, B, C, D, x0)
+  %
+  %   The returned subsystem implements
   %       x' = A*x + B*u,   y = C*x + D*u,   x(t0) = X0.
   %   For n states, m inputs, and p outputs, dimensions must be A(n,n),
-  %   B(n,m), C(p,n), D(p,m), X0(n,1), with m nonnegative and p positive. Empty
-  %   B and D select an autonomous system with no input port. Omitted/empty X0
-  %   defaults to zeros(n,1). Parameters must be finite full real numeric
-  %   matrices and are converted to double. An n=0 system is pure feedthrough.
+  %   B(n,m), C(p,n), D(p,m), X0(n,1), with m nonnegative and p positive.
+  %   Empty B and D select an autonomous system with no input port.
+  %   Omitted/empty X0 defaults to zeros(n,1). Parameters must be finite
+  %   full real numeric matrices and are converted to double. An n=0 system
+  %   is pure feedthrough.
   %
-  %   The returned ordinary model has one numbered Inport when m is positive, carrying the m-by-1
-  %   input vector and one Outport carrying the p-by-1 output vector (scalars
+  %   The returned ordinary model has one numbered Inport when m is
+  %   positive, carrying the m-by-1 input vector and one Outport carrying
+  %   the p-by-1 output vector (scalars
   %   when the corresponding count is one). Place it in a Subsystem block;
   %   it uses the existing editor, solvers, save/load, and supported C exporter.
   %   Parameters are fixed model values; this is not a native Simulink block
   %   or an implementation of its tunability/descriptor-system options.
   %   When D is exactly zero, the output graph omits the input feedthrough
   %   branch, preserving state-breaking feedback through the subsystem.
+  %
+  %   Inputs:
+  %     A   n-by-n state matrix (required)
+  %     B   n-by-m input matrix (required; [] with D = [] for no input)
+  %     C   p-by-n output matrix (required, p >= 1)
+  %     D   p-by-m feedthrough matrix (required; [] with B = [])
+  %     x0  n-by-1 initial state (default [], meaning zeros(n,1))
+  %
+  %   Outputs:
+  %     model  virtual subsystem model (struct with fields blocks, edges and
+  %            execution) for the value of a Subsystem block: Inport 1
+  %            carries u (absent when m = 0), Outport 1 carries y.
+  %
+  %   Example:
+  %     % damped oscillator x1' = x2, x2' = -x1 - 0.5*x2 + u, y = x1
+  %     ss = ob_state_space ([0 1; -1 -0.5], [0; 1], [1 0], 0);
+  %     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+  %                        'value', {[0 0 1], ss, []}, ...
+  %                        'name', {'u', 'Plant', 'y'}, ...
+  %                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+  %     m.edges = [1 1 2 1; 2 1 3 1];
+  %     result = ob_run (m, 0:0.1:20);
+  %     y = ob_scope_data (result, 3);   % step response settling at 1
   %
   %   Equations and vector-port convention follow the public reference:
   %   https://www.mathworks.com/help/simulink/slref/statespace.html

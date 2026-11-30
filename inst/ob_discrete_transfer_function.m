@@ -1,9 +1,39 @@
 function model = ob_discrete_transfer_function (numerator, denominator, Ts = 0.1, x0 = [], offset = 0)
 % OB_DISCRETE_TRANSFER_FUNCTION  Build a Simulink-style Discrete Transfer Fcn.
-%   MODEL = OB_DISCRETE_TRANSFER_FUNCTION(NUM,DEN[,Ts[,X0[,OFFSET]]])
-%   builds a virtual subsystem realizing H(z) = NUM(z) / DEN(z) in
+%   model = ob_discrete_transfer_function (numerator, denominator)
+%   model = ob_discrete_transfer_function (numerator, denominator, Ts, ...
+%                                          x0, offset)
+%
+%   Builds a virtual subsystem realizing H(z) = NUM(z) / DEN(z) in
 %   descending powers of z using Octave's built-in deconv() and compan()
-%   plus ob_discrete_state_space().
+%   plus ob_discrete_state_space().  Leading zeros are removed; the
+%   numerator order must not exceed the denominator order.
+%
+%   Inputs:
+%     numerator    NUM, real coefficient vector in descending powers of z
+%                  (required; nonempty, finite)
+%     denominator  DEN, real coefficient vector in descending powers of z
+%                  (required; at least one nonzero coefficient)
+%     Ts           sample period (default 0.1); 0 inherits the sample time
+%     x0           n-by-1 initial state of the controllable companion
+%                  realization, n the denominator order (default [], zeros)
+%     offset       sample-time offset, 0 <= offset < Ts (default 0)
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges,
+%            execution and, when Ts > 0, sample_times) for the value of a
+%            Subsystem block: Inport 1 is u, Outport 1 is y.
+%
+%   Example:
+%     % H(z) = 0.5 z / (z - 0.5) at Ts = 0.1, unit step response
+%     H = ob_discrete_transfer_function ([0.5 0], [1 -0.5], 0.1);
+%     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+%                        'value', {[0 0 1], H, []}, ...
+%                        'name', {'u', 'H', 'y'}, ...
+%                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.1:1);
+%     y = ob_scope_data (result, 3);   % 0.5, 0.75, 0.875, ...
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/discretetransferfcn.html
