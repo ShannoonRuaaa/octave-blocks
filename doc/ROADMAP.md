@@ -120,10 +120,10 @@ acceptance criterion and a size (S/M/L/XL).
 
   Status: the POSIX-threads gateway already compiles, loads and matches the
   interpreter on Linux: the accelerator stage of `tests/run-tests-linux.sh`
-  passes on WSL 2 Ubuntu 26.04.1 with Octave 11.3.0 ([VALIDATION.md](VALIDATION.md),
-  2026-11-24; 74 cases, including the worker-thread path, in a 2026-11-26
-  run). Open: the
-  smoke test's `accelerate` `'on'` step, which waits on the smoke test.
+  passes on WSL 2 Ubuntu 26.04.1 with Octave 11.3.0
+  ([VALIDATION.md](VALIDATION.md), 2026-11-24; 74 cases, including the
+  worker-thread path, in a 2026-11-26 run). Open: the smoke test's
+  `accelerate` `'on'` step, which waits on the smoke test.
 - [ ] Continuous integration. Acceptance: a `.github/workflows/` job on
   Ubuntu, with the Octave version pinned as in the smoke test, runs
   `tests/smoke_release.m` and the headless api and builders suites on every
