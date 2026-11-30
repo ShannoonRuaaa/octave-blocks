@@ -79,6 +79,8 @@ function varargout = ob_simulink (command, varargin)
         if (! exist (file, 'file')) && exist ([name '.mat'], 'file'), file = [name '.mat']; endif
         [model, config, options] = ob_load_model (file);
         model = restore_ports (model);
+        % Saved From Workspace blocks are root Inports; store the placeholder.
+        for id = from_workspace_ids (model), model.blocks(id).type = 'Constant'; model.blocks(id).value = 0; endfor
         params = params_from_settings (default_params (), config, options);
         systems(end+1) = new_entry (name, model, params, file);
       endif
@@ -86,6 +88,12 @@ function varargout = ob_simulink (command, varargin)
     case 'open_system'
       index = require_entry (systems, varargin{1});
       model = realize_model (systems(index).model);
+      try
+        % Workspace data for From Workspace and ExternalInput, when defined.
+        [config, options] = run_settings (systems(index).params, model);
+        model = external_inputs (model, systems(index).params, config, varargin{1});
+      catch
+      end_try_catch
       varargout{1} = octave_blocks (model);
       if (nargout == 0), varargout = {}; endif
     case 'close_system'
@@ -152,6 +160,8 @@ function varargout = ob_simulink (command, varargin)
       index = require_entry (systems, varargin{1});
       varargout{1} = realize_model (systems(index).model);
       [varargout{2}, varargout{3}] = run_settings (systems(index).params, varargout{1});
+      % With the workspace data that sim would load (ExternalInput, From Workspace).
+      varargout{1} = external_inputs (varargout{1}, systems(index).params, varargout{2}, varargin{1});
     case 'list'
       varargout{1} = {systems.name};
     case 'dataset'
@@ -200,7 +210,8 @@ function params = default_params ()
   params = struct ('StartTime', '0.0', 'StopTime', '10.0', 'Solver', 'VariableStepAuto', ...
                    'FixedStep', 'auto', 'RelTol', '1e-3', 'AbsTol', 'auto', ...
                    'MaxStep', 'auto', 'ZeroCrossControl', 'UseLocalSettings', ...
-                   'SaveFormat', 'Array', 'ReturnWorkspaceOutputs', 'on', 'SimulationMode', 'normal');
+                   'SaveFormat', 'Array', 'ReturnWorkspaceOutputs', 'on', 'SimulationMode', 'normal', ...
+                   'LoadExternalInput', 'off', 'ExternalInput', '[t, u]');
 endfunction
 
 function params = params_from_settings (params, config, options)
@@ -405,6 +416,11 @@ function meta = library_block (source)
       kind = 'Display'; params = struct ();
     case {'simulink/Sinks/Terminator', 'simulink/Commonly Used Blocks/Terminator', 'built-in/Terminator'}
       kind = 'Terminator'; params = struct ();
+    case {'simulink/Sources/From Workspace', 'built-in/FromWorkspace'}
+      % Data from a workspace variable, fed into a root Inport (from_workspace).
+      kind = 'FromWorkspace';
+      params = P('VariableName', 'simin', 'SampleTime', '0', 'Interpolate', 'on', ...
+                 'OutputAfterFinalValue', 'Extrapolation');
     case {'simulink/Sinks/To Workspace', 'built-in/ToWorkspace'}
       % Simulink's default SaveFormat 'Timeseries' has no Octave equivalent.
       kind = 'ToWorkspace'; params = P('VariableName', 'simout', 'SaveFormat', 'Structure With Time');
@@ -572,7 +588,6 @@ endfunction
 function paths = unsupported_library_paths ()
   % Simulink R2026b library blocks that Octave Blocks cannot realize.
   paths = {'simulink/Sources/Signal Builder', 'simulink/Sources/Signal Editor', ...
-           'simulink/Sources/From Workspace', ...
            'simulink/Sources/Repeating Sequence', 'simulink/Sources/Signal Generator', ...
            'simulink/Sources/Random Number', ...
            'simulink/Sources/Digital Clock', 'simulink/Sinks/To File', 'simulink/Sinks/Stop Simulation', ...
@@ -797,6 +812,24 @@ function [type, value, extra] = realize (meta, name)
                                     strcmp (p.Deterministic, 'on'), strcmp (p.Integrity, 'on'));
       endif
     case {'Scope', 'Display', 'Terminator'}, type = 'Scope'; value = [];
+    case 'FromWorkspace'
+      % A placeholder source, so stored diagrams never count it as an In1
+      % port; realize_model turns it into a root Inport numbered after the
+      % In1 ports, and external_inputs loads the data.
+      if (! isequal (E('SampleTime'), 0))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be 0 (continuous)', name);
+      endif
+      if (! strcmpi (p.Interpolate, 'on'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs Interpolate ''on''', name);
+      endif
+      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation'})))
+        error ('ob_simulink:InvalidParameter', ['ob_simulink: From Workspace %s OutputAfterFinalValue must be ' ...
+               '''Holding final value'' or ''Extrapolation''' ], name);
+      endif
+      if (! ischar (p.VariableName) || isempty (strtrim (p.VariableName)))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs a VariableName', name);
+      endif
+      type = 'Constant'; value = 0;
     case 'ToWorkspace'
       save_format (p.SaveFormat);
       type = 'Scope'; value = [];
@@ -1271,6 +1304,10 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     meta = library_block (source);
   endif
   kind = meta_kind (meta);
+  if (strcmp (kind, 'FromWorkspace') && ! isempty (levels))
+    error ('ob_simulink:UnsupportedFeature', 'add_block: From Workspace is supported in the root diagram only');
+  endif
+  kind = meta_kind (meta);
   if (any (strcmp (kind, {'EnablePort', 'TriggerPort', 'ResetPort'})))
     if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: %s blocks belong inside a subsystem', meta.BlockType); endif
     systems(index).model = add_control_port (model, levels, name, meta, options);
@@ -1409,18 +1446,141 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_model (model, strict = true)
+function model = realize_model (model, strict = true, root = true)
   % Re-evaluate every Simulink parameter (workspace variables may change).
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
-      model.blocks(id).value = realize_model (model.blocks(id).value, strict);
+      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false);
     elseif (! isempty (meta))
       model = realize_block (model, id);
     endif
   endfor
+  if (root)
+    % From Workspace blocks are root Inports numbered after the In1 ports.
+    sources = from_workspace_ids (model);
+    count = sum (strcmp ({model.blocks.type}, 'Inport'));
+    for k = 1:numel (sources)
+      model.blocks(sources(k)).type = 'Inport'; model.blocks(sources(k)).value = count + k;
+    endfor
+  endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
   model = conditional_outputs (model, strict);
+endfunction
+
+function ids = from_workspace_ids (model)
+  % Root blocks added from simulink/Sources/From Workspace.
+  ids = [];
+  for k = 1:numel (model.blocks)
+    meta = block_meta (model.blocks(k));
+    if (! isempty (meta) && strcmp (meta_kind (meta), 'FromWorkspace')), ids(end+1) = k; endif
+  endfor
+endfunction
+
+function model = external_inputs (model, params, config, name)
+  % Root Inport data for sim: with LoadExternalInput 'on', ExternalInput
+  % feeds the In1 ports ([t u1 u2 ...], one column per port, or a struct
+  % with time and signals(k).values); each From Workspace block reads its
+  % VariableName. Both become 'linear' ob_input_signal tables. Simulink
+  % extrapolates linearly outside the data, so a knot is added at the start
+  % time (and at the stop time unless From Workspace holds its final value).
+  sources = from_workspace_ids (model);
+  ports = sum (strcmp ({model.blocks.type}, 'Inport')) - numel (sources);
+  inputs = {};
+  if (isfield (model, 'inputs') && iscell (model.inputs)), inputs = model.inputs(:)'; endif
+  inputs(end+1:ports+numel (sources)) = {[]};
+  if (strcmpi (params.LoadExternalInput, 'on'))
+    label = sprintf ('ExternalInput ''%s''', params.ExternalInput);
+    data = workspace_data (params.ExternalInput, label);
+    [t, parts] = workspace_columns (data, label, ports, false);
+    for k = 1:ports
+      inputs{k} = extrapolated_signal (t, parts{k}, config, true, label);
+    endfor
+  endif
+  for k = 1:numel (sources)
+    block = model.blocks(sources(k));
+    meta = block_meta (block); p = meta.Params;
+    label = sprintf ('From Workspace %s/%s', name, block.name);
+    data = workspace_data (p.VariableName, label);
+    [t, parts] = workspace_columns (data, label, 1, true);
+    after = strcmpi (p.OutputAfterFinalValue, 'Extrapolation');
+    inputs{block.value} = extrapolated_signal (t, parts{1}, config, after, label);
+  endfor
+  if (! isempty (inputs)), model.inputs = inputs; endif
+endfunction
+
+function data = workspace_data (text, label)
+  try
+    data = evalin ('base', text);
+  catch err
+    error ('ob_simulink:InvalidParameter', 'sim: %s cannot be evaluated in the base workspace: %s', ...
+           label, err.message);
+  end_try_catch
+endfunction
+
+function [t, parts] = workspace_columns (data, label, ports, single)
+  % Time and the per-port value matrices (one row per time) of a [t u]
+  % matrix or a structure with time. SINGLE: one port takes every column.
+  if (isnumeric (data))
+    if (! isreal (data) || ndims (data) != 2 || columns (data) < 2 || rows (data) < 1)
+      error ('ob_simulink:InvalidParameter', ['sim: %s must be a real [t u] matrix: time in ' ...
+             'the first column, then the data'], label);
+    endif
+    t = data(:, 1); values = double (data(:, 2:end));
+    if (single), parts = {values};
+    else
+      if (columns (values) != ports)
+        error ('ob_simulink:InvalidParameter', 'sim: %s has %d data column(s) for %d root In1 port(s)', ...
+               label, columns (values), ports);
+      endif
+      parts = num2cell (values, 1);
+    endif
+  elseif (isstruct (data) && isscalar (data) && all (isfield (data, {'time', 'signals'})))
+    t = data.time;
+    if (isempty (t))
+      error ('ob_simulink:UnsupportedFeature', 'sim: %s is a structure without time; give its time vector', label);
+    endif
+    count = numel (data.signals);
+    if (! isstruct (data.signals) || ! isfield (data.signals, 'values') || count != ports)
+      error ('ob_simulink:InvalidParameter', 'sim: %s needs %d signals(k).values entr%s', label, ports, ...
+             ifelse_text (ports == 1, 'y', 'ies'));
+    endif
+    parts = cell (1, count);
+    for k = 1:count
+      values = data.signals(k).values;
+      if (! isnumeric (values) || ! isreal (values) || ndims (values) != 2 || rows (values) != numel (t))
+        error ('ob_simulink:UnsupportedFeature', ['sim: %s signals(%d).values must be a real matrix ' ...
+               'with one row per time (matrix samples are not supported)'], label, k);
+      endif
+      parts{k} = double (values);
+    endfor
+  else
+    error ('ob_simulink:UnsupportedFeature', ['sim: %s must be a [t u] matrix or a structure with ' ...
+           'time and signals (Dataset and timeseries objects are not supported)'], label);
+  endif
+endfunction
+
+function text = ifelse_text (condition, yes, no)
+  if (condition), text = yes; else text = no; endif
+endfunction
+
+function signal = extrapolated_signal (t, values, config, after, label)
+  try
+    signal = ob_input_signal (t, values, [columns(values) 1], 'linear');
+  catch err
+    error ('ob_simulink:InvalidParameter', 'sim: %s: %s', label, strrep (err.message, 'ob_input_signal: ', ''));
+  end_try_catch
+  t = signal.t; values = signal.values;
+  if (numel (t) < 2), return; endif
+  if (config(1) < t(1))
+    slope = (values(2, :) - values(1, :)) / (t(2) - t(1));
+    values = [values(1, :) + (config(1) - t(1)) * slope; values]; t = [config(1); t];
+  endif
+  if (after && config(2) > t(end))
+    slope = (values(end, :) - values(end-1, :)) / (t(end) - t(end-1));
+    values = [values; values(end, :) + (config(2) - t(end)) * slope]; t = [t; config(2)];
+  endif
+  signal.t = t; signal.values = values;
 endfunction
 
 function model = conditional_outputs (model, strict = true)
@@ -2204,6 +2364,9 @@ function [config, options] = run_settings (params, model)
   if (! any (strcmpi (params.ReturnWorkspaceOutputs, {'on', 'off'})))
     error ('ob_simulink:InvalidParameter', 'ob_simulink: ReturnWorkspaceOutputs must be on or off');
   endif
+  if (! any (strcmpi (params.LoadExternalInput, {'on', 'off'})))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: LoadExternalInput must be on or off');
+  endif
   config = ob_validate_config ([start stop step]);
   options = ob_solver_options (options);
 endfunction
@@ -2291,6 +2454,7 @@ function varargout = simulate (systems, count, name, varargin)
   model = realize_model (systems(index).model);
   [config, options] = run_settings (params, model);
   library_context (model, name);
+  model = external_inputs (model, params, config, name);
   substitution_warning (params.Solver, options.solver, model);
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();
