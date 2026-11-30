@@ -300,6 +300,35 @@ Models saved by earlier versions keep loading with unchanged behaviour:
 their Step `Before`/`After`, Ramp `Slope`/`Start` and Rate Limiter
 `SampleTime` parameters are renamed, and their Gains keep `Matrix(K*u)`.
 
+## Error identifiers
+
+Every error the command API raises carries one of these identifiers, so a
+script can catch a class of rejection with `err.identifier` instead of
+matching message text. Messages keep naming the command and the offending
+block, parameter or value. `test_ob_error_identifiers` fails on any
+unidentified `error` call in `ob_simulink`, and on any identifier missing
+from this table or from [CODEGEN.md](CODEGEN.md#error-identifiers).
+
+| Identifier | Raised when |
+| --- | --- |
+| `ob_simulink:UnsupportedBlock` | `add_block` names a library path Octave Blocks does not provide, or a block has an unsupported BlockType |
+| `ob_simulink:UnknownParameter` | a block, model or `sim` parameter name does not exist (`add_block`, `set_param`, `get_param`, `sim`) |
+| `ob_simulink:InvalidParameter` | a parameter value is invalid or outside what Octave Blocks supports (for example a discrete Step `SampleTime`, an unsupported Gain `Multiplication`, an unevaluable expression) |
+| `ob_simulink:UnsupportedFeature` | a combination the engine does not implement (for example Reset with Enable or Trigger ports, a matrix Product of more than two inputs, a Product whose first input divides) |
+| `ob_simulink:UnsupportedSolver` | `Solver` is not one of the supported or mapped solvers (`ode1`, `ode2`, `ode3`, `ode5`, `ode8`, ...) |
+| `ob_simulink:UnsupportedSimulationMode` | `SimulationMode` is SIL, PIL or external |
+| `ob_simulink:UnsupportedFile` | a `.slx`/`.mdl` file is loaded, or a model is saved to a file other than `.mat` |
+| `ob_simulink:NotFound` | a system, block, port or line does not exist or is not an editable subsystem |
+| `ob_simulink:NameInUse` | a system or block name is already taken |
+| `ob_simulink:InvalidName` | a system name is not a valid identifier |
+| `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
+| `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
+| `ob_simulink:MuxWidth`, `ob_simulink:DemuxWidth`, `ob_simulink:RoutingWidth` | a Mux or Demux width does not match its signals |
+| `ob_simulink:DatasetIndex` | a Dataset element index is out of range |
+
+Library builders (`ob_backlash`, `ob_mux`, ...) use `ob_<name>:` identifiers
+in the style of `validateattributes`.
+
 ## Differences from Simulink
 
 A live comparison against Simulink 26.2 (MATLAB R2026b) found the following

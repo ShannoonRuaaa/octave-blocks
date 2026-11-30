@@ -58,12 +58,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   endif
   if (! isnumeric (retries) || ! isscalar (retries) || ! isreal (retries) ...
       || retries < 0 || retries != fix (retries))
-    error ('ob_accelerate: retries must be a nonnegative integer');
+    error ('octave_blocks:accelerate_argument', 'ob_accelerate: retries must be a nonnegative integer');
   endif
   options = ob_solver_options (options);
   if (! isvector (t) || ! isnumeric (t) || ! isreal (t) || isempty (t) ...
       || any (! isfinite (t(:))) || any (diff (t(:)) <= 0))
-    error ('ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
+    error ('octave_blocks:accelerate_argument', 'ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
   % Exports already made in this session, keyed by everything the export
@@ -448,7 +448,7 @@ function plan = require_subset (model, options)
   % generating or compiling anything, and choose the exporter.
   if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
-    error ('ob_accelerate: expected a model struct with blocks');
+    error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
   endif
   if (strcmp (options.solver, 'ode15s'))
     unsupported ('solver ode15s is interpreted only; the C subset uses rk4 or ode45');

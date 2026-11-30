@@ -215,7 +215,9 @@ acceptance criterion and a size (S/M/L/XL).
   holds); a nonfinite user Function result falls back under `'auto'` by
   design, and that fallback is recorded as above. Tests assert all three.
   **S**
-- [ ] Identified rejections. Acceptance: errors for unsupported library
+- [x] Identified rejections (listed in [SIMULINK_API.md](SIMULINK_API.md#error-identifiers)
+  and [CODEGEN.md](CODEGEN.md#error-identifiers) until `doc/API.md` exists;
+  enforced by `test_ob_error_identifiers` in the audit stage). Acceptance: errors for unsupported library
   paths, unsupported parameters and backend-subset refusals carry identifiers
   listed in `doc/API.md`, including the known per-backend gap (MinMax
   `Inputs` 1 runs in Octave and the accelerator but is not exported by

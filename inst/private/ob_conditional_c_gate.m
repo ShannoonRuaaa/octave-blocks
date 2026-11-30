@@ -66,7 +66,7 @@ function text = substitute (u, port)
   gate = u.gating.shared(port);
   o = u.state_offsets(gate); n = u.sizes(gate);
   if (n != u.out_sizes(port))
-    error ('ob_codegen: Outport %d must have the shape of the block driving it', port);
+    error ('ob_codegen:InvalidShape', 'ob_codegen: Outport %d must have the shape of the block driving it', port);
   endif
   text = '';
   if (any (strcmp (u.types{gate}, {'Unit Delay', 'Discrete Integrator'})))

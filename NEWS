@@ -1,3 +1,13 @@
+Octave Blocks (unreleased)
+
+ ** Identified rejections. Every error of the command API, C export and
+    the accelerator carries an identifier (for example
+    ob_simulink:UnsupportedBlock, ob_simulink:UnknownParameter,
+    ob_codegen:Unsupported), listed in SIMULINK_API.md and CODEGEN.md, so
+    scripts can catch a class of rejection without matching message text.
+    Messages are unchanged.
+
+
 Octave Blocks 0.3.0
 
 Adds cached compiled acceleration, flat adaptive C export, Transport Delay,

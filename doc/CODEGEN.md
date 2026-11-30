@@ -349,6 +349,33 @@ and about 2 s of compilation (3-4.5 s under heavy load). In the final gate of
 accelerated calls at 0.14-0.30 times Simulink's recorded warm `sim()` time,
 and the two Mackey-Glass cases at 1.7 and 2.8 times.
 
+## Error identifiers
+
+C export and the accelerator refuse what they cannot run with an identified
+error instead of substituting another computation.
+`test_ob_error_identifiers` fails on any unidentified `error` call in
+`ob_codegen`, its subset checks, `ob_accelerate` and the runtime support
+check, and on any identifier missing from this table or from
+[SIMULINK_API.md](SIMULINK_API.md#error-identifiers).
+
+| Identifier | Raised when |
+| --- | --- |
+| `ob_codegen:Unsupported` | a block, Function or option is outside the C subset, including the one per-backend gap: MinMax with `Inputs` 1 (an element reduction) runs interpreted and accelerated but is not exported |
+| `ob_codegen:UnsupportedSolver` | `ode15s`, or an adaptive solver with conditional subsystems or events (that exporter needs rk4) |
+| `ob_codegen:InvalidShape` | signal, state or parameter shapes do not fit (state input against its initial condition, Switch data and control, matrix products, broadcasts, Outport shapes) |
+| `ob_codegen:InvalidOption` | an `ob_codegen` build option or ode45 tolerance has the wrong type or value |
+| `ob_codegen:InvalidOutput` | the output path is missing, is not a `.c` file, or its folder does not exist |
+| `ob_codegen:InvalidBlock` | a Function block has no function name |
+| `ob_codegen:EmptyModel` | the model has no blocks |
+| `ob_codegen:CapacityExceeded` | Transport Delay histories would exceed the export size limit |
+| `ob_codegen:WriteFailed` | the generated source cannot be written |
+| `octave_blocks:accelerate_unsupported` | the model is outside the accelerated C subset (`'auto'` falls back) |
+| `octave_blocks:accelerate_unavailable` | no compiler, or the compiled model cannot be loaded (`'auto'` falls back) |
+| `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
+| `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
+| `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
+| `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
+
 ## C API
 
 Compile without `OB_STANDALONE` and include the generated source in a host
