@@ -563,6 +563,9 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
       result.values(:, item.path) = flat_values(:, item.outputs(1));
     endif
   endfor
+  % The same fields as an ob_run result (see ob_run).
+  result.accelerated = true;
+  result.accelerate_fallback = [];
 endfunction
 
 function capacity = delay_capacity (source)

@@ -2045,6 +2045,20 @@ endfunction
 
 %% ---------------------------------------------------------------- simulation
 
+function substitution_warning (solver, substitute, model)
+  % ode23, ode113, ode23s, ode23t and ode23tb have no Octave Blocks
+  % implementation, and FixedStepAuto (where Simulink chooses its own
+  % solver) runs RK4. Say so whenever such a run integrates continuous
+  % states; without them every solver steps the discrete schedule alike.
+  if (any (strcmp (solver, {'ode23', 'ode113', 'ode23s', 'ode23t', 'ode23tb', 'FixedStepAuto'})) ...
+      && ob_has_continuous (model))
+    if (strcmp (substitute, 'rk4')), substitute = 'ode4'; endif
+    warning ('ob_simulink:SolverSubstituted', ...
+             'sim: Solver ''%s'' is not implemented in Octave Blocks; this run uses %s', ...
+             solver, substitute);
+  endif
+endfunction
+
 function [config, options] = run_settings (params, model)
   % MODEL (realized) resolves FixedStep 'auto'; without it only the
   % parameters are validated.
@@ -2173,6 +2187,7 @@ function varargout = simulate (systems, count, name, varargin)
   started = clock (); total = tic ();
   model = realize_model (systems(index).model);
   [config, options] = run_settings (params, model);
+  substitution_warning (params.Solver, options.solver, model);
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();
   routing = routing_blocks (model, [], name);
@@ -2356,6 +2371,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode)
     note = sprintf ('SimulationMode ''%s'' ran in normal (interpreted) mode: %s', mode, err.message);
     options.accelerate = false;
     result = ob_run (model, times, options);
+    result.accelerate_fallback = struct ('identifier', err.identifier, 'message', err.message);
   end_try_catch
 endfunction
 

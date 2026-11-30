@@ -298,6 +298,12 @@ whose C-mapped blocks produce complex or infinite values (`sqrt(-1)`,
 accelerated, also with `'auto'`. Only nonfinite results of user Functions
 fall back (see above).
 
+A fallback is never silent. Every `ob_run` result has `accelerated` (true
+when the compiled model produced it) and `accelerate_fallback`: empty, or,
+after `'auto'` interpreted the model, a struct with the `identifier` and
+`message` of the accelerator error. `sim` in an accelerator mode also notes
+the fallback in `SimulationMetadata.ExecutionInfo`.
+
 `info` reports `mex`, `source`, `cache`, `cache_hit`, `reused_export`,
 `exporter` (`flat` or `typed`), `external_functions`, `generate_time`
 (export and hashing), `compile_time` (mkoctfile, about 2-5 s on first use),

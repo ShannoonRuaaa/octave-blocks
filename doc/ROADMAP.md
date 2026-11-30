@@ -218,7 +218,9 @@ acceptance criterion and a size (S/M/L/XL).
   reachable; `test_ob_package_layout` now checks that all installed functions
   have help. Complete argument/result/example coverage for the stable API
   remains part of this milestone. **M**
-- [ ] No silent substitutions. Acceptance: when the command API runs `ode23`,
+- [x] No silent substitutions ([SIMULINK_API.md](SIMULINK_API.md) solvers,
+  [CODEGEN.md](CODEGEN.md) fallback; asserted in `test_ob_simulink_api` and
+  `test_ob_accelerate`). Acceptance: when the command API runs `ode23`,
   `ode113`, `ode23s`, `ode23t` or `ode23tb` with another solver, or
   `FixedStepAuto` with RK4, it raises the identified warning
   `ob_simulink:SolverSubstituted` naming the substitute (`ode1`, `ode2` and

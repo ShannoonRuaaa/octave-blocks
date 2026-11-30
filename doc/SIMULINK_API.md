@@ -437,7 +437,9 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   nearest available solver rather than implemented; other Simulink solvers
   (ode1, ode2, ode3, ode5, ode8, ode14x, ode1be, ...) are rejected. With
   `FixedStepAuto` Octave Blocks runs RK4 (reported as `ode4` when the model
-  has continuous states), where Simulink would choose its own solver.
+  has continuous states), where Simulink would choose its own solver. When
+  such a run integrates continuous states, `sim` raises the warning
+  `ob_simulink:SolverSubstituted` naming the solver that ran.
 - Variable-step runs report outputs on the `FixedStep` grid rather than at
   every solver step (Simulink's default `Refine` output). Output times are
   built with different rounding and can differ from Simulink's by about
