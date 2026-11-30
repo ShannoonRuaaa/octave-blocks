@@ -44,6 +44,7 @@ can be called directly instead without enabling them.
 | `get_param(obj, 'Param')` | Parameters as text, plus `BlockType`, `MaskType`, `Mask`, `Name`, `Parent`, `Position`, `Ports`, `DialogParameters`, and for a system `Dirty` (`'on'`/`'off'`). |
 | `find_system(sys, 'Param', value, ..., 'SearchDepth', n)` | Paths of matching blocks, including Enable/Trigger/Reset blocks. |
 | `sim(name, ...)` | Run the system. Accepts `[start stop]`, an output-time vector, name/value configuration overrides, or a parameter struct. |
+| `ob_simulink('library_paths')`, `ob_simulink('library_block', path[, name], 'Param', value, ...)` | Octave Blocks extras: the `simulink/...` paths `add_block` accepts, and `[block, params, rate]`, the realized block `add_block` would create (with its dialog parameters and `sample_times` row) for insertion into another model. The editor's **Library...** button uses them. In1, Out1, the subsystem control blocks and From Workspace depend on their diagram and raise `ob_simulink:UnsupportedFeature`. |
 
 Every command that changes a system (`add_block`, `delete_block`,
 `add_line`, `delete_line`, `set_param`) marks it dirty; failed commands and

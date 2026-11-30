@@ -400,7 +400,7 @@ limitations page.
   `ob_input_signal` ([INPUTS.md](INPUTS.md)), whose interpolation is
   documented in SIMULINK_API.md. API tests match an equivalent
   `ob_input_signal` model at zero tolerance. **M**
-- [ ] Editor library insertion. Acceptance: an "Add library block..." action
+- [x] Editor library insertion. Acceptance: an "Add library block..." action
   lists the `add_block` library paths, prompts for parameters with their
   defaults, and inserts the block through the builder code that `ob_simulink`
   uses. An editor test covers Transfer Fcn, PID Controller and Sum `'+-'`

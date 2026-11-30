@@ -22,6 +22,10 @@ and available help.
     structures with time) for root In1 ports, and add_block accepts From
     Workspace; both feed linearly interpolated ob_input_signal tables.
 
+ ** The editor's Library... button inserts any add_block library block with
+    its dialog parameters, built by the new ob_simulink ('library_block')
+    command; ob_simulink ('library_paths') lists the paths.
+
  ** The help of every proposed stable function (doc/API.md candidates)
     gives a usage line, its inputs, outputs and a runnable example, and
     ob_run documents every option and result field; test_ob_help_text

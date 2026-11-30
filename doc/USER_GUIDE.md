@@ -333,6 +333,14 @@ diagram replacement. An asterisk in the window title indicates unsaved
 changes; the editor asks before discarding them. Undo history is kept for the
 current editor session.
 
+**Library...** adds a block from the command API's library: choose one of
+the `add_block` library paths (each block once; ports, subsystems and From
+Workspace have their own buttons or need `sim`), then edit its dialog
+parameters, which start at Simulink's defaults. The block is built by
+`ob_simulink ('library_block', ...)`, so it is the block `add_block` would
+create, for example a Transfer Fcn, a PID Controller or a Sum with signs
+`+-` ([SIMULINK_API.md](SIMULINK_API.md#library-blocks)).
+
 Signals have explicit source and destination port numbers. Connect prompts for
 ports when either block has multiple ports; a destination port can receive one
 wire, and a source port can branch to several destinations (including different

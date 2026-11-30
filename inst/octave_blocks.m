@@ -544,7 +544,7 @@ function ob_action (src, action, data)
         state.saved = ob_snapshot (state);
       endif
   endswitch
-  if (! selection_only && any (strcmp (action, {"add", "select", "edit", "delete", "sample_time"})))
+  if (! selection_only && any (strcmp (action, {"add", "library", "select", "edit", "delete", "sample_time"})))
     state.model = ob_set_model_at (state.model, state.path, diagram);
   endif
   if (! selection_only && ! any (strcmp (action, {"undo", "redo"})) ...
