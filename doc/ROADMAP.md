@@ -284,6 +284,10 @@ acceptance criterion and a size (S/M/L/XL).
 
   **M**
 
+  Status: the guide has every listed section, `ob_tutorial` is run by
+  `test_ob_user_guide` (engine stage), and the developer material is in
+  tests/README.md. Open: moving dated audits and plans to `doc/archive/`.
+
 ### Release mechanics
 
 - [ ] Versioning and changelog. Acceptance:
