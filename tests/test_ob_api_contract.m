@@ -3,7 +3,7 @@ function test_ob_api_contract ()
   root = fileparts (fileparts (mfilename ('fullpath')));
   % A complete inventory is useful before any 1.0 stability promise is made.
   documented = regexp (fileread (fullfile (root, 'doc', 'API.md')), ...
-                       '(?m)^\| `(\w+)` \| (candidate|experimental) \|', 'tokens');
+                       '(?m)^\| `(\w+)` \| (stable|candidate|experimental) \|', 'tokens');
   names = cellfun (@(item) item{1}, documented, 'uniformoutput', false);
   installed = {};
   for folder = {'inst', 'inst/examples', 'inst/simulink'}
