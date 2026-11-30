@@ -1,0 +1,5 @@
+revision: 76e2c223630d8f903c86607a91f764900dc81cfc
+octave: GNU Octave (x86_64-pc-linux-gnu) version 11.3.0
+compiler: gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+os: "Ubuntu 26.04.1 LTS"
+kernel: 6.18.58.1-microsoft-standard-WSL2
