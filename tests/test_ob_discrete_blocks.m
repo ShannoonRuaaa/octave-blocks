@@ -32,7 +32,7 @@ function test_ob_discrete_blocks ()
     endfor
     % Delay of N samples at Ts = 0.5: y(t_k) = u(t_{k-N}), InitialCondition before.
     for n = [1 2 3]
-      build ('del', {'simulink/Discrete/Delay', 'DelayLength', num2str (n), ...
+      build ('del', {'simulink/Discrete/Delay', 'DelayLength', num2str(n), ...
                      'InitialCondition', '-1', 'SampleTime', '0.5'}, '0.5');
       t = (0:0.5:3)'; u = t;
       expected = [-ones(n, 1); u(1:end-n)];
