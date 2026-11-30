@@ -84,6 +84,16 @@ $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
 $manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
+function Save-Manifest {
+    # Write a temporary file and move it into place, retrying while a reader
+    # (a script waiting on the run) holds the manifest open.
+    $temporary = $manifestFile + '.tmp'
+    $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temporary -Encoding utf8
+    for ($attempt = 1; ; $attempt++) {
+        try { Move-Item -LiteralPath $temporary -Destination $manifestFile -Force; return }
+        catch { if ($attempt -ge 40) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
 $queue = [Collections.Generic.Queue[object]]::new()
 foreach ($definition in $definitions) { $queue.Enqueue($definition) }
 $active = [Collections.Generic.List[object]]::new()
@@ -116,7 +126,7 @@ while ($queue.Count -or $active.Count) {
         $manifest.Stages += $entry
         Write-Output "Finished $($entry.Name): exit $($entry.ExitCode)"
         $active.Remove($job) | Out-Null
-        $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding utf8
+        Save-Manifest
     }
     if ($active.Count) { Start-Sleep -Milliseconds 500 }
 }
@@ -124,6 +134,6 @@ $after = Get-SourceHashes
 $manifest.SourceUnchanged = (($before | ConvertTo-Json -Compress) -ceq ($after | ConvertTo-Json -Compress))
 $manifest.FinishedUtc = [DateTime]::UtcNow.ToString('o')
 $manifest.Complete = ($manifest.SourceUnchanged -and @($manifest.Stages | Where-Object ExitCode -NE 0).Count -eq 0)
-$manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding utf8
+Save-Manifest
 if (-not $manifest.Complete) { throw "Verification failed or source changed; inspect $manifestFile" }
 Write-Output "All $($manifest.Stages.Count) stages passed with unchanged source. Manifest: $manifestFile"
