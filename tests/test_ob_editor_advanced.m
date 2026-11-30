@@ -17,6 +17,12 @@ function test_ob_editor_advanced ()
      '  if (isempty (OB_TEST_ANSWERS)), error (''unexpected dialog''); endif', ...
      '  if (numel (varargin) >= 4), OB_TEST_DEFAULTS = varargin{4}; endif', ...
      '  answer = OB_TEST_ANSWERS{1}; OB_TEST_ANSWERS(1) = [];', 'endfunction'});
+  global OB_TEST_LIST
+  OB_TEST_LIST = [];
+  write_stub (stubs, 'listdlg', ...
+    {'function [choice, ok] = listdlg (varargin)', '  global OB_TEST_LIST', ...
+     '  if (isempty (OB_TEST_LIST)), error (''unexpected list dialog''); endif', ...
+     '  choice = OB_TEST_LIST; ok = true; OB_TEST_LIST = [];', 'endfunction'});
   write_stub (stubs, 'errordlg', ...
     {'function h = errordlg (message, varargin)', '  global OB_TEST_ERRORS', ...
      '  OB_TEST_ERRORS{end+1} = message; h = [];', 'endfunction'});
@@ -148,6 +154,41 @@ function test_ob_editor_advanced ()
     assert (isequal (execution.outputs, {'held', 'reset', 'held', 'held'}));
     assert (numel (execution.initial_outputs) == 4);
     ob_validate_model (state.model);
+
+    % Library...: Transfer Fcn, PID Controller and Sum '+-', inserted with
+    % their dialog parameters, equal the blocks add_block builds.
+    press_button (fig, 'Up');
+    paths = ob_simulink ('library_paths');
+    shown = paths(cellfun (@isempty, regexp (paths, ...
+      '^simulink/(Commonly Used Blocks|Ports & Subsystems)/|/From Workspace$', 'once')));
+    cases = {'simulink/Continuous/Transfer Fcn', {'Numerator', '[2 1]', 'Denominator', '[1 3 2]'};
+             'simulink/Continuous/PID Controller', {'P', '2', 'I', '0.5', 'D', '0.1', 'N', '50'};
+             'simulink/Math Operations/Sum', {'Inputs', '+-'}};
+    ob_simulink ('bdclose', 'all'); ob_simulink ('new_system', 'libref');
+    errors = numel (OB_TEST_ERRORS);
+    for k = 1:rows (cases)
+      [unused, defaults] = ob_simulink ('library_block', cases{k, 1});
+      fields = fieldnames (defaults); answer = struct2cell (defaults);
+      for j = 1:2:numel (cases{k, 2})
+        answer{strcmp (fields, cases{k, 2}{j})} = cases{k, 2}{j+1};
+      endfor
+      OB_TEST_LIST = find (strcmp (shown, cases{k, 1})); OB_TEST_ANSWERS = {answer};
+      state = guidata (fig); count = numel (state.model.blocks);
+      press_button (fig, 'Library...');
+      state = guidata (fig);
+      assert (numel (state.model.blocks) == count + 1, 'Library... added no block for %s', cases{k, 1});
+      assert (state.selected == count + 1);
+      block = state.model.blocks(end);
+      ob_simulink ('add_block', cases{k, 1}, sprintf ('libref/B%d', k), cases{k, 2}{:});
+      reference = ob_simulink ('get_model', 'libref');
+      expected = reference.blocks(k);
+      assert (strcmp (block.type, expected.type), '%s: type %s', cases{k, 1}, block.type);
+      assert (isequal (block.value, expected.value), '%s: value differs from add_block', cases{k, 1});
+      assert (isequal (block.simulink, expected.simulink), '%s: parameters differ from add_block', cases{k, 1});
+    endfor
+    assert (numel (OB_TEST_ERRORS) == errors, 'Library... reported: %s', strjoin (OB_TEST_ERRORS, '; '));
+    ob_validate_model (state.model);
+    ob_simulink ('bdclose', 'all');
   unwind_protect_cleanup
     if (! isempty (fig) && isgraphics (fig)), delete (fig); endif
     set (0, 'defaultfigurevisible', previous);

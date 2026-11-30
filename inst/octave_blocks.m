@@ -68,6 +68,10 @@ function fig = octave_blocks (initial_model = ob_example ())
                "units", "normalized", "position", [0.01+(k-1)*0.109 0.76 0.105 0.06], ...
                "callback", @(src, evt) ob_action (src, history_actions{k}, ""));
   endfor
+  uicontrol (fig, "style", "pushbutton", "string", "Library...", ...
+             "units", "normalized", "position", [0.556 0.76 0.105 0.06], ...
+             "tooltipstring", "Add a block from the Simulink-style library (the add_block paths)", ...
+             "callback", @(src, evt) ob_action (src, "library", ""));
   advanced_labels = {"Transport Delay", "Limited Int."};
   advanced_types = {"Transport Delay", "Limited Integrator"};
   for k = 1:numel (advanced_labels)
@@ -95,7 +99,7 @@ function fig = octave_blocks (initial_model = ob_example ())
                "callback", @(src, evt) ob_action (src, rate_actions{k}, rate_data{k}));
   endfor
   status = uicontrol (fig, "style", "text", "units", "normalized", ...
-                      "position", [0.56 0.76 0.43 0.055], ...
+                      "position", [0.667 0.76 0.323 0.055], ...
                       "horizontalalignment", "left");
   state = struct ("model", initial_model, "selected", 0, ...
                   "mode", "select", "source", 0, "axes", ax, ...
@@ -222,6 +226,18 @@ function ob_action (src, action, data)
         endif
       endif
       if (isfield (diagram, "sample_times")), diagram.sample_times(end + 1, :) = [0 0]; endif
+      state.selected = numel (diagram.blocks);
+    case "library"
+      % A block from the add_block library, built by ob_simulink itself.
+      [block, rate, accepted] = ob_library_dialog (diagram);
+      if (! accepted), return; endif
+      block.x = 0.18 + 0.14 * mod (numel (diagram.blocks), 5);
+      block.y = 0.77 - 0.17 * mod (floor (numel (diagram.blocks) / 5), 5);
+      diagram.blocks = ob_store_block (diagram.blocks, numel (diagram.blocks) + 1, block);
+      if (any (rate) && ! isfield (diagram, "sample_times"))
+        diagram.sample_times = zeros (numel (diagram.blocks) - 1, 2);
+      endif
+      if (isfield (diagram, "sample_times")), diagram.sample_times(end + 1, :) = rate; endif
       state.selected = numel (diagram.blocks);
     case "select"
       if (! strcmp (state.mode, "select"))
@@ -959,6 +975,46 @@ function [signals, accepted] = ob_edit_root_inputs (model)
   % Commit only after every port was accepted and validated. A cancellation
   % or failure above leaves all existing datasets and undo history unchanged.
   signals = staged; accepted = true;
+endfunction
+
+function [block, rate, accepted] = ob_library_dialog (diagram)
+  % Choose an add_block library path, edit its dialog parameters (Simulink
+  % names and defaults) and build the block with ob_simulink ('library_block').
+  block = []; rate = [0 0]; accepted = false;
+  paths = ob_simulink ("library_paths");
+  % One entry per block: Commonly Used Blocks repeats other libraries, and
+  % ports, subsystems and From Workspace have their own controls.
+  hidden = regexp (paths, '^simulink/(Commonly Used Blocks|Ports & Subsystems)/|/From Workspace$', 'once');
+  paths = paths(cellfun (@isempty, hidden));
+  [choice, ok] = listdlg ("ListString", paths, "SelectionMode", "single", ...
+                          "Name", "Add library block", "PromptString", "Library block:", ...
+                          "ListSize", [420 360]);
+  if (! ok || isempty (choice)), return; endif
+  source = paths{choice};
+  name = regexprep (source, '^.*/', '');
+  existing = {diagram.blocks.name}; base = name; counter = 1;
+  while (any (strcmp (existing, name))), name = sprintf ("%s%d", base, counter); counter += 1; endwhile
+  try
+    [block, params, rate] = ob_simulink ("library_block", source, name);
+    fields = fieldnames (params);
+    if (! isempty (fields))
+      values = cellfun (@(f) ob_param_text (params.(f)), fields, "UniformOutput", false);
+      answer = inputdlg (strcat (fields, ":"), source, 1, values);
+      if (isempty (answer)), return; endif
+      changed = find (! strcmp (answer(:), values(:)));
+      if (! isempty (changed))
+        pairs = [fields(changed)'; answer(changed)'];
+        [block, unused, rate] = ob_simulink ("library_block", source, name, pairs{:});
+      endif
+    endif
+  catch err
+    errordlg (err.message, "Invalid library block"); block = []; return;
+  end_try_catch
+  accepted = true;
+endfunction
+
+function text = ob_param_text (value)
+  if (ischar (value)), text = value; else text = mat2str (value, 17); endif
 endfunction
 
 function [block, accepted] = ob_edit_subsystem (block)
