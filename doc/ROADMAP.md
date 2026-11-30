@@ -215,13 +215,15 @@ acceptance criterion and a size (S/M/L/XL).
   holds); a nonfinite user Function result falls back under `'auto'` by
   design, and that fallback is recorded as above. Tests assert all three.
   **S**
-- [x] Identified rejections (listed in [SIMULINK_API.md](SIMULINK_API.md#error-identifiers)
-  and [CODEGEN.md](CODEGEN.md#error-identifiers) until `doc/API.md` exists;
+- [x] Identified rejections (listed in
+  [SIMULINK_API.md](SIMULINK_API.md#error-identifiers) and
+  [CODEGEN.md](CODEGEN.md#error-identifiers) until `doc/API.md` exists;
   enforced by `test_ob_error_identifiers` in the audit stage). Acceptance:
   errors for unsupported library paths, unsupported parameters and
-  backend-subset refusals carry identifiers listed in `doc/API.md`, including the known per-backend gap (MinMax
-  `Inputs` 1 runs in Octave and the accelerator but is not exported by
-  `ob_codegen`). A static test fails on unidentified errors in
+  backend-subset refusals carry identifiers listed in `doc/API.md`,
+  including the known per-backend gap (MinMax `Inputs` 1 runs in Octave and
+  the accelerator but is not exported by `ob_codegen`). A static test fails
+  on unidentified errors in
   `inst/private/ob_require_runtime_support.m`, the `ob_codegen` subset checks,
   `inst/ob_accelerate.m` and the `add_block`/`set_param`/`sim` parameter
   handling in `inst/ob_simulink.m`. A full sweep of every error is not
