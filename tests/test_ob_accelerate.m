@@ -203,8 +203,17 @@ function test_ob_accelerate ()
     end_try_catch
     reference = ob_run (late, 0:0.25:1);
     assert (isnan (reference.flat_values{end, 2}));
-    assert (isequaln (ob_run (late, 0:0.25:1, struct ('accelerate', 'auto')).flat_values, reference.flat_values));
-    cases += 5;
+    fallback = ob_run (late, 0:0.25:1, struct ('accelerate', 'auto'));
+    assert (isequaln (fallback.flat_values, reference.flat_values));
+    % The fallback is recorded, never silent: the result says it was
+    % interpreted and why. Plain interpreted and accelerated runs say so too.
+    assert (! fallback.accelerated && isstruct (fallback.accelerate_fallback));
+    assert (strcmp (fallback.accelerate_fallback.identifier, 'octave_blocks:accelerate_unsupported'));
+    assert (! isempty (strfind (fallback.accelerate_fallback.message, 'returned a nonfinite value')));
+    assert (! reference.accelerated && isempty (reference.accelerate_fallback));
+    accelerated = ob_run (ob_oscillator (), 0:0.25:1, struct ('accelerate', 'auto'));
+    assert (accelerated.accelerated && isempty (accelerated.accelerate_fallback));
+    cases += 6;
 
     % Builds remembered in this session follow edits of user Functions: a
     % new output shape regenerates the export once (instead of failing on

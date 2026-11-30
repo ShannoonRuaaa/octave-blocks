@@ -841,31 +841,63 @@ function test_ob_simulink_api ()
 
   % Solvers without an Octave Blocks implementation map to the nearest one.
   % Without continuous states, SolverInfo.Solver is Simulink's discrete
-  % solver whatever was chosen (recorded R2026b).
-  set_param ('term', 'Solver', 'ode113');
-  out = sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
-  assert ({out.SimulationMetadata.Solver, out.SimulationMetadata.ModelInfo.SolverInfo.Solver}, ...
-          {'ode45', 'VariableStepDiscrete'});
-  set_param ('term', 'Solver', 'ode23s');
-  [~, ~, options] = ob_simulink ('get_model', 'term');
-  assert (options.solver, 'ode15s');
-  for solver = {'VariableStepAuto', 'ode45'}
-    set_param ('term', 'Solver', solver{1});
+  % solver whatever was chosen (recorded R2026b), and as a discrete schedule
+  % is the same under every solver, no substitution warning is raised. The
+  % warning is made an error here, so that a substitution fails the call
+  % instead of hiding among other recorded warnings.
+  substituted = warning ('query', 'ob_simulink:SolverSubstituted');
+  warning ('error', 'ob_simulink:SolverSubstituted');
+  unwind_protect
+    set_param ('term', 'Solver', 'ode113');
     out = sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
-    assert (out.SimulationMetadata.ModelInfo.SolverInfo.Solver, 'VariableStepDiscrete');
-  endfor
-  for solver = {'FixedStepAuto', 'ode4'}
-    set_param ('term', 'Solver', solver{1});
-    out = sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
-    assert (out.SimulationMetadata.ModelInfo.SolverInfo.Solver, 'FixedStepDiscrete');
-  endfor
-  % With a continuous state the chosen solver's Simulink name is kept.
-  add_block ('simulink/Continuous/Integrator', 'term/Int');
-  add_line ('term', 'Clock/1', 'Int/1');
+    assert ({out.SimulationMetadata.Solver, out.SimulationMetadata.ModelInfo.SolverInfo.Solver}, ...
+            {'ode45', 'VariableStepDiscrete'});
+    set_param ('term', 'Solver', 'ode23s');
+    [~, ~, options] = ob_simulink ('get_model', 'term');
+    assert (options.solver, 'ode15s');
+    for solver = {'VariableStepAuto', 'ode45'}
+      set_param ('term', 'Solver', solver{1});
+      out = sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
+      assert (out.SimulationMetadata.ModelInfo.SolverInfo.Solver, 'VariableStepDiscrete');
+    endfor
+    for solver = {'FixedStepAuto', 'ode4'}
+      set_param ('term', 'Solver', solver{1});
+      out = sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
+      assert (out.SimulationMetadata.ModelInfo.SolverInfo.Solver, 'FixedStepDiscrete');
+    endfor
+    % With a continuous state the chosen solver's Simulink name is kept.
+    add_block ('simulink/Continuous/Integrator', 'term/Int');
+    add_line ('term', 'Clock/1', 'Int/1');
+    % Integrating continuous states, a solver without an Octave Blocks
+    % implementation is never substituted silently: an identified warning
+    % names the solver that runs.
+    substitutes = {'ode23', 'ode45'; 'ode113', 'ode45'; 'ode23s', 'ode15s'; ...
+                   'ode23t', 'ode15s'; 'ode23tb', 'ode15s'; 'FixedStepAuto', 'ode4'};
+    for k = 1:rows (substitutes)
+      set_param ('term', 'Solver', substitutes{k,1});
+      try
+        sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
+        error ('test_ob_simulink_api: Solver %s ran without a substitution warning', substitutes{k,1});
+      catch err
+        assert (err.identifier, 'ob_simulink:SolverSubstituted');
+        assert (err.message, sprintf (['sim: Solver ''%s'' is not implemented in Octave Blocks; ' ...
+                                       'this run uses %s'], substitutes{k,:}));
+      end_try_catch
+    endfor
+    for solver = {'ode45', 'ode4', 'ode15s', 'VariableStepAuto'}
+      set_param ('term', 'Solver', solver{1});
+      sim ('term', 'StopTime', '1', 'FixedStep', '0.5');   % no warning
+    endfor
+  unwind_protect_cleanup
+    warning (substituted.state, 'ob_simulink:SolverSubstituted');
+  end_unwind_protect
+  % As a warning, the substituted run completes and reports both names.
   set_param ('term', 'Solver', 'ode113');
+  quiet = warning ('off', 'ob_simulink:SolverSubstituted');
   out = sim ('term', 'StopTime', '1', 'FixedStep', '0.5');
+  warning (quiet);
   assert ({out.SimulationMetadata.Solver, out.SimulationMetadata.ModelInfo.SolverInfo.Solver}, {'ode45', 'ode113'});
-  cases += 2;
+  cases += 3;
 
   % Models saved before the Simulink R2026b names still load and behave
   % as before (Step Before/After, Ramp Slope/Start, Rate Limiter

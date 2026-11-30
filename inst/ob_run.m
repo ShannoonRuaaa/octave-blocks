@@ -7,12 +7,15 @@ function result = ob_run (model, t, options = struct ())
     error ('ob_run: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
+  fallback = [];
   if (! isequal (options.accelerate, false))
     % Compiled C through a cached MEX build (ob_accelerate).  'auto' falls
     % back to interpretation only when the model is outside the C subset, no
     % compiler is available, or a Transport Delay history outgrows every
     % compiled capacity tried; other runtime failures of the C model are
-    % errors (the interpreter would fail the same way).
+    % errors (the interpreter would fail the same way).  The result records
+    % whether it was accelerated and, after a fallback, why not
+    % (accelerated, accelerate_fallback), so nothing is substituted silently.
     try
       result = ob_accelerate (model, t, options);
       return;
@@ -23,6 +26,7 @@ function result = ob_run (model, t, options = struct ())
                                              'octave_blocks:accelerate_capacity'})))
         rethrow (err);
       endif
+      fallback = struct ('identifier', err.identifier, 'message', err.message);
     end_try_catch
   endif
   runtime = ob_runtime_init (model, t(1), options);
@@ -49,4 +53,6 @@ function result = ob_run (model, t, options = struct ())
       result.values(:, item.path) = values(:, item.outputs(1));
     endif
   endfor
+  result.accelerated = false;
+  result.accelerate_fallback = fallback;
 endfunction

@@ -205,7 +205,9 @@ acceptance criterion and a size (S/M/L/XL).
   `inst/` (one due to move to private) and 3 in `inst/examples/` have no help,
   and the help of `octave_blocks` comes after a code line, so `help` cannot
   reach it. **M**
-- [ ] No silent substitutions. Acceptance: when the command API runs `ode23`,
+- [x] No silent substitutions ([SIMULINK_API.md](SIMULINK_API.md) solvers,
+  [CODEGEN.md](CODEGEN.md) fallback; asserted in `test_ob_simulink_api` and
+  `test_ob_accelerate`). Acceptance: when the command API runs `ode23`,
   `ode113`, `ode23s`, `ode23t` or `ode23tb` with another solver, or
   `FixedStepAuto` with RK4, it raises the identified warning
   `ob_simulink:SolverSubstituted` naming the substitute (`ode1`, `ode2` and

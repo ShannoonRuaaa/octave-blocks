@@ -1,3 +1,13 @@
+Octave Blocks (unreleased)
+
+ ** No silent substitutions. sim raises the warning
+    ob_simulink:SolverSubstituted, naming the solver that ran, when ode23,
+    ode113, ode23s, ode23t, ode23tb or FixedStepAuto integrates continuous
+    states with another solver. ob_run results gain the fields accelerated
+    and accelerate_fallback, which records why accelerate = 'auto'
+    interpreted a model.
+
+
 Octave Blocks 0.3.0
 
 Adds cached compiled acceleration, flat adaptive C export, Transport Delay,
