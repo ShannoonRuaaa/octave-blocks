@@ -72,7 +72,7 @@ endfunction
 
 function build (name, block, source_rate = '')
   % Clock -> [optional Zero-Order Hold at SOURCE_RATE] -> BLOCK -> Out1.
-  ob_simulink ('bdclose', 'all');
+  if (ob_simulink ('bdIsLoaded', name)), ob_simulink ('close_system', name, 0); endif
   new_system (name);
   add_block ('simulink/Sources/Clock', [name '/t']);
   from = 't';
