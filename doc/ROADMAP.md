@@ -76,7 +76,10 @@ acceptance criterion and a size (S/M/L/XL).
     not count.
 
   **M**
-- [ ] Performance claims. Acceptance: every speed or timing figure in
+- [x] Performance claims (remeasured 2026-11-30 in
+  [CODEGEN.md](CODEGEN.md#accelerated-simulation) with
+  `tests/benchmarks/accelerator-20261130/`; RUNTIME_PERFORMANCE.md is archived
+  and the older VALIDATION.md figures are marked superseded). Acceptance: every speed or timing figure in
   [CODEGEN.md](CODEGEN.md), [VALIDATION.md](VALIDATION.md) and
   [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) (for example 2.74x
   interpreted, 66–261x accelerated, the warm-call timings) is remeasured with

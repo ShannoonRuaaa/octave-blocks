@@ -349,26 +349,13 @@ audit job's log was likewise rewritten after the summary. `test_ob_dmperm_order`
 in the audit job's list, prints nothing, so the log does not confirm it
 directly (the suites listed before and after it printed their passes).
 
-Performance on the final code:
-
-- Interpreter (`benchmarks/benchmark_ob_engine`, interleaved, bit-identical
-  results): 2.74x geometric mean against the engine before the speed work,
-  2.1–4.9x per case except `conditional_rk4` (1.5x); the second pass added
-  1.28x over the first. See [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md).
-- Accelerator (`benchmarks/benchmark_ob_accelerator`): 8 of the 9 benchmark
-  cases are accelerated (`control_zc_ode45`, ode45 with zero crossings, stays
-  interpreted), 66–261 times faster than the interpreter, scaled error 0
-  against interpreted runs. See [CODEGEN.md](CODEGEN.md#accelerated-simulation).
-- Against Simulink 26.2 (`simulink-benchmark-reference.json`): warm `sim()`
-  0.10–0.14 s, Fast Restart 0.026–0.046 s. The interpreter is roughly 25–165
-  times slower than warm `sim()` (32–165 in this gate's run, 25–142 in
-  [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) run D; Mackey-Glass is
-  the slowest case). Warm accelerated calls take 0.14–0.30 times
-  Simulink's warm `sim()` time, except Mackey-Glass, whose `.m` Function is
-  called back into Octave (about 2.2 times).
-
-Timings come from a shared machine; only the interleaved ratios are
-meaningful.
+Performance: the timing figures this run reported were made on a shared
+machine and are superseded by the 2026-11-30 remeasurement in
+[CODEGEN.md](CODEGEN.md#accelerated-simulation) (five separate runs,
+medians, environment and raw samples in
+[tests/benchmarks/accelerator-20261130/](../tests/benchmarks/accelerator-20261130/)).
+The interpreter speed-up history is kept in
+[archive/RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md).
 
 ## Live Simulink parity — 2026-11-21
 

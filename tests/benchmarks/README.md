@@ -93,10 +93,8 @@ times. Fields named in `'ignore_fields'` (default `runtime_info` and
 times, ratios, the geometric-mean speedup and whether the versions were
 bit-identical.
 
-Final measurements are in [RUNTIME_PERFORMANCE.md](../../doc/archive/RUNTIME_PERFORMANCE.md):
-2.74x geometric mean against the engine before the speed work (2.1–4.9x per
-case, 1.5x for `conditional_rk4`), 1.28x for the second pass over the first,
-bit-identical results.
+The 2026-11 speed-up measurements are archived in
+[RUNTIME_PERFORMANCE.md](../../doc/archive/RUNTIME_PERFORMANCE.md).
 
 ### Accelerator
 
@@ -106,6 +104,9 @@ interpreted and accelerated runs (A B B A) and takes the median of `repeats`
 warm accelerated calls. When `simulink-benchmark-reference.json` exists it
 adds Simulink's recorded `sim()` times and the largest difference from
 Simulink's outputs. Eight of the nine cases are accelerated
-(`control_zc_ode45`, ode45 with zero crossings, stays interpreted), 66–261
-times faster than the interpreter with identical results; see
-[CODEGEN.md](../../doc/CODEGEN.md#accelerated-simulation).
+(`control_zc_ode45`, ode45 with zero crossings, stays interpreted). For
+figures with at least five samples, run it in several separate Octave
+processes (each records its raw samples) and combine the reports with
+`summarize_accelerator (RUNS, ENVIRONMENT, OUTPUT)`; the 2026-11-30
+measurement in [accelerator-20261130/](accelerator-20261130/) and
+[CODEGEN.md](../../doc/CODEGEN.md#accelerated-simulation) was made that way.

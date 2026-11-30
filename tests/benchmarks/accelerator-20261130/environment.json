@@ -1,0 +1,10 @@
+{
+  "revision": "3dd5fb8",
+  "cpu": "AMD Ryzen 7 7700X 8-Core Processor",
+  "logical_processors": 16,
+  "memory_gb": 31.3,
+  "os": "Microsoft Windows 11 Home 10.0.26300",
+  "octave": "11.3.0",
+  "compiler": "gcc.exe (GCC) 15.2.0",
+  "protocol": "benchmark_ob_accelerator(5) in 5 separate octave-cli processes, nothing else running"
+}
