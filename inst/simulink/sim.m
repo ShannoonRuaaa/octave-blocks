@@ -18,8 +18,10 @@ function varargout = sim (varargin)
   %   'Param', VALUE
   %             configuration overrides for this run: StartTime, StopTime,
   %             Solver, FixedStep, RelTol, AbsTol, MaxStep, ZeroCrossControl,
-  %             SaveFormat, ReturnWorkspaceOutputs and SimulationMode
-  %             ('normal', 'accelerator' or 'rapid-accelerator').
+  %             SaveFormat, ReturnWorkspaceOutputs, SimulationMode
+  %             ('normal', 'accelerator' or 'rapid-accelerator'), and
+  %             LoadExternalInput ('on' feeds the root In1 ports from
+  %             ExternalInput, a [t u] matrix or a structure with time).
   %             SaveOutput, SaveTime and SrcWorkspace are ignored.
   %
   % Outputs:

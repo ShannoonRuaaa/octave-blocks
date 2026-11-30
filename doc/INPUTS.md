@@ -5,6 +5,10 @@ numbers select entries in the root model's `inputs` cell array. Nested Inports
 continue to receive signals from their enclosing subsystem wires. Input data
 belongs to the root model and is saved with it.
 
+In the command API, `sim`'s `LoadExternalInput`/`ExternalInput` and the From
+Workspace block build these tables from workspace variables
+([SIMULINK_API.md](SIMULINK_API.md#external-input-data)).
+
 ## Configure a sampled signal
 
 ```octave

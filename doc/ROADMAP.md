@@ -392,7 +392,7 @@ limitations page.
   - Each block has a row in the SIMULINK_API.md library table.
 
   **M**
-- [ ] External input data. Acceptance: `sim` accepts `LoadExternalInput` and
+- [x] External input data. Acceptance: `sim` accepts `LoadExternalInput` and
   `ExternalInput` (an `[t u]` matrix or a struct with time), and From
   Workspace is accepted with `VariableName`, `SampleTime` 0, `Interpolate` on
   and `OutputAfterFinalValue` "Holding final value" or "Extrapolation"; other

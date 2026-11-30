@@ -18,6 +18,10 @@ and available help.
     at an explicit rate), Memory (an inherited-rate Unit Delay, in discrete
     models) and Delay (a chain of DelayLength Unit Delays).
 
+ ** sim accepts LoadExternalInput and ExternalInput ([t u] matrices or
+    structures with time) for root In1 ports, and add_block accepts From
+    Workspace; both feed linearly interpolated ob_input_signal tables.
+
  ** The help of every proposed stable function (doc/API.md candidates)
     gives a usage line, its inputs, outputs and a runnable example, and
     ob_run documents every option and result field; test_ob_help_text
