@@ -198,6 +198,11 @@ acceptance criterion and a size (S/M/L/XL).
   - The schema is documented in `doc/MODEL_FORMAT.md`.
 
   **M**
+
+  Status: `format_version` and the guarded loader (PR #14), and fixtures from
+  `v0.2.0-preview.1`, `v0.2.1-preview.1` and 0.3.0 with their outputs,
+  reproduced exactly by `test_ob_model_fixtures` (release-contract stage).
+  Open: the 0.9.0 release-candidate set and its 1.0.0 re-save.
 - [ ] Frozen public API. Acceptance:
   - `doc/API.md` marks every function in `inst/`, `inst/simulink/` and
     `inst/examples/` as stable or experimental.
