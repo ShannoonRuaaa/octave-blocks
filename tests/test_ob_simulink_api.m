@@ -884,7 +884,9 @@ function test_ob_simulink_api ()
                                        'this run uses %s'], substitutes{k,:}));
       end_try_catch
     endfor
-    for solver = {'ode45', 'ode4', 'ode15s', 'VariableStepAuto'}
+    quiet_solvers = {'ode45', 'ode4', 'VariableStepAuto'};
+    if (ob_ode15s_available ()), quiet_solvers{end+1} = 'ode15s'; endif   % needs SUNDIALS IDA
+    for solver = quiet_solvers
       set_param ('term', 'Solver', solver{1});
       sim ('term', 'StopTime', '1', 'FixedStep', '0.5');   % no warning
     endfor
