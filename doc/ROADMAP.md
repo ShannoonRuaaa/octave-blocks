@@ -234,6 +234,13 @@ acceptance criterion and a size (S/M/L/XL).
     list the same functions, and that the documented result fields exist.
 
   **M**
+
+  Status: the inventory, the package organization, the data structures
+  (model, `ob_run` result, `ob_scope_data`, `sim` output with the Dataset
+  layout) and the deprecation rule ([RELEASING.md](RELEASING.md#version-numbers))
+  are documented, and `test_ob_api_contract` checks the inventory and every
+  documented field. Open: deciding which `candidate` entries become
+  `stable` (the rest `experimental`), which is the freeze itself.
 - [x] Help text (usage, inputs, outputs and an example for every API.md
   candidate; `test_ob_help_text` in the release-contract stage). Acceptance: every stable function returns at least a usage
   line, inputs, outputs and one example from `help`, and a test enforces it.

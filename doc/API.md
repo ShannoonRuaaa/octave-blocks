@@ -1,8 +1,8 @@
 # Public API inventory and proposed stability policy
 
-**Development draft: not a 1.0 release or a frozen API contract.** These
-changes are not fully tested and will be verified on another machine.
-See [proposal review and verification plan](archive/V1_PROPOSAL_REVIEW.md).
+**Development draft: not a 1.0 release or a frozen API contract.** The 1.0
+candidate's verification is recorded in [VALIDATION.md](VALIDATION.md); the
+choice of which candidates become stable is still open.
 
 The inventory below covers every installed function. A **candidate** is
 proposed for stability at a future 1.0 release; it remains a development API
@@ -15,6 +15,75 @@ bug fixes recorded in [NEWS](../NEWS). Removal would require a major release
 after at least one minor release with an identified deprecation warning.
 This describes the target policy, not evidence of completed compatibility
 verification.
+
+## Data structures
+
+These structures are part of the proposed stable API: within 1.x their
+documented fields keep their names and meaning (the rules are in
+[RELEASING.md](RELEASING.md#version-numbers)). New fields may be added.
+`test_ob_api_contract` checks that every field in the tables below exists.
+
+### Model
+
+A model is a struct with `blocks`, a struct array, and `edges`; the file
+format around it is in [MODEL_FORMAT.md](MODEL_FORMAT.md).
+
+| Model field | Content |
+| --- | --- |
+| `blocks` | struct array; each block has `type` (block type name), `value` (its parameter: a number, a struct or a child model for a Subsystem), `name`, and `x`, `y` (editor position in the unit square); Function blocks may add `outputs` (output count) |
+| `edges` | N-by-4 `[source source_port target target_port]` rows, or legacy N-by-2 `[source target]` rows (`ob_edges` returns the four-column form) |
+| `inputs` | optional cell array of root input signals, one per root Inport number (`ob_input_signal`) |
+| `sample_times` | optional N-by-2 `[period offset]` rows, one per block |
+| `execution` | in a Subsystem's child model: optional execution settings (mode, states, outputs, initial outputs, control) |
+
+### `ob_run` result
+
+| Result field | Content |
+| --- | --- |
+| `t` | output times, a column vector |
+| `values` | cell array `values{sample, block}`: the first output of each root block |
+| `flat_values` | cell array of every compiled (flattened) block's first output, one row per time |
+| `order` | execution order of the compiled blocks |
+| `solver` | name of the solver used |
+| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate`) |
+| `integration_steps` | integration intervals, summed across solver restarts |
+| `signal_map` | struct array mapping hierarchy paths to `flat_values` columns |
+| `block_paths` | hierarchy path of each compiled block |
+| `compiled_model` | the flattened model that ran |
+| `inputs` | normalized root input tables |
+| `sample_hits` | discrete hit times of each compiled block |
+| `sample_times` | `[period offset]` of each compiled block |
+| `events` | located zero-crossing events (empty unless `zero_crossings`) |
+| `accelerated` | true when compiled C produced the result |
+| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model |
+
+`ob_scope_data (result, path, port)` returns a numeric matrix with one row
+per output time; a matrix signal's elements become columns in Octave column
+order. `path` is a root block index or a hierarchy path such as `[1 2]`
+(block 2 inside root subsystem 1); `port` defaults to 1.
+`ob_signal_values` returns the same samples as a cell column.
+
+### `sim` output
+
+`sim` returns a struct (Simulink returns a `SimulationOutput` object); the
+complete description, including the Array, Structure and StructureWithTime
+formats, is in [SIMULINK_API.md](SIMULINK_API.md#simulation-output).
+
+| Output field | Content |
+| --- | --- |
+| `tout` | output times |
+| `yout` | root Out1 signals in the model's `SaveFormat` (with `Dataset`, a Dataset-like struct) |
+| `logsout` | Scope signals (only when a Scope was logged); with `Dataset`, a Dataset-like struct |
+| `who` | sorted names of the logged variables |
+| `ErrorMessage` | empty after a successful run |
+| `SimulationMetadata` | `ModelName`, `Solver`, `IntegrationSteps`, `Events`, `ModelInfo` (`SolverInfo`, `StartTime`, `StopTime`, `SimulationMode`), `TimingInfo`, `Accelerated`, `ExecutionInfo` |
+| `result` | the full `ob_run` result |
+
+A Dataset-like `yout` or `logsout` has `Name`, `numElements`, `Elements` and
+the access functions `getElement`, `get` and `getElementNames`. Each element
+has `Name`, `PropagatedName`, `BlockPath`, `PortType`, `PortIndex` and
+`Values`, a timeseries-like struct with `Name`, `Time`, `Data`,
+`IsTimeFirst` and `Length` ([SIMULINK_API.md](SIMULINK_API.md#dataset-output)).
 
 ## Installed function inventory
 
@@ -118,32 +187,19 @@ Command wrappers in `inst/simulink/` are available only after
 | `set_param` | candidate | `inst/simulink/` |
 | `sim` | candidate | `inst/simulink/` |
 
-## Data returned by the current implementation
+## Saved models
 
-- **Model:** scalar struct with `blocks` and `edges`. Blocks contain
-  `type`, `value`, `name`, `x`, `y`, and may have `outputs`,
-  `algebraic_initial` or command-API metadata. Edges are legacy
-  `[source target]` rows or `[source source_port target target_port]`
-  rows. Optional fields include `sample_times`, `inputs` and `execution`.
-- **`ob_run` result:** `t`, `values`, `flat_values`, `order`,
-  `solver`, `solver_options`, `integration_steps`, `signal_map`,
-  `block_paths`, `compiled_model`, `inputs`, `sample_hits`,
-  `sample_times` and `events`. `t` is a column; `values` is a cell
-  array indexed by output time and root block, whereas `flat_values`
-  corresponds to the compiled model. A root block's entry in `values`
-  represents its first output; use `ob_signal_values` for other ports.
-- **`ob_scope_data`:** a numeric matrix with one row per requested output
-  time and one column per signal element, flattened in column-major order.
-- **`sim` output:** `tout`, `yout`, `logsout`, `who`,
-  `ErrorMessage`, `SimulationMetadata`, `result` and any To Workspace
-  variables. `SaveFormat` controls the representation of `yout`;
-  see [Dataset output](SIMULINK_API.md#dataset-output). Dataset-like structs
-  expose `numElements`, `getElement`, `get` and `getElementNames`.
-- **Saved model:** [MODEL_FORMAT.md](MODEL_FORMAT.md) defines the version
-  marker and legacy normalization. A schema marker alone does not prove
-  that all historical model files or future releases remain compatible.
+[MODEL_FORMAT.md](MODEL_FORMAT.md) defines the version marker and legacy
+normalization; models saved by every earlier release are reloaded and
+compared by `test_ob_model_fixtures`. The structures returned by the
+implementation are in [Data structures](#data-structures).
 
 ## Selected implemented diagnostic identifiers
+
+Every rejection of the command API, C export and the accelerator carries an
+identifier; the complete lists are in
+[SIMULINK_API.md](SIMULINK_API.md#error-identifiers) and
+[CODEGEN.md](CODEGEN.md#error-identifiers). Others:
 
 | Identifier | Meaning |
 | --- | --- |
