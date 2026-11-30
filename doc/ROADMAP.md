@@ -87,7 +87,8 @@ acceptance criterion and a size (S/M/L/XL).
 
 ### Platforms
 
-- [ ] Octave version policy. Acceptance: the interpreter always uses the
+- [x] Octave version policy ([VALIDATION.md](VALIDATION.md#tested-octave-versions);
+  `test_ob_ode45_agreement`). Acceptance: the interpreter always uses the
   ported Dormand–Prince `ode45` path, removing the exact
   `strcmp (OCTAVE_VERSION, '11.3.0')` gate in
   `inst/private/ob_dormand_prince.m`. [VALIDATION.md](VALIDATION.md) gains a

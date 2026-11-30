@@ -512,11 +512,11 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
 endfunction
 
 function yes = lean_ode45 (options, maxstep)
-  % ob_dormand_prince reproduces this Octave's ode45 for double tolerances
-  % and step bounds; other classes keep ode45's own validation and arithmetic.
+  % ob_dormand_prince (Octave 11.3's ode45 algorithm, which C export also
+  % uses) runs for double tolerances and step bounds on every Octave
+  % version; other classes keep ode45's own validation and arithmetic.
   yes = strcmp (options.solver, "ode45") && isa (options.reltol, "double") ...
-        && isa (options.abstol, "double") && isa (maxstep, "double") ...
-        && ob_dormand_prince ("available");
+        && isa (options.abstol, "double") && isa (maxstep, "double");
 endfunction
 
 function value = adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, template, end_time, flat_ids, program, plan)

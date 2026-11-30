@@ -32,16 +32,13 @@ function [times, solution] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol,
   % The 'init' and 'done' OutputFcn calls are not made: the engine's
   % monitors ignore every call with a flag.
   %
-  % ob_dormand_prince ('available') says whether this Octave's ode45 is the
-  % reproduced one (Octave 11.3); callers use ode45 itself otherwise.
+  % The interpreter uses it on every Octave version, so interpreted ode45
+  % runs follow the same algorithm as exported and accelerated C
+  % (ob_c_ode45_lines) whatever ode45 the installed Octave has;
+  % test_ob_ode45_agreement checks the three against each other on each
+  % tested Octave version (doc/VALIDATION.md).
   % Returns times (column) and solution (one row per time) like ode45's
   % [t, y] outputs.
-  persistent available;
-  if (ischar (fcn))
-    if (isempty (available)), available = strcmp (OCTAVE_VERSION, '11.3.0'); endif
-    times = available;
-    return;
-  endif
   persistent a = [0           0          0           0        0          0;
                   1/5         0          0           0        0          0;
                   3/40        9/40       0           0        0          0;

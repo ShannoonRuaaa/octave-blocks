@@ -1,5 +1,47 @@
 # Validation report
 
+## Tested Octave versions
+
+The interpreter runs `ode45` through `ob_dormand_prince` (Octave 11.3's
+algorithm) on every Octave version, the same algorithm exported and
+accelerated C use. `test_ob_ode45_agreement` (accelerator stage) compares
+interpreted, strict-C99 exported and accelerated `ode45` on seven flat
+models at the documented 1e-9 scaled tolerance. `DESCRIPTION` `Depends`
+names the oldest version listed here.
+
+| Octave | Platform and build | ode45 agreement | Stages |
+| --- | --- | --- | --- |
+| 11.3.0 | Windows 11, GNU Octave installer (MinGW gcc 15.2.0, SUNDIALS) | passes | all 21 (entries below) |
+| 11.3.0 | WSL 2 Ubuntu 26.04.1, source build with SUNDIALS IDA, gcc 15.2.0 | passes, worst 8.3e-13 (C and accelerated) | all 20 non-editor (2026-11-24 entry) |
+| 11.1.0 | WSL 2 Ubuntu 26.04.1, Ubuntu's `octave` package (no SUNDIALS IDA), gcc 15.2.0 | passes, worst 8.3e-13 (C and accelerated) | 13 of 20; the other 7 stop only at `ode15s` cases |
+
+`ode15s` needs an Octave built with SUNDIALS IDA (`DESCRIPTION`
+`SystemRequirements`); without it `ob_run` raises
+`ob_run:ode15sUnavailable`. The editor is verified on Windows only.
+
+## Octave version policy — 2026-11-30
+
+Branch `feature/octave-version-policy` (`861a330`, then `7f48394`, which
+changes only the Dormand–Prince BIST and docs), on the desktop test machine.
+
+- The exact `strcmp (OCTAVE_VERSION, '11.3.0')` gate is gone: the
+  interpreter uses `ob_dormand_prince` on every version. Its bit-identity
+  BIST against the installed `ode45` still runs on 11.3.0, the version it
+  reproduces; its monitor-stop check runs everywhere.
+- **Windows**, Octave 11.3.0: `Run-Tests.ps1 -Stages
+  accelerator,systems,engine` (`861a330`) and `-Stages embedded`
+  (`7f48394`) pass with unchanged source; the agreement test runs in the
+  accelerator stage.
+- **Linux**, WSL 2 Ubuntu 26.04.1: `test_ob_ode45_agreement` passes on
+  Ubuntu's Octave 11.1.0 and on the source-built 11.3.0 with identical
+  worst errors. `tests/run-tests-linux.sh` on 11.1.0 passes 13 stages
+  (audit, embedded, api, builders, reference-conditional,
+  reference-benchmarks, package and all six strict C99 stages). Engine,
+  conditional, events, systems, performance, reference-extended and
+  accelerator each stop at their first `ode15s` case with
+  `ob_run:ode15sUnavailable`, as on 2026-11-24; those suites stop at the
+  first failure, so their later checks are not run on 11.1.0.
+
 ## Linux on Octave 11.3.0 with SUNDIALS — 2026-11-24
 
 Revision `f544809` (`main`), WSL 2 Ubuntu 26.04.1 on the desktop test

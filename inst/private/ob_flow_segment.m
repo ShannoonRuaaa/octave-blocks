@@ -60,9 +60,9 @@ function [next, count, times, samples] = ob_flow_segment (model, edges, order, i
   last_monitored_time = begin;
   maxstep = min (options.maxstep, duration);
   if (strcmp (options.solver, 'ode45') && isa (options.reltol, 'double') ...
-      && isa (options.abstol, 'double') && isa (maxstep, 'double') ...
-      && ob_dormand_prince ('available'))
-    % ode45 itself, without its per-call option handling (ob_dormand_prince).
+      && isa (options.abstol, 'double') && isa (maxstep, 'double'))
+    % Octave 11.3's ode45 algorithm, without its per-call option handling
+    % (ob_dormand_prince), on every Octave version.
     output = [];
     if (! isempty (monitor)), output = @accepted_output; endif
     [elapsed, solution] = ob_dormand_prince (@elapsed_rhs, 0, duration, initial, ...
