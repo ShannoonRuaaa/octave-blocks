@@ -1,3 +1,13 @@
+Octave Blocks (unreleased)
+
+ ** Interpreted ode45 runs use the same Dormand-Prince algorithm as exported
+    and accelerated C on every Octave version (it was limited to Octave
+    11.3.0). test_ob_ode45_agreement checks interpreted, C and accelerated
+    ode45 against each other; it passes on Octave 11.3.0 (Windows, Linux)
+    and 11.1.0 (Linux). DESCRIPTION now depends on Octave >= 11.1.0;
+    ode15s needs an Octave built with SUNDIALS IDA.
+
+
 Octave Blocks 0.3.0
 
 Adds cached compiled acceleration, flat adaptive C export, Transport Delay,
