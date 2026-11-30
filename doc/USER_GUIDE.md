@@ -178,7 +178,8 @@ plot (ob_last_result.t, cell2mat (ob_last_result.values(:, 3)));
 `sim` returns a Simulink-like output with `tout`, `yout`, `logsout` and
 `SimulationMetadata`. With `SaveFormat` `Dataset`, `yout` and `logsout` are
 Dataset-like structs with access functions (`getElement`, `get`,
-`getElementNames`) and a `numElements` field. Those function handles cannot be saved in a MAT file: remove
+`getElementNames`) and a `numElements` field. Those function handles cannot
+be saved in a MAT file: remove
 them before `save`, and rebuild the Dataset after `load` with
 `ob_simulink ('dataset', s)`. See
 [SIMULINK_API.md](SIMULINK_API.md#dataset-output).
