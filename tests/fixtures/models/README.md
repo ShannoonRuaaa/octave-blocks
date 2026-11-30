@@ -10,6 +10,7 @@ discrete models, 10·RelTol·max(1,|y|) for adaptive solvers.
 | `0.2.0-preview.1` | tag `v0.2.0-preview.1` | editor example, oscillator (rk4 and ode45), conditional, multirate |
 | `0.2.1-preview.1` | tag `v0.2.1-preview.1` | the same set |
 | `0.3.0` | tag `v0.3.0` | the same set and a command-API model saved with `save_system` |
+| `0.9.0` | release candidate commit `7c9c534` (to be tagged `v0.9.0`) | the same set |
 
 Each `<name>.mat` is the saved model file; `<name>.expected.mat` holds the
 times, Scope paths and traces, solver and release. They were made on
@@ -24,5 +25,5 @@ addpath ('tests/fixtures/models');
 make_fixtures ('tests/fixtures/models/0.3.0', 'v0.3.0', true);
 ```
 
-The 0.9.0 release candidate adds its own set, re-saved by 1.0.0 as the
-reference for 1.x (doc/ROADMAP.md, "Versioned model files").
+The 0.9.0 set was saved from the release-candidate commit with this
+repository's own code; 1.0.0 re-saves it as the reference for 1.x (doc/ROADMAP.md, "Versioned model files").
