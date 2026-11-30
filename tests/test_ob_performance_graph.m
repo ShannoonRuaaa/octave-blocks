@@ -88,7 +88,8 @@ function compare_orders (model, allow_loops)
   try
     [actual,new_edges,new_stateful,new_loops] = ob_execution_order(model,allow_loops);
   catch err
-    actual_error = err.message;
+    % The legacy oracle predates naming the blocks of a rejected loop.
+    actual_error = regexprep (err.message, ' through .*$', '');
   end_try_catch
   assert(strcmp(actual_error,expected_error));
   if (isempty(expected_error))

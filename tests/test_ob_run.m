@@ -85,5 +85,52 @@ function test_ob_run ()
   matrix_model.edges = [1 3; 2 3; 3 4];
   result = ob_run (matrix_model, [0 1]);
   assert (isequal (result.values{end, 4}, [8 2; 3 1]));
+  check_named_errors ();
   disp ("Octave Blocks engine tests passed");
+endfunction
+
+function check_named_errors ()
+  % Validation errors name the block (index, name and type) and the port.
+  model = ob_example (); model.blocks(3).name = 'Display'; model.edges = [1 2];
+  expect_error (@() ob_run (model, 0:1), ["block 3 'Display' (Scope) has 0 inputs; expected 1 to 1 " ...
+                                          "with contiguous ports (input port 1 is not connected)"]);
+  model = ob_example (); model.blocks(3).type = 'Sum'; model.blocks(3).name = 'Adder';
+  model.blocks(3).value = []; model.edges = [1 1 2 1; 2 1 3 2];   % only input 2 is wired
+  expect_error (@() ob_run (model, 0:1), "block 3 'Adder' (Sum) has 1 inputs; expected 2 to 2");
+  expect_error (@() ob_run (model, 0:1), "(input port 1 is not connected)");
+  model = ob_example (); model.blocks(2).name = 'Amplifier'; model.edges = [1 1 2 1; 2 3 3 1];
+  expect_error (@() ob_validate_model (model), "block 2 'Amplifier' (Gain) output port 3 does not exist");
+  model = ob_example (); model.blocks(2).name = 'Amplifier'; model.blocks(2).value = 'x';
+  expect_error (@() ob_validate_model (model), "block 2 'Amplifier' (Gain) needs a nonempty finite real numeric value");
+  % Default names equal to the type are not repeated.
+  model = ob_example (); model.blocks(2).value = 'x';
+  expect_error (@() ob_validate_model (model), "block 2 (Gain) needs a nonempty");
+  % Algebraic loops: an unsupported member, and (for C export, which needs
+  % a stateful block in every loop) the blocks of the loop.
+  loop = ob_example ();
+  loop.blocks(1).type = 'Sum'; loop.blocks(1).value = []; loop.blocks(1).name = 'Loop sum';
+  loop.blocks(2).type = 'Saturation'; loop.blocks(2).value = [-1 1]; loop.blocks(2).name = 'Clamp';
+  loop.blocks(4) = loop.blocks(3); loop.blocks(4).type = 'Constant'; loop.blocks(4).value = 1;
+  loop.blocks(4).name = 'One';
+  loop.edges = [4 1 1 1; 2 1 1 2; 1 1 2 1; 2 1 3 1];
+  expect_error (@() ob_run (loop, 0:1), "algebraic loop contains unsupported block 2 'Clamp' (Saturation)");
+  loop.blocks(2).type = 'Gain'; loop.blocks(2).value = 0.5; loop.blocks(2).name = 'Feedback';
+  expect_error (@() ob_codegen (loop, [tempname() '.c']), ...
+                "algebraic loop without a stateful block through block 1 'Loop sum' (Sum), block 2 'Feedback' (Gain)");
+  % A signal whose shape does not match a discrete state.
+  model = ob_example ();
+  model.blocks(1).type = 'Constant'; model.blocks(1).value = [1 2];
+  model.blocks(2).type = 'Unit Delay'; model.blocks(2).value = 0; model.blocks(2).name = 'Hold';
+  expect_error (@() ob_run (model, 0:0.1:0.3), ...
+                "discrete input at block 2 'Hold' (Unit Delay) must be finite, real, and match its state shape");
+endfunction
+
+function expect_error (callback, fragment)
+  try
+    callback ();
+  catch err
+    assert (! isempty (strfind (err.message, fragment)), 'expected "%s" in: %s', fragment, err.message);
+    return;
+  end_try_catch
+  error ('test_ob_run: expected an error containing "%s"', fragment);
 endfunction

@@ -14,7 +14,8 @@ function model = ob_quantizer (interval = 0.5, Ts = 0, offset = 0)
 %   scalar INTERVAL).  For a vector input with Ts > 0 pass the interval
 %   expanded to the input's shape, e.g. repmat(0.5, 1, n); otherwise the
 %   engine's Rate Transition hold stops the run with "ob_run: discrete
-%   input at block N must be finite, real, and match its state shape",
+%   input at block N 'NAME' (Rate Transition) must be finite, real, and
+%   match its state shape",
 %   where Simulink would accept the scalar.
 %
 %   Built from a Constant, C-mapped rdivide and round Functions and a Gain
