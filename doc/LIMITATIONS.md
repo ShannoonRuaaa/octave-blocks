@@ -53,6 +53,7 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
 | Rate Transition modes | Require explicit input/output rates through the builder or API extension. Integrity-off continuous consumers still see an output-rate hold. |
 | Function-call and broader subsystem families | Not implemented; sampled/continuous enable, trigger and supported reset modes cover only their documented cases. |
 | Fcn expressions and the MATLAB Function block | An Fcn `Expr` must be a function name or `name(u)`, and MATLAB Fcn names a function; general expressions and MATLAB Function block code are unsupported. Write the expression as an `.m` function on the Octave path (C export maps only supported builtins). |
+| Zero-Order Hold and Memory | A Zero-Order Hold needs an explicit `SampleTime` (Simulink's inherited default is refused by `sim`); Memory runs only in models without continuous states. Use a Rate Transition or Unit Delay with an explicit period otherwise. |
 | Atomic, If/If Action and Switch Case subsystems | Not implemented. Use virtual subsystems, enabled/triggered/resettable subsystems, or Switch and Multiport Switch blocks to select signals. |
 | Unconnected required inputs | Rejected with the block and port named; connect an explicit input such as a Constant or Ground. |
 | Nonfinite signals | The interpreter passes NaN and Inf to Scopes; C export and the accelerator stop on a nonfinite C-mapped signal (`octave_blocks:accelerate_runtime`, also under `'auto'`). Guard the signal (for example with Saturation) or run interpreted. |

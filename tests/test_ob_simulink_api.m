@@ -1088,7 +1088,7 @@ function test_ob_simulink_api ()
   close_system ('mw', 0);
   new_system ('un');
   for path = {'simulink/Continuous/Integrator, Second-Order Limited', 'simulink/Signal Routing/Bus Creator', ...
-              'simulink/Discrete/Zero-Order Hold', 'simulink/Discrete/Transfer Fcn First Order'}
+              'simulink/Discrete/Discrete Filter', 'simulink/Discrete/Transfer Fcn First Order'}
     assert_error (@() add_block (path{1}, 'un/B'), 'not supported by Octave Blocks');
   endfor
   close_system ('un', 0);

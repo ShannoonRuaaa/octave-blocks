@@ -14,6 +14,10 @@ modeling utilities and examples, and make the editor's help reachable.
 Package layout checks now enforce unique function names, matching catalogs
 and available help.
 
+ ** The command API maps Simulink's Zero-Order Hold (a Rate Transition hold
+    at an explicit rate), Memory (an inherited-rate Unit Delay, in discrete
+    models) and Delay (a chain of DelayLength Unit Delays).
+
  ** The help of every proposed stable function (doc/API.md candidates)
     gives a usage line, its inputs, outputs and a runnable example, and
     ob_run documents every option and result field; test_ob_help_text

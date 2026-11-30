@@ -374,7 +374,10 @@ change. They are planned for 1.0 but do not block it: anything unfinished at
 the 0.9.0 release candidate moves to After 1.0 and gets a line on the
 limitations page.
 
-- [ ] Zero-Order Hold, Memory and Delay (N samples, with InitialCondition).
+- [x] Zero-Order Hold, Memory and Delay (N samples, with InitialCondition)
+  ([SIMULINK_API.md](SIMULINK_API.md#library-blocks); `test_ob_discrete_blocks`
+  checks closed-form difference equations in interpreted, accelerated and C
+  runs, three cases each, as no Simulink traces of them are recorded yet).
   Acceptance:
   - `add_block` maps them onto a Rate Transition with an explicit period, an
     inherited-rate Unit Delay and a Unit Delay chain.

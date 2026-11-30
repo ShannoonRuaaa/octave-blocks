@@ -367,6 +367,12 @@ function meta = library_block (source)
       kind = 'Fcn'; params = P('Expr', 'sin(u)');
     case {'simulink/Discrete/Unit Delay', 'built-in/UnitDelay'}
       kind = 'UnitDelay'; params = P('InitialCondition', '0', 'SampleTime', '-1');
+    case {'simulink/Discrete/Zero-Order Hold', 'built-in/ZeroOrderHold'}
+      kind = 'ZeroOrderHold'; params = P('SampleTime', '-1');
+    case {'simulink/Discrete/Memory', 'built-in/Memory'}
+      kind = 'Memory'; params = P('InitialCondition', '0');
+    case {'simulink/Discrete/Delay', 'simulink/Commonly Used Blocks/Delay', 'built-in/Delay'}
+      kind = 'Delay'; params = P('DelayLength', '2', 'InitialCondition', '0.0', 'SampleTime', '-1');
     case {'simulink/Discrete/Discrete-Time Integrator', ...
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
@@ -575,8 +581,7 @@ function paths = unsupported_library_paths ()
            'simulink/Signal Routing/Merge', ...
            'simulink/Signal Routing/Selector', 'simulink/Signal Routing/Goto', 'simulink/Signal Routing/From', ...
            'simulink/Commonly Used Blocks/Bus Creator', 'simulink/Commonly Used Blocks/Bus Selector', ...
-           'simulink/Commonly Used Blocks/Delay', 'simulink/Commonly Used Blocks/Data Type Conversion', ...
-           'simulink/Discrete/Delay', 'simulink/Discrete/Memory', 'simulink/Discrete/Zero-Order Hold', ...
+           'simulink/Commonly Used Blocks/Data Type Conversion', ...
            'simulink/Discrete/Discrete Filter', 'simulink/Discrete/Discrete Zero-Pole', ...
            'simulink/Discrete/Transfer Fcn First Order', 'simulink/Discrete/Transfer Fcn Lead or Lag', ...
            'simulink/Discrete/Transfer Fcn Real Zero', ...
@@ -728,6 +733,24 @@ function [type, value, extra] = realize (meta, name)
     case 'MATLABFcn', type = 'Function'; value = []; extra.name = function_name (p.MATLABFcn, bt);
     case 'Fcn', type = 'Function'; value = []; extra.name = function_name (p.Expr, bt);
     case 'UnitDelay', type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = sample_rate (E('SampleTime'));
+    case 'ZeroOrderHold'
+      % A sampled hold of the input at an explicit rate. An inherited or
+      % continuous SampleTime (Simulink's default -1) is refused by sim
+      % (library_context), so the block can be added before its period is set.
+      type = 'Rate Transition'; value = 0; extra.rate = sample_rate (E('SampleTime'));
+    case 'Memory'
+      % One-step delay at the inherited (output-schedule) rate; sim refuses
+      % it in models with continuous states (library_context).
+      type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = [0 0];
+    case 'Delay'
+      n = E('DelayLength');
+      if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || n < 1 || n != fix (n))
+        error ('ob_simulink:InvalidParameter', ['ob_simulink: Delay %s DelayLength must be a positive integer ' ...
+               '(a zero or external delay length is not supported)'], name);
+      endif
+      x0 = E('InitialCondition'); rate = sample_rate (E('SampleTime'));
+      if (n == 1), type = 'Unit Delay'; value = x0; extra.rate = rate;
+      else type = 'Subsystem'; value = delay_chain (n, x0, rate); endif
     case 'DiscreteIntegrator'
       type = 'Discrete Integrator'; value = E('InitialCondition'); extra.rate = sample_rate (E('SampleTime'));
     case 'Integrator'
@@ -1019,6 +1042,58 @@ function [period, offset] = discrete_rate (value)
       error ('ob_simulink:InvalidParameter', 'ob_simulink: SampleTime needs T > 0 and 0 <= offset < T');
     endif
   endif
+endfunction
+
+function model = delay_chain (n, x0, rate)
+  % Virtual subsystem for a Simulink Delay of N samples: In1, a chain of N
+  % Unit Delays (each starting at X0) at RATE, Out1.
+  model = ob_builder_block ();
+  [model, previous] = ob_builder_block (model, 'Inport', 1, 'u', 0.1, 0.5);
+  for k = 1:n
+    [model, previous] = ob_builder_block (model, 'Unit Delay', x0, sprintf ('z%d', k), ...
+                                          0.1 + 0.8 * k / (n + 1), 0.5, previous);
+  endfor
+  model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
+  if (rate(1) > 0)
+    model.sample_times = zeros (numel (model.blocks), 2);
+    model.sample_times(2:n+1, :) = repmat (rate, n, 1);
+  endif
+endfunction
+
+function library_context (model, name)
+  % A Zero-Order Hold needs an explicit period. Simulink's Memory delays by
+  % one major step; Octave Blocks accepts it only in discrete models, where
+  % that step is the output schedule.
+  holds = library_blocks (model, name, 'ZeroOrderHold');
+  for k = 1:numel (holds)
+    ts = evaluate (holds{k}{2}.Params.SampleTime, 'ZeroOrderHold', 'SampleTime');
+    if (isequal (ts, -1) || isequal (ts, [-1 0]) || isequal (ts, 0))
+      error ('ob_simulink:InvalidParameter', ['sim: Zero-Order Hold %s needs an explicit SampleTime T ' ...
+             'or [T offset]; inherited (-1) and continuous (0) sample times are not supported'], holds{k}{1});
+    endif
+  endfor
+  if (! ob_has_continuous (model)), return; endif
+  paths = cellfun (@(item) item{1}, library_blocks (model, name, 'Memory'), 'UniformOutput', false);
+  if (! isempty (paths))
+    error ('ob_simulink:UnsupportedFeature', ['sim: Memory block %s is in a model with continuous ' ...
+           'states; Memory is supported only in discrete models (use a Unit Delay or Transport ' ...
+           'Delay)'], strjoin (paths, ', '));
+  endif
+endfunction
+
+function found = library_blocks (model, prefix, kind)
+  % {path, metadata} of every block of the command-API KIND in the hierarchy.
+  found = {};
+  for k = 1:numel (model.blocks)
+    block = model.blocks(k);
+    here = [prefix '/' block.name];
+    if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink) ...
+        && strcmp (meta_kind (block.simulink), kind))
+      found{end+1} = {here, block.simulink};
+    elseif (strcmp (block.type, 'Subsystem') && isstruct (block.value) && isfield (block.value, 'blocks'))
+      found = [found library_blocks(block.value, here, kind)];
+    endif
+  endfor
 endfunction
 
 function model = signed_sum (signs)
@@ -2215,6 +2290,7 @@ function varargout = simulate (systems, count, name, varargin)
   started = clock (); total = tic ();
   model = realize_model (systems(index).model);
   [config, options] = run_settings (params, model);
+  library_context (model, name);
   substitution_warning (params.Solver, options.solver, model);
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();
