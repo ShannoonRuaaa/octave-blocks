@@ -295,6 +295,11 @@ acceptance criterion and a size (S/M/L/XL).
   - [RELEASING.md](RELEASING.md) states the semver and stable-results
     policies.
 
+  Status: NEWS is the single changelog with the corrected labels, and
+  RELEASING.md states both policies. Open: publishing the tagged `v0.3.0`
+  with its archives and `SHA256SUMS.txt`, which the README install
+  instructions name.
+
   **S**
 
 ## 1.0 targets
