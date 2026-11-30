@@ -24,16 +24,16 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (strcmp (options.solver, "ode15s"))
     % ode15s is an implicit variable-order method with Jacobian updates;
     % only the explicit fixed-step rk4 and adaptive ode45 have C ports.
-    error ("ob_codegen: C export supports rk4 and ode45; ode15s is interpreted only");
+    error ('ob_codegen:UnsupportedSolver', "ob_codegen: C export supports rk4 and ode45; ode15s is interpreted only");
   endif
   adaptive = strcmp (options.solver, "ode45");
   if (! ischar (file) || rows (file) != 1 || isempty (file) || any (file == 0))
-    error ("ob_codegen: supply a C source file path");
+    error ('ob_codegen:InvalidOutput', "ob_codegen: supply a C source file path");
   endif
   [folder, unused, extension] = fileparts (file);
-  if (! strcmpi (extension, ".c")), error ("ob_codegen: output must have a .c extension"); endif
+  if (! strcmpi (extension, ".c")), error ('ob_codegen:InvalidOutput', "ob_codegen: output must have a .c extension"); endif
   if (isempty (folder)), folder = pwd (); endif
-  if (! exist (folder, "dir")), error ("ob_codegen: output directory does not exist"); endif
+  if (! exist (folder, "dir")), error ('ob_codegen:InvalidOutput', "ob_codegen: output directory does not exist"); endif
   if (isstruct (model) && isscalar (model) && isfield (model, 'blocks') ...
       && isstruct (model.blocks) && isfield (model.blocks, 'type'))
     ob_require_runtime_support (model, options, 'ob_codegen');
@@ -54,7 +54,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     % The C port reproduces ob_run's Dormand-Prince path, which ob_run takes
     % only for double settings (private/ob_runtime_integrate.m lean_ode45);
     % other classes run Octave's ode45 in their own arithmetic.
-    error ('ob_codegen: ode45 C export needs double reltol, abstol and maxstep');
+    error ('ob_codegen:InvalidOption', 'ob_codegen: ode45 C export needs double reltol, abstol and maxstep');
   endif
   external = build_externals (build.external_shapes, flat, types);
   stateful |= strcmp (types, 'Rate Transition');
@@ -69,7 +69,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endfor
   resettable = limited(cellfun (@(p) ! strcmp (p.reset, 'none'), parameters(limited)));
   n = numel (flat.blocks);
-  if (n == 0), error ("ob_codegen: add at least one block before export"); endif
+  if (n == 0), error ('ob_codegen:EmptyModel', "ob_codegen: add at least one block before export"); endif
   sources_by_block = ob_c_adjacency (n, edges);
   [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources_by_block, external);
   sizes = cellfun (@prod, shapes);
@@ -475,11 +475,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
     fid = fopen (temporary, 'wb');
-    if (fid < 0), error ('ob_codegen: cannot write the output directory'); endif
+    if (fid < 0), error ('ob_codegen:WriteFailed', 'ob_codegen: cannot write the output directory'); endif
     written = fwrite (fid, text, 'char'); status = fclose (fid); fid = -1;
-    if (written != numel (text) || status != 0), error ('ob_codegen: source write failed'); endif
+    if (written != numel (text) || status != 0), error ('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
     [ok, message] = movefile (temporary, file, 'f');
-    if (! ok), error ('ob_codegen: %s', message); endif
+    if (! ok), error ('ob_codegen:WriteFailed', 'ob_codegen: %s', message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose (fid); endif
     if (exist (temporary, 'file')), unlink (temporary); endif
@@ -529,13 +529,13 @@ endfunction
 
 function build = build_options (build, config)
   if (! isstruct (build) || ! isscalar (build))
-    error ('ob_codegen: build options must be a scalar struct');
+    error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
-      error ('ob_codegen: unknown build option ''%s''', name{1});
+      error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
     endif
     defaults.(name{1}) = build.(name{1});
   endfor
@@ -545,14 +545,14 @@ function build = build_options (build, config)
   endif
   if (! isnumeric (build.record_times) || ! isreal (build.record_times) ...
       || any (! isfinite (build.record_times(:))))
-    error ('ob_codegen: record_times must be finite real times');
+    error ('ob_codegen:InvalidOption', 'ob_codegen: record_times must be finite real times');
   endif
   build.standalone = logical (build.standalone);
   build.count_steps = logical (build.count_steps);
   scale = build.capacity_scale;
   if (! isnumeric (scale) || ! isscalar (scale) || ! isreal (scale) || ! (scale >= 1) ...
       || ! isfinite (scale) || 2^round (log2 (scale)) != scale)
-    error ('ob_codegen: capacity_scale must be a power of two, at least 1');
+    error ('ob_codegen:InvalidOption', 'ob_codegen: capacity_scale must be a power of two, at least 1');
   endif
   build.capacity_scale = double (scale);
 endfunction
@@ -572,7 +572,7 @@ function reject_typed (model, options)
   endif
   % The adaptive C integrator exists only on the flat path.
   if (! strcmp (options.solver, 'rk4'))
-    error (['ob_codegen: the conditional/event C exporter requires rk4; ode45 C export ' ...
+    error ('ob_codegen:UnsupportedSolver', ['ob_codegen: the conditional/event C exporter requires rk4; ode45 C export ' ...
             'supports flat models without conditional subsystems, multiple-output Functions ' ...
             'or zero crossings']);
   endif
@@ -586,12 +586,12 @@ function external = build_externals (shapes, flat, types)
   external = struct ('ids', zeros (1, 0), 'shapes', {{}});
   if (isempty (shapes)), return; endif
   if (! isstruct (shapes) || ! all (isfield (shapes, {'id', 'shape'})))
-    error ('ob_codegen: external_shapes must be a struct array with id and shape');
+    error ('ob_codegen:InvalidOption', 'ob_codegen: external_shapes must be a struct array with id and shape');
   endif
   for item = reshape (shapes, 1, [])
     if (! isscalar (item.id) || item.id < 1 || item.id > numel (types) || item.id != fix (item.id) ...
         || ! strcmp (types{item.id}, 'Function'))
-      error ('ob_codegen: external_shapes entries must name Function blocks');
+      error ('ob_codegen:InvalidOption', 'ob_codegen: external_shapes entries must name Function blocks');
     endif
     external.ids(end+1) = item.id;
     external.shapes{end+1} = double (item.shape);
@@ -626,7 +626,7 @@ function d = delay_info (delays, parameters, shapes, sources, offsets, flat, ...
   % Samples (time, values, side flag) plus the per-interval jump list.
   bytes = sum (d.capacity .* (8 * d.width + 9) + 8 * (floor (d.capacity / 2) + 1));
   if (bytes > 2^28)
-    error ('ob_codegen: Transport Delay histories need %.0f MB for this output grid; use a coarser grid or interpreted simulation', ...
+    error ('ob_codegen:CapacityExceeded', 'ob_codegen: Transport Delay histories need %.0f MB for this output grid; use a coarser grid or interpreted simulation', ...
            bytes / 2^20);
   endif
 endfunction
@@ -764,7 +764,7 @@ function lines = external_declarations (external, flat, shapes, sources)
     id = external.ids(k);
     name = flat.blocks(id).name;
     if (! ischar (name) || ! isvarname (name))
-      error ('ob_codegen: Function block %d needs a function name', id);
+      error ('ob_codegen:InvalidBlock', 'ob_codegen: Function block %d needs a function name', id);
     endif
     names{k} = ['"' name '"'];
     rows(k, 1) = external.shapes{k}(1); cols(k, 1) = external.shapes{k}(2);

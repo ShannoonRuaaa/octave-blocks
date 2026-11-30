@@ -26,7 +26,7 @@ function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_',
       options = ob_execution_options(block.value,false);
       controls = 1 + ob_is_combined_mode(options.mode);
       if (any(cellfun(@prod,shapes(end-controls+1:end)) != 1))
-        error ('ob_codegen: conditional control at block %s must be scalar', location);
+        error ('ob_codegen:InvalidShape', 'ob_codegen: conditional control at block %s must be scalar', location);
       endif
       child_prefix = [prefix 'u' num2str(id) '_'];
       child = ob_c_conditional_unit (block.value, shapes(1:end-controls), child_prefix, false);
@@ -49,7 +49,7 @@ function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_',
   for id = reshape (find (unit.numeric_state), 1, [])
     source = unit.sources{id};
     if (! isequal (unit.shapes{id}, unit.shapes{source}))
-      error ('ob_codegen: state input shape must match its initial condition at block %s', strtrim(sprintf('%d ',unit.paths{id})));
+      error ('ob_codegen:InvalidShape', 'ob_codegen: state input shape must match its initial condition at block %s', strtrim(sprintf('%d ',unit.paths{id})));
     endif
   endfor
   out_ids = find (strcmp ({model.blocks.type}, 'Outport'));
@@ -69,7 +69,7 @@ function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_',
         % Simulink does and as ob_refresh_conditional_outputs does.
         unit.options.initial_outputs{port} = repmat (initial, shape);
       elseif (! isequal (shape, size (initial)))
-        error ('ob_codegen: conditional output %d must match its initial output shape', port);
+        error ('ob_codegen:InvalidShape', 'ob_codegen: conditional output %d must match its initial output shape', port);
       endif
     endfor
   endif
@@ -107,7 +107,7 @@ function [shape, expression] = numeric_shape (block, inputs, signals, location)
   if (any(strcmp(block.type, {'Constant','Gain','Step','Integrator','Unit Delay', ...
                              'Discrete Integrator','Rate Transition','Saturation','Dead Zone','Switch'})))
     if (! isa(block.value,'double') || ndims(block.value) != 2 || issparse(block.value))
-      error ('ob_codegen: block %s needs a full real double parameter with at most two dimensions', location);
+      error ('ob_codegen:InvalidShape', 'ob_codegen: block %s needs a full real double parameter with at most two dimensions', location);
     endif
   endif
   switch (block.type)
@@ -121,14 +121,14 @@ function [shape, expression] = numeric_shape (block, inputs, signals, location)
     case {'Scope','Inport','Outport','Saturation','Dead Zone'}, shape = inputs{1};
     case 'Switch'
       if (! isequal(inputs{1},inputs{3}) || (prod(inputs{2}) != 1 && ! isequal(inputs{1},inputs{2})))
-        error ('ob_codegen: Switch block %s has incompatible data/control shapes',location);
+        error ('ob_codegen:InvalidShape', 'ob_codegen: Switch block %s has incompatible data/control shapes',location);
       endif
       shape = inputs{1};
     case 'Function'
       [expression,arity] = ob_c_function(block.name);
-      if (numel(inputs) != arity), error('ob_codegen: Function %s needs %d inputs',block.name,arity); endif
+      if (numel(inputs) != arity), error('ob_codegen:Unsupported', 'ob_codegen: Function %s needs %d inputs',block.name,arity); endif
       if (arity == 1), shape = inputs{1}; else shape = broadcast_shape(inputs{1},inputs{2},location); endif
-    otherwise, error('ob_codegen: unsupported block %s at %s',block.type,location);
+    otherwise, error('ob_codegen:Unsupported', 'ob_codegen: unsupported block %s at %s',block.type,location);
   endswitch
 endfunction
 
@@ -136,25 +136,25 @@ function shape = product_shape(a,b,location)
   if (prod(a)==1), shape=b;
   elseif (prod(b)==1), shape=a;
   elseif (a(2)==b(1)), shape=[a(1) b(2)];
-  else error('ob_codegen: incompatible matrix multiplication at block %s',location); endif
+  else error('ob_codegen:InvalidShape', 'ob_codegen: incompatible matrix multiplication at block %s',location); endif
 endfunction
 
 function shape = broadcast_shape(a,b,location)
-  if (any(a!=b & a!=1 & b!=1)), error('ob_codegen: incompatible broadcast at block %s',location); endif
+  if (any(a!=b & a!=1 & b!=1)), error('ob_codegen:InvalidShape', 'ob_codegen: incompatible broadcast at block %s',location); endif
   shape=max(a,b);
 endfunction
 
 function shapes = ob_c_multi_function (block, inputs, location)
   % Static signatures for actual builtins with numeric, allocation-free outputs.
   if (! any (strcmp (block.name, {'size', 'max', 'min'})))
-    error ('ob_codegen: unsupported multiple-output Function %s at block %s', block.name, location);
+    error ('ob_codegen:Unsupported', 'ob_codegen: unsupported multiple-output Function %s at block %s', block.name, location);
   endif
   implementation = functions (str2func (block.name));
   if (exist (block.name, 'builtin') != 5 || ! isempty (implementation.file))
-    error ('ob_codegen: Function %s is shadowed or is not the supported builtin', block.name);
+    error ('ob_codegen:Unsupported', 'ob_codegen: Function %s is shadowed or is not the supported builtin', block.name);
   endif
   if (block.value != 2 || numel (inputs) != 1)
-    error ('ob_codegen: multiple-output Function %s needs one input and exactly two outputs', block.name);
+    error ('ob_codegen:Unsupported', 'ob_codegen: multiple-output Function %s needs one input and exactly two outputs', block.name);
   endif
   if (strcmp (block.name, 'size'))
     shape = [1 1];
