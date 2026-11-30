@@ -17,6 +17,11 @@ if (-not $OctaveHome) {
 $bin = Join-Path $OctaveHome 'mingw64/bin'
 $cli = Join-Path $bin 'octave-cli.exe'
 if (-not (Test-Path -LiteralPath $cli)) { throw "Octave not found: $cli" }
+# A gate must exercise the accelerator; the variable is only for running
+# individual suites on machines where MEX files cannot load.
+if ($env:OB_SKIP_ACCELERATOR) {
+    throw "OB_SKIP_ACCELERATOR is set ('$env:OB_SKIP_ACCELERATOR'). The stage runner checks the accelerator; unset it and run again."
+}
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
@@ -41,6 +46,7 @@ $definitions = @(
     @{Name='c-edges'; Script='Test-EventCodegenEdges.ps1'},
     @{Name='c-hierarchy'; Script='Test-EventCodegenHierarchy.ps1'},
     @{Name='package'; Script='Test-Package.ps1'},
+    @{Name='launcher'; Script='Test-Launcher.ps1'},
     @{Name='editor'; Script='Test-Editor.ps1'}
 )
 if ($Stages) {
@@ -58,6 +64,12 @@ function Get-SourceHashes {
                 $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
             }
     }
+    # The recorded Simulink references the suites compare against.
+    Get-ChildItem -LiteralPath (Join-Path $root 'tests/reference') -File -Filter '*.json' |
+        Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+            $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
     foreach ($file in @('ob_setup.m','DESCRIPTION','COPYING','LICENSE','NOTICE')) {
         $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash
     }
@@ -68,7 +80,9 @@ $before | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'so
 $revision = & git -c "safe.directory=$($root.Replace('\','/'))" -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify the test revision.' }
 $version = & $cli --version | Select-Object -First 1
-$manifest = [ordered]@{Revision=$revision; Octave=$version; PowerShell=$PSVersionTable.PSVersion.ToString(); StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$gcc = Join-Path $bin 'gcc.exe'
+$compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
+$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
 $queue = [Collections.Generic.Queue[object]]::new()
 foreach ($definition in $definitions) { $queue.Enqueue($definition) }

@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param()
+param([string] $OctaveHome, [string] $OutputDirectory)  # passed by the stage runner; unused
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

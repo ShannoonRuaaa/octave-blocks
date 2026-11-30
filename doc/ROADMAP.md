@@ -76,6 +76,12 @@ acceptance criterion and a size (S/M/L/XL).
     not count.
 
   **M**
+
+  Status: `Run-Tests.ps1` records the compiler and `OB_SKIP_ACCELERATOR` in
+  the manifest, refuses to run while that variable is set, hashes
+  `tests/reference/*.json`, and every release-criterion test except the
+  smoke test runs in a stage (`Test-Launcher.ps1` as the `launcher` stage).
+  Open: the gate itself, on the 1.0.0 commit.
 - [x] Performance claims (remeasured 2026-11-30 in
   [CODEGEN.md](CODEGEN.md#accelerated-simulation) with
   `tests/benchmarks/accelerator-20261130/`; RUNTIME_PERFORMANCE.md is archived
@@ -344,7 +350,8 @@ acceptance criterion and a size (S/M/L/XL).
 
 ### Release mechanics
 
-- [ ] Versioning and changelog. Acceptance:
+- [x] Versioning and changelog (NEWS, RELEASING.md policies; every release
+  tag has its archives and `SHA256SUMS.txt`). Acceptance:
   - [NEWS](../NEWS) is the single changelog, with CHANGELOG.md folded in and
     its labels corrected (the 0.2.1 entry becomes `0.2.1-preview.1`, which
     is tagged, not "development").
@@ -353,10 +360,10 @@ acceptance criterion and a size (S/M/L/XL).
   - [RELEASING.md](RELEASING.md) states the semver and stable-results
     policies.
 
-  Status: NEWS is the single changelog with the corrected labels, and
-  RELEASING.md states both policies. Open: publishing the tagged `v0.3.0`
-  with its archives and `SHA256SUMS.txt`, which the README install
-  instructions name.
+  Status: NEWS is the single changelog with the corrected labels,
+  RELEASING.md states both policies, and v0.2.0-preview.1, v0.2.1-preview.1
+  and 0.3.0 (published 2026-11-30) each carry their archives and
+  `SHA256SUMS.txt`; the README install instructions name the 0.3.0 tarball.
 
   **S**
 

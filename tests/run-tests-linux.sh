@@ -88,5 +88,5 @@ rm -f "$STAGES_FILE"
 echo "finished $(date -u +%FT%TZ)" >> "$G/environment.txt"
 sort "$G/summary.txt"
 pass=$(grep -c ' exit=0 ' "$G/summary.txt"); total=$(wc -l < "$G/summary.txt")
-echo "$pass of $total stages passed (editor stage not run on Linux)"
+echo "$pass of $total stages passed (the editor and launcher stages are Windows-only)"
 [ "$pass" -eq "$total" ]
