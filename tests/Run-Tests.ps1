@@ -31,7 +31,7 @@ $definitions = @(
     @{Name='reference-conditional'; Code='test_ob_simulink_conditional();'},
     @{Name='reference-extended'; Code='test_ob_simulink_extended();'},
     @{Name='reference-benchmarks'; Code='test_ob_simulink_benchmarks("",false,true);'},
-    @{Name='accelerator'; Code='test_ob_accelerate();'},
+    @{Name='accelerator'; Code='test_ob_accelerate(); test_ob_ode45_agreement();'},
     @{Name='c-codegen'; Script='Test-Codegen.ps1'},
     @{Name='c-combined'; Script='Test-CombinedCodegen.ps1'},
     @{Name='c-input'; Script='Test-CInputLookup.ps1'},
