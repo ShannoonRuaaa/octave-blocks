@@ -19,6 +19,52 @@ names the oldest version listed here.
 `SystemRequirements`); without it `ob_run` raises
 `ob_run:ode15sUnavailable`. The editor is verified on Windows only.
 
+## Release-candidate integration — 2026-11-30
+
+Branch `integration/v1-candidate`: `main` (`ab0c886`) with the open pull
+requests merged in this order: #14 (guarded model files and release
+verification, `9828033`), #16 (editor wire routing), #17 (release policy),
+#18 (no silent substitutions), #19 (validation errors name the block), #20
+(structured user guide), #21 (identified rejections) and #22 (Octave version
+policy), then one reconciliation commit (`1c4b989`): `ob_tutorial` added to
+PR #14's function catalogs, and PR #14's assertion that `ob_dormand_prince`
+stays limited to Octave 11.3.0 replaced by PR #22's policy (with
+`LIMITATIONS.md` updated to match). All on the desktop test machine.
+
+PR #14 alone (`9828033`), the "another machine" verification its notes
+asked for:
+
+- Windows, Octave 11.3.0: `tests/Run-Tests.ps1`, all 22 stages (the 21
+  earlier ones and `release-contract`) exit 0 in one uninterrupted run from
+  the signed-in session, manifest `Complete=true`.
+- Linux, WSL 2 Ubuntu 26.04.1, Octave 11.3.0 with SUNDIALS:
+  `tests/run-tests-linux.sh`, all 21 non-editor stages pass;
+  `tests/smoke_release.m` on a `git archive` tarball passes completely,
+  including the accelerator `'on'` step and the cache miss after a model
+  edit. On Ubuntu's Octave 11.1.0 the smoke test is refused by that
+  branch's `Depends: octave (>= 11.3.0)`.
+- GitHub Actions: the release preparation workflow (Linux smoke in the
+  pinned `ghcr.io/gnu-octave/octave:11.3.0` image, launcher quoting under
+  PowerShell 7 and Windows PowerShell 5.1) passed on the branch
+  (runs 45498189082 and 45498249865).
+
+The integrated candidate (`1c4b989`):
+
+- Windows, Octave 11.3.0: all 22 stages exit 0 in one uninterrupted run,
+  manifest `Complete=true`.
+- Linux, Octave 11.3.0: all 21 non-editor stages pass.
+- Linux, Octave 11.1.0 (no SUNDIALS IDA): 13 stages pass (audit, builders,
+  embedded, package, release-contract, reference-benchmarks,
+  reference-conditional and the six strict C99 stages); seven stop at their
+  first `ode15s` case, and `api` stopped at an `ode15s` case added by #18,
+  which now runs only where SUNDIALS IDA is available (`540f1df`).
+- `tests/smoke_release.m` passes completely, accelerator step included, on
+  Windows (Octave 11.3.0 with its MinGW gcc, Octave's own `tar` on the
+  path) and on Linux with Octave 11.1.0 and 11.3.0.
+
+This is pre-release evidence for a candidate, not the release gate: the
+1.0 gate runs on the commit where `DESCRIPTION` says 1.0.0.
+
 ## Octave version policy — 2026-11-30
 
 Branch `feature/octave-version-policy` (`861a330`, then `7f48394`, which

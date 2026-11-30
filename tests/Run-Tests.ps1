@@ -1,3 +1,4 @@
+#Requires -Version 7
 [CmdletBinding()]
 param([string] $OctaveHome, [ValidateRange(1,4)] [int] $Workers = 2, [string[]] $Stages)
 Set-StrictMode -Version Latest
