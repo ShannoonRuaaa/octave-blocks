@@ -37,6 +37,12 @@ and available help.
     loop without a stateful block (C export), and discrete-state shape and
     input-count errors name their block.
 
+ ** The user guide is restructured into install (Windows, Linux), first
+    model in the editor and from a script, results, C export, the
+    accelerator, upgrade and uninstall (including the accelerator cache),
+    troubleshooting and a reference. The new ob_tutorial example builds the
+    script tutorial's first-order lag, and test_ob_user_guide runs it.
+
 
 Octave Blocks 0.3.0
 

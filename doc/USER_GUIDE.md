@@ -1,53 +1,408 @@
-# Octave Blocks
+# Octave Blocks user guide
 
-For an installed package, use `pkg load octave-blocks; octave_blocks();`.
-For a source checkout, use `ob_setup(); octave_blocks();` from the project root.
-The Windows launcher and test-runner instructions below apply to source
-checkouts. See [package layout and installation](PACKAGE_LAYOUT.md).
-
-An Octave-native block diagram editor and evaluator. Function blocks call ordinary
-`.m` functions on Octave's path with `feval`, so block logic uses Octave's language.
+Octave Blocks is an Octave-native block diagram editor and simulator.
+Function blocks call ordinary `.m` functions on Octave's path with `feval`,
+so block logic uses Octave's language. Models run interpreted, compiled
+through the accelerator, or as exported standalone C99.
 
 The combined project is [GPL-3.0-or-later](../COPYING), with original MIT
-grants retained; see [licensing](LICENSING.md). See
-[VALIDATION.md](VALIDATION.md) for the latest verification results, reproduction
-commands, and known limits. This is an experimental independent implementation;
-full Simulink compatibility remains unfinished.
+grants retained; see [licensing](LICENSING.md). It is an independent
+implementation, and full Simulink compatibility remains unfinished: see
+[COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) and the
+[command API differences](SIMULINK_API.md#differences-from-simulink).
+[VALIDATION.md](VALIDATION.md) records the latest verification results.
 
-Requires GNU Octave with the Qt graphics toolkit for the editor. Verified on
-GNU Octave 11.3.0 on Windows. The numerical engine also runs without the GUI.
+Contents:
 
-On Windows, launch directly from PowerShell 7:
+1. [Install](#install)
+2. [First model in the editor](#first-model-in-the-editor)
+3. [First model from a script](#first-model-from-a-script)
+4. [Results](#results)
+5. [C export](#c-export)
+6. [The accelerator](#the-accelerator)
+7. [Upgrade and uninstall](#upgrade-and-uninstall)
+8. [Troubleshooting](#troubleshooting)
+9. [Reference](#reference): editor, models and blocks, solvers, subsystems,
+   inputs, multirate, controls, zero crossings, Function blocks, library
+   builders, the runtime API
+
+Developer material (the test suites, the stage runner and audits) is in
+[tests/README.md](../tests/README.md) and [REVIEW_GUIDE.md](REVIEW_GUIDE.md).
+
+## Install
+
+Octave Blocks needs **GNU Octave** (verified with 11.3.0). The editor needs
+Octave's Qt graphics toolkit; the simulator, C export and command API also
+run without a GUI (`octave-cli`). C export and the accelerator need a C
+compiler: Octave's `mkoctfile` and its compiler.
+
+### Windows
+
+1. Install GNU Octave for Windows. It bundles Qt and a MinGW `gcc`, so the
+   editor, the accelerator and C compilation work without other tools.
+2. Start the Octave GUI once and finish its "Welcome to GNU Octave" wizard
+   (see [Troubleshooting](#troubleshooting)).
+3. Install the package from the release `.tar.gz`, in Octave:
+
+   ```octave
+   pkg install '/path/to/octave-blocks-0.3.0.tar.gz';
+   pkg load octave-blocks;
+   octave_blocks ();
+   ```
+
+Or run from a source checkout or source ZIP without installing. With
+PowerShell 7 in the extracted folder:
 
 ```powershell
 ./Launch-Blocks.ps1
 ./Launch-Blocks.ps1 -SelfTest
 ```
 
-The launcher finds installed Octave in the standard per-user or Program Files
-GNU Octave folders. Supply `-OctaveHome 'C:\path\to\Octave-11.3.0'` for another
-installation. On the first GUI launch, Octave may show its welcome wizard.
+The launcher finds Octave in the standard per-user or Program Files GNU
+Octave folders; pass `-OctaveHome 'C:\path\to\Octave-11.3.0'` for another
+installation. In Octave, from the checkout folder, `ob_setup ();
+octave_blocks ();` does the same.
 
-Run `ob_setup()` from the project root, then run `octave_blocks` for the editor. The
-initial diagram is Time → Gain → Scope. Click a block face, label, port, or port
-number to select its box; drag it to move. Box edges have a small click tolerance.
-Add blocks with the buttons, then click **Connect** and click source and
-destination blocks. **Disconnect** removes a connection by the same two-click
-sequence. The editor prevents duplicate connections and reports full inputs.
-**Edit** changes the selected block's parameter. **Settings**
-sets simulation start, stop, output interval, solver, and error tolerances.
-Choose `rk4` for fixed-step simulation, `ode45` for adaptive nonstiff simulation,
-or `ode15s` for stiff ODEs. **Run** plots scalar, vector, and
-matrix signals through Scope blocks and places the complete result in the
-Octave workspace as `ob_last_result`. If the fixed step does not divide the
-simulation interval, the last step is shortened to reach the exact stop time.
-**Oscillator** loads a continuous feedback example. **Save** and **Load** use a
-MATLAB-compatible `.mat` file.
-Files are Octave Blocks models; they are not Simulink `.slx` or `.mdl` files.
-**New** starts a blank diagram. **Undo** and **Redo** recover up to 50 edits,
-including block moves, connections, parameters, settings, and diagram replacement.
-An asterisk in the window title indicates unsaved changes; the editor asks before
-discarding them. Undo history is kept for the current editor session.
+### Linux
+
+1. Install GNU Octave with `mkoctfile` and `gcc` (on Debian and Ubuntu the
+   `octave` and `liboctave-dev` packages, plus `build-essential`). The
+   editor needs an Octave built with Qt (`octave --gui`). `ode15s` needs an
+   Octave built with SUNDIALS IDA; Ubuntu 26.04's `octave` package lacks it
+   ([tests/README.md](../tests/README.md) describes a source build). The
+   other solvers do not need it.
+2. Install and load the package as on Windows:
+
+   ```octave
+   pkg install /path/to/octave-blocks-0.3.0.tar.gz
+   pkg load octave-blocks
+   ```
+
+The Linux gate (all non-editor stages) passes on WSL 2 Ubuntu with Octave
+11.3.0 built from source; see [VALIDATION.md](VALIDATION.md). The editor is
+verified on Windows.
+
+### After installing
+
+`pkg describe -verbose octave-blocks` lists the public functions by category.
+The examples in `inst/examples` (`ob_oscillator`, `ob_tutorial`, ...) are
+on the path after `pkg load`. The Simulink-style commands are opt-in because
+they take precedence over same-named functions: enable them with
+`ob_simulink_setup ()` after `pkg load`, or `ob_setup ('simulink')` in a
+source checkout. Without them, `ob_simulink (command, ...)` provides the same
+commands. See [PACKAGE_LAYOUT.md](PACKAGE_LAYOUT.md) for the folders.
+
+## First model in the editor
+
+Start the editor with `octave_blocks ()`. The initial diagram is
+Time → Gain → Scope.
+
+1. Click **Run**. A figure plots the Scope (the time signal doubled), and the
+   complete result is in the workspace as `ob_last_result`.
+2. Select the Gain (click its face, label, a port or a port number) and click
+   **Edit**. Enter `-3` and click **Run** again.
+3. Add a block with the buttons on top, for example **Integrator** with
+   initial value `0`. Drag it into place.
+4. Click **Disconnect**, then the Gain, then the Scope, to remove that wire.
+   Click **Connect**, then the Gain, then the Integrator, and connect the
+   Integrator to the Scope the same way.
+5. **Settings** sets start, stop, the output interval, the solver (`rk4`,
+   `ode45` or `ode15s`) and tolerances. **Run** plots the integral.
+6. **Save** writes an Octave Blocks `.mat` model; **Load** reads it back.
+
+**Oscillator**, **Nested demo**, **Input demo**, **Rate demo** and
+**Control demo** load complete examples. **Undo** and **Redo** recover up to
+50 edits. The [editor reference](#editor) describes every button.
+
+## First model from a script
+
+Models are Octave structs: a `blocks` struct array and an `edges` matrix
+with one `[source source_port target target_port]` row per wire. The
+tutorial example builds a first-order lag, where a unit Step drives
+x' = (u − x) / τ:
+
+```octave
+[model, result] = ob_tutorial ();            % tau = 0.5 s, t = 0:0.05:3
+x = ob_scope_data (result, 6);               % the Scope is block 6
+plot (result.t, x, result.t, 1 - exp (-result.t / 0.5), '--');
+octave_blocks (model);                       % open the same diagram
+```
+
+Open `ob_tutorial.m` to see the three steps: blocks (type, value, name and
+editor position), wires, and `ob_run (model, t)`. A test runs it and checks
+x(t) = 1 − e^(−t/τ) at every output time.
+
+The same model with the Simulink-style commands (after
+`ob_simulink_setup ()`):
+
+```octave
+new_system ('lag');
+add_block ('simulink/Sources/Step', 'lag/Input', 'Time', '0');
+add_block ('simulink/Math Operations/Sum', 'lag/Error', 'Inputs', '+-');
+add_block ('simulink/Math Operations/Gain', 'lag/K', 'Gain', '2');
+add_block ('simulink/Continuous/Integrator', 'lag/State');
+add_block ('simulink/Sinks/Out1', 'lag/Out1');
+add_line ('lag', 'Input/1', 'Error/1');  add_line ('lag', 'State/1', 'Error/2');
+add_line ('lag', 'Error/1', 'K/1');      add_line ('lag', 'K/1', 'State/1');
+add_line ('lag', 'State/1', 'Out1/1');
+out = sim ('lag', 'StopTime', '3', 'FixedStep', '0.05');
+plot (out.tout, out.yout);                   % SaveFormat Array (default)
+```
+
+See the [command API](SIMULINK_API.md) for every command, library path and
+parameter.
+
+## Results
+
+`ob_run (model, t, options)` returns a struct with the output times `t` and:
+
+- `values{sample, block}`: the first output of each root block;
+- `ob_scope_data (result, path, port)`: a numeric trace (one row per sample;
+  matrix elements become columns in Octave column order). A path such as
+  `[1 2]` names block 2 inside root subsystem 1;
+- `ob_signal_values (result, path, port)`: the cell samples of any output
+  port;
+- `flat_values`, `block_paths`, `signal_map` and `compiled_model`: the
+  flattened execution graph;
+- `solver`, `solver_options`, `integration_steps` (integration intervals
+  summed across restarts), `sample_hits`, `sample_times` and `events`
+  (located zero crossings).
+
+After a run in the editor the same struct is `ob_last_result`; a failed run
+leaves the previous one:
+
+```octave
+plot (ob_last_result.t, cell2mat (ob_last_result.values(:, 3)));
+```
+
+`sim` returns a Simulink-like output with `tout`, `yout`, `logsout` and
+`SimulationMetadata`. With `SaveFormat` `Dataset`, `yout` and `logsout` are
+Dataset-like structs with access functions (`getElement`, `get`,
+`getElementNames`) and a `numElements` field. Those function handles cannot
+be saved in a MAT file: remove
+them before `save`, and rebuild the Dataset after `load` with
+`ob_simulink ('dataset', s)`. See
+[SIMULINK_API.md](SIMULINK_API.md#dataset-output).
+
+Save and load a model with its settings and solver options:
+
+```octave
+options = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10, 'maxstep', 0.2);
+ob_save_model ('adaptive.mat', ob_oscillator (), [0 10 0.5], options);
+[model, settings, options] = ob_load_model ('adaptive.mat');
+```
+
+Model files are Octave Blocks `.mat` files, not Simulink `.slx` or `.mdl`
+files. A model is validated before it is saved or loaded; an invalid file
+leaves the current model unchanged, and saving writes a temporary file and
+renames it.
+
+## C export
+
+`ob_codegen (model, 'model.c', config, options)` (or **Export C** in the
+editor) generates standalone C99 for supported fixed-size real-double
+models: matrices, state blocks, nested subsystems, selected builtin Function
+blocks, Conditional Subsystems as typed child contexts, and, with zero
+crossings enabled, located events of registered primitives and continuous
+controls. Choose `rk4`, or `ode45` for flat models (no conditional
+subsystems, multiple-output Functions or zero crossings), which export with
+an adaptive solver; `ode15s` is interpreted only.
+
+The source has a reusable C API and an optional CSV runner. Compile it with
+the same strict flags the tests use:
+
+```sh
+gcc -std=c99 -O2 -Wall -Wextra -Werror -DOB_STANDALONE model.c -lm -o model
+./model > model.csv
+```
+
+The editor stores the export metadata in `ob_last_export`. A model outside
+the C subset is refused with an identified error. [CODEGEN.md](CODEGEN.md)
+documents the supported operations, the C API, return codes and limits.
+
+## The accelerator
+
+The accelerator runs the same C as a cached MEX file inside Octave, like
+Simulink's Accelerator mode:
+
+```octave
+result = ob_run (model, 0:0.01:10, struct ('accelerate', true));
+result = ob_run (model, 0:0.01:10, struct ('accelerate', 'auto'));
+[result, info] = ob_accelerate (model, 0:0.01:10);   % with build details
+```
+
+`true` requires the compiled path and raises an identified error when the
+model is outside the C subset or no compiler works. `'auto'` falls back to the
+interpreter in those cases. The first call compiles (a few seconds); later
+calls with the same model reuse the build. The result has the same fields
+and shapes as an interpreted run. In the command API, `SimulationMode`
+`accelerator` or `rapid-accelerator` uses it. The cache and its
+diagnostics are described in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
+and below.
+
+## Upgrade and uninstall
+
+**Upgrade.** Install the new release over the old one; `pkg install`
+replaces the installed version:
+
+```octave
+pkg install '/path/to/octave-blocks-<new version>.tar.gz';
+pkg load octave-blocks;
+```
+
+Close open editor windows first, or run `clear octave_blocks` before
+starting a new one, so Octave does not keep callbacks from the old version.
+Models saved by earlier versions keep loading: files without solver options
+load with the RK4 default, and models built with older command-API parameter
+names keep their behaviour ([SIMULINK_API.md](SIMULINK_API.md#library-blocks)).
+`NEWS` lists every change between versions.
+
+**Uninstall.** `pkg uninstall octave-blocks` removes the package;
+`pkg unload octave-blocks` first if it is loaded in the session. Unloading
+also removes the command-API wrappers from the path.
+
+**Accelerator cache.** Compiled models are kept per Octave version and
+platform in:
+
+- Windows: `%LOCALAPPDATA%\octave-blocks\accelerator\<version>-<platform>`
+- Linux: `$XDG_CACHE_HOME/octave-blocks/accelerator/<version>-<platform>`
+  (by default `~/.cache/octave-blocks/...`)
+
+If that folder is not writable, Octave's temporary folder is used. Set the
+environment variable `OB_ACCELERATOR_CACHE` to choose the folder. The cache
+can be deleted at any time (close Octave first on Windows, which keeps
+loaded MEX files open); it is rebuilt on the next accelerated run. It is not
+removed by `pkg uninstall`.
+
+## Troubleshooting
+
+**Octave shows "Welcome to GNU Octave" and waits.** A fresh Octave
+installation opens a first-run wizard before running anything. Start the
+Octave GUI once and finish it; it saves `%APPDATA%\octave\octave-gui.ini` on
+Windows. The launcher and the editor test stage stop with this instruction
+instead of waiting.
+
+**The editor does not open, or reports no Qt.** The editor needs Octave's
+Qt graphics toolkit: start Octave with its GUI (`octave --gui`, or the GNU
+Octave (GUI) Start menu entry), not `octave-cli`, and check that
+`available_graphics_toolkits ()` lists `qt`. Simulation, C export and the
+command API work without it.
+
+**C export compiles, but the accelerator says no compiler.** The
+accelerator calls `mkoctfile --mex`. On Windows it uses Octave's bundled
+`gcc`; on Linux install `mkoctfile` (`liboctave-dev`) and `gcc`. With
+`accelerate` `'auto'` the run falls back to the interpreter; `sim` in an
+accelerator mode explains the fallback in
+`SimulationMetadata.ExecutionInfo`.
+
+**Compiled models fail to load on Windows (Smart App Control).** Windows
+Smart App Control or another application-control policy can block unsigned
+MEX files in the accelerator cache. The accelerator then reports that it
+cannot load the build and suggests a writable local cache. Run interpreted
+(`accelerate` `false` or `'auto'`), or allow the cache folder under your
+policy. The test suites honour `OB_SKIP_ACCELERATOR` on such machines
+([tests/README.md](../tests/README.md)).
+
+**Stale or broken accelerator cache.** Delete the cache folder (see
+[Upgrade and uninstall](#upgrade-and-uninstall)), or point
+`OB_ACCELERATOR_CACHE` at an empty writable folder.
+
+**An old editor keeps old behaviour.** Close the window, run
+`clear octave_blocks`, and start `octave_blocks` again.
+
+## Reference
+
+### Editor
+
+Click a block face, label, port, or port number to select its box; drag it to
+move. Box edges have a small click tolerance. Add blocks with the buttons,
+then click **Connect** and click source and destination blocks.
+**Disconnect** removes a connection by the same two-click sequence. The
+editor prevents duplicate connections and reports full inputs. **Edit**
+changes the selected block's parameter. **Settings** sets simulation start,
+stop, output interval, solver, and error tolerances. Choose `rk4` for
+fixed-step simulation, `ode45` for adaptive nonstiff simulation, or `ode15s`
+for stiff ODEs. **Run** plots scalar, vector, and matrix signals through Scope
+blocks and places the complete result in the Octave workspace as
+`ob_last_result`. If the fixed step does not divide the simulation interval,
+the last step is shortened to reach the exact stop time. **Oscillator** loads
+a continuous feedback example. **Save** and **Load** use a MATLAB-compatible
+`.mat` file. **New** starts a blank diagram. **Undo** and **Redo** recover up
+to 50 edits, including block moves, connections, parameters, settings, and
+diagram replacement. An asterisk in the window title indicates unsaved
+changes; the editor asks before discarding them. Undo history is kept for the
+current editor session.
+
+Signals have explicit source and destination port numbers. Connect prompts for
+ports when either block has multiple ports; a destination port can receive one
+wire, and a source port can branch to several destinations (including different
+ports on the same block). Disconnect identifies the wire automatically when
+there is only one between the selected blocks, otherwise it asks for ports.
+The editor routes wires automatically as horizontal and vertical segments.
+Wires of different signals never share a segment: parallel runs take separate
+lanes, and feedback wires go around blocks through free space. Branches of one
+source port share their common trunk. While a block is dragged its own wires
+follow it; dropping it routes the whole diagram again. Routes are not saved.
+
+Save, Load, New, Settings, and Run apply to the whole model. Run includes scopes
+inside subsystems. Edits inside a subsystem are saved in the root model and are
+covered by undo/redo; undo/redo returns to the root view. After changing or
+deleting interface port numbers, update affected wires in the parent diagram.
+Measured editor responsiveness is in [UI_PERFORMANCE.md](UI_PERFORMANCE.md).
+
+### Models and blocks
+
+A model has `blocks` (a struct array with `type`, `value`, `name`, `x` and
+`y`) and `edges`. An explicit edge row is `[source source_port target
+target_port]`. Older `[source target]` rows remain supported and assign target
+ports in wire row order. `ob_edges(model)` returns the canonical four-column
+representation. A destination port receives at most one wire.
+
+Constant, Gain, Step, and initial state values must be finite real numeric
+values. Gain and Product use matrix multiplication (`*`); Sum uses `+`.
+Scope samples must keep the same shape; matrix elements become separate traces
+in Octave column order. Choose initial state dimensions to match the signal.
+Validation errors name the block and port they concern.
+
+Unit Delay, continuous Integrator (RK4, ode45, or ode15s), and Discrete
+Integrator (forward Euler) hold state and permit feedback loops. Known Step
+transitions and external input knots split continuous integration intervals
+so jumps do not smear into the preceding interval. Discrete blocks update on
+their configured or inherited clocks and hold their state during continuous
+integration. Each primitive block has one output; Function blocks and
+subsystems can have several.
+
+Smooth numeric algebraic feedback is solved during simulation, including loops
+through virtual subsystem boundaries. Matrix loops use explicit initial signal
+guesses; nonsmooth or lifecycle-containing loops remain unsupported, and C
+export rejects algebraic loops. See [ALGEBRAIC.md](ALGEBRAIC.md) and try
+`octave_blocks(ob_algebraic_example())`.
+
+### Solvers
+
+Supported solver options are `solver` (`rk4` by default), `reltol` (1e-6),
+`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false) and `accelerate`
+(false). Tolerances must be positive finite scalars; `maxstep` may also be
+Inf. Tolerances apply to adaptive solvers. Maximum step also bounds
+zero-crossing search segments, including event-enabled RK4. RK4 subdivides
+output intervals at scheduled discrete hits and known source transitions.
+Variable-step simulation uses Octave's built-in ODE solvers; output sample
+times are independent of the solver's internal steps:
+
+```octave
+options = struct ('solver', 'ode45', 'reltol', 1e-8, ...
+                  'abstol', 1e-10, 'maxstep', 0.2);
+result = ob_run (ob_oscillator (), [0 0.5 4 10], options);
+plot (result.t, ob_scope_data (result, 4));
+```
+
+Solver options are saved with the model and included in undo/redo. Older model
+files load with the RK4 default. Adaptive solvers restart at requested output
+times, known Step transitions, and external input knots; continuous state is
+preserved across restarts. `ode15s` solves the explicit ODEs represented by
+Integrator blocks, without mass matrices or DAE constraints.
+
+### Subsystems
 
 **Subsystem** adds an editable subsystem containing Inport 1 → Gain → Outport 1.
 Select it and use **Enter** to edit its contents; **Up** returns to its parent.
@@ -64,129 +419,8 @@ their port numbers. Port numbers of each kind must be unique and consecutive
 from 1 before a model can be saved or run. Ports may carry scalar or matrix
 signals. **Nested demo** loads an oscillator with both states inside subsystems.
 
-Signals have explicit source and destination port numbers. Connect prompts for
-ports when either block has multiple ports; a destination port can receive one
-wire, and a source port can branch to several destinations (including different
-ports on the same block). Disconnect identifies the wire automatically when
-there is only one between the selected blocks, otherwise it asks for ports.
-The editor routes wires automatically as horizontal and vertical segments.
-Wires of different signals never share a segment: parallel runs take separate
-lanes, and feedback wires go around blocks through free space. Branches of one
-source port share their common trunk. While a block is dragged its own wires
-follow it; dropping it routes the whole diagram again. Routes are not saved.
-Smooth numeric algebraic feedback is solved during simulation, including loops
-through virtual subsystem boundaries. Matrix loops use explicit initial signal
-guesses; nonsmooth or lifecycle-containing loops remain unsupported. See
-[ALGEBRAIC.md](ALGEBRAIC.md) and try `octave_blocks(ob_algebraic_example())`.
-
-Save, Load, New, Settings, and Run apply to the whole model. Run includes scopes
-inside subsystems. Edits inside a subsystem are saved in the root model and are
-covered by undo/redo; undo/redo returns to the root view. After changing or
-deleting interface port numbers, update affected wires in the parent diagram.
-
-Root **Inport** blocks can receive external sampled signals. Use **Inputs** to
-configure each numbered root port's times, sample rows, matrix shape, and `zoh`
-or `linear` interpolation. **Input demo** loads an input-driven integrator.
-Data is saved with the model and participates in Undo/Redo. See
-[INPUTS.md](INPUTS.md) for matrix packing, endpoint holds, and examples.
-
-**Export C** generates standalone C99 for supported fixed-size real-double
-models, including matrices, state blocks, nested subsystems, and selected
-builtin Function blocks. Conditional Subsystems export as typed child contexts
-with their supported state/output policies. With zero crossings enabled, RK4
-exports also locate registered primitives and declared continuous controls.
-Choose `rk4` in Settings before export, or `ode45` for flat models (no
-conditional subsystems, multiple-output Functions or zero crossings), which
-export with an adaptive solver; `ode15s` is interpreted only. The generated
-source has a reusable C API and an optional CSV runner; see [CODEGEN.md](CODEGEN.md)
-for supported operations, compiler commands, return codes, and limitations.
-Octave's workspace variable `ob_last_export` contains the export metadata.
-
-**Rate Transition** adds a sampled hold block. Select a Unit Delay, Discrete
-Integrator, or Rate Transition and use **Sample time** to set its period and
-offset. A period of 0 retains the output-schedule clock. **Edit** changes its
-initial value. **Rate demo** loads a sampled Time signal feeding a continuous
-Integrator and sets the run interval to 0–1 seconds. See [MULTIRATE.md](MULTIRATE.md)
-for independent clocks, simultaneous updates, rate crossings, and limitations.
-
-**Saturation** clamps a signal to `[lower upper]` limits. **Dead Zone** emits
-zero within those limits and the excess outside them. **Switch** routes
-input 1 or input 3 according to whether input 2 is greater than or equal to
-its scalar threshold. **Control demo** loads a connected example. These blocks
-preserve matrix shapes and support C export. See [CONTROLS.md](CONTROLS.md)
-for port order, shape requirements, and solver limitations at crossings.
-
-**Settings → Locate zero crossings** enables event localization for Switch,
-Saturation, and Dead Zone with RK4, ode45, or ode15s. It defaults to 0. Set it
-to 1 to split integration at computed signal crossings; the maximum-step
-setting also bounds the RK4 event search. Events appear in
-`ob_last_result.events`. RK4 C export accepts this option and stores cumulative
-event count/latest time in each generated context; it does not keep an unbounded
-event log. Continuous controls require the option. Adaptive (ode45) C export is not
-supported with zero crossings; use `rk4`.
-See [ZERO_CROSSINGS.md](ZERO_CROSSINGS.md) for initial-zero behavior, matrix
-channels, event history, sampling rules, and remaining limitations.
-
-If an older editor window is already open, close that window and run
-`clear octave_blocks; octave_blocks` to load the latest version.
-
-The evaluator can also be used without the GUI:
-
-```octave
-model = ob_example ();
-result = ob_run (model, 0:0.1:10);
-plot (result.t, cell2mat (result.values(:, 3)));
-
-oscillator = ob_oscillator ();
-result = ob_run (oscillator, 0:0.1:10);
-plot (result.t, cell2mat (result.values(:, 4)));
-
-custom = ob_function_example ();
-result = ob_run (custom, 0:0.1:10);
-plot (result.t, ob_scope_data (result, 3));
-
-ob_save_model ('my-model.mat', custom, [0 10 0.1]);
-[custom, settings] = ob_load_model ('my-model.mat');
-```
-
-Models can also be built and run with Simulink-named commands (`new_system`,
-`add_block`, `add_line`, `set_param`, `sim` and related commands); see the
-[command API](SIMULINK_API.md). These wrappers are opt-in because they take
-precedence over same-named functions on the path. Enable them with
-`ob_simulink_setup ()` after `pkg load octave-blocks`, or with
-`ob_setup ('simulink')` in a source checkout. Without them,
-`ob_simulink (command, ...)` provides the same commands.
-
-For stepping and checkpointing from Octave host code, use `ob_runtime_init`,
-`ob_runtime_step`, and `ob_runtime_outputs`. Each context owns its states and
-clocks; copies can continue independently and failed steps preserve the prior
-context. See [RUNTIME.md](RUNTIME.md) for hierarchy-aware reads and MAT checkpoint
-examples. `ob_run` collects samples using this same scheduler.
-
-Variable-step simulation uses Octave's built-in ODE solvers. Supply output
-sample times independently of the solver's internal steps:
-
-```octave
-options = struct ('solver', 'ode45', 'reltol', 1e-8, ...
-                  'abstol', 1e-10, 'maxstep', 0.2);
-result = ob_run (ob_oscillator (), [0 0.5 4 10], options);
-plot (result.t, ob_scope_data (result, 4));
-ob_save_model ('adaptive.mat', ob_oscillator (), [0 10 0.5], options);
-[model, settings, options] = ob_load_model ('adaptive.mat');
-```
-
-```octave
-options = struct ('zero_crossings', true);
-result = ob_run (ob_zero_crossing_example (), [0 1], options);
-assert (abs (ob_scope_data(result, 6)(end) - 1.25) < 1e-8);
-disp (result.events); % Switch crossing near t = 0.35
-```
-
-Subsystem models can also be built directly in Octave. A Subsystem block stores
-its child model in `block.value`; Inport and Outport blocks store their port
-number there. An explicit edge row is `[source source_port target target_port]`.
-Older `[source target]` rows remain supported and assign target ports in wire
-row order. `ob_edges(model)` returns the canonical four-column representation.
+A Subsystem block stores its child model in `block.value`; Inport and Outport
+blocks store their port number there:
 
 ```octave
 model = ob_subsystem_example ();
@@ -197,30 +431,73 @@ child.blocks(2).value = 2;                    % change its initial condition
 model = ob_set_model_at (model, 1, child);
 ```
 
-`result.values{sample, block}` retains the first output of each root block.
-Use `ob_signal_values(result, path, port)` for cell samples at any output port,
-or `ob_scope_data(result, path, port)` for numeric traces. For example, `[1 2]`
-identifies block 2 inside root subsystem 1. `result.flat_values`, `block_paths`,
-`signal_map`, and `compiled_model` expose the flattened execution graph.
+Virtual subsystems are flattened before dependency sorting and simulation, so
+their states share the root solver while preserving each inner block's
+explicit clock. Conditional subsystems retain separate contexts and explicit
+sampled/continuous control timing. Enabled continuous bodies share the parent
+solver stages and freeze while disabled; their enable gates default to
+sampled. See [CONDITIONAL.md](CONDITIONAL.md) and
+`ob_enabled_continuous_example`. Generated C supports the same enabled
+continuous bodies using joint RK4 stages. Octave enabled bodies also support
+independent inner clocks; `ob_enabled_multirate_example` demonstrates their
+phase across disabled intervals, and generated C supports the same inner
+clocks and skipped-hit behavior. `ob_continuous_control_example` returns a
+model and event-enabled options for an enable interval between sparse output
+requests. Nesting is limited to 32 levels.
 
-Supported solver options are `solver` (`rk4` by default), `reltol` (1e-6),
-`abstol` (1e-9), `maxstep` (Inf), and `zero_crossings` (false). Tolerances
-must be positive finite scalars; `maxstep` may also be Inf. Tolerances apply to
-adaptive solvers. Maximum step also bounds zero-crossing search segments,
-including event-enabled RK4. RK4 subdivides output intervals at scheduled
-discrete hits and known source transitions. Results include the
-normalized `solver_options`, solver name, and `integration_steps` (the number of
-integration intervals reported by the solver, summed across restarts).
+### External inputs
 
-Solver options are saved with the model and included in undo/redo. Older model
-files load with the RK4 default. Adaptive solvers restart at requested output
-times, known Step transitions, and external input knots; continuous state is
-preserved across restarts.
-Discrete blocks with explicit sample times update on independent clocks;
-blocks with `[0 0]` sample-time rows retain output-time updates. Their outputs
-hold between hits. `ode15s` currently solves the
-explicit ODEs represented by Integrator blocks, without mass matrices or DAE
-constraints.
+Root **Inport** blocks can receive external sampled signals. Use **Inputs** to
+configure each numbered root port's times, sample rows, matrix shape, and `zoh`
+or `linear` interpolation. **Input demo** loads an input-driven integrator.
+Data is saved with the model and participates in Undo/Redo. Nested Inports
+receive their enclosing subsystem connections. See [INPUTS.md](INPUTS.md) for
+matrix packing, endpoint holds, and examples.
+
+### Multirate
+
+**Rate Transition** adds a sampled hold block. Select a Unit Delay, Discrete
+Integrator, or Rate Transition and use **Sample time** to set its period and
+offset. A period of 0 retains the output-schedule clock. **Edit** changes its
+initial value. **Rate demo** loads a sampled Time signal feeding a continuous
+Integrator and sets the run interval to 0–1 seconds. Discrete blocks with
+explicit sample times update on independent clocks; blocks with `[0 0]`
+sample-time rows retain output-time updates, and their outputs hold between
+hits. Independent numerical clocks and single-thread sample/hold rate
+transitions are supported; asynchronous tasks and target-specific transfer
+policies remain compatibility work. See [MULTIRATE.md](MULTIRATE.md).
+
+### Controls
+
+**Saturation** clamps a signal to `[lower upper]` limits. **Dead Zone** emits
+zero within those limits and the excess outside them. **Switch** routes
+input 1 or input 3 according to whether input 2 is greater than or equal to
+its scalar threshold. **Control demo** loads a connected example. These blocks
+preserve matrix shapes and support C export. See [CONTROLS.md](CONTROLS.md)
+for port order, shape requirements, and solver limitations at crossings.
+
+### Zero crossings
+
+**Settings → Locate zero crossings** enables event localization for Switch,
+Saturation, and Dead Zone with RK4, ode45, or ode15s. It defaults to 0. Set it
+to 1 to split integration at computed signal crossings; the maximum-step
+setting also bounds the RK4 event search. Events appear in
+`ob_last_result.events`. RK4 C export accepts this option and stores cumulative
+event count/latest time in each generated context; it does not keep an
+unbounded event log. Continuous controls require the option. Adaptive (ode45)
+C export is not supported with zero crossings; use `rk4`.
+
+```octave
+options = struct ('zero_crossings', true);
+result = ob_run (ob_zero_crossing_example (), [0 1], options);
+assert (abs (ob_scope_data(result, 6)(end) - 1.25) < 1e-8);
+disp (result.events); % Switch crossing near t = 0.35
+```
+
+See [ZERO_CROSSINGS.md](ZERO_CROSSINGS.md) for initial-zero behavior, matrix
+channels, event history, sampling rules, and remaining limitations.
+
+### Function blocks
 
 `ob_demo_function.m` is an example of a custom Function block. Add your own
 `.m` file to Octave's path, add a Function block, and enter the function name
@@ -230,67 +507,26 @@ output ports. Missing output metadata preserves one output in older models.
 `ob_multioutput_example` demonstrates maximum values and their indices, and
 `ob_demo_multi_function` is an ordinary three-output `.m` function. See
 [MULTIOUTPUT.md](MULTIOUTPUT.md) for shapes, routing, and the C subset.
-Functions should be deterministic
-and avoid side effects: continuous integration evaluates them at intermediate
-solver times as well as output times.
-
-After a GUI run, inspect or reuse the same data in Octave:
+Functions should be deterministic and avoid side effects: continuous
+integration evaluates them at intermediate solver times as well as output
+times. Arbitrary Octave functions are not translated to C.
 
 ```octave
-plot (ob_last_result.t, cell2mat (ob_last_result.values(:, 3)));
+custom = ob_function_example ();
+result = ob_run (custom, 0:0.1:10);
+plot (result.t, ob_scope_data (result, 3));
 ```
 
-Current scope: requested output sample points, multiple Function and subsystem
-outputs, and one output per other primitive block. Unit Delay,
-continuous Integrator (RK4, ode45, or ode15s), and Discrete Integrator (forward Euler)
-hold state and permit feedback loops.
-Known Step transitions and external input knots split continuous integration intervals so jumps do not
-smear into the preceding interval. Discrete blocks update on their configured
-or inherited clocks and hold their state during continuous integration.
-Supported smooth, fixed-shape numeric algebraic loops are solved in Octave;
-C export rejects them. See [ALGEBRAIC.md](ALGEBRAIC.md).
-Explicit destination port numbers determine
-input order; legacy two-column connections assign ports in wire-row order.
-Independent numerical clocks and single-thread sample/hold rate transitions
-are supported; asynchronous tasks and target-specific transfer policies remain
-compatibility work.
-
-Constant, Gain, Step, and initial state values must be finite real numeric
-values. Gain and Product use matrix multiplication (`*`); Sum uses `+`.
-Scope samples must keep the same shape; matrix elements become separate traces
-in Octave column order. Choose initial state dimensions to match the signal.
-The last successful GUI simulation replaces `ob_last_result`; failed runs leave
-the previous result available. `values{sample, block}` contains each root block's
-first output, and `t` contains the output times. Virtual subsystems are
-flattened before dependency sorting and simulation, so their states share the
-root solver while preserving each inner block's explicit clock. Conditional
-subsystems retain separate contexts and explicit sampled/continuous control timing.
-Enabled continuous bodies share the parent solver stages and freeze while
-disabled; their enable gates default to sampled. See [CONDITIONAL.md](CONDITIONAL.md)
-and `ob_enabled_continuous_example`. Generated C supports the same enabled
-continuous bodies using joint RK4 stages. Octave enabled bodies also support
-independent inner clocks; `ob_enabled_multirate_example` demonstrates their
-phase across disabled intervals. Generated C supports the same inner clocks
-and skipped-hit behavior. Arbitrary Octave function translation remains future
-work. Root Inports receive configured
-sampled data; nested Inports receive their enclosing subsystem connections.
-Nesting is limited to 32 levels.
-
-`ob_continuous_control_example` returns a model and event-enabled options for
-an enable interval between sparse output requests. Continuous-control models
-run in Octave and export through the RK4 event runtime with
-`zero_crossings=true`. Runtime execution also caches immutable routing
-and conditional metadata; see [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md)
-for measured improvements and the cache/checkpoint contract.
+### Library builders and analysis
 
 Continuous state-space and proper SISO transfer-function builders are available
 as `ob_state_space` and `ob_transfer_function`. Their virtual diagrams work in
 the editor and C exporter; try `ob_linear_system_example`. See
 [LINEAR_SYSTEMS.md](LINEAR_SYSTEMS.md) for equations and initial-state conventions.
 
-Version 0.3.0 adds builders for common Simulink library blocks: `ob_backlash`,
-`ob_quantizer`, `ob_minmax`, `ob_saturation_dynamic`, `ob_dead_zone_dynamic`,
-`ob_sign`, `ob_coulomb_viscous_friction`, `ob_relational_operator`,
+Builders for common Simulink library blocks: `ob_backlash`, `ob_quantizer`,
+`ob_minmax`, `ob_saturation_dynamic`, `ob_dead_zone_dynamic`, `ob_sign`,
+`ob_coulomb_viscous_friction`, `ob_relational_operator`,
 `ob_logical_operator`, `ob_mux`, `ob_demux`, `ob_multiport_switch`,
 `ob_pulse_generator`, `ob_chirp`, `ob_second_order_integrator`,
 `ob_rate_transition` and `ob_first_order_filter`. Each returns a virtual
@@ -312,37 +548,12 @@ The same blocks are available by their Simulink library paths in the
 measure responses; see
 [ADVANCED_EXTENSIONS.md](ADVANCED_EXTENSIONS.md#linearization-and-analysis).
 
-Add `tests/` to the Octave path, then run `test_ob_run; test_ob_editor_core; test_ob_solvers; test_ob_subsystems; test_ob_inputs; test_ob_multirate; test_ob_controls; test_ob_runtime; test_ob_runtime_metadata; test_ob_conditional; test_ob_enabled_continuous; test_ob_enabled_multirate; test_ob_linear_systems; test_ob_matlab_numeric; test_ob_multioutput; test_ob_algebraic; test_ob_zero_crossings; test_ob_continuous_controls; test_ob_nonlinear_builders; test_ob_routing_builders; test_ob_analysis` in
-Octave to check execution, editing rules, persistence, adaptive integration,
-hierarchy, signal ports, external sampled inputs, multirate scheduling,
-nonlinear control blocks, resumable execution, conditional subsystems, and
-multiple Function outputs, algebraic loops, zero crossings, and recorded MATLAB numeric references. See
-[SIMULINK_REFERENCE.md](SIMULINK_REFERENCE.md) for the feature cross-reference
-and what the REA inspection established, and [ADVANCED_PLAN.md](ADVANCED_PLAN.md)
-for the advanced functionality roadmap.
+### Runtime API
 
-`Launch-Blocks.ps1 -SelfTest` also runs `tests/Test-Codegen.ps1`, which compiles the C
-exports and compares all signal channels against Octave references. A C99
-compiler is required for those checks; the script uses Octave's bundled GCC
-by default. It then runs the Qt retained-graphics checks in `tests/Test-Editor.ps1`.
-The full gate also runs the focused event-export checks in `tests/Test-EventCodegen.ps1`,
-`tests/Test-EventCodegenEdges.ps1` and `tests/Test-EventCodegenHierarchy.ps1`; each compiles
-and compares event-enabled models through the public exporter. See
-[EVENT_CODEGEN_DEVELOPMENT.md](EVENT_CODEGEN_DEVELOPMENT.md) for runtime
-architecture and [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) for open milestones.
-The full gate now includes the three `test_ob_performance_*` compatibility
-suites and graph/edge/snapshot BIST checks. See
-[OPTIMIZATION_AUDIT.md](OPTIMIZATION_AUDIT.md) for corrected audit findings and
-measured results, and [benchmarks/README.md](../tests/benchmarks/README.md) to reproduce
-the before/after comparisons.
-Codegen metadata and source/proxy-order regressions and `tests/Test-CInputLookup.ps1`
-are registered in the full gate as well. The latter strictly compiles generated
-sampling/boundary helpers and compares them against independent scan oracles.
-See [PR2_AUDIT.md](PR2_AUDIT.md) for the subsequent report review, including
-disproven claims, confirmed changes and verification scope.
-The expanded built-in and solver/library recommendations are assessed in
-[BUILTIN_REVIEW.md](BUILTIN_REVIEW.md), including unsafe shape substitutions
-and the actual installed backend availability.
-Verification artifacts are retained in the reported directories. See
-[UI_PERFORMANCE.md](UI_PERFORMANCE.md) for measured editor improvements and
-[REVIEW_GUIDE.md](REVIEW_GUIDE.md) for architecture and review instructions.
+For stepping and checkpointing from Octave host code, use `ob_runtime_init`,
+`ob_runtime_step`, and `ob_runtime_outputs`. Each context owns its states and
+clocks; copies can continue independently and failed steps preserve the prior
+context. See [RUNTIME.md](RUNTIME.md) for hierarchy-aware reads and MAT
+checkpoint examples. `ob_run` collects samples using this same scheduler;
+runtime execution caches immutable routing and conditional metadata (see
+[RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md)).

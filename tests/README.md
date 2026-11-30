@@ -101,3 +101,30 @@ GNU Octave (GUI) Start menu entry, or `octave-gui.exe --gui`) and finish its
 Until that file exists the stage stops before launching Octave with that
 instruction; if the English wizard still opens during the stage, the runner
 closes Octave and fails the same way instead of waiting for a click.
+
+## Developer reading
+
+Moved from the user guide:
+
+- `Launch-Blocks.ps1 -SelfTest` runs the numerical suites, then
+  `tests/Test-Codegen.ps1`, which compiles the C exports with a C99 compiler
+  (Octave's bundled GCC by default) and compares every signal channel against
+  Octave references, and then the Qt retained-graphics checks in
+  `tests/Test-Editor.ps1`.
+- The full gate also runs the event-export checks (`Test-EventCodegen.ps1`,
+  `Test-EventCodegenEdges.ps1`, `Test-EventCodegenHierarchy.ps1`), the
+  `test_ob_performance_*` compatibility suites, the graph/edge/snapshot BIST
+  checks, the codegen metadata and source/proxy-order regressions, and
+  `Test-CInputLookup.ps1`, which compiles the generated sampling and boundary
+  helpers and compares them against independent scan oracles.
+- Architecture and review: [REVIEW_GUIDE.md](../doc/REVIEW_GUIDE.md),
+  [EVENT_CODEGEN_DEVELOPMENT.md](../doc/EVENT_CODEGEN_DEVELOPMENT.md) and
+  [SIMULINK_REFERENCE.md](../doc/SIMULINK_REFERENCE.md) (the feature
+  cross-reference).
+- Audits and plans: [OPTIMIZATION_AUDIT.md](../doc/OPTIMIZATION_AUDIT.md),
+  [PR2_AUDIT.md](../doc/PR2_AUDIT.md),
+  [BUILTIN_REVIEW.md](../doc/BUILTIN_REVIEW.md),
+  [ADVANCED_PLAN.md](../doc/ADVANCED_PLAN.md) and
+  [benchmarks/README.md](benchmarks/README.md) for reproducing the
+  before/after comparisons.
+- `test_ob_user_guide` (engine stage) runs the user guide's tutorials.
