@@ -117,6 +117,13 @@ acceptance criterion and a size (S/M/L/XL).
   interpreted runs in the smoke test's `accelerate` `'on'` step. If it cannot, `ob_accelerate` raises an
   identified error off Windows, `'auto'` falls back, and the limitations page
   says the accelerator is Windows-only. **M**
+
+  Status: the POSIX-threads gateway already compiles, loads and matches the
+  interpreter on Linux: the accelerator stage of `tests/run-tests-linux.sh`
+  passes on WSL 2 Ubuntu 26.04.1 with Octave 11.3.0 ([VALIDATION.md](VALIDATION.md),
+  2026-11-24; 74 cases, including the worker-thread path, in a 2026-11-26
+  run). Open: the
+  smoke test's `accelerate` `'on'` step, which waits on the smoke test.
 - [ ] Continuous integration. Acceptance: a `.github/workflows/` job on
   Ubuntu, with the Octave version pinned as in the smoke test, runs
   `tests/smoke_release.m` and the headless api and builders suites on every
