@@ -15,7 +15,10 @@ Octave Blocks is a visual modeling and simulation project built around GNU
 Octave. Connect continuous and discrete blocks, place your own `.m` functions
 in the diagram, and inspect scalar, vector or matrix signals in a Scope.
 
-![Octave Blocks editor displaying the oscillator feedback model](doc/images/editor.png)
+![Octave Blocks editor with oscillator feedback wires routed in separate orthogonal lanes](doc/images/editor.jpg)
+
+Feedback wires follow separate lanes around the oscillator blocks.
+[View the diagram detail](doc/images/editor-canvas.png).
 
 [Download the preview](https://github.com/ShannoonRuaaa/octave-blocks/releases)
 · [User guide](doc/USER_GUIDE.md)
@@ -118,6 +121,12 @@ xlabel ('Time (s)'); ylabel ('Position');
 Explore `ob_subsystem_example()`, `ob_multirate_example()`,
 `ob_continuous_control_example()` and `ob_linear_system_example()`.
 Open any model with `octave_blocks(model)`.
+
+The sampled and control examples use the same orthogonal routing:
+
+![Sampled model with separate Time, Rate Transition and Integrator signal routes](doc/images/rate-routing.png)
+
+![Control model with orthogonal routes around Saturation, Switch and Dead Zone blocks](doc/images/control-routing.png)
 
 Export the oscillator to C:
 

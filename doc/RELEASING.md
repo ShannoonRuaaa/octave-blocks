@@ -75,9 +75,11 @@ From a Qt-enabled Octave session in the repository root:
 addpath(pwd()); addpath('tools'); capture_readme_images();
 ```
 
-This refreshes the simulation plot and writes an `editor-canvas.png` preview.
-Octave's `getframe` omits toolbar controls; capture the actual application
-window separately as `doc/images/editor.png` for the full editor image.
+This refreshes the simulation plot and writes `editor-canvas.png`,
+`rate-routing.png` and `control-routing.png` from the current editor axes,
+with room for outer port labels. These are diagram-only renders; capture
+the actual application window separately as `doc/images/editor.jpg` for
+the full editor image.
 The simulation plot uses
 `ob_run` and checks oscillator error against cosine is below 1e-6.
 Inspect images before committing; they illustrate the application and do

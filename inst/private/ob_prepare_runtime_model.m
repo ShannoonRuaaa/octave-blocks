@@ -5,7 +5,7 @@ function model = ob_prepare_runtime_model (model, order = [])
   % evaluation program for that order to the plan (see ob_program_eval).
   count = numel (model.blocks);
   if (! isfield (model, 'algebraic_loops'))
-    [unused_order, edges, unused_stateful, model.algebraic_loops] = ...
+    [~, edges, ~, model.algebraic_loops] = ...
         ob_execution_order (model, true);
   else
     canonical = sortrows (ob_edges (model), [3 4]);

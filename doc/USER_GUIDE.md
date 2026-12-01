@@ -110,8 +110,8 @@ Time → Gain → Scope.
    `ode45` or `ode15s`) and tolerances. **Run** plots the integral.
 6. **Save** writes an Octave Blocks `.mat` model; **Load** reads it back.
 
-**Oscillator**, **Nested demo**, **Input demo**, **Rate demo** and
-**Control demo** load complete examples. **Undo** and **Redo** recover up to
+**Oscillator**, **Nested Demo**, **Input Demo**, **Rate Demo** and
+**Control Demo** load complete examples. **Undo** and **Redo** recover up to
 50 edits. The [editor reference](#editor) describes every button.
 
 ## First model from a script
@@ -425,7 +425,7 @@ matrix shapes, and current restrictions.
 **Inport** and **Outport** add numbered interface blocks; use **Edit** to change
 their port numbers. Port numbers of each kind must be unique and consecutive
 from 1 before a model can be saved or run. Ports may carry scalar or matrix
-signals. **Nested demo** loads an oscillator with both states inside subsystems.
+signals. **Nested Demo** loads an oscillator with both states inside subsystems.
 
 A Subsystem block stores its child model in `block.value`; Inport and Outport
 blocks store their port number there:
@@ -457,7 +457,7 @@ requests. Nesting is limited to 32 levels.
 
 Root **Inport** blocks can receive external sampled signals. Use **Inputs** to
 configure each numbered root port's times, sample rows, matrix shape, and `zoh`
-or `linear` interpolation. **Input demo** loads an input-driven integrator.
+or `linear` interpolation. **Input Demo** loads an input-driven integrator.
 Data is saved with the model and participates in Undo/Redo. Nested Inports
 receive their enclosing subsystem connections. See [INPUTS.md](INPUTS.md) for
 matrix packing, endpoint holds, and examples.
@@ -465,9 +465,9 @@ matrix packing, endpoint holds, and examples.
 ### Multirate
 
 **Rate Transition** adds a sampled hold block. Select a Unit Delay, Discrete
-Integrator, or Rate Transition and use **Sample time** to set its period and
+Integrator, or Rate Transition and use **Sample Time** to set its period and
 offset. A period of 0 retains the output-schedule clock. **Edit** changes its
-initial value. **Rate demo** loads a sampled Time signal feeding a continuous
+initial value. **Rate Demo** loads a sampled Time signal feeding a continuous
 Integrator and sets the run interval to 0–1 seconds. Discrete blocks with
 explicit sample times update on independent clocks; blocks with `[0 0]`
 sample-time rows retain output-time updates, and their outputs hold between
@@ -480,7 +480,7 @@ policies remain compatibility work. See [MULTIRATE.md](MULTIRATE.md).
 **Saturation** clamps a signal to `[lower upper]` limits. **Dead Zone** emits
 zero within those limits and the excess outside them. **Switch** routes
 input 1 or input 3 according to whether input 2 is greater than or equal to
-its scalar threshold. **Control demo** loads a connected example. These blocks
+its scalar threshold. **Control Demo** loads a connected example. These blocks
 preserve matrix shapes and support C export. See [CONTROLS.md](CONTROLS.md)
 for port order, shape requirements, and solver limitations at crossings.
 

@@ -31,3 +31,4 @@ Keep formatting changes separate from behavior fixes.
 pushes and deletion. Draft PRs may contain work outside the released subset.
 The source follows GNU Octave package conventions; see
 [PACKAGE_LAYOUT.md](doc/PACKAGE_LAYOUT.md) for where new files belong.
+Follow [CODE_STYLE.md](doc/CODE_STYLE.md) for source, generated C and documentation style.

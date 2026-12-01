@@ -237,7 +237,10 @@ function runtime = advance (runtime, next_time)
       runtime.events(end+1) = crossing;
     endfor
     frame = struct ('spacing',spacing);
-    if (reconcile), frame.reconcile = true; frame.flow = dispatch_flow; endif
+    if (reconcile)
+      frame.reconcile = true;
+      frame.flow = dispatch_flow;
+    endif
     runtime = process_hits (runtime, event, at_output, [], frame, plan);
   endwhile
 endfunction
@@ -287,33 +290,38 @@ function runtime = process_hits (runtime, time, at_output, inherited_interval = 
   if (ischar (plan)), plan = runtime_plan (runtime.model); endif
   events.accepted = true;
   events.options = runtime.options;
-  if (!isfield(events,'origin')), events.origin = runtime.start_time; endif
-  if (!isfield(events,'paths')), events.paths = {}; endif
-  if (!isfield(events,'spacing')), events.spacing = clock_spacing(runtime); endif
-  reconcile = isfield(events,'reconcile') && events.reconcile;
-  if (reconcile), at_output = false; events.paths = {}; endif
+  if (! isfield (events, 'origin')), events.origin = runtime.start_time; endif
+  if (! isfield (events, 'paths')), events.paths = {}; endif
+  if (! isfield (events, 'spacing')), events.spacing = clock_spacing (runtime); endif
+  reconcile = isfield (events, 'reconcile') && events.reconcile;
+  if (reconcile)
+    at_output = false;
+    events.paths = {};
+  endif
   nested_due = [];
-  if (!reconcile && isfield(runtime,'nested_clocks') && !isempty(runtime.nested_clocks))
+  if (! reconcile && isfield (runtime, 'nested_clocks') && ! isempty (runtime.nested_clocks))
     % Vectorize the nested-clock due check using native struct-field extraction
     % and element-wise arithmetic rather than a scalar iteration.
-    nc = runtime.nested_clocks;
-    nexts   = [nc.next];
-    offsets2 = reshape([nc.rate], 2, []);   % 2-by-K; row 2 = rate(2) = offset
-    at_start = (time == runtime.start_time) & (offsets2(2,:) > 0);
-    sp = events.spacing;
-    tol = min(sp/16, 8*eps(1) * max([realmin() abs(runtime.start_time) abs(time)]));
-    due_mask = !at_start & isfinite(nexts) & (abs(nexts - time) <= tol);
-    nested_due = find(due_mask);
-    if (!isempty(nested_due))
-      events.paths = [events.paths {nc(nested_due).path}];
+    clocks = runtime.nested_clocks;
+    next_hits = [clocks.next];
+    rates = reshape ([clocks.rate], 2, []);
+    at_start = (time == runtime.start_time) & (rates(2, :) > 0);
+    spacing = events.spacing;
+    tolerance = min (spacing / 16, ...
+                     8 * eps (1) * max ([realmin(), abs(runtime.start_time), abs(time)]));
+    due_mask = ! at_start & isfinite (next_hits) & (abs (next_hits - time) <= tolerance);
+    nested_due = find (due_mask);
+    if (! isempty (nested_due))
+      events.paths = [events.paths {clocks(nested_due).path}];
     endif
   endif
-  if (!reconcile && isfield(runtime,'embedded') && runtime.embedded)
-    [runtime.ticks, runtime.next_hits] = ob_clock_rebase(runtime.rates,runtime.explicit,runtime.start_time,time,events.spacing);
+  if (! reconcile && isfield (runtime, 'embedded') && runtime.embedded)
+    [runtime.ticks, runtime.next_hits] = ob_clock_rebase (runtime.rates, runtime.explicit, ...
+        runtime.start_time, time, events.spacing);
   endif
   due = false (size (runtime.explicit));
   % Index loops below are guarded by any (): most hits have no work there.
-  if (!reconcile && any (runtime.explicit))
+  if (! reconcile && any (runtime.explicit))
     for id = reshape (find (runtime.explicit), 1, [])
       due(id) = ! (time == runtime.start_time && runtime.rates(id, 2) > 0) ...
                 && time_equal (runtime.next_hits(id), time, runtime.start_time, events.spacing);
@@ -589,7 +597,7 @@ function value = outputs (runtime, path, port)
       relative = path(numel(prefix)+1:end);
       diagram = ob_model_at (runtime.model.blocks(id).value, relative(1:end-1));
       if (relative(end) > numel (diagram.blocks)), error ('ob_runtime_outputs: block path does not exist'); endif
-      [unused, count] = ob_block_ports (diagram.blocks(relative(end)));
+      [~, count] = ob_block_ports (diagram.blocks(relative(end)));
       if (port > count), error ('ob_runtime_outputs: output port does not exist'); endif
       if (! runtime.states{id}.initialized)
         error ('ob_runtime_outputs: conditional child has not executed');
@@ -677,7 +685,7 @@ function validate_context (runtime)
               'states', 'pending', 'pending_valid', 'sample_hits', 'ticks', ...
               'next_hits', 'start_time', 'time', 'integration_steps', 'current'};
   % strcmp settles ordinary contexts; isequal keeps its broader matching
-  % (e.g. character codes) for anything else.
+  % (for example, character codes) for anything else.
   if (! isstruct (runtime) || ! isscalar (runtime) || ! isfield (runtime, 'kind') ...
       || ! ((ischar (runtime.kind) && strcmp (runtime.kind, 'octave-blocks-runtime-v1')) ...
             || isequal (runtime.kind, 'octave-blocks-runtime-v1')) ...

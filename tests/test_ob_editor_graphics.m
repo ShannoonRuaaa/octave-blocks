@@ -245,7 +245,7 @@ function test_ob_editor_graphics ()
       routed = octave_blocks(demos{d}()); figures(end+1) = routed;
       assert_separated_wires(guidata(routed));
     endfor
-    for label = {'Oscillator','Nested demo','Rate demo','Control demo','Input demo','Oscillator'}
+    for label = {'Oscillator', 'Nested Demo', 'Rate Demo', 'Control Demo', 'Input Demo', 'Oscillator'}
       state = guidata(routed);
       state.saved = struct('model',state.model,'config',state.config,'options',state.options);
       guidata(routed,state); press_button(routed,label{1});

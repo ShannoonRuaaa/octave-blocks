@@ -69,6 +69,30 @@ the release gate on the final source before publishing a release. The
 new workspace-input expectations use closed-form extrapolation rather
 than new Simulink reference captures.
 
+## Readability review — 2026-11-30
+
+PR #26, code commit `ad2be5f`, on this computer with GNU Octave 11.3.0,
+MinGW GCC 15.2.0 and PowerShell 7.6.9:
+
+- `tests/Run-Tests.ps1 -Workers 2 -Stages engine,events,audit,editor`
+  passed all four stages with unchanged source and `Complete=true`.
+  Local manifest:
+  `tests/.artifacts/gate-a69048deb9e640c092c3d2937be0f1fb/manifest.json`.
+- `tests/Test-EventCodegen.ps1 -CasePattern
+  '^(event_switch_rising|event_nested_discrete_only|event_host_inputs)$'`
+  compiled three event models and four API/helper harnesses as strict C99.
+  All 20 model signal channels and the time columns matched exactly;
+  input-provider, rollback, settling and event-math harnesses passed.
+- Two non-event conditional models (`ob_conditional_example` and
+  `ob_enabled_multirate_example`) compiled with
+  `-std=c99 -O2 -Wall -Wextra -Werror -DOB_STANDALONE`. All ten signal
+  channels and both time columns matched the interpreter exactly.
+- GitHub's Linux smoke/API/builder and Windows launcher checks passed on
+  `ad2be5f` (run 46564897328).
+
+This is focused verification of the readability and UI-copy changes;
+the full release gate was not rerun.
+
 ## Release-candidate integration — 2026-11-30
 
 Branch `integration/v1-candidate`: `main` (`ab0c886`) with the open pull

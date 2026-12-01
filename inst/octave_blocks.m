@@ -79,8 +79,8 @@ function fig = octave_blocks (initial_model = ob_example ())
                "units", "normalized", "position", [0.338+(k-1)*0.109 0.76 0.105 0.06], ...
                "callback", @(src, evt) ob_action (src, "add", advanced_types{k}));
   endfor
-  subsystem_labels = {"Subsystem", "Inport", "Outport", "Enter", "Up", "Nested demo", ...
-                      "Export C", "Inputs", "Input demo"};
+  subsystem_labels = {"Subsystem", "Inport", "Outport", "Enter", "Up", "Nested Demo", ...
+                      "Export C", "Inputs", "Input Demo"};
   subsystem_actions = {"add", "add", "add", "enter", "up", "example_nested", ...
                        "export_c", "inputs", "example_inputs"};
   subsystem_data = {"Subsystem", "Inport", "Outport", "", "", "", "", "", ""};
@@ -89,8 +89,8 @@ function fig = octave_blocks (initial_model = ob_example ())
                "units", "normalized", "position", [0.01+(k-1)*0.109 0.68 0.105 0.06], ...
                "callback", @(src, evt) ob_action (src, subsystem_actions{k}, subsystem_data{k}));
   endfor
-  rate_labels = {"Rate Transition", "Sample time", "Rate demo", "Saturation", ...
-                 "Dead Zone", "Switch", "Control demo"};
+  rate_labels = {"Rate Transition", "Sample Time", "Rate Demo", "Saturation", ...
+                 "Dead Zone", "Switch", "Control Demo"};
   rate_actions = {"add", "sample_time", "example_multirate", "add", "add", "add", "example_control"};
   rate_data = {"Rate Transition", "", "", "Saturation", "Dead Zone", "Switch", ""};
   for k = 1:numel (rate_labels)
@@ -192,17 +192,17 @@ function ob_action (src, action, data)
         endif
         prompt = {prompt_text};
         defaults = {default_text};
-        answer = inputdlg (prompt, "Block value", 1, defaults);
+        answer = inputdlg (prompt, "Block Value", 1, defaults);
         if (isempty (answer)), return; endif
         try
           block.value = evalin ("base", answer{1});
           ob_validate_control_parameter (data, block.value);
         catch err
-          errordlg (err.message, "Invalid Octave expression"); return;
+          errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
       elseif (strcmp (data, "Function"))
         answer = inputdlg ({"Octave function name on the path:", "Number of outputs (positive integer):"}, ...
-                           "Function block", 1, {"sin", "1"});
+                           "Function Block", 1, {"sin", "1"});
         if (isempty (answer)), return; endif
         block.name = strtrim (answer{1});
         if (! isvarname (block.name))
@@ -212,7 +212,7 @@ function ob_action (src, action, data)
           block.outputs = str2double (answer{2});
           block.outputs = ob_function_output_count (block);
         catch err
-          errordlg (err.message, "Invalid Function settings"); return;
+          errordlg (err.message, "Invalid Function Settings"); return;
         end_try_catch
       endif
       diagram.blocks = ob_store_block (diagram.blocks, numel(diagram.blocks) + 1, block);
@@ -254,7 +254,7 @@ function ob_action (src, action, data)
               endif
             endif
           catch err
-            errordlg (err.message, "Connection error");
+            errordlg (err.message, "Connection Error");
           end_try_catch
           state.mode = "select";
           state.source = 0;
@@ -304,7 +304,7 @@ function ob_action (src, action, data)
           endif
           diagram.blocks(id) = candidate;
         catch err
-          errordlg (err.message, "Invalid subsystem settings"); return;
+          errordlg (err.message, "Invalid Subsystem Settings"); return;
         end_try_catch
       elseif (strcmp (block.type, "Function"))
         old_count = ob_function_output_count (block);
@@ -325,7 +325,7 @@ function ob_action (src, action, data)
           endif
           diagram.blocks = ob_store_block (diagram.blocks, id, candidate);
         catch err
-          errordlg (err.message, "Invalid Function settings"); return;
+          errordlg (err.message, "Invalid Function Settings"); return;
         end_try_catch
       elseif (any (strcmp (block.type, {"Transport Delay", "Limited Integrator"})))
         [value, accepted] = ob_advanced_dialog (block.type, block.value);
@@ -351,14 +351,14 @@ function ob_action (src, action, data)
         endif
         value_text = ob_value_text (current_value);
         defaults = {value_text};
-        answer = inputdlg (prompt, "Edit block value", 1, defaults);
+        answer = inputdlg (prompt, "Edit Block Value", 1, defaults);
         if (isempty (answer)), return; endif
         try
           candidate_value = evalin ("base", answer{1});
           ob_validate_control_parameter (block.type, candidate_value);
           diagram.blocks(id).value = candidate_value;
         catch err
-          errordlg (err.message, "Invalid Octave expression"); return;
+          errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
       endif
     case "settings"
@@ -366,7 +366,7 @@ function ob_action (src, action, data)
                          "Solver: rk4, ode45, or ode15s", "Relative tolerance", ...
                          "Absolute tolerance", "Adaptive/event maximum step (Inf = no extra limit)", ...
                          "Locate zero crossings (0 or 1)"}, ...
-                         "Simulation settings", 1, ...
+                         "Simulation Settings", 1, ...
                          {num2str(state.config(1)), num2str(state.config(2)), ...
                           num2str(state.config(3)), state.options.solver, ...
                           num2str(state.options.reltol), num2str(state.options.abstol), ...
@@ -378,17 +378,17 @@ function ob_action (src, action, data)
                    "reltol", str2double(answer{5}), "abstol", str2double(answer{6}), ...
                    "maxstep", str2double(answer{7}), 'zero_crossings', str2double(answer{8})));
       catch err
-        errordlg (err.message, "Invalid simulation settings"); return;
+        errordlg (err.message, "Invalid Simulation Settings"); return;
       end_try_catch
       state.config = config; state.options = options;
     case "sample_time"
       id = state.selected;
       if (id < 1 || ! ob_has_sample_time (diagram.blocks(id)))
-        errordlg ("Select a Unit Delay, Discrete Integrator, Rate Transition, or conditional Subsystem first."); return;
+        errordlg ("Select a Unit Delay, Discrete Integrator, Rate Transition, or conditional subsystem first."); return;
       endif
       rates = ob_sample_times (diagram);
       answer = inputdlg ({"Period (0 = output schedule)", "Offset from simulation start"}, ...
-                         "Block sample time", 1, {num2str(rates(id, 1),17), num2str(rates(id, 2),17)});
+                         "Block Sample Time", 1, {num2str(rates(id, 1),17), num2str(rates(id, 2),17)});
       if (isempty (answer)), return; endif
       candidate = diagram;
       rates(id, :) = cellfun (@str2double, answer(:))';
@@ -396,7 +396,7 @@ function ob_action (src, action, data)
       try
         candidate.sample_times = ob_sample_times (candidate);
       catch err
-        errordlg (err.message, "Invalid sample time"); return;
+        errordlg (err.message, "Invalid Sample Time"); return;
       end_try_catch
       diagram = candidate;
     case "inputs"
@@ -481,7 +481,8 @@ function ob_action (src, action, data)
         available = ! cellfun (@isempty, scope_traces);
         if (! any (available))
           assignin ('base', 'ob_last_result', result);
-          msgbox ('The conditional children containing these scopes have not executed.', 'No scope samples');
+          msgbox (["None of the conditional subsystems containing a Scope block executed during this run. " ...
+                   "Enable or trigger a subsystem, then run again."], "No Scope Samples");
           return;
         endif
         figure ("name", "Octave Blocks scopes", "numbertitle", "off");
@@ -503,7 +504,7 @@ function ob_action (src, action, data)
         xlabel ("Time"); ylabel ("Value"); grid on; legend show;
         assignin ("base", "ob_last_result", result);
       catch err
-        errordlg (err.message, "Simulation error");
+        errordlg (err.message, "Simulation Error");
       end_try_catch
     case "export_c"
       [file, folder] = uiputfile ("*.c", "Export standalone C model");
@@ -514,7 +515,7 @@ function ob_action (src, action, data)
           msgbox (sprintf("C source exported to:\n%s\n\nSee CODEGEN.md for build and API instructions.", ...
                            fullfile(folder, file)), "C export complete");
         catch err
-          errordlg (err.message, "C export error"); return;
+          errordlg (err.message, "C Export Error"); return;
         end_try_catch
       endif
     case "save"
@@ -524,7 +525,7 @@ function ob_action (src, action, data)
           ob_save_model (fullfile (folder, file), state.model, state.config, state.options);
           state.saved = ob_snapshot (state);
         catch err
-          errordlg (err.message, "Save error"); return;
+          errordlg (err.message, "Save Error"); return;
         end_try_catch
       endif
     case "load"
@@ -534,7 +535,7 @@ function ob_action (src, action, data)
         try
           [model, config, options] = ob_load_model (fullfile (folder, file));
         catch err
-          errordlg (err.message, "Load error"); return;
+          errordlg (err.message, "Load Error"); return;
         end_try_catch
         state.model = model; state.config = config; state.options = options;
         state.path = [];
@@ -632,37 +633,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
   set (fig, "name", title_text);
-  status_text = sprintf ("%d blocks / %d connections / %s / %s", ...
-                         numel (diagram.blocks), rows (diagram.edges), ...
-                         state.mode, state.options.solver);
-  if (state.selected > 0)
-    block = diagram.blocks(state.selected);
-    status_text = [status_text " / " block.type];
-    if (any (strcmp (block.type, {"Transport Delay", "Limited Integrator"})))
-      status_text = [status_text " / " ob_advanced_summary(block)];
-    elseif (! isempty (block.value) && ! isstruct (block.value)), status_text = [status_text " = " ob_value_text(block.value)]; endif
-    if (strcmp (block.type, "Subsystem"))
-      mode = ob_subsystem_mode (block);
-      status_text = [status_text " / " mode];
-      if (! strcmp (mode, "virtual"))
-        control_port = 1 + sum (strcmp ({block.value.blocks.type}, "Inport"));
-        if (ob_is_combined_mode (ob_subsystem_mode(block)))
-          status_text = [status_text sprintf(" (enable %d, trigger %d)", control_port, control_port+1)];
-        elseif (ob_is_resettable_mode (mode))
-          status_text = [status_text sprintf(" (reset input %d)", control_port)];
-        else
-          status_text = [status_text sprintf(" (control input %d)", control_port)];
-        endif
-      endif
-    endif
-    if (ob_has_sample_time (block))
-      rates = ob_sample_times (diagram);
-      status_text = [status_text sprintf(" / Ts=%.6g offset=%.6g", rates(state.selected, :))];
-    endif
-  endif
-  breadcrumb = "root";
-  if (! isempty (state.path)), breadcrumb = [breadcrumb sprintf("/%d", state.path)]; endif
-  set (state.status, "string", [breadcrumb " : " status_text]);
+  set (state.status, "string", ob_status_text (state, diagram));
   if (isfield(state,'graphics'))
     cache = state.graphics;
     valid = all(isfield(cache,{'incident','path','blocks','handles','diagram','selected', ...
@@ -820,6 +791,42 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   ob_flush_canvas (fig);
 endfunction
 
+function status_text = ob_status_text (state, diagram)
+  status_text = sprintf ("%d blocks / %d connections / %s / %s", ...
+                         numel (diagram.blocks), rows (diagram.edges), ...
+                         state.mode, state.options.solver);
+  if (state.selected > 0)
+    block = diagram.blocks(state.selected);
+    status_text = [status_text " / " block.type];
+    if (any (strcmp (block.type, {"Transport Delay", "Limited Integrator"})))
+      status_text = [status_text " / " ob_advanced_summary(block)];
+    elseif (! isempty (block.value) && ! isstruct (block.value))
+      status_text = [status_text " = " ob_value_text(block.value)];
+    endif
+    if (strcmp (block.type, "Subsystem"))
+      mode = ob_subsystem_mode (block);
+      status_text = [status_text " / " mode];
+      if (! strcmp (mode, "virtual"))
+        control_port = 1 + sum (strcmp ({block.value.blocks.type}, "Inport"));
+        if (ob_is_combined_mode (mode))
+          status_text = [status_text sprintf(" (enable %d, trigger %d)", control_port, control_port+1)];
+        elseif (ob_is_resettable_mode (mode))
+          status_text = [status_text sprintf(" (reset input %d)", control_port)];
+        else
+          status_text = [status_text sprintf(" (control input %d)", control_port)];
+        endif
+      endif
+    endif
+    if (ob_has_sample_time (block))
+      rates = ob_sample_times (diagram);
+      status_text = [status_text sprintf(" / Ts=%.6g offset=%.6g", rates(state.selected, :))];
+    endif
+  endif
+  breadcrumb = "root";
+  if (! isempty (state.path)), breadcrumb = [breadcrumb sprintf("/%d", state.path)]; endif
+  status_text = [breadcrumb " : " status_text];
+endfunction
+
 function ob_flush_canvas (fig)
   % Octave's Qt GUI applies axes property changes made inside a callback only
   % at the next graphics flush. A click changes just a patch color, and
@@ -933,14 +940,14 @@ function [signals, accepted] = ob_edit_root_inputs (model)
     if (! isnumeric (number) || ! isscalar (number) || ! isreal (number) ...
         || ! isfinite (number) || number < 1 || number != fix (number))
       errordlg ("Root Inports need positive integer port numbers. Use Edit to correct them.", ...
-                "Invalid root input ports");
+                "Invalid Root Input Ports");
       return;
     endif
     numbers(k) = number;
   endfor
   if (! isequal (sort (numbers), 1:numel (ids)))
     errordlg ("Root Inport numbers must be unique and consecutive from 1. Use Edit to renumber them, then configure Inputs.", ...
-              "Invalid root input ports");
+              "Invalid Root Input Ports");
     return;
   endif
   staged = cell (1, numel (ids));
@@ -1004,11 +1011,11 @@ function [block, rate, accepted] = ob_library_dialog (diagram)
       changed = find (! strcmp (answer(:), values(:)));
       if (! isempty (changed))
         pairs = [fields(changed)'; answer(changed)'];
-        [block, unused, rate] = ob_simulink ("library_block", source, name, pairs{:});
+        [block, ~, rate] = ob_simulink ("library_block", source, name, pairs{:});
       endif
     endif
   catch err
-    errordlg (err.message, "Invalid library block"); block = []; return;
+    errordlg (err.message, "Invalid Library Block"); block = []; return;
   end_try_catch
   accepted = true;
 endfunction
@@ -1039,11 +1046,11 @@ function [block, accepted] = ob_edit_subsystem (block)
   defaults = {block.name, options.mode, options.states, outputs_text, initial_text, control_text, options.control};
   answer = inputdlg ({"Name", "Mode: virtual, enabled, rising/falling/either (also enabled_ or reset_ prefixes)", ...
                      "States when re-enabled: held or reset", ...
-                     "Outputs while disabled: held or reset, or one per Outport (e.g. held, reset)", ...
+                     "Outputs while disabled: held or reset, or one per Outport (for example, held, reset)", ...
                      "Initial outputs (Octave cell expression, one per Outport)", ...
                      "Initial trigger control (finite scalar, or compatibility: no trigger on first evaluation; ignored by enabled_ modes)", ...
                      "Control timing: sampled or continuous"}, ...
-                     "Subsystem settings", 1, defaults);
+                     "Subsystem Settings", 1, defaults);
   if (isempty (answer)), return; endif
   initial_outputs = evalin ("base", answer{5});
   initial_control = strtrim (answer{6});
@@ -1218,8 +1225,8 @@ function handles = draw_signal (ax, points)
   color = [0.28 0.36 0.55];
   corners = arrow_corners (points);
   wire = line (ax, points(:, 1), points(:, 2), "color", color, "linewidth", 1.6);
-  arrow = patch ("parent",ax,"xdata",corners(:,1),"ydata",corners(:,2), ...
-                 "facecolor",color,"edgecolor",color);
+  arrow = patch ("parent", ax, "xdata", corners(:, 1), "ydata", corners(:, 2), ...
+                 "facecolor", color, "edgecolor", color);
   handles = [wire arrow];
   % Wires are not selectable in this editor. They must not swallow a click
   % where retained geometry overlaps a block after a drag.
@@ -1231,9 +1238,9 @@ function corners = arrow_corners (points)
   finish = points(end, :);
   start = points(end - 1, :);
   direction = finish - start;
-  length = norm (direction);
-  if (length > 0.001)
-    unit = direction / length;
+  segment_length = norm (direction);
+  if (segment_length > 0.001)
+    unit = direction / segment_length;
     perpendicular = [-unit(2), unit(1)];
     base = finish - 0.018 * unit;
     corners = [finish; base + 0.007 * perpendicular; ...
@@ -1261,7 +1268,7 @@ function ports = ob_choose_ports (diagram, source, target, mode)
   if (strcmp (mode, "disconnect") && rows (matches) == 1)
     ports = matches(1, [2 4]); return;
   endif
-  [unused, outputs] = ob_block_ports (diagram.blocks(source));
+  [~, outputs] = ob_block_ports (diagram.blocks(source));
   inputs = ob_block_ports (diagram.blocks(target));
   ports = [1 1];
   while (any (edges(:, 3) == target & edges(:, 4) == ports(2)))
@@ -1269,7 +1276,7 @@ function ports = ob_choose_ports (diagram, source, target, mode)
   endwhile
   if (strcmp (mode, "disconnect")), ports = [1 1]; endif
   if (outputs > 1 || inputs > 1)
-    answer = inputdlg ({"Source output port", "Destination input port"}, "Signal ports", 1, ...
+    answer = inputdlg ({"Source output port", "Destination input port"}, "Signal Ports", 1, ...
                        {num2str(ports(1)), num2str(ports(2))});
     if (isempty (answer)), ports = []; return; endif
     ports = cellfun (@str2double, answer);
