@@ -1,5 +1,8 @@
 Octave Blocks 1.0.0
 
+ ** Standardize editor button and dialog titles and clarify the message
+    shown when conditional subsystems produce no Scope samples.
+
 The first stable release. doc/API.md marks the 1.x public API stable; the
 model file format, result fields and identified errors are covered by the
 versioning rules in doc/RELEASING.md.

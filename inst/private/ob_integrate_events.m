@@ -347,13 +347,14 @@ endfunction
 
 function [time, states, snapshot, count, lower] = locate_event (model, edges, fast, order, ids, bracket, options, flow, endpoint)
   % lower is the final lower bisection bound.
-  lower = bracket.begin; upper = bracket.finish;
+  lower = bracket.begin;
+  upper = bracket.finish;
   % Accepted adaptive samples live on an elapsed-time grid. Their absolute
   % timestamps may round by part of an ulp, so reconstruct every retained
   % candidate from the immutable search origin at its actual physical time.
   [states, count, snapshot] = canonical (upper);
-  extension = max (eps(upper), 1e-6*(bracket.finish-bracket.begin));
-  [unused_states, unused_count, left_snapshot] = canonical (lower);
+  extension = max (eps (upper), 1e-6 * (bracket.finish - bracket.begin));
+  [~, ~, left_snapshot] = canonical (lower);
   backward = extension;
   for attempt = 1:32
     if (! any (crossed(bracket.left.values,left_snapshot.values,bracket.left.descriptors,flow)))
@@ -362,8 +363,9 @@ function [time, states, snapshot, count, lower] = locate_event (model, edges, fa
     if (lower <= bracket.origin)
       error ('ob_run: zero-crossing incoming bracket is below physical time resolution');
     endif
-    lower = max (bracket.origin, lower-backward); backward *= 2;
-    [unused_states, unused_count, left_snapshot] = canonical (lower);
+    lower = max (bracket.origin, lower - backward);
+    backward *= 2;
+    [~, ~, left_snapshot] = canonical (lower);
   endfor
   if (any (crossed(bracket.left.values,left_snapshot.values,bracket.left.descriptors,flow)))
     error ('ob_run: zero-crossing incoming bracket could not be reconstructed');
@@ -372,8 +374,12 @@ function [time, states, snapshot, count, lower] = locate_event (model, edges, fa
     if (any (crossed(bracket.left.values,snapshot.values,bracket.left.descriptors,flow)))
       break;
     endif
-    if (upper >= endpoint), time = []; return; endif
-    upper = min (endpoint, upper+extension); extension *= 2;
+    if (upper >= endpoint)
+      time = [];
+      return;
+    endif
+    upper = min (endpoint, upper + extension);
+    extension *= 2;
     [states, count, snapshot] = canonical (upper);
   endfor
   if (! any (crossed(bracket.left.values,snapshot.values,bracket.left.descriptors,flow)))
@@ -381,14 +387,17 @@ function [time, states, snapshot, count, lower] = locate_event (model, edges, fa
   endif
   % Scale to the local bracket, including tiny intervals. At large origins,
   % the midpoint-progress check supplies the actual representability limit.
-  tolerance = 1e-11*(upper-lower);
+  tolerance = 1e-11 * (upper - lower);
   for iteration = 1:64
-    if (upper-lower <= tolerance), break; endif
-    middle = lower + (upper-lower)/2;
+    if (upper - lower <= tolerance), break; endif
+    middle = lower + (upper - lower) / 2;
     if (middle <= lower || middle >= upper), break; endif
     [trial, trial_count, sampled] = canonical (middle);
     if (any (crossed (bracket.left.values, sampled.values, bracket.left.descriptors, flow)))
-      upper = middle; states = trial; snapshot = sampled; count = trial_count;
+      upper = middle;
+      states = trial;
+      snapshot = sampled;
+      count = trial_count;
     else
       lower = middle;
     endif
@@ -397,8 +406,10 @@ function [time, states, snapshot, count, lower] = locate_event (model, edges, fa
 
   function [canonical_states, canonical_count, canonical_snapshot] = canonical (candidate_time)
     if (candidate_time == bracket.origin)
-      canonical_states = bracket.origin_states; canonical_count = 0;
-      canonical_snapshot = bracket.initial; return;
+      canonical_states = bracket.origin_states;
+      canonical_count = 0;
+      canonical_snapshot = bracket.initial;
+      return;
     endif
     [canonical_states, canonical_count] = ob_flow_segment (model, edges, order, ids, ...
         bracket.origin_states, bracket.origin, candidate_time, options, flow);

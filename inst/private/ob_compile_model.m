@@ -40,7 +40,8 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
         block_paths{end + 1} = [path 0 port];
       endfor
     elseif (strcmp (block.type, "Subsystem"))
-      [child, child_map, child_paths, cin, cout] = compile_level (block.value, path);
+      [child, child_map, child_paths, child_inports, child_outports] = ...
+          compile_level (block.value, path);
       for k = 1:numel (child_map)
         child_map(k).outputs += offset;
       endfor
@@ -50,8 +51,8 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
       flat.sample_times = [flat.sample_times; child.sample_times];
       signal_map = [signal_map child_map];
       block_paths = [block_paths child_paths];
-      inputs{id} = cin + offset;
-      outputs{id} = cout + offset;
+      inputs{id} = child_inports + offset;
+      outputs{id} = child_outports + offset;
     elseif (strcmp (block.type, 'Function') && ob_function_output_count(block) > 1)
       count = ob_function_output_count (block);
       core = struct ('type', 'Multiple Function', 'value', count, ...
