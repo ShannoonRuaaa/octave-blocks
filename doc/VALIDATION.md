@@ -1,5 +1,151 @@
 # Validation report
 
+## Tested Octave versions
+
+The interpreter runs `ode45` through `ob_dormand_prince` (Octave 11.3's
+algorithm) on every Octave version, the same algorithm exported and
+accelerated C use. `test_ob_ode45_agreement` (accelerator stage) compares
+interpreted, strict-C99 exported and accelerated `ode45` on seven flat
+models at the documented 1e-9 scaled tolerance. `DESCRIPTION` `Depends`
+names the oldest version listed here.
+
+| Octave | Platform and build | ode45 agreement | Stages |
+| --- | --- | --- | --- |
+| 11.3.0 | Windows 11, GNU Octave installer (MinGW gcc 15.2.0, SUNDIALS) | passes | all 21 (entries below) |
+| 11.3.0 | WSL 2 Ubuntu 26.04.1, source build with SUNDIALS IDA, gcc 15.2.0 | passes, worst 8.3e-13 (C and accelerated) | all 20 non-editor (2026-11-24 entry) |
+| 11.1.0 | WSL 2 Ubuntu 26.04.1, Ubuntu's `octave` package (no SUNDIALS IDA), gcc 15.2.0 | passes, worst 8.3e-13 (C and accelerated) | 13 of 20; the other 7 stop only at `ode15s` cases |
+
+`ode15s` needs an Octave built with SUNDIALS IDA (`DESCRIPTION`
+`SystemRequirements`); without it `ob_run` raises
+`ob_run:ode15sUnavailable`. The editor is verified on Windows only.
+
+## Independent PR review on this computer — 2026-11-30
+
+Reviewed PR #24 (`integration/v1-candidate`), including the histories of
+#14 and #16–#23. The local checkout started at `1d8846e`.
+
+Windows with GNU Octave 11.3.0, MinGW GCC 15.2.0 and PowerShell 7.6.9:
+
+- `tests/Run-Tests.ps1 -Workers 2 -Stages
+  engine,api,release-contract,audit,accelerator,package,launcher,editor`
+  passed all eight selected stages with unchanged source and
+  `Complete=true`. Local evidence:
+  `tests/.artifacts/gate-d3a97f1b3161401192372a0cdbdea941/manifest.json`.
+- The API suite passed 199 recorded-reference checks and 27
+  interpreted/accelerated/standalone-C comparisons for Zero-Order Hold,
+  Memory and Delay. All 22 historical model fixtures from four releases
+  passed, as did the help, API and package-layout checks.
+- The accelerator suite passed 75 cases. Seven `ode45` models agreed
+  between interpreter, exported C and accelerator, with worst scaled
+  error `3.33e-16` for C and accelerator.
+- Qt editor interaction and routing checks passed. Two models exported
+  through the editor compiled as strict C99 and matched all 16 numeric
+  channels exactly. Package installation and launcher checks passed.
+
+Review found two bugs, corrected in `fe5a40e`:
+
+- An explicit `sim` output-time vector outside the model's default
+  `[0, 10]` interval left workspace input tables extended only to the
+  model settings. For a `[0 0; 1 1]` input at `[-1 0 20]`, this produced
+  `[0 0 10]` instead of `[-1 0 20]`. The requested interval now controls
+  input extrapolation. Regressions cover ExternalInput (interpreted and
+  accelerated), From Workspace and its held-final-value option.
+- `DelayLength=Inf` passed the positive-integer check and reached delay
+  chain construction. Non-finite lengths now raise
+  `ob_simulink:InvalidParameter`; tests cover `Inf`, `-Inf` and `NaN`.
+
+After these fixes, `tests/Run-Tests.ps1 -Stages api` passed on `fe5a40e`
+with unchanged source and `Complete=true`, including all 11 workspace-input
+runs and the 27 interpreted/accelerated/C discrete-block comparisons.
+Local evidence:
+`tests/.artifacts/gate-215c9a002d944725b7030ace1f1a332c/manifest.json`.
+The PR's Linux smoke/API/builder and Windows launcher CI also passed on
+that commit. `test_ob_docs` passed with this review record added.
+
+This review uses focused merge verification. The full 23-stage release
+gate, other Octave versions and other platforms were not rerun here.
+The earlier full-gate reports below apply to their named commits; rerun
+the release gate on the final source before publishing a release. The
+new workspace-input expectations use closed-form extrapolation rather
+than new Simulink reference captures.
+
+## Release-candidate integration — 2026-11-30
+
+Branch `integration/v1-candidate`: `main` (`ab0c886`) with the open pull
+requests merged in this order: #14 (guarded model files and release
+verification, `9828033`), #16 (editor wire routing), #17 (release policy),
+#18 (no silent substitutions), #19 (validation errors name the block), #20
+(structured user guide), #21 (identified rejections) and #22 (Octave version
+policy), then one reconciliation commit (`1c4b989`): `ob_tutorial` added to
+PR #14's function catalogs, and PR #14's assertion that `ob_dormand_prince`
+stays limited to Octave 11.3.0 replaced by PR #22's policy (with
+`LIMITATIONS.md` updated to match). All on the desktop test machine.
+
+PR #14 alone (`9828033`), the "another machine" verification its notes
+asked for:
+
+- Windows, Octave 11.3.0: `tests/Run-Tests.ps1`, all 22 stages (the 21
+  earlier ones and `release-contract`) exit 0 in one uninterrupted run from
+  the signed-in session, manifest `Complete=true`.
+- Linux, WSL 2 Ubuntu 26.04.1, Octave 11.3.0 with SUNDIALS:
+  `tests/run-tests-linux.sh`, all 21 non-editor stages pass;
+  `tests/smoke_release.m` on a `git archive` tarball passes completely,
+  including the accelerator `'on'` step and the cache miss after a model
+  edit. On Ubuntu's Octave 11.1.0 the smoke test is refused by that
+  branch's `Depends: octave (>= 11.3.0)`.
+- GitHub Actions: the release preparation workflow (Linux smoke in the
+  pinned `ghcr.io/gnu-octave/octave:11.3.0` image, launcher quoting under
+  PowerShell 7 and Windows PowerShell 5.1) passed on the branch
+  (runs 45498189082 and 45498249865).
+
+The integrated candidate (`1c4b989`):
+
+- Windows, Octave 11.3.0: all 22 stages exit 0 in one uninterrupted run,
+  manifest `Complete=true`.
+- Linux, Octave 11.3.0: all 21 non-editor stages pass.
+- Linux, Octave 11.1.0 (no SUNDIALS IDA): 13 stages pass (audit, builders,
+  embedded, package, release-contract, reference-benchmarks,
+  reference-conditional and the six strict C99 stages); seven stop at their
+  first `ode15s` case, and `api` stopped at an `ode15s` case added by #18,
+  which now runs only where SUNDIALS IDA is available (`540f1df`).
+- `tests/smoke_release.m` passes completely, accelerator step included, on
+  Windows (Octave 11.3.0 with its MinGW gcc, Octave's own `tar` on the
+  path) and on Linux with Octave 11.1.0 and 11.3.0.
+- Launcher (`bb89d96`): from the signed-in session, `Launch-Blocks.ps1` started with
+  Windows PowerShell 5.1.26100 and with PowerShell 7.7.0 each opened the
+  "Octave Blocks" editor window and exited 0. `tests/*.ps1` and
+  `tools/*.ps1` start with `#Requires -Version 7`, except
+  `Test-Launcher.ps1`, which CI runs under both PowerShells.
+- Model fixtures (#23, `04c88c4`): all 16 models saved by `v0.2.0-preview.1`,
+  `v0.2.1-preview.1` and `v0.3.0` reload and reproduce their recorded
+  outputs exactly.
+
+This is pre-release evidence for a candidate, not the release gate: the
+1.0 gate runs on the commit where `DESCRIPTION` says 1.0.0.
+
+## Octave version policy — 2026-11-30
+
+Branch `feature/octave-version-policy` (`861a330`, then `7f48394`, which
+changes only the Dormand–Prince BIST and docs), on the desktop test machine.
+
+- The exact `strcmp (OCTAVE_VERSION, '11.3.0')` gate is gone: the
+  interpreter uses `ob_dormand_prince` on every version. Its bit-identity
+  BIST against the installed `ode45` still runs on 11.3.0, the version it
+  reproduces; its monitor-stop check runs everywhere.
+- **Windows**, Octave 11.3.0: `Run-Tests.ps1 -Stages
+  accelerator,systems,engine` (`861a330`) and `-Stages embedded`
+  (`7f48394`) pass with unchanged source; the agreement test runs in the
+  accelerator stage.
+- **Linux**, WSL 2 Ubuntu 26.04.1: `test_ob_ode45_agreement` passes on
+  Ubuntu's Octave 11.1.0 and on the source-built 11.3.0 with identical
+  worst errors. `tests/run-tests-linux.sh` on 11.1.0 passes 13 stages
+  (audit, embedded, api, builders, reference-conditional,
+  reference-benchmarks, package and all six strict C99 stages). Engine,
+  conditional, events, systems, performance, reference-extended and
+  accelerator each stop at their first `ode15s` case with
+  `ob_run:ode15sUnavailable`, as on 2026-11-24; those suites stop at the
+  first failure, so their later checks are not run on 11.1.0.
+
 ## Linux on Octave 11.3.0 with SUNDIALS — 2026-11-24
 
 Revision `f544809` (`main`), WSL 2 Ubuntu 26.04.1 on the desktop test
@@ -253,26 +399,13 @@ audit job's log was likewise rewritten after the summary. `test_ob_dmperm_order`
 in the audit job's list, prints nothing, so the log does not confirm it
 directly (the suites listed before and after it printed their passes).
 
-Performance on the final code:
-
-- Interpreter (`benchmarks/benchmark_ob_engine`, interleaved, bit-identical
-  results): 2.74x geometric mean against the engine before the speed work,
-  2.1–4.9x per case except `conditional_rk4` (1.5x); the second pass added
-  1.28x over the first. See [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md).
-- Accelerator (`benchmarks/benchmark_ob_accelerator`): 8 of the 9 benchmark
-  cases are accelerated (`control_zc_ode45`, ode45 with zero crossings, stays
-  interpreted), 66–261 times faster than the interpreter, scaled error 0
-  against interpreted runs. See [CODEGEN.md](CODEGEN.md#accelerated-simulation).
-- Against Simulink 26.2 (`simulink-benchmark-reference.json`): warm `sim()`
-  0.10–0.14 s, Fast Restart 0.026–0.046 s. The interpreter is roughly 25–165
-  times slower than warm `sim()` (32–165 in this gate's run, 25–142 in
-  [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) run D; Mackey-Glass is
-  the slowest case). Warm accelerated calls take 0.14–0.30 times
-  Simulink's warm `sim()` time, except Mackey-Glass, whose `.m` Function is
-  called back into Octave (about 2.2 times).
-
-Timings come from a shared machine; only the interleaved ratios are
-meaningful.
+Performance: the timing figures this run reported were made on a shared
+machine and are superseded by the 2026-11-30 remeasurement in
+[CODEGEN.md](CODEGEN.md#accelerated-simulation) (five separate runs,
+medians, environment and raw samples in
+[tests/benchmarks/accelerator-20261130/](../tests/benchmarks/accelerator-20261130/)).
+The interpreter speed-up history is kept in
+[archive/RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md).
 
 ## Live Simulink parity — 2026-11-21
 
@@ -360,7 +493,7 @@ superseded before adopting the validated standard-library lookup adapter.
 Final Qt artifacts: `<TEMP>/octave-blocks-editor-eee29f3da33f4bac98b7d562b7c98bc8`.
 Expected throwing-listener errors and ill-posed algebraic test warnings occur
 inside intentional failure tests; the registered recovery assertions passed.
-See [BUILTIN_REVIEW.md](BUILTIN_REVIEW.md) for accurate recommendations, installed
+See [BUILTIN_REVIEW.md](archive/BUILTIN_REVIEW.md) for accurate recommendations, installed
 library availability, conditional backend proposals and measured scope.
 
 ## PR #2 audit verification — 2026-11-16
@@ -393,7 +526,7 @@ exit 0 and unchanged sources; `source-hashes.json` records SHA256 fingerprints.
 Each C stage prints its artifact directory. Final Qt artifacts:
 `<TEMP>/octave-blocks-editor-75bdfe052e824215af2a7ec6dbffef44`.
 This fresh run supersedes the earlier staged verification for the updated code.
-See [PR2_AUDIT.md](PR2_AUDIT.md) for disputed findings, measurements and limits.
+See [PR2_AUDIT.md](archive/PR2_AUDIT.md) for disputed findings, measurements and limits.
 
 ## Event-enabled C milestone — 2026-11-14
 
@@ -458,7 +591,7 @@ The local full-gate/BIST logs are in
 `.validation-artifacts/performance-audit-20261113/`. C artifacts:
 `<TEMP>/octave-blocks-codegen-a7307632e8f0436e9225ce7e064e689e`; Qt log:
 `<TEMP>/octave-blocks-editor-fc58d1bebb2f48548702f9e0439b0918/editor.log`.
-See [OPTIMIZATION_AUDIT.md](OPTIMIZATION_AUDIT.md) for measured results and
+See [OPTIMIZATION_AUDIT.md](archive/OPTIMIZATION_AUDIT.md) for measured results and
 [benchmarks/README.md](../tests/benchmarks/README.md) for reproducible timing comparisons.
 
 The isolated publication branch `development/optimized-release`, based on `2ae43f3`
@@ -597,4 +730,4 @@ temporary directory. They are not included in the repository:
 
 See [CODEGEN.md](CODEGEN.md), [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md),
 [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md) and
-[ADVANCED_PLAN.md](ADVANCED_PLAN.md) for precise contracts and remaining work.
+[ADVANCED_PLAN.md](archive/ADVANCED_PLAN.md) for precise contracts and remaining work.

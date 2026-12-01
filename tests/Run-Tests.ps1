@@ -1,3 +1,4 @@
+#Requires -Version 7
 [CmdletBinding()]
 param([string] $OctaveHome, [ValidateRange(1,4)] [int] $Workers = 2, [string[]] $Stages)
 Set-StrictMode -Version Latest
@@ -16,22 +17,28 @@ if (-not $OctaveHome) {
 $bin = Join-Path $OctaveHome 'mingw64/bin'
 $cli = Join-Path $bin 'octave-cli.exe'
 if (-not (Test-Path -LiteralPath $cli)) { throw "Octave not found: $cli" }
+# A gate must exercise the accelerator; the variable is only for running
+# individual suites on machines where MEX files cannot load.
+if ($env:OB_SKIP_ACCELERATOR) {
+    throw "OB_SKIP_ACCELERATOR is set ('$env:OB_SKIP_ACCELERATOR'). The stage runner checks the accelerator; unset it and run again."
+}
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
-    @{Name='engine'; Code='test_ob_run(); test_ob_editor_core(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
+    @{Name='engine'; Code='test_ob_run(); test_ob_editor_core(); test_ob_user_guide(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
     @{Name='conditional'; Code='test_ob_conditional(); test_ob_enabled_continuous(); test_ob_enabled_multirate(); test_ob_combined_controls(); test_ob_nested_reset();'},
     @{Name='events'; Code='test_ob_zero_crossings(); test_ob_continuous_controls();'},
     @{Name='systems'; Code='test_ob_linear_systems(); test_ob_analysis(); test_ob_matlab_numeric(); test_ob_multioutput(); test_ob_algebraic(); test_ob_delay_integrator(); test_ob_delay_matlab();'},
     @{Name='performance'; Code='test_ob_performance_graph(); test_ob_performance_metadata(); test_ob_performance_events(); test_ob_runtime_fast_paths();'},
-    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs();'},
+    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers();'},
     @{Name='embedded'; Code='test_ob_execution_order_bist(); test_ob_edges_bist(); test_ob_zc_snapshot_bist(); test_ob_block_parameters_bist(); test_ob_transport_delay_bist(); test_ob_ode_settings_bist(); test_ob_dormand_prince_bist();'},
-    @{Name='api'; Code='test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator();'},
+    @{Name='api'; Code='test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_library_insert();'},
+    @{Name='release-contract'; Code='test_ob_model_format(); test_ob_api_contract(); test_ob_model_fixtures(); test_ob_help_text();'},
     @{Name='builders'; Code='test_ob_nonlinear_builders(); test_ob_routing_builders();'},
     @{Name='reference-conditional'; Code='test_ob_simulink_conditional();'},
     @{Name='reference-extended'; Code='test_ob_simulink_extended();'},
     @{Name='reference-benchmarks'; Code='test_ob_simulink_benchmarks("",false,true);'},
-    @{Name='accelerator'; Code='test_ob_accelerate();'},
+    @{Name='accelerator'; Code='test_ob_accelerate(); test_ob_ode45_agreement();'},
     @{Name='c-codegen'; Script='Test-Codegen.ps1'},
     @{Name='c-combined'; Script='Test-CombinedCodegen.ps1'},
     @{Name='c-input'; Script='Test-CInputLookup.ps1'},
@@ -39,6 +46,7 @@ $definitions = @(
     @{Name='c-edges'; Script='Test-EventCodegenEdges.ps1'},
     @{Name='c-hierarchy'; Script='Test-EventCodegenHierarchy.ps1'},
     @{Name='package'; Script='Test-Package.ps1'},
+    @{Name='launcher'; Script='Test-Launcher.ps1'},
     @{Name='editor'; Script='Test-Editor.ps1'}
 )
 if ($Stages) {
@@ -56,6 +64,12 @@ function Get-SourceHashes {
                 $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
             }
     }
+    # The recorded Simulink references the suites compare against.
+    Get-ChildItem -LiteralPath (Join-Path $root 'tests/reference') -File -Filter '*.json' |
+        Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+            $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
     foreach ($file in @('ob_setup.m','DESCRIPTION','COPYING','LICENSE','NOTICE')) {
         $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash
     }
@@ -66,8 +80,20 @@ $before | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'so
 $revision = & git -c "safe.directory=$($root.Replace('\','/'))" -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify the test revision.' }
 $version = & $cli --version | Select-Object -First 1
-$manifest = [ordered]@{Revision=$revision; Octave=$version; PowerShell=$PSVersionTable.PSVersion.ToString(); StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$gcc = Join-Path $bin 'gcc.exe'
+$compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
+$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
+function Save-Manifest {
+    # Write a temporary file and move it into place, retrying while a reader
+    # (a script waiting on the run) holds the manifest open.
+    $temporary = $manifestFile + '.tmp'
+    $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $temporary -Encoding utf8
+    for ($attempt = 1; ; $attempt++) {
+        try { Move-Item -LiteralPath $temporary -Destination $manifestFile -Force; return }
+        catch { if ($attempt -ge 40) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
 $queue = [Collections.Generic.Queue[object]]::new()
 foreach ($definition in $definitions) { $queue.Enqueue($definition) }
 $active = [Collections.Generic.List[object]]::new()
@@ -100,7 +126,7 @@ while ($queue.Count -or $active.Count) {
         $manifest.Stages += $entry
         Write-Output "Finished $($entry.Name): exit $($entry.ExitCode)"
         $active.Remove($job) | Out-Null
-        $manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding utf8
+        Save-Manifest
     }
     if ($active.Count) { Start-Sleep -Milliseconds 500 }
 }
@@ -108,6 +134,6 @@ $after = Get-SourceHashes
 $manifest.SourceUnchanged = (($before | ConvertTo-Json -Compress) -ceq ($after | ConvertTo-Json -Compress))
 $manifest.FinishedUtc = [DateTime]::UtcNow.ToString('o')
 $manifest.Complete = ($manifest.SourceUnchanged -and @($manifest.Stages | Where-Object ExitCode -NE 0).Count -eq 0)
-$manifest | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $manifestFile -Encoding utf8
+Save-Manifest
 if (-not $manifest.Complete) { throw "Verification failed or source changed; inspect $manifestFile" }
 Write-Output "All $($manifest.Stages.Count) stages passed with unchanged source. Manifest: $manifestFile"

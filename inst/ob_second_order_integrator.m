@@ -1,7 +1,10 @@
 function model = ob_second_order_integrator (x0 = 0, dxdt0 = 0, signal_size = [])
 % OB_SECOND_ORDER_INTEGRATOR  Build a Simulink-style 'Integrator, Second-Order' subsystem.
-%   MODEL = OB_SECOND_ORDER_INTEGRATOR([X0[, DXDT0[, SIZE]]]) integrates the
-%   input twice:
+%   model = ob_second_order_integrator ()
+%   model = ob_second_order_integrator (x0, dxdt0)
+%   model = ob_second_order_integrator (x0, dxdt0, signal_size)
+%
+%   The returned subsystem integrates the input twice:
 %       d^2x/dt^2 = u,   x(t0) = X0,   dx/dt(t0) = DXDT0
 %   Outport 1 is x and Outport 2 is dx/dt, Simulink's port order with
 %   ShowOutput = 'both'.  X0 and DXDT0 are Simulink's ICX and ICDXDT
@@ -23,6 +26,32 @@ function model = ob_second_order_integrator (x0 = 0, dxdt0 = 0, signal_size = []
 %   modelled; native 'Limited Integrator' blocks give saturated states.
 %   Built from two native Integrator blocks in series, so it works with
 %   every solver, strict C99 ob_codegen and ob_accelerate.
+%
+%   Inputs:
+%     x0           initial position x(t0), Simulink's ICX (default 0): a
+%                  finite real scalar or 2-D array
+%     dxdt0        initial velocity dx/dt(t0), Simulink's ICDXDT
+%                  (default 0): same rules as x0
+%     signal_size  [] (default: shape taken from x0 and dxdt0), a width n
+%                  (n-by-1 signal) or [rows cols]; positive integers
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges and
+%            execution) for the value of a Subsystem block: Inport 1 is
+%            d^2x/dt^2, Outport 1 is x and Outport 2 is dx/dt.
+%
+%   Example:
+%     % constant acceleration 2 from x(0) = 1, dx/dt(0) = 0: x = 1 + t^2
+%     sub = ob_second_order_integrator (1, 0);
+%     m.blocks = struct ('type', {'Constant', 'Subsystem', ...
+%                                 'Scope', 'Scope'}, ...
+%                        'value', {2, sub, [], []}, ...
+%                        'name', {'a', 'Integrator2', 'x', 'v'}, ...
+%                        'x', {0.1, 0.5, 0.9, 0.9}, 'y', {0.5, 0.5, 0.3, 0.7});
+%     m.edges = [1 1 2 1; 2 1 3 1; 2 2 4 1];
+%     result = ob_run (m, 0:0.1:2);
+%     x = ob_scope_data (result, 3);   % 1 + t.^2
+%     v = ob_scope_data (result, 4);   % 2*t
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/secondorderintegrator.html

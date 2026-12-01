@@ -1,7 +1,9 @@
 function model = ob_sign ()
 % OB_SIGN  Build a Simulink-style Sign (signum) subsystem.
-%   MODEL = OB_SIGN() outputs +1 where u > 0, 0 where u == 0 and -1 where
-%   u < 0, element by element for scalar, vector or matrix u, with an
+%   model = ob_sign ()
+%
+%   The returned subsystem outputs +1 where u > 0, 0 where u == 0 and -1
+%   where u < 0, element by element for scalar, vector or matrix u, with an
 %   inherited sample time (Simulink's only parameter, SampleTime = -1).
 %   Built from native Gain, Constant, Sum and Switch primitives for full
 %   Octave, strict C99 ob_codegen and ob_accelerate parity.
@@ -12,6 +14,24 @@ function model = ob_sign ()
 %   integrating across it.  The +1/0/-1 levels are derived from u (0*u + c),
 %   so they always have the input's shape; the 0 level is +0 even for
 %   u = -0, as in Simulink.
+%
+%   Inputs:
+%     none.  The block has no parameters; the sign is taken of whatever
+%     signal drives the subsystem's Inport 1 (u).
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges and
+%            execution) for the value of a Subsystem block: Inport 1 is u,
+%            Outport 1 is sign(u) with the shape of u.
+%
+%   Example:
+%     m.blocks = struct ('type', {'Time', 'Function', 'Subsystem', 'Scope'}, ...
+%                        'value', {[], [], ob_sign(), []}, ...
+%                        'name', {'t', 'sin', 'Sign', 'y'}, ...
+%                        'x', {0.1, 0.3, 0.6, 0.9}, 'y', {0.5, 0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
+%     result = ob_run (m, 0:0.1:10, struct ('zero_crossings', true));
+%     y = ob_scope_data (result, 4);      % sign(sin(t)): +1, then -1, ...
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/sign.html

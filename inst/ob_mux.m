@@ -1,5 +1,7 @@
 function model = ob_mux (inputs = 2, widths = [])
 % OB_MUX  Build a Simulink-style Mux subsystem (signals -> one column vector).
+%   model = ob_mux (inputs, widths)
+%
 %   MODEL = OB_MUX(N) concatenates N >= 1 scalar inputs into an N-by-1
 %   column vector.
 %   MODEL = OB_MUX(N, WIDTHS) declares the width of each input: WIDTHS is a
@@ -24,6 +26,28 @@ function model = ob_mux (inputs = 2, widths = [])
 %   OFFSET+1..OFFSET+WIDTHS(k), and the products are added by a chain of
 %   native 2-input Sum blocks, so any N works with ob_run, zero crossings,
 %   strict C99 ob_codegen and ob_accelerate.
+%
+%   Inputs (all optional):
+%     inputs  number of inputs N, a positive integer (default 2), or a
+%             vector of two or more input widths
+%     widths  vector of N positive integer input widths (default [], all
+%             inputs scalar); give it only with a scalar INPUTS
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inports 1..N are the
+%            inputs u1..uN, Outport 1 the SUM(WIDTHS)-by-1 output y.
+%
+%   Example:
+%     % Stack the scalar t on top of the column [2; 3]
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[], [2; 3], ob_mux([1 2]), []}, ...
+%       'name', {'t', 'c', 'Mux', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 4)     % rows [t 2 3]
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/mux.html

@@ -1,5 +1,42 @@
 function traces = ob_scope_data (result, id, port = 1)
-  % Flatten a scalar, vector, or matrix signal into one trace per element.
+  ## -*- texinfo -*-
+  ## @deftypefn {} {@var{traces} =} ob_scope_data (@var{result}, @var{id}, @var{port})
+  ## Flatten a logged signal into a numeric matrix with one row per time.
+  ## @var{result} is returned by @code{ob_run}; @var{id} is a block index
+  ## or a hierarchy path.  The optional output @var{port} defaults to 1.
+  ## Signal elements become columns in column-major order.  Samples must
+  ## be real numeric values of a fixed, nonempty shape.
+  ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item result
+  ## Result struct from @code{ob_run}.
+  ## @item id
+  ## Root block index, or a row of block indices through the hierarchy
+  ## (e.g. @code{[1 2]} for block 2 inside root subsystem 1).
+  ## @item port
+  ## Output port number (default 1).
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item traces
+  ## Numeric matrix with one row per output time and one column per signal
+  ## element.
+  ## @end table
+  ##
+  ## Example:
+  ##
+  ## @example
+  ## r = ob_run (ob_oscillator (), 0:0.1:10);
+  ## traces = ob_scope_data (r, 4);
+  ## plot (r.t, traces);
+  ## @end example
+  ## @seealso{ob_signal_values, ob_scope_paths}
+  ## @end deftypefn
+
   if (isfield (result, "signal_map"))
     samples = ob_signal_values (result, id, port);
   else

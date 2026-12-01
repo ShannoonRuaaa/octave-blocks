@@ -35,12 +35,44 @@ case files are fixtures, not standalone test commands.
 `test_ob_docs` (in the `audit` stage) checks that the README, CONTRIBUTING.md,
 NEWS, DESCRIPTION, INDEX and Markdown docs are valid UTF-8, that their relative
 Markdown links resolve, and that `doc/README.md` links every `doc/*.md` file.
+`test_ob_package_layout` (also in `audit`) checks unique installed function
+names, matching filenames and declarations, reachable help, and agreement
+between `inst/`, its examples and opt-in wrappers, `INDEX` and `Contents.m`.
 
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
 skip the accelerated comparisons in `test_ob_routing_builders` (for machines
 where compiled MEX files cannot load, such as under Windows Smart App
 Control). The suite prints each skipped case and counts fewer checks; a full
 gate run must leave the variable unset.
+
+## Release preparation checks
+
+`test_ob_model_format` and `test_ob_api_contract` run in the
+`release-contract` stage. They check versioned and legacy model loading,
+failed-save preservation, invalid/future version rejection, the documented
+API inventory and result fields, and the Qt preflight in a headless session.
+`tests/Test-Launcher.ps1` checks launcher syntax and Windows argument quoting
+without opening the editor; run it with PowerShell 7 and Windows PowerShell
+5.1 on Windows.
+
+Run the installed-package smoke check in a fresh Octave process, with GCC
+and mkoctfile on PATH, without `ob_setup` or an existing loaded package:
+
+```octave
+addpath ('tests');
+report = smoke_release ('/absolute/path/octave-blocks-0.3.0.tar.gz');
+```
+
+It isolates the package prefix and both package registries, compares RK4
+and ode45 simulation, checks schema persistence and command-API Dataset
+output, compiles standalone C99 and compares every exported numeric column,
+checks MEX cache reuse/model edits, and verifies unload/uninstall. A JSON
+report and generated files remain in a new `tests/.artifacts/` directory
+(or a new explicit directory passed as the second argument).
+`OB_SKIP_ACCELERATOR` skips MEX checks without claiming fallback was tested.
+A successful smoke check with skips is not a full backend pass. The complete
+release gates and another-machine run remain required before a release claim;
+see [the review plan](../doc/archive/V1_PROPOSAL_REVIEW.md).
 
 On Linux, `tests/run-tests-linux.sh REPO OUTDIR [JOBS] [STAGE...]` runs the
 same Octave stages, ports the strict C99 stages and the package check to
@@ -69,3 +101,30 @@ GNU Octave (GUI) Start menu entry, or `octave-gui.exe --gui`) and finish its
 Until that file exists the stage stops before launching Octave with that
 instruction; if the English wizard still opens during the stage, the runner
 closes Octave and fails the same way instead of waiting for a click.
+
+## Developer reading
+
+Moved from the user guide:
+
+- `Launch-Blocks.ps1 -SelfTest` runs the numerical suites, then
+  `tests/Test-Codegen.ps1`, which compiles the C exports with a C99 compiler
+  (Octave's bundled GCC by default) and compares every signal channel against
+  Octave references, and then the Qt retained-graphics checks in
+  `tests/Test-Editor.ps1`.
+- The full gate also runs the event-export checks (`Test-EventCodegen.ps1`,
+  `Test-EventCodegenEdges.ps1`, `Test-EventCodegenHierarchy.ps1`), the
+  `test_ob_performance_*` compatibility suites, the graph/edge/snapshot BIST
+  checks, the codegen metadata and source/proxy-order regressions, and
+  `Test-CInputLookup.ps1`, which compiles the generated sampling and boundary
+  helpers and compares them against independent scan oracles.
+- Architecture and review: [REVIEW_GUIDE.md](../doc/REVIEW_GUIDE.md),
+  [EVENT_CODEGEN_DEVELOPMENT.md](../doc/EVENT_CODEGEN_DEVELOPMENT.md) and
+  [SIMULINK_REFERENCE.md](../doc/SIMULINK_REFERENCE.md) (the feature
+  cross-reference).
+- Audits and plans: [OPTIMIZATION_AUDIT.md](../doc/archive/OPTIMIZATION_AUDIT.md),
+  [PR2_AUDIT.md](../doc/archive/PR2_AUDIT.md),
+  [BUILTIN_REVIEW.md](../doc/archive/BUILTIN_REVIEW.md),
+  [ADVANCED_PLAN.md](../doc/archive/ADVANCED_PLAN.md) and
+  [benchmarks/README.md](benchmarks/README.md) for reproducing the
+  before/after comparisons.
+- `test_ob_user_guide` (engine stage) runs the user guide's tutorials.

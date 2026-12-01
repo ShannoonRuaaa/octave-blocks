@@ -1,11 +1,40 @@
 function model = ob_relay (switch_on = 1, switch_off = -1, out_on = 1, out_off = 0, Ts = 0.1, offset = 0)
 % OB_RELAY  Build a Simulink-style Relay (hysteresis switch) subsystem.
-%   MODEL = OB_RELAY(ON_PT, OFF_PT, OUT_ON, OUT_OFF[, Ts[, OFFSET]])
+%   model = ob_relay (switch_on, switch_off, out_on, out_off, Ts, offset)
+%
+%   MODEL = OB_RELAY([ON_PT[, OFF_PT[, OUT_ON[, OUT_OFF[, Ts[, OFFSET]]]]]])
 %   switches output to OUT_ON when u >= ON_PT and holds it until u < OFF_PT,
 %   then switches to OUT_OFF and holds it until u >= ON_PT.
 %   Set Ts = 0 for inherited sample time or Ts > 0 for an explicit clock.
 %   Built from native primitives (Switch + Unit Delay) for full Octave and
 %   strict C99 ob_codegen parity.
+%
+%   Inputs (all optional; finite real scalars):
+%     switch_on   ON_PT, the switch-on point (default 1)
+%     switch_off  OFF_PT, the switch-off point, <= ON_PT (default -1)
+%     out_on      OUT_ON, the output when on (default 1)
+%     out_off     OUT_OFF, the output when off; the relay starts off
+%                 (default 0)
+%     Ts          sample time: 0 inherits the rate, Ts > 0 sets an explicit
+%                 clock (default 0.1)
+%     offset      sample-time offset, 0 <= offset < Ts; must be 0 when
+%                 Ts = 0 (default 0)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges, execution and
+%            sample_times) for the value of a Subsystem block: Inport 1 is
+%            the input u, Outport 1 the output y.
+%
+%   Example:
+%     % A sine switching between 1 and -1 with hysteresis +-0.5
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Function', 'Subsystem', 'Scope'}, ...
+%       'value', {[], [], ob_relay(0.5, -0.5, 1, -1, 0), []}, ...
+%       'name', {'t', 'sin', 'Relay', 'y'}, ...
+%       'x', {0.1, 0.3, 0.6, 0.9}, 'y', {0.5, 0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
+%     result = ob_run (m, 0:0.05:10);
+%     y = ob_scope_data (result, 4);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/relay.html

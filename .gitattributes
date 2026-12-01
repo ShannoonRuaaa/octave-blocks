@@ -1,1 +1,4 @@
 * text=auto eol=lf
+# Dated audits, reviews and plans stay in the repository but not in release
+# archives (git archive, tools/Package-Release.ps1).
+doc/archive export-ignore

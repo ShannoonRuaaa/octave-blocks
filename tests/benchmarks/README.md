@@ -8,7 +8,7 @@ measurements.
 
 `optimization-20261113.json` contains the recorded timing samples, analytical
 checksums, CPU times, integration steps and event counts used in
-[OPTIMIZATION_AUDIT.md](../../doc/OPTIMIZATION_AUDIT.md). Version 1 is baseline `8aeec48`;
+[OPTIMIZATION_AUDIT.md](../../doc/archive/OPTIMIZATION_AUDIT.md). Version 1 is baseline `8aeec48`;
 version 2 is the optimized source. The baseline's benchmarked runtime, graph,
 input and editor files also match the published `2ae43f3` release. Use that public
 commit as the reproduction baseline; `8aeec48` identifies the original local
@@ -61,7 +61,7 @@ in the recorded run; these measurements are not a universal gain claim.
 and the printed sample precision. It shows an indexing improvement but no
 material total generation gain. The overlay isolates indexing from the event,
 input and UI changes; it does not benchmark the whole PR as one transformation.
-See [PR2_AUDIT.md](../../doc/PR2_AUDIT.md) for findings and measured scope.
+See [PR2_AUDIT.md](../../doc/archive/PR2_AUDIT.md) for findings and measured scope.
 
 ## Shared engine benchmark set (2026-11-21)
 
@@ -93,10 +93,8 @@ times. Fields named in `'ignore_fields'` (default `runtime_info` and
 times, ratios, the geometric-mean speedup and whether the versions were
 bit-identical.
 
-Final measurements are in [RUNTIME_PERFORMANCE.md](../../doc/RUNTIME_PERFORMANCE.md):
-2.74x geometric mean against the engine before the speed work (2.1–4.9x per
-case, 1.5x for `conditional_rk4`), 1.28x for the second pass over the first,
-bit-identical results.
+The 2026-11 speed-up measurements are archived in
+[RUNTIME_PERFORMANCE.md](../../doc/archive/RUNTIME_PERFORMANCE.md).
 
 ### Accelerator
 
@@ -106,6 +104,9 @@ interpreted and accelerated runs (A B B A) and takes the median of `repeats`
 warm accelerated calls. When `simulink-benchmark-reference.json` exists it
 adds Simulink's recorded `sim()` times and the largest difference from
 Simulink's outputs. Eight of the nine cases are accelerated
-(`control_zc_ode45`, ode45 with zero crossings, stays interpreted), 66–261
-times faster than the interpreter with identical results; see
-[CODEGEN.md](../../doc/CODEGEN.md#accelerated-simulation).
+(`control_zc_ode45`, ode45 with zero crossings, stays interpreted). For
+figures with at least five samples, run it in several separate Octave
+processes (each records its raw samples) and combine the reports with
+`summarize_accelerator (RUNS, ENVIRONMENT, OUTPUT)`; the 2026-11-30
+measurement in [accelerator-20261130/](accelerator-20261130/) and
+[CODEGEN.md](../../doc/CODEGEN.md#accelerated-simulation) was made that way.

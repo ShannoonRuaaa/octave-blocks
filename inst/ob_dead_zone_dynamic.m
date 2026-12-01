@@ -1,5 +1,7 @@
 function model = ob_dead_zone_dynamic ()
 % OB_DEAD_ZONE_DYNAMIC  Build a Simulink-style Dead Zone Dynamic subsystem.
+%   model = ob_dead_zone_dynamic ()
+%
 %   MODEL = OB_DEAD_ZONE_DYNAMIC() outputs zero inside a dead zone whose
 %   bounds are signals, with Simulink's port order:
 %     Inport 1: up (upper bound)
@@ -23,6 +25,27 @@ function model = ob_dead_zone_dynamic ()
 %   exact sign of u - up and lo - u (0.5*a - 0.5*b + atan(a) - atan(b)).
 %   So any finite inputs work, e.g. up = 1e308 with u = -1e308; only an
 %   output beyond realmax overflows, as in Simulink.
+%
+%   Inputs:
+%     none; the bounds are signals on the subsystem's Inports (above).
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inports 1-3 are up, u and
+%            lo, Outport 1 is y.
+%
+%   Example:
+%     % A sine through a dead zone from -0.5 to 0.5
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Time', 'Function', 'Constant', ...
+%                'Subsystem', 'Scope'}, ...
+%       'value', {0.5, [], [], -0.5, ob_dead_zone_dynamic(), []}, ...
+%       'name', {'up', 't', 'sin', 'lo', 'Dead Zone', 'y'}, ...
+%       'x', {0.1, 0.1, 0.3, 0.1, 0.6, 0.9}, ...
+%       'y', {0.8, 0.5, 0.5, 0.2, 0.5, 0.5});
+%     m.edges = [1 1 5 1; 2 1 3 1; 3 1 5 2; 4 1 5 3; 5 1 6 1];
+%     result = ob_run (m, 0:0.05:10);
+%     y = ob_scope_data (result, 6);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/deadzonedynamic.html

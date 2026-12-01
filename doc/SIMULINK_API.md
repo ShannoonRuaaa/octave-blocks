@@ -44,6 +44,7 @@ can be called directly instead without enabling them.
 | `get_param(obj, 'Param')` | Parameters as text, plus `BlockType`, `MaskType`, `Mask`, `Name`, `Parent`, `Position`, `Ports`, `DialogParameters`, and for a system `Dirty` (`'on'`/`'off'`). |
 | `find_system(sys, 'Param', value, ..., 'SearchDepth', n)` | Paths of matching blocks, including Enable/Trigger/Reset blocks. |
 | `sim(name, ...)` | Run the system. Accepts `[start stop]`, an output-time vector, name/value configuration overrides, or a parameter struct. |
+| `ob_simulink('library_paths')`, `ob_simulink('library_block', path[, name], 'Param', value, ...)` | Octave Blocks extras: the `simulink/...` paths `add_block` accepts, and `[block, params, rate]`, the realized block `add_block` would create (with its dialog parameters and `sample_times` row) for insertion into another model. The editor's **Library...** button uses them. In1, Out1, the subsystem control blocks and From Workspace depend on their diagram and raise `ob_simulink:UnsupportedFeature`. |
 
 Every command that changes a system (`add_block`, `delete_block`,
 `add_line`, `delete_line`, `set_param`) marks it dirty; failed commands and
@@ -171,6 +172,35 @@ Block parameters are Octave expressions evaluated in the base workspace at
 `set_param` and again at `sim`, so workspace variables can be changed between
 runs.
 
+### External input data
+
+With `LoadExternalInput` `'on'`, `sim` evaluates `ExternalInput` in the base
+workspace when it starts. It may be a `[t u1 u2 ...]` matrix (times in the
+first column, then one column per root In1 port in port order) or a
+structure with `time` and `signals(k).values` (one entry per In1 port, one
+row per time; a matrix entry makes that port a column vector). Each From
+Workspace block evaluates its `VariableName` in the same forms; all data
+columns of a `[t u]` matrix form one column-vector signal. Its root Inport
+is numbered after the In1 ports.
+
+Both become root-input tables `ob_input_signal (t, u, [n 1], 'linear')`
+([INPUTS.md](INPUTS.md)): between samples the value is interpolated
+linearly, as with Simulink's Interpolate data. Before the first sample and
+after the last, Simulink extrapolates linearly from the two nearest samples;
+`sim` adds one knot at the start and stop times on that line, so a
+single-sample table stays constant. From Workspace with
+`OutputAfterFinalValue` `'Holding final value'` holds the last sample
+instead. `get_model` returns the model with these tables, so `ob_run`,
+`ob_codegen` and the accelerator use the same data.
+
+Times must be strictly increasing (Simulink's repeated times for a step are
+rejected), and `Dataset`, `timeseries` and structures without time are
+rejected with `ob_simulink:UnsupportedFeature`; a wrong number of data
+columns or an expression that cannot be evaluated raises
+`ob_simulink:InvalidParameter`. `save_system` does not keep
+`LoadExternalInput` and `ExternalInput`, and saved models hold no workspace
+data. Checked by `test_ob_external_inputs`.
+
 ## Model configuration
 
 | Parameter | Mapping |
@@ -182,6 +212,7 @@ runs.
 | `ZeroCrossControl` | `EnableAll` turns on event localization; `UseLocalSettings` (the default) and `DisableAll` run without it. |
 | `SaveFormat` | `Array` (default), `Structure`, `StructureWithTime` or `Dataset` for `yout` (and, with `Dataset`, `logsout`). Simulink defaults to `Dataset`; the Octave Blocks default stays `Array`, as in 0.2. |
 | `ReturnWorkspaceOutputs` | `on` (default) or `off`, which enables the legacy `[t, x, y] = sim(...)` outputs. |
+| `LoadExternalInput`, `ExternalInput` | `off` (default) or `on`; with `on`, `sim` evaluates `ExternalInput` (default `[t, u]`) in the base workspace and feeds the root In1 ports (see [External input data](#external-input-data)). Also `sim` name/value options. |
 | `SimulationMode` | `normal` (default) interprets the model. `accelerator` and `rapid-accelerator` run it as compiled C through `ob_accelerate` (`ob_run` option `accelerate`; see [CODEGEN.md](CODEGEN.md)); a model outside the accelerator's subset, or a missing compiler, runs interpreted instead and `SimulationMetadata.ExecutionInfo.WarningDiagnostics` says why. Values are case-insensitive and stored in lower case, as in Simulink. Also a `sim` name/value option. |
 
 ## Library blocks
@@ -191,7 +222,7 @@ runs.
 including the newlines inside Simulink library names, compare as one space.
 Any other path errors like Simulink ("There is no block named ..."); a few
 known Simulink blocks that cannot be realized (Signal Builder, Bus Creator,
-Zero-Order Hold, Integrator, Second-Order Limited, ...) report that they are
+Integrator, Second-Order Limited, ...) report that they are
 not supported instead. `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
 defaults are Simulink's (checked by `test_ob_simulink_api_reference`).
@@ -218,6 +249,9 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Continuous/Integrator`, `Commonly Used Blocks/Integrator`; `Continuous/Integrator Limited` | Integrator | `InitialCondition`, `LimitOutput`, `UpperSaturationLimit`, `LowerSaturationLimit`, `ExternalReset` (`none`, `rising`, `falling`, `either`, `level`, `level hold`) | Integrator, or Limited Integrator with limits/reset port |
 | `Continuous/Transport Delay` | TransportDelay | `DelayTime`, `InitialOutput` | Transport Delay |
 | `Discrete/Unit Delay`; `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | UnitDelay; DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1) | Unit Delay, forward-Euler Discrete Integrator |
+| `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
+| `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
+| `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2), `InitialCondition` (0.0), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
 | `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension) | Native hold by default; with explicit input/output rates, `ob_rate_transition` modes |
 | `Discontinuities/Saturation`, `Commonly Used Blocks/Saturation`; `Discontinuities/Dead Zone` | Saturate; DeadZone | `UpperLimit`/`LowerLimit`; `LowerValue`/`UpperValue` | Native blocks |
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
@@ -230,6 +264,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discontinuities/Relay` | Relay | switch points, outputs, `SampleTime` (−1) | Sampled `ob_relay` |
 | `Sinks/Scope`, `Commonly Used Blocks/Scope`; `Sinks/Display`; `Sinks/Terminator`, `Commonly Used Blocks/Terminator`; `Sinks/To Workspace` | Scope; Display; Terminator; ToWorkspace | `VariableName`, `SaveFormat` (To Workspace) | Scope; Scope and To Workspace are logged by `sim` |
 | `Sources/In1`, `Ports & Subsystems/In1`, `Commonly Used Blocks/In1`; `Sinks/Out1`, `Ports & Subsystems/Out1`, `Commonly Used Blocks/Out1` | Inport; Outport | `Port` (automatic when omitted); Outport `OutputWhenDisabled` (`held`; also `reset`) and `InitialOutput` (`[]`, meaning 0) | Inport, Outport; inside a conditional subsystem the Outport parameters set its `execution.outputs` (per port) and `initial_outputs` |
+| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (0 only), `Interpolate` (`on` only), `OutputAfterFinalValue` (`Extrapolation`; also `Holding final value`) | a root Inport numbered after the In1 ports, fed with a `'linear'` `ob_input_signal` of the variable at `sim`; root diagram only (`ob_simulink:UnsupportedFeature` in a subsystem) |
 | `Ports & Subsystems/Subsystem`, `Commonly Used Blocks/Subsystem`, `Enabled Subsystem`, `Triggered Subsystem`, `Enabled and Triggered Subsystem`, `Resettable Subsystem` | SubSystem | — | Editable subsystem with In1 → Out1 and its control block; `built-in/SubSystem` starts empty, like Simulink |
 | `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType` | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
 | `Discontinuities/Backlash` | Backlash | `BacklashWidth` (1), `InitialOutput` (0), `SampleTime` (−1; also T or [T offset]) | `ob_backlash` |
@@ -299,6 +334,35 @@ and checked by `test_ob_simulink_api_reference`.
 Models saved by earlier versions keep loading with unchanged behaviour:
 their Step `Before`/`After`, Ramp `Slope`/`Start` and Rate Limiter
 `SampleTime` parameters are renamed, and their Gains keep `Matrix(K*u)`.
+
+## Error identifiers
+
+Every error the command API raises carries one of these identifiers, so a
+script can catch a class of rejection with `err.identifier` instead of
+matching message text. Messages keep naming the command and the offending
+block, parameter or value. `test_ob_error_identifiers` fails on any
+unidentified `error` call in `ob_simulink`, and on any identifier missing
+from this table or from [CODEGEN.md](CODEGEN.md#error-identifiers).
+
+| Identifier | Raised when |
+| --- | --- |
+| `ob_simulink:UnsupportedBlock` | `add_block` names a library path Octave Blocks does not provide, or a block has an unsupported BlockType |
+| `ob_simulink:UnknownParameter` | a block, model or `sim` parameter name does not exist (`add_block`, `set_param`, `get_param`, `sim`) |
+| `ob_simulink:InvalidParameter` | a parameter value is invalid or outside what Octave Blocks supports (for example a discrete Step `SampleTime`, an unsupported Gain `Multiplication`, an unevaluable expression) |
+| `ob_simulink:UnsupportedFeature` | a combination the engine does not implement (for example Reset with Enable or Trigger ports, a matrix Product of more than two inputs, a Product whose first input divides) |
+| `ob_simulink:UnsupportedSolver` | `Solver` is not one of the supported or mapped solvers (`ode1`, `ode2`, `ode3`, `ode5`, `ode8`, ...) |
+| `ob_simulink:UnsupportedSimulationMode` | `SimulationMode` is SIL, PIL or external |
+| `ob_simulink:UnsupportedFile` | a `.slx`/`.mdl` file is loaded, or a model is saved to a file other than `.mat` |
+| `ob_simulink:NotFound` | a system, block, port or line does not exist or is not an editable subsystem |
+| `ob_simulink:NameInUse` | a system or block name is already taken |
+| `ob_simulink:InvalidName` | a system name is not a valid identifier |
+| `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
+| `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
+| `ob_simulink:MuxWidth`, `ob_simulink:DemuxWidth`, `ob_simulink:RoutingWidth` | a Mux or Demux width does not match its signals |
+| `ob_simulink:DatasetIndex` | a Dataset element index is out of range |
+
+Library builders (`ob_backlash`, `ob_mux`, ...) use `ob_<name>:` identifiers
+in the style of `validateattributes`.
 
 ## Differences from Simulink
 
@@ -437,7 +501,9 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   nearest available solver rather than implemented; other Simulink solvers
   (ode1, ode2, ode3, ode5, ode8, ode14x, ode1be, ...) are rejected. With
   `FixedStepAuto` Octave Blocks runs RK4 (reported as `ode4` when the model
-  has continuous states), where Simulink would choose its own solver.
+  has continuous states), where Simulink would choose its own solver. When
+  such a run integrates continuous states, `sim` raises the warning
+  `ob_simulink:SolverSubstituted` naming the solver that ran.
 - Variable-step runs report outputs on the `FixedStep` grid rather than at
   every solver step (Simulink's default `Refine` output). Output times are
   built with different rounding and can differ from Simulink's by about

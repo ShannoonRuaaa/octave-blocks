@@ -43,13 +43,14 @@ cin_stage() {  # tests/Test-CInputLookup.ps1
 }
 
 pkg_stage() {  # tests/Test-Package.ps1, with -nodeps when Octave is older than DESCRIPTION's Depends
-  local d=$1 v expr
+  local d=$1 v dep expr
   v=$(sed -n 's/^Version: *//p' "$R/DESCRIPTION")
+  dep=$(sed -n 's/^Depends: *octave *(>= *\([0-9.]*\)).*/\1/p' "$R/DESCRIPTION")
   git -C "$R" archive --format=tar.gz --prefix="octave-blocks-$v/" --output="$d/octave-blocks-$v.tar.gz" HEAD || return 1
   expr=$(sed -n '/^\$expression = @"/,/^"@/p' "$R/tests/Test-Package.ps1" | sed '1d;$d')
   expr=${expr//\$folder/$d}; expr=${expr//\$releaseVersion/$v}
   expr=$(sed "s/pkg('install',/pkg('install',pkg_install_args{:},/" <<<"$expr")
-  expr="if compare_versions(OCTAVE_VERSION,'11.3.0','<'), printf('Octave %s is below Depends 11.3.0: installing with -nodeps\n',OCTAVE_VERSION); pkg_install_args={'-nodeps'}; else pkg_install_args={}; end; $expr"
+  expr="if compare_versions(OCTAVE_VERSION,'$dep','<'), printf('Octave %s is below Depends $dep: installing with -nodeps\n',OCTAVE_VERSION); pkg_install_args={'-nodeps'}; else pkg_install_args={}; end; $expr"
   $OCT --eval "$expr"
 }
 
@@ -87,5 +88,5 @@ rm -f "$STAGES_FILE"
 echo "finished $(date -u +%FT%TZ)" >> "$G/environment.txt"
 sort "$G/summary.txt"
 pass=$(grep -c ' exit=0 ' "$G/summary.txt"); total=$(wc -l < "$G/summary.txt")
-echo "$pass of $total stages passed (editor stage not run on Linux)"
+echo "$pass of $total stages passed (the editor and launcher stages are Windows-only)"
 [ "$pass" -eq "$total" ]

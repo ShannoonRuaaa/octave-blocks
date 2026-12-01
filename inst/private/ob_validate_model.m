@@ -26,7 +26,7 @@ function ob_validate_model (model, complete = false, depth = 0)
       guess = block.algebraic_initial;
       if (! isa (guess, 'double') || ! isreal (guess) || issparse (guess) ...
           || ndims (guess) > 2 || any (! isfinite (guess(:))))
-        error ('ob_validate_model: block %d algebraic_initial must be a finite real full double matrix', id);
+        error ('ob_validate_model: %s algebraic_initial must be a finite real full double matrix', ob_block_label (model.blocks, id));
       endif
     endif
     if (! ischar (block.type) || rows (block.type) != 1 ...
@@ -35,7 +35,7 @@ function ob_validate_model (model, complete = false, depth = 0)
         || ! isreal (block.x) || ! isfinite (block.x) ...
         || ! isnumeric (block.y) || ! isscalar (block.y) ...
         || ! isreal (block.y) || ! isfinite (block.y))
-      error ("ob_validate_model: block %d has invalid text or coordinates", id);
+      error ("ob_validate_model: %s has invalid text or coordinates", ob_block_label (model.blocks, id));
     endif
     if (strcmp (block.type, "Subsystem"))
       try
@@ -49,16 +49,16 @@ function ob_validate_model (model, complete = false, depth = 0)
       try
         ob_block_parameters (block);
       catch err
-        error ("ob_validate_model: block %d: %s", id, err.message);
+        error ("ob_validate_model: %s: %s", ob_block_label (model.blocks, id), err.message);
       end_try_catch
     endif
     try
       [input_counts(id), output_counts(id), minimums(id)] = ob_block_ports (block);
     catch err
-      error ("ob_validate_model: block %d has unknown type '%s'", id, block.type);
+      error ("ob_validate_model: %s has unknown type '%s'", ob_block_label (model.blocks, id), block.type);
     end_try_catch
     if (strcmp (block.type, "Function") && ! isvarname (block.name))
-      error ("ob_validate_model: block %d needs a valid Octave function name", id);
+      error ("ob_validate_model: %s needs a valid Octave function name", ob_block_label (model.blocks, id));
     endif
     if (any (strcmp (block.type, {"Constant", "Gain", "Step", "Unit Delay", ...
                                  "Integrator", "Discrete Integrator", "Rate Transition", "Inport", "Outport", ...
@@ -66,21 +66,21 @@ function ob_validate_model (model, complete = false, depth = 0)
       value = block.value;
       if (! isnumeric (value) || isempty (value) || ! isreal (value) ...
           || any (! isfinite (value(:))))
-        error ("ob_validate_model: block %d (%s) needs a nonempty finite real numeric value", id, block.type);
+        error ("ob_validate_model: %s needs a nonempty finite real numeric value", ob_block_label (model.blocks, id));
       endif
       if (strcmp (block.type, "Step") && (! isvector (value) || numel (value) != 3))
-        error ("ob_validate_model: block %d Step value must be [time initial final]", id);
+        error ("ob_validate_model: %s value must be [time initial final]", ob_block_label (model.blocks, id));
       endif
       if (any (strcmp (block.type, {"Saturation", "Dead Zone"})) ...
           && (! isvector (value) || numel (value) != 2 || value(1) > value(2)))
-        error ("ob_validate_model: block %d %s value must be ordered [lower upper] limits", id, block.type);
+        error ("ob_validate_model: %s value must be ordered [lower upper] limits", ob_block_label (model.blocks, id));
       endif
       if (strcmp (block.type, "Switch") && ! isscalar (value))
-        error ("ob_validate_model: block %d Switch threshold must be a finite real scalar", id);
+        error ("ob_validate_model: %s threshold must be a finite real scalar", ob_block_label (model.blocks, id));
       endif
       if (any (strcmp (block.type, {"Inport", "Outport"})) ...
           && (! isscalar (value) || value < 1 || value != fix (value)))
-        error ("ob_validate_model: block %d port number must be a positive integer", id);
+        error ("ob_validate_model: %s port number must be a positive integer", ob_block_label (model.blocks, id));
       endif
     endif
   endfor
@@ -93,18 +93,21 @@ function ob_validate_model (model, complete = false, depth = 0)
   endfor
   for k = 1:rows (edges)
     if (edges(k, 2) > output_counts(edges(k, 1)))
-      error ("ob_validate_model: block %d output port %d does not exist", edges(k, 1), edges(k, 2));
+      error ("ob_validate_model: %s output port %d does not exist", ob_block_label (model.blocks, edges(k, 1)), edges(k, 2));
     endif
     if (edges(k, 4) > input_counts(edges(k, 3)))
-      error ("ob_validate_model: block %d input port %d does not exist", edges(k, 3), edges(k, 4));
+      error ("ob_validate_model: %s input port %d does not exist", ob_block_label (model.blocks, edges(k, 3)), edges(k, 4));
     endif
   endfor
   for id = 1:n
     ports = sort (edges(edges(:, 3) == id, 4))';
     count = numel (ports);
     if (complete && (count < minimums(id) || ! isequal (ports, 1:count)))
-      error ("ob_validate_model: block %d (%s) has %d inputs; expected %g to %g with contiguous ports", ...
-             id, model.blocks(id).type, count, minimums(id), input_counts(id));
+      % Name the first input port without a wire.
+      missing = find (! ismember (1:max ([minimums(id) ports]), ports), 1);
+      error (["ob_validate_model: %s has %d inputs; expected %g to %g with contiguous ports " ...
+              "(input port %d is not connected)"], ob_block_label (model.blocks, id), count, ...
+             minimums(id), input_counts(id), missing);
     endif
   endfor
   ob_sample_times (model);

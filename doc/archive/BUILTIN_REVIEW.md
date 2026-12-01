@@ -31,7 +31,7 @@ were checked separately; the earlier seven findings remain in
 
 These proposals should guide future backend work, not be presented as already
 delivered functionality. No packages or DLLs were installed to make the report's
-availability claims appear true. See [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
+availability claims appear true. See [COMPATIBILITY_GAPS.md](../COMPATIBILITY_GAPS.md).
 
 ## Measured scope and verification
 

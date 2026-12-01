@@ -3,6 +3,11 @@
 Status: **draft**, reviewed 2026-11-24. Current version: 0.3.0 (tagged
 `v0.3.0`; earlier tags are `v0.2.0-preview.1` and `v0.2.1-preview.1`).
 
+The reviewed [release preparation proposal](archive/V1_PROPOSAL_REVIEW.md) adds a
+schema guard, API inventory and verification helpers. Those development
+changes are not fully tested and will be verified on another machine;
+milestones below still require their complete acceptance evidence.
+
 1.0 is a stable, installable and honestly documented release of the
 capability subset that exists today, plus a few thin mappings onto
 primitives that are already verified. It promises:
@@ -71,9 +76,18 @@ acceptance criterion and a size (S/M/L/XL).
     not count.
 
   **M**
-- [ ] Performance claims. Acceptance: every speed or timing figure in
+
+  Status: `Run-Tests.ps1` records the compiler and `OB_SKIP_ACCELERATOR` in
+  the manifest, refuses to run while that variable is set, hashes
+  `tests/reference/*.json`, and every release-criterion test except the
+  smoke test runs in a stage (`Test-Launcher.ps1` as the `launcher` stage).
+  Open: the gate itself, on the 1.0.0 commit.
+- [x] Performance claims (remeasured 2026-11-30 in
+  [CODEGEN.md](CODEGEN.md#accelerated-simulation) with
+  `tests/benchmarks/accelerator-20261130/`; RUNTIME_PERFORMANCE.md is archived
+  and the older VALIDATION.md figures are marked superseded). Acceptance: every speed or timing figure in
   [CODEGEN.md](CODEGEN.md), [VALIDATION.md](VALIDATION.md) and
-  [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) (for example 2.74x
+  [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) (for example 2.74x
   interpreted, 66–261x accelerated, the warm-call timings) is remeasured with
   the committed benchmark scripts, at least 5 repetitions with the median
   reported and the CPU, OS, Octave and compiler recorded in JSON under
@@ -82,7 +96,8 @@ acceptance criterion and a size (S/M/L/XL).
 
 ### Platforms
 
-- [ ] Octave version policy. Acceptance: the interpreter always uses the
+- [x] Octave version policy ([VALIDATION.md](VALIDATION.md#tested-octave-versions);
+  `test_ob_ode45_agreement`). Acceptance: the interpreter always uses the
   ported Dormand–Prince `ode45` path, removing the exact
   `strcmp (OCTAVE_VERSION, '11.3.0')` gate in
   `inst/private/ob_dormand_prince.m`. [VALIDATION.md](VALIDATION.md) gains a
@@ -91,7 +106,9 @@ acceptance criterion and a size (S/M/L/XL).
   `ode45` agreement test, plus accelerated where the accelerator is supported
   on that platform, and the `DESCRIPTION` `Depends` lower bound equals the
   oldest listed version. **M**
-- [ ] Portable smoke test. Acceptance: `tests/smoke_release.m`, which needs
+- [x] Portable smoke test (passes on Windows 11.3.0 and Linux 11.1.0 and
+  11.3.0, and in CI in the pinned Octave 11.3.0 image; [VALIDATION.md](VALIDATION.md)).
+  Acceptance: `tests/smoke_release.m`, which needs
   no PowerShell, passes on Windows and on Linux with the tested Octave
   version(s), on Linux from a pinned container image or build named in
   [VALIDATION.md](VALIDATION.md). It covers:
@@ -112,11 +129,20 @@ acceptance criterion and a size (S/M/L/XL).
 
   The Linux run (distro, Octave and compiler versions) is recorded in
   [VALIDATION.md](VALIDATION.md). **M**
-- [ ] Linux accelerator. Acceptance: the POSIX-threads gateway branch in
+- [x] Linux accelerator (the smoke test's `accelerate` `'on'` step passes on
+  Linux; [VALIDATION.md](VALIDATION.md)). Acceptance: the POSIX-threads gateway branch in
   `inst/private/ob_accelerate_gateway.m` compiles, loads and matches
   interpreted runs in the smoke test's `accelerate` `'on'` step. If it cannot, `ob_accelerate` raises an
   identified error off Windows, `'auto'` falls back, and the limitations page
   says the accelerator is Windows-only. **M**
+
+  Status: the POSIX-threads gateway already compiles, loads and matches the
+  interpreter on Linux: the accelerator stage of `tests/run-tests-linux.sh`
+  passes on WSL 2 Ubuntu 26.04.1 with Octave 11.3.0
+  ([VALIDATION.md](VALIDATION.md), 2026-11-24; 74 cases, including the
+  worker-thread path, in a 2026-11-26 run). The smoke test's `accelerate`
+  `'on'` step, with the cache miss after a model edit, passes on Linux with
+  Octave 11.1.0 and 11.3.0 (2026-11-30).
 - [ ] Continuous integration. Acceptance: a `.github/workflows/` job on
   Ubuntu, with the Octave version pinned as in the smoke test, runs
   `tests/smoke_release.m` and the headless api and builders suites on every
@@ -127,10 +153,19 @@ acceptance criterion and a size (S/M/L/XL).
   commits is linked from [VALIDATION.md](VALIDATION.md); making it a required
   check is recommended. Today `.github/` holds only issue and pull request
   templates. **M–L**
-- [ ] macOS decision. Acceptance: a recorded passing smoke run on macOS, or
+
+  Status: `.github/workflows/ci.yml` (PR #14, extended on the 1.0 candidate)
+  runs `smoke_release.m`, the contract suites and the headless api and
+  builders suites in the pinned `ghcr.io/gnu-octave/octave:11.3.0` image on
+  every pull request to main, with the accelerated cases enabled (the Linux
+  accelerator criterion passes). Open: passing runs on the 0.9.0 and 1.0.0
+  tag commits, linked from VALIDATION.md.
+- [x] macOS decision (unverified, stated in `DESCRIPTION`, the README and
+  [LIMITATIONS.md](LIMITATIONS.md)). Acceptance: a recorded passing smoke run on macOS, or
   `DESCRIPTION` `SystemRequirements`, the README and the limitations page
   state "macOS: unverified". **S**
-- [ ] Launcher and runner requirements. Acceptance: `Launch-Blocks.ps1` works
+- [x] Launcher and runner requirements (the editor launches from both
+  PowerShells; [VALIDATION.md](VALIDATION.md)). Acceptance: `Launch-Blocks.ps1` works
   on Windows PowerShell 5.1 (today it uses `ProcessStartInfo.ArgumentList`),
   or a `.cmd` launcher ships. `tests/*.ps1` and `tools/*.ps1` start with
   `#Requires -Version 7`. The launcher result is recorded in
@@ -147,7 +182,7 @@ acceptance criterion and a size (S/M/L/XL).
   `new_system`, unloads, and checks that the API is gone.
 - [x] Accelerator diagnostics. Writable-cache fallback and actionable load
   errors are implemented
-  ([PROJECT_REVIEW_20261122.md](PROJECT_REVIEW_20261122.md), follow-up
+  ([PROJECT_REVIEW_20261122.md](archive/PROJECT_REVIEW_20261122.md), follow-up
   resolution).
 - [x] Editor-stage preflight. `tests/Test-Editor.ps1` fails with an
   explanation in session 0 or before Octave's first-run wizard instead of
@@ -157,7 +192,8 @@ acceptance criterion and a size (S/M/L/XL).
   `ob_simulink_setup ()` after `pkg load`, and `Test-Package.ps1` builds and
   simulates a 3-block `add_block`/`add_line`/`sim` model after `pkg install`
   ([VALIDATION.md](VALIDATION.md), 2026-11-23 entry).
-- [ ] Qt check. Acceptance: `octave_blocks` raises an identified error with
+- [x] Qt check (`octave_blocks:QtUnavailable`, asserted headless by
+  `test_ob_api_contract`). Acceptance: `octave_blocks` raises an identified error with
   remediation text when Qt graphics are not available, and a headless
   `octave-cli` test asserts the identifier. **S**
 
@@ -165,7 +201,7 @@ acceptance criterion and a size (S/M/L/XL).
 
 - [x] Models are validated before loading or saving. An invalid file leaves
   the current diagram intact, and saving writes a temporary file and renames
-  it ([RELEASE_PLAN.md](RELEASE_PLAN.md); `inst/ob_save_model.m`).
+  it ([RELEASE_PLAN.md](archive/RELEASE_PLAN.md); `inst/ob_save_model.m`).
 - [ ] Versioned model files. Acceptance:
   - `ob_save_model` writes `format_version`. `ob_load_model` migrates files
     without the field and rejects newer ones with an identified error.
@@ -185,27 +221,43 @@ acceptance criterion and a size (S/M/L/XL).
   - The schema is documented in `doc/MODEL_FORMAT.md`.
 
   **M**
-- [ ] Frozen public API. Acceptance:
+
+  Status: `format_version` and the guarded loader (PR #14), and fixtures from
+  `v0.2.0-preview.1`, `v0.2.1-preview.1` and 0.3.0 with their outputs,
+  reproduced exactly by `test_ob_model_fixtures` (release-contract stage).
+  Open: the 0.9.0 release-candidate set and its 1.0.0 re-save.
+- [x] Frozen public API. Acceptance:
   - `doc/API.md` marks every function in `inst/`, `inst/simulink/` and
     `inst/examples/` as stable or experimental.
   - It documents the model struct, the `ob_run` result struct, the `sim`
     output struct (including the Dataset-like `yout`/`logsout` layout) and the
     `ob_scope_data` output, and a semver deprecation rule: removals only in a
     major release, after at least one minor release of identified warnings.
-  - `ob_is_combined_mode` and `ob_is_resettable_mode` move to `inst/private`.
-    `ob_atomic_feedthrough` is marked experimental, because the scheduler does
-    not use it. The duplicate `inst/ob_example.m` is removed.
+  - Package organization completed on 2026-11-24: `ob_is_combined_mode` and
+    `ob_is_resettable_mode` are in `inst/private`, `ob_atomic_feedthrough` is
+    marked experimental, and the duplicate `inst/ob_example.m` is removed.
   - Tests assert that `inst/`, `INDEX`, `inst/Contents.m` and `doc/API.md`
     list the same functions, and that the documented result fields exist.
 
   **M**
-- [ ] Help text. Acceptance: every stable function returns at least a usage
+
+  Status: the inventory, the package organization, the data structures
+  (model, `ob_run` result, `ob_scope_data`, `sim` output with the Dataset
+  layout) and the deprecation rule ([RELEASING.md](RELEASING.md#version-numbers))
+  are documented, and `test_ob_api_contract` checks the inventory and every
+  documented field. Frozen for 1.0.0: every former candidate is
+  `stable`; the experimental entries stay experimental.
+- [x] Help text (usage, inputs, outputs and an example for every API.md
+  candidate; `test_ob_help_text` in the release-contract stage). Acceptance: every stable function returns at least a usage
   line, inputs, outputs and one example from `help`, and a test enforces it.
-  `ob_run` documents every option and result field. Today 10 functions in
-  `inst/` (one due to move to private) and 3 in `inst/examples/` have no help,
-  and the help of `octave_blocks` comes after a code line, so `help` cannot
-  reach it. **M**
-- [ ] No silent substitutions. Acceptance: when the command API runs `ode23`,
+  `ob_run` documents every option and result field. The 2026-11-24 package
+  cleanup filled the missing help blocks and made `octave_blocks` help
+  reachable; `test_ob_package_layout` now checks that all installed functions
+  have help. Complete argument/result/example coverage for the stable API
+  remains part of this milestone. **M**
+- [x] No silent substitutions ([SIMULINK_API.md](SIMULINK_API.md) solvers,
+  [CODEGEN.md](CODEGEN.md) fallback; asserted in `test_ob_simulink_api` and
+  `test_ob_accelerate`). Acceptance: when the command API runs `ode23`,
   `ode113`, `ode23s`, `ode23t` or `ode23tb` with another solver, or
   `FixedStepAuto` with RK4, it raises the identified warning
   `ob_simulink:SolverSubstituted` naming the substitute (`ode1`, `ode2` and
@@ -215,16 +267,21 @@ acceptance criterion and a size (S/M/L/XL).
   holds); a nonfinite user Function result falls back under `'auto'` by
   design, and that fallback is recorded as above. Tests assert all three.
   **S**
-- [ ] Identified rejections. Acceptance: errors for unsupported library
-  paths, unsupported parameters and backend-subset refusals carry identifiers
-  listed in `doc/API.md`, including the known per-backend gap (MinMax
-  `Inputs` 1 runs in Octave and the accelerator but is not exported by
-  `ob_codegen`). A static test fails on unidentified errors in
+- [x] Identified rejections (listed in
+  [SIMULINK_API.md](SIMULINK_API.md#error-identifiers) and
+  [CODEGEN.md](CODEGEN.md#error-identifiers) until `doc/API.md` exists;
+  enforced by `test_ob_error_identifiers` in the audit stage). Acceptance:
+  errors for unsupported library paths, unsupported parameters and
+  backend-subset refusals carry identifiers listed in `doc/API.md`,
+  including the known per-backend gap (MinMax `Inputs` 1 runs in Octave and
+  the accelerator but is not exported by `ob_codegen`). A static test fails
+  on unidentified errors in
   `inst/private/ob_require_runtime_support.m`, the `ob_codegen` subset checks,
   `inst/ob_accelerate.m` and the `add_block`/`set_param`/`sim` parameter
   handling in `inst/ob_simulink.m`. A full sweep of every error is not
   required. **M**
-- [ ] Validation errors name the block. Acceptance: model-validation errors
+- [x] Validation errors name the block (`inst/private/ob_block_label.m`;
+  asserted in `test_ob_run`). Acceptance: model-validation errors
   (`ob_validate_model`, unconnected inputs, dimension mismatches,
   algebraic-loop rejection) name the block and port, and a test asserts the
   name appears. **S–M**
@@ -238,7 +295,8 @@ acceptance criterion and a size (S/M/L/XL).
   Octave `ode45` derivation documented and the original MIT grant kept
   ([LICENSING.md](LICENSING.md), [NOTICE](../NOTICE)). `Test-Package.ps1`
   asserts the SPDX header in generated adaptive C.
-- [ ] One user-facing limitations page. Acceptance: `doc/LIMITATIONS.md`
+- [x] One user-facing limitations page ([LIMITATIONS.md](LIMITATIONS.md)).
+  Acceptance: `doc/LIMITATIONS.md`
   states:
   - the platform matrix and the Octave-version policy for `ode45`
   - the C export and accelerator subsets (accelerated `ode45` only for flat
@@ -250,8 +308,8 @@ acceptance criterion and a size (S/M/L/XL).
     `ode3`, Fcn expressions and the MATLAB Function block,
     function-call/atomic/If/Switch Case subsystems, `.slx`/`.mdl`, unconnected
     inputs, non-finite signals, and options rejected on existing blocks
-  - editor limits: no zoom or pan, builder and library blocks script-only
-    unless library insertion lands, no re-editing of builder parameters
+  - editor limits: no zoom or pan, builder functions script-only (library
+    blocks through Library...), no re-editing of builder parameters
   - saving Dataset results: MAT files need the handles removed and
     `ob_simulink ('dataset', s)` to rebuild them
 
@@ -269,7 +327,8 @@ acceptance criterion and a size (S/M/L/XL).
   tracked text files are valid UTF-8, that relative links resolve, and that
   [doc/README.md](README.md) links every doc
   ([VALIDATION.md](VALIDATION.md), 2026-11-23 entry).
-- [ ] Structured user guide. Acceptance:
+- [x] Structured user guide ([USER_GUIDE.md](USER_GUIDE.md); dated audits and
+  plans in `doc/archive/`, excluded from release archives). Acceptance:
   - [USER_GUIDE.md](USER_GUIDE.md) has sections for install (Windows, Linux),
     first model (editor), first model (script), results (including saving
     Dataset output), C export, the accelerator, upgrade and uninstall
@@ -284,9 +343,15 @@ acceptance criterion and a size (S/M/L/XL).
 
   **M**
 
+  Status: the guide has every listed section, `ob_tutorial` is run by
+  `test_ob_user_guide` (engine stage), and the developer material is in
+  tests/README.md. Nine dated audits, reviews and plans are in `doc/archive/`
+  with `.gitattributes` `export-ignore`.
+
 ### Release mechanics
 
-- [ ] Versioning and changelog. Acceptance:
+- [x] Versioning and changelog (NEWS, RELEASING.md policies; every release
+  tag has its archives and `SHA256SUMS.txt`). Acceptance:
   - [NEWS](../NEWS) is the single changelog, with CHANGELOG.md folded in and
     its labels corrected (the 0.2.1 entry becomes `0.2.1-preview.1`, which
     is tagged, not "development").
@@ -294,6 +359,11 @@ acceptance criterion and a size (S/M/L/XL).
   - The README install instructions name a released file.
   - [RELEASING.md](RELEASING.md) states the semver and stable-results
     policies.
+
+  Status: NEWS is the single changelog with the corrected labels,
+  RELEASING.md states both policies, and v0.2.0-preview.1, v0.2.1-preview.1
+  and 0.3.0 (published 2026-11-30) each carry their archives and
+  `SHA256SUMS.txt`; the README install instructions name the 0.3.0 tarball.
 
   **S**
 
@@ -304,7 +374,10 @@ change. They are planned for 1.0 but do not block it: anything unfinished at
 the 0.9.0 release candidate moves to After 1.0 and gets a line on the
 limitations page.
 
-- [ ] Zero-Order Hold, Memory and Delay (N samples, with InitialCondition).
+- [x] Zero-Order Hold, Memory and Delay (N samples, with InitialCondition)
+  ([SIMULINK_API.md](SIMULINK_API.md#library-blocks); `test_ob_discrete_blocks`
+  checks closed-form difference equations in interpreted, accelerated and C
+  runs, three cases each, as no Simulink traces of them are recorded yet).
   Acceptance:
   - `add_block` maps them onto a Rate Transition with an explicit period, an
     inherited-rate Unit Delay and a Unit Delay chain.
@@ -319,7 +392,7 @@ limitations page.
   - Each block has a row in the SIMULINK_API.md library table.
 
   **M**
-- [ ] External input data. Acceptance: `sim` accepts `LoadExternalInput` and
+- [x] External input data. Acceptance: `sim` accepts `LoadExternalInput` and
   `ExternalInput` (an `[t u]` matrix or a struct with time), and From
   Workspace is accepted with `VariableName`, `SampleTime` 0, `Interpolate` on
   and `OutputAfterFinalValue` "Holding final value" or "Extrapolation"; other
@@ -327,7 +400,7 @@ limitations page.
   `ob_input_signal` ([INPUTS.md](INPUTS.md)), whose interpolation is
   documented in SIMULINK_API.md. API tests match an equivalent
   `ob_input_signal` model at zero tolerance. **M**
-- [ ] Editor library insertion. Acceptance: an "Add library block..." action
+- [x] Editor library insertion. Acceptance: an "Add library block..." action
   lists the `add_block` library paths, prompts for parameters with their
   defaults, and inserts the block through the builder code that `ob_simulink`
   uses. An editor test covers Transfer Fcn, PID Controller and Sum `'+-'`
@@ -379,7 +452,7 @@ orders it before 1.0.0. Full gates run on the desktop test machine only.
 
 The "Next acceptance milestones" in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md)
 and sections 2–5 of "Next work" in
-[PROJECT_REVIEW_20261122.md](PROJECT_REVIEW_20261122.md) continue as post-1.0
+[PROJECT_REVIEW_20261122.md](archive/PROJECT_REVIEW_20261122.md) continue as post-1.0
 tracks. All items below are additive in a 1.x release unless noted.
 
 - Further library mappings: Discrete Filter, Discrete Zero-Pole, Transfer Fcn

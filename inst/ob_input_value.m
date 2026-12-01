@@ -1,5 +1,27 @@
 function value = ob_input_value (signal, time, left_limit = false)
   % Query a normalized ob_input_signal. Outside its range, hold the endpoint.
+  %
+  %   value = ob_input_value (signal, time, left_limit)
+  %
+  % 'zoh' signals hold the preceding sample; 'linear' signals interpolate
+  % each component between adjacent samples.
+  %
+  % Inputs:
+  %   signal      Struct returned by ob_input_signal.
+  %   time        Query time, a finite real scalar.
+  %   left_limit  true returns the left limit at time, e.g. the sample
+  %               before a 'zoh' transition at a knot (default false).
+  %
+  % Outputs:
+  %   value  Signal value at time, reshaped to signal.shape.
+  %
+  % Example:
+  %   s = ob_input_signal ([0 1 2], [0; 10; 20], [1 1], 'zoh');
+  %   ob_input_value (s, 1)          % 10
+  %   ob_input_value (s, 1, true)    % 0, the left limit
+  %   ob_input_value (s, 5)          % 20, endpoint held
+  %
+  % See also: ob_input_signal.
   if (! isnumeric (time) || ! isscalar (time) || ! isreal (time) || ! isfinite (time))
     error ('ob_input_value: query time must be a finite real scalar');
   endif

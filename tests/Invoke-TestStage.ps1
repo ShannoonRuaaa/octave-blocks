@@ -1,3 +1,4 @@
+#Requires -Version 7
 [CmdletBinding()]
 param([Parameter(Mandatory)] [string] $Specification, [Parameter(Mandatory)] [string] $OctaveHome)
 Set-StrictMode -Version Latest

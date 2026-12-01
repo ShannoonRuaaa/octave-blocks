@@ -1,5 +1,7 @@
 function model = ob_coulomb_viscous_friction (offset = [1 3 2 0], gain = 1)
 % OB_COULOMB_VISCOUS_FRICTION  Build Simulink's Coulomb & Viscous Friction.
+%   model = ob_coulomb_viscous_friction (offset, gain)
+%
 %   MODEL = OB_COULOMB_VISCOUS_FRICTION([OFFSET[, GAIN]]) models static
 %   (Coulomb) plus viscous friction:
 %       y = GAIN .* u + OFFSET .* sign(u)
@@ -19,6 +21,26 @@ function model = ob_coulomb_viscous_friction (offset = [1 3 2 0], gain = 1)
 %   sign is an ob_sign subsystem, so the discontinuity at u = 0 registers
 %   zero-crossing guards.  Built from native primitives for full Octave,
 %   strict C99 ob_codegen and ob_accelerate parity.
+%
+%   Inputs (all optional; finite real scalars or arrays):
+%     offset  Coulomb friction value (default [1 3 2 0])
+%     gain    viscous friction coefficient (default 1)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inport 1 is the input u,
+%            Outport 1 the friction y.
+%
+%   Example:
+%     % A sign-driven friction force on a sine
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Function', 'Subsystem', 'Scope'}, ...
+%       'value', {[], [], ob_coulomb_viscous_friction(2, 0.5), []}, ...
+%       'name', {'t', 'sin', 'Friction', 'F'}, ...
+%       'x', {0.1, 0.3, 0.6, 0.9}, 'y', {0.5, 0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
+%     result = ob_run (m, 0:0.05:10, struct ('zero_crossings', true));
+%     F = ob_scope_data (result, 4);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/coulombandviscousfriction.html

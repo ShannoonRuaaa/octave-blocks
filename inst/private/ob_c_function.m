@@ -5,11 +5,11 @@ function [expression, arity] = ob_c_function (name)
            "sign", "uminus"};
   binary = {"power", "atan2", "hypot", "plus", "times", "minus", "rdivide"};
   if (! any (strcmp (name, [unary binary])))
-    error ("ob_codegen: unsupported Function '%s'; arbitrary Octave functions cannot yet be exported", name);
+    error ('ob_codegen:Unsupported', "ob_codegen: unsupported Function '%s'; arbitrary Octave functions cannot yet be exported", name);
   endif
   info = functions (str2func (name));
   if (exist (name, "builtin") != 5 || ! isempty (info.file))
-    error ("ob_codegen: Function '%s' is shadowed or is not the supported builtin", name);
+    error ('ob_codegen:Unsupported', "ob_codegen: Function '%s' is shadowed or is not the supported builtin", name);
   endif
   arity = 1 + any (strcmp (name, binary));
   switch (name)

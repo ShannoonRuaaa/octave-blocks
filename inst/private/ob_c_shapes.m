@@ -25,29 +25,29 @@ function [shapes, expressions] = ob_c_shapes (model, order, edges, paths, source
       location = sprintf ("%d/", paths{id}); location(end) = [];
       if (isscalar (params.initial))
         if (! isequal (input, learned{id}))
-          error ("ob_codegen: Transport Delay block %s input changed shape", location);
+          error ('ob_codegen:InvalidShape', "ob_codegen: Transport Delay block %s input changed shape", location);
         endif
       elseif (prod (input) != 1 && ! isequal (input, size (params.initial)))
-        error ("ob_codegen: Transport Delay block %s input shape must match its initial output", location);
+        error ('ob_codegen:InvalidShape', "ob_codegen: Transport Delay block %s input shape must match its initial output", location);
       endif
     endfor
   endif
   for id = find (ismember (types, {"Integrator", "Unit Delay", "Discrete Integrator", "Rate Transition"}))
     source = sources{id};
     if (! isequal (shapes{id}, shapes{source}))
-      error ("ob_codegen: state input shape must match its initial condition at block %s", ...
+      error ('ob_codegen:InvalidShape', "ob_codegen: state input shape must match its initial condition at block %s", ...
              strtrim(sprintf("%d ", paths{id})));
     endif
   endfor
   for id = find (strcmp (types, 'Limited Integrator'))
     source = sources{id};
     if (! isequal (shapes{id}, shapes{source(1)}))
-      error ("ob_codegen: state input shape must match its initial condition at block %s", ...
+      error ('ob_codegen:InvalidShape', "ob_codegen: state input shape must match its initial condition at block %s", ...
              strtrim(sprintf("%d ", paths{id})));
     endif
     % ob_run requires a finite real scalar reset signal at every accepted hit.
     if (numel (source) > 1 && prod (shapes{source(2)}) != 1)
-      error ("ob_codegen: Limited Integrator block %s reset signal must be scalar", ...
+      error ('ob_codegen:InvalidShape', "ob_codegen: Limited Integrator block %s reset signal must be scalar", ...
              strtrim(sprintf("%d ", paths{id})));
     endif
   endfor
@@ -65,14 +65,14 @@ function [shapes, expressions] = propagate (model, order, paths, sources, learne
                                  "Saturation", "Dead Zone", "Switch"})))
       if (! isa (block.value, "double") || ndims (block.value) != 2 ...
           || issparse (block.value))
-        error ("ob_codegen: block %s needs a full real double parameter with at most two dimensions", location);
+        error ('ob_codegen:InvalidShape', "ob_codegen: block %s needs a full real double parameter with at most two dimensions", location);
       endif
     endif
     switch (block.type)
       case 'Conditional Subsystem'
-        error ('ob_codegen: conditional core at block %s requires the typed recursive exporter', location);
+        error ('ob_codegen:Unsupported', 'ob_codegen: conditional core at block %s requires the typed recursive exporter', location);
       case {'Multiple Function', 'Function Output'}
-        error ('ob_codegen: multiple-output function at block %s requires the typed recursive exporter', location);
+        error ('ob_codegen:Unsupported', 'ob_codegen: multiple-output function at block %s requires the typed recursive exporter', location);
       case {"Constant", "Integrator", "Unit Delay", "Discrete Integrator", "Rate Transition"}
         shapes{id} = size (block.value);
       case 'Limited Integrator'
@@ -97,10 +97,10 @@ function [shapes, expressions] = propagate (model, order, paths, sources, learne
         shapes{id} = inputs{1};
       case "Switch"
         if (! isequal (inputs{1}, inputs{3}))
-          error ("ob_codegen: Switch block %s data inputs must have identical shapes", location);
+          error ('ob_codegen:InvalidShape', "ob_codegen: Switch block %s data inputs must have identical shapes", location);
         endif
         if (prod (inputs{2}) != 1 && ! isequal (inputs{2}, inputs{1}))
-          error ("ob_codegen: Switch block %s control must be scalar or match the data shape", location);
+          error ('ob_codegen:InvalidShape', "ob_codegen: Switch block %s control must be scalar or match the data shape", location);
         endif
         shapes{id} = inputs{1};
       case "Function"
@@ -111,14 +111,14 @@ function [shapes, expressions] = propagate (model, order, paths, sources, learne
         endif
         [expressions{id}, arity] = ob_c_function (block.name);
         if (numel (inputs) != arity)
-          error ("ob_codegen: block %s Function %s needs %d inputs for C export", location, block.name, arity);
+          error ('ob_codegen:Unsupported', "ob_codegen: block %s Function %s needs %d inputs for C export", location, block.name, arity);
         endif
         if (arity == 1), shapes{id} = inputs{1};
         else shapes{id} = broadcast_shape (inputs{1}, inputs{2}, location); endif
       case {"Scope", "Inport", "Outport"}
         shapes{id} = inputs{1};
       otherwise
-        error ("ob_codegen: block %s type %s is not supported", location, block.type);
+        error ('ob_codegen:Unsupported', "ob_codegen: block %s type %s is not supported", location, block.type);
     endswitch
   endfor
 endfunction
@@ -127,12 +127,12 @@ function shape = product_shape (a, b, location)
   if (prod (a) == 1), shape = b;
   elseif (prod (b) == 1), shape = a;
   elseif (a(2) == b(1)), shape = [a(1) b(2)];
-  else error ("ob_codegen: incompatible matrix multiplication at block %s", location); endif
+  else error ('ob_codegen:InvalidShape', "ob_codegen: incompatible matrix multiplication at block %s", location); endif
 endfunction
 
 function shape = broadcast_shape (a, b, location)
   if (any (a != b & a != 1 & b != 1))
-    error ("ob_codegen: incompatible broadcast dimensions at block %s", location);
+    error ('ob_codegen:InvalidShape', "ob_codegen: incompatible broadcast dimensions at block %s", location);
   endif
   shape = max (a, b);
 endfunction

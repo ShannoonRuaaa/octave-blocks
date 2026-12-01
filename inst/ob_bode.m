@@ -1,10 +1,29 @@
 function resp = ob_bode (varargin)
 % OB_BODE  Frequency response and stability margins of a continuous system.
+%   resp = ob_bode (A, B, C, D)
+%   resp = ob_bode (A, B, C, D, w)
+%   resp = ob_bode (sys)
+%   resp = ob_bode (sys, w)
+%
 %   RESP = OB_BODE(A, B, C, D) or RESP = OB_BODE(SYS), where SYS is a struct
 %   with fields A, B, C, D such as ob_linearize returns, evaluates
 %       H(jw) = C*(jw*I - A)^-1*B + D
 %   on an automatic frequency grid.  RESP = OB_BODE(..., W) uses the
-%   frequencies W (rad/s, positive, finite).  RESP has fields
+%   frequencies W (rad/s, positive, finite).
+%
+%   Inputs:
+%     A, B, C, D  real finite matrices A(n,n), B(n,m), C(p,n), D(p,m) with
+%                 m, p >= 1; empty B or C is taken as zeros (required
+%                 unless SYS is given)
+%     sys         scalar struct with fields A, B, C and D, e.g. the result
+%                 of ob_linearize (other fields are ignored)
+%     w           positive finite frequencies in rad/s (default: an
+%                 automatic logarithmic grid of at least 200 points from
+%                 a decade or more below the slowest to a decade or more
+%                 above the fastest pole or zero frequency)
+%
+%   Outputs:
+%     resp  struct with fields
 %     w        frequencies as a row vector (rad/s)
 %     H        p-by-m-by-K complex response
 %     mag      |H| (absolute, as MATLAB bode returns it); mag_db = 20*log10|H|
@@ -44,7 +63,14 @@ function resp = ob_bode (varargin)
 %
 %   Example:
 %     resp = ob_bode (0, 1, 1, 0);                 % integrator 1/s
+%     % open loop L(s) = 4/(s + 1)^3 from a model (Inport -> plant -> Outport)
+%     L = ob_transfer_function (4, [1 3 3 1]);
+%     model.blocks = struct ('type', {'Inport', 'Subsystem', 'Outport'}, ...
+%                            'value', {1, L, 1}, 'name', {'u', 'L', 'y'}, ...
+%                            'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     model.edges = [1 1 2 1; 2 1 3 1];
 %     resp = ob_bode (ob_linearize (model), logspace (-1, 2, 100));
+%     [resp.Gm, resp.Pm]          % gain margin 2 at Wcg = sqrt(3) rad/s
 %
 %   Reference:
 %     https://www.mathworks.com/help/control/ref/dynamicsystem.bode.html

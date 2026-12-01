@@ -298,56 +298,98 @@ whose C-mapped blocks produce complex or infinite values (`sqrt(-1)`,
 accelerated, also with `'auto'`. Only nonfinite results of user Functions
 fall back (see above).
 
+A fallback is never silent. Every `ob_run` result has `accelerated` (true
+when the compiled model produced it) and `accelerate_fallback`: empty, or,
+after `'auto'` interpreted the model, a struct with the `identifier` and
+`message` of the accelerator error. `sim` in an accelerator mode also notes
+the fallback in `SimulationMetadata.ExecutionInfo`.
+
 `info` reports `mex`, `source`, `cache`, `cache_hit`, `reused_export`,
 `exporter` (`flat` or `typed`), `external_functions`, `generate_time`
-(export and hashing), `compile_time` (mkoctfile, about 2-5 s on first use),
+(export and hashing), `compile_time` (mkoctfile on the first call, 1.3-1.5 s
+in the measurement below),
 `run_time` (the compiled simulation), `assemble_time`, `delay_capacity` and
 `capacity_retries`. The context is heap-allocated (`mxMalloc`) and the
 simulation runs on a worker thread with a 64 MB reserved stack, because
 evaluation and the integrators keep value-sized arrays on the stack (small
-models with user Functions run on the main thread, see above). The MEX gateway was
-verified with the Octave 11.3.0 MinGW toolchain on Windows; other platforms
-use POSIX threads and are untested.
+models with user Functions run on the main thread, see above). The MEX gateway
+is verified with the Octave 11.3.0 MinGW toolchain on Windows and, through
+POSIX threads, with gcc on Linux (Octave 11.1.0 and 11.3.0; the accelerator
+stage and the release smoke test, [VALIDATION.md](VALIDATION.md)).
 
-`benchmarks/benchmark_ob_accelerator.m` times accelerated against
+`tests/benchmarks/benchmark_ob_accelerator.m` times accelerated against
 interpreted runs (interleaved) on the shared benchmark set, reports export
-and compile time separately, and compares with the recorded Simulink times
-and outputs when `simulink-benchmark-reference.json` exists;
+and compile time separately, and adds the recorded Simulink times and
+outputs from `tests/reference/simulink-benchmark-reference.json`;
 `test_ob_simulink_benchmarks` also checks every accelerated case against
-Simulink with the interpreted tolerances and diagnoses. On 2026-11-21
-(`benchmark_ob_accelerator (5)`, repository interpreter of that day, a
-lightly loaded machine; Simulink times recorded earlier with
-`reference_ob_simulink_benchmarks`, so compare them only roughly):
+Simulink with the interpreted tolerances and diagnoses.
+
+Measured on 2026-11-30 at commit `3dd5fb8` (the 1.0 candidate) on an AMD
+Ryzen 7 7700X (16 logical processors), Windows 11 Home 10.0.26300, GNU Octave
+11.3.0 and its gcc 15.2.0, with nothing else running:
+`benchmark_ob_accelerator (5)` in five separate Octave processes, combined
+by `summarize_accelerator`. Each figure is a median: first-call export and
+compile over the five runs, interpreted over 10 runs and warm accelerated
+over 35 calls per case. The raw runs, the environment and the summary are in
+[tests/benchmarks/accelerator-20261130/](../tests/benchmarks/accelerator-20261130/).
+The Simulink columns are Simulink 26.2's recorded medians
+(`reference_ob_simulink_benchmarks`, recorded on the MATLAB machine, so
+compare them only roughly).
 
 | Case | Interpreted | Accelerated (warm) | C simulation | Export + first compile | Simulink `sim()` | Fast Restart |
 | --- | --- | --- | --- | --- | --- | --- |
-| `oscillator_rk4` | 3.87 s | 23 ms | 1.1 ms | 0.16 + 1.8 s | 112 ms | 44 ms |
-| `oscillator_ode45` | 2.82 s | 11 ms | 1.2 ms | 0.15 + 1.8 s | 99 ms | 30 ms |
-| `dde_rk4` | 3.00 s | 13 ms | 2.1 ms | 0.17 + 2.0 s | 105 ms | 30 ms |
-| `dde_ode45` | 3.06 s | 13 ms | 2.1 ms | 0.16 + 2.1 s | 97 ms | 26 ms |
-| `mackey_rk4` | 17.5 s | 266 ms | 242 ms | 0.18 + 2.0 s | 113 ms | 36 ms |
-| `mackey_ode45` | 13.5 s | 197 ms | 185 ms | 0.16 + 2.3 s | 106 ms | 46 ms |
-| `conditional_rk4` | 4.91 s | 23 ms | 1.2 ms | 0.28 + 1.7 s | 129 ms | 31 ms |
-| `linear10_rk4` | 3.38 s | 27 ms | 2.5 ms | 0.18 + 1.8 s | 107 ms | 31 ms |
+| `oscillator_rk4` | 1.26 s | 11.5 ms | 0.96 ms | 0.09 + 1.25 s | 112 ms | 43 ms |
+| `oscillator_ode45` | 0.98 s | 6.1 ms | 1.0 ms | 0.06 + 1.26 s | 99 ms | 30 ms |
+| `dde_rk4` | 0.96 s | 6.2 ms | 1.3 ms | 0.06 + 1.37 s | 105 ms | 30 ms |
+| `dde_ode45` | 0.98 s | 6.2 ms | 1.1 ms | 0.07 + 1.43 s | 97 ms | 26 ms |
+| `mackey_rk4` | 5.44 s | 94.5 ms | 82 ms | 0.07 + 1.39 s | 113 ms | 36 ms |
+| `mackey_ode45` | 4.73 s | 68.3 ms | 65 ms | 0.07 + 1.46 s | 106 ms | 46 ms |
+| `conditional_rk4` | 1.53 s | 12.9 ms | 1.0 ms | 0.11 + 1.25 s | 129 ms | 31 ms |
+| `linear10_rk4` | 1.07 s | 13.8 ms | 1.4 ms | 0.07 + 1.25 s | 107 ms | 31 ms |
 
 Eight of the nine cases are accelerated (`control_zc_ode45` needs zero
-crossings with ode45) and equal their interpreted runs (scaled error 0):
-66-261 times faster. Apart from Mackey-Glass, warm calls took 11-27 ms here,
-below Simulink's recorded warm Normal-mode `sim()` (97-129 ms) and close to
-its Fast Restart (26-44 ms); most of such a call is Octave-side work (export
+crossings with ode45) and match their interpreted runs (largest scaled error
+8.3e-13): 58-161 times faster. Apart from Mackey-Glass, warm calls took
+6-14 ms, below Simulink's recorded warm Normal-mode `sim()` (97-129 ms) and
+its Fast Restart (26-43 ms); most of such a call is Octave-side work (export
 digest, result assembly; a Conditional Subsystem's per-sample core structs
-are built in one vectorized step). On a heavily shared machine the warm
-calls of earlier runs were two to four times longer, so the comparison with
-Simulink holds only at a similar load. The Mackey-Glass cases spend almost all their time in about 20000
-evaluations of the user `.m` Function (`ob_bench_mackey_term`), about 10-25
-us each in Octave, and are 66-68 times faster than interpreted but slower
-than Simulink, whose model computes the term in a compiled block. Their
-difference from Simulink is the documented delay interpolation difference
-(`test_ob_simulink_benchmarks`). The first call adds 0.15-0.3 s of export
-and about 2 s of compilation (3-4.5 s under heavy load). In the final gate of
-2026-11-22, on a loaded machine, `test_ob_simulink_benchmarks` measured warm
-accelerated calls at 0.14-0.30 times Simulink's recorded warm `sim()` time,
-and the two Mackey-Glass cases at 1.7 and 2.8 times.
+are built in one vectorized step), since the compiled simulation itself
+takes about 1 ms. The Mackey-Glass cases spend almost all their time in
+about 20000 evaluations of the user `.m` Function (`ob_bench_mackey_term`)
+in Octave, and are 58-69 times faster than interpreted but take 0.6-0.8
+times Simulink's warm `sim()` and 1.5-2.6 times its Fast Restart, since
+Simulink computes the term in a compiled block. Their difference from
+Simulink is the documented delay interpolation difference
+(`test_ob_simulink_benchmarks`). The first call adds 0.06-0.11 s of export
+and 1.25-1.46 s of compilation. These are local measurements of one machine
+and do not establish a speed guarantee elsewhere.
+
+## Error identifiers
+
+C export and the accelerator refuse what they cannot run with an identified
+error instead of substituting another computation.
+`test_ob_error_identifiers` fails on any unidentified `error` call in
+`ob_codegen`, its subset checks, `ob_accelerate` and the runtime support
+check, and on any identifier missing from this table or from
+[SIMULINK_API.md](SIMULINK_API.md#error-identifiers).
+
+| Identifier | Raised when |
+| --- | --- |
+| `ob_codegen:Unsupported` | a block, Function or option is outside the C subset, including the one per-backend gap: MinMax with `Inputs` 1 (an element reduction) runs interpreted and accelerated but is not exported |
+| `ob_codegen:UnsupportedSolver` | `ode15s`, or an adaptive solver with conditional subsystems or events (that exporter needs rk4) |
+| `ob_codegen:InvalidShape` | signal, state or parameter shapes do not fit (state input against its initial condition, Switch data and control, matrix products, broadcasts, Outport shapes) |
+| `ob_codegen:InvalidOption` | an `ob_codegen` build option or ode45 tolerance has the wrong type or value |
+| `ob_codegen:InvalidOutput` | the output path is missing, is not a `.c` file, or its folder does not exist |
+| `ob_codegen:InvalidBlock` | a Function block has no function name |
+| `ob_codegen:EmptyModel` | the model has no blocks |
+| `ob_codegen:CapacityExceeded` | Transport Delay histories would exceed the export size limit |
+| `ob_codegen:WriteFailed` | the generated source cannot be written |
+| `octave_blocks:accelerate_unsupported` | the model is outside the accelerated C subset (`'auto'` falls back) |
+| `octave_blocks:accelerate_unavailable` | no compiler, or the compiled model cannot be loaded (`'auto'` falls back) |
+| `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
+| `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
+| `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
+| `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 
 ## C API
 

@@ -1,10 +1,42 @@
 function model = ob_discrete_state_space (A, B, C, D, Ts = 0.1, x0 = [], offset = 0)
 % OB_DISCRETE_STATE_SPACE  Build a Simulink-style Discrete State-Space subsystem.
-%   MODEL = OB_DISCRETE_STATE_SPACE(A,B,C,D[,Ts[,X0[,OFFSET]]]) implements
+%   model = ob_discrete_state_space (A, B, C, D)
+%   model = ob_discrete_state_space (A, B, C, D, Ts, x0, offset)
+%
+%   The returned subsystem implements
 %       x[k+1] = A*x[k] + B*u[k],   y[k] = C*x[k] + D*u[k],   x[0] = X0
 %   using Unit Delay with sample time [Ts OFFSET]. Set Ts = 0 for inherited
 %   sample time. When D is identically zero, the direct-feedthrough branch
 %   is omitted to preserve state-broken feedback loops.
+%
+%   Inputs:
+%     A       n-by-n state matrix (required)
+%     B       n-by-m input matrix (required; [] with D = [] for no input)
+%     C       p-by-n output matrix (required, p >= 1)
+%     D       p-by-m feedthrough matrix (required; [] with B = [])
+%     Ts      sample period (default 0.1); 0 inherits the sample time
+%     x0      n-by-1 initial state (default [], meaning zeros(n,1))
+%     offset  sample-time offset, 0 <= offset < Ts (default 0; must be 0
+%             when Ts = 0)
+%   Matrices must be finite real full numeric; Ts and offset finite real
+%   nonnegative scalars.
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges,
+%            execution and, when Ts > 0, sample_times) for the value of a
+%            Subsystem block: Inport 1 carries the m-by-1 u (absent when
+%            m = 0), Outport 1 carries the p-by-1 y.
+%
+%   Example:
+%     % first-order lag x[k+1] = 0.5*x[k] + 0.5*u[k], y = x, Ts = 0.1
+%     dss = ob_discrete_state_space (0.5, 0.5, 1, 0, 0.1);
+%     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+%                        'value', {[0 0 1], dss, []}, ...
+%                        'name', {'u', 'DSS', 'y'}, ...
+%                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.1:1);
+%     y = ob_scope_data (result, 3);   % 0, 0.5, 0.75, 0.875, ...
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/discretestatespace.html

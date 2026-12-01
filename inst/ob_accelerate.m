@@ -12,6 +12,25 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % output times t exactly as ob_run does, and result has the same fields
   % and value shapes as an interpreted ob_run result.
   %
+  % Inputs:
+  %   model    Octave Blocks model struct.
+  %   t        Output times: a nonempty, strictly increasing, finite numeric
+  %            vector.
+  %   options  Optional solver settings struct, the same fields as for
+  %            ob_run (solver, reltol, abstol, maxstep, zero_crossings,
+  %            accelerate); this function always compiles.
+  %   retries  Internal: capacity regenerations allowed (default 8, below).
+  %
+  % Outputs:
+  %   result  The ob_run result struct (same fields, order and shapes),
+  %           with accelerated = true and accelerate_fallback = [].
+  %   info    Build details struct (fields described below).
+  %
+  % Example:
+  %   [result, info] = ob_accelerate (ob_oscillator (), 0:0.01:10);
+  %   plot (result.t, ob_scope_data (result, 4));
+  %   info.cache_hit      % true when an earlier build was reused
+  %
   % Covered: flat models with solver rk4 or ode45 (ob_codegen's flat path,
   % including Transport Delay and Limited Integrator), and rk4 models that
   % need the typed recursive exporter (conditional subsystems, multiple-
@@ -58,12 +77,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   endif
   if (! isnumeric (retries) || ! isscalar (retries) || ! isreal (retries) ...
       || retries < 0 || retries != fix (retries))
-    error ('ob_accelerate: retries must be a nonnegative integer');
+    error ('octave_blocks:accelerate_argument', 'ob_accelerate: retries must be a nonnegative integer');
   endif
   options = ob_solver_options (options);
   if (! isvector (t) || ! isnumeric (t) || ! isreal (t) || isempty (t) ...
       || any (! isfinite (t(:))) || any (diff (t(:)) <= 0))
-    error ('ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
+    error ('octave_blocks:accelerate_argument', 'ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
   % Exports already made in this session, keyed by everything the export
@@ -448,7 +467,7 @@ function plan = require_subset (model, options)
   % generating or compiling anything, and choose the exporter.
   if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
-    error ('ob_accelerate: expected a model struct with blocks');
+    error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
   endif
   if (strcmp (options.solver, 'ode15s'))
     unsupported ('solver ode15s is interpreted only; the C subset uses rk4 or ode45');
@@ -563,6 +582,9 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
       result.values(:, item.path) = flat_values(:, item.outputs(1));
     endif
   endfor
+  % The same fields as an ob_run result (see ob_run).
+  result.accelerated = true;
+  result.accelerate_fallback = [];
 endfunction
 
 function capacity = delay_capacity (source)

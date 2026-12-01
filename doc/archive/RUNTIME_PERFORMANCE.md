@@ -23,12 +23,12 @@ Dormand–Prince coefficient tables and Octave-version flag of
 checks (see below). Two front ends outside the interpreter do keep session
 state: `ob_accelerate` remembers exports by a digest of the model and its
 settings (`clear ob_accelerate` forgets them; see
-[CODEGEN.md](CODEGEN.md#accelerated-simulation)), and `ob_simulink` keeps its
+[CODEGEN.md](../CODEGEN.md#accelerated-simulation)), and `ob_simulink` keeps its
 registry of open systems. The
 metadata regression strips caches recursively, saves/loads the legacy context,
 and compares complete future contexts after removing metadata from both sides.
 Internal input-table isolation tests also retain finite/shape failure rollback.
-See [RUNTIME.md](RUNTIME.md) for the public context contract.
+See [RUNTIME.md](../RUNTIME.md) for the public context contract.
 
 ## Interpreter hot paths, second pass (2026-11-21)
 
@@ -429,7 +429,7 @@ in this run, under .001 seconds per 500 queries. No universal gain is claimed.
 Separate-process timings drifted substantially, so they were retained but not
 used for these conclusions. See [OPTIMIZATION_AUDIT.md](OPTIMIZATION_AUDIT.md)
 for corrected report claims, complete verification and limits, and
-[benchmarks/README.md](../tests/benchmarks/README.md) for data and reproduction.
+[benchmarks/README.md](../../tests/benchmarks/README.md) for data and reproduction.
 
 ## Earlier cache integration measurements
 
@@ -449,7 +449,7 @@ matter. An earlier matched post-cache run measured 1.110, 2.850 and .344 s;
 the small primitive case did not improve in that run. These are representative
 local measurements, not a speed guarantee or an isolated attribution of every
 gain to one code edit. Editor input/rendering has a separate benchmark in
-[UI_PERFORMANCE.md](UI_PERFORMANCE.md).
+[UI_PERFORMANCE.md](../UI_PERFORMANCE.md).
 
 Three profiled runs were used separately to identify costs, not as wall-time
 speed measurements. In the sampled enabled model, execution-option normalization

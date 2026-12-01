@@ -55,7 +55,8 @@ function compare_graph (n, edges, types = repmat({'Gain'},1,n))
       try
         [actual{1:4}] = ob_execution_order(model,allow);
       catch exception
-        actual_error = exception.message;
+        % The oracle predates naming the blocks of a rejected loop.
+        actual_error = regexprep (exception.message, ' through .*$', '');
       end_try_catch
       try
         [expected{1:4}] = reference_order(model,allow);

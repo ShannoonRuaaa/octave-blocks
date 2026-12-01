@@ -1,10 +1,39 @@
 function model = ob_rate_limiter (rising_rate, falling_rate, Ts = 0.1, y0 = 0, offset = 0)
 % OB_RATE_LIMITER  Build a Simulink-style discrete Rate Limiter subsystem.
-%   MODEL = OB_RATE_LIMITER(R, F[, Ts[, Y0[, OFFSET]]]) limits the slew rate
-%   of the input signal between falling_rate (F <= 0) and rising_rate (R >= 0)
-%   over each sample period Ts > 0:
+%   model = ob_rate_limiter (rising_rate, falling_rate)
+%   model = ob_rate_limiter (rising_rate, falling_rate, Ts, y0, offset)
+%
+%   The returned subsystem limits the slew rate of the input signal between
+%   falling_rate (F <= 0) and rising_rate (R >= 0) over each sample period
+%   Ts > 0:
 %       y[k] = y[k-1] + sat_{[F*Ts, R*Ts]}(u[k] - y[k-1])
 %   Built from native primitives for full Octave + C99 ob_codegen parity.
+%
+%   Inputs:
+%     rising_rate   R, largest rise per unit time (required; finite, >= 0)
+%     falling_rate  F, most negative change per unit time (required;
+%                   finite, <= 0)
+%     Ts            sample period, positive (default 0.1)
+%     y0            initial output: y[k-1] at the first sample and the
+%                   output held before it (default 0)
+%     offset        sample-time offset, 0 <= offset < Ts (default 0)
+%   All arguments are finite real scalars.
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges,
+%            sample_times and execution) for the value of a Subsystem
+%            block: Inport 1 is u, Outport 1 is the rate-limited y,
+%            updated at sample time [Ts offset].
+%
+%   Example:
+%     % a unit step rises at no more than 2 per second
+%     m.blocks = struct ('type', {'Step', 'Subsystem', 'Scope'}, ...
+%                        'value', {[0 0 1], ob_rate_limiter(2, -2), []}, ...
+%                        'name', {'u', 'Rate Limiter', 'y'}, ...
+%                        'x', {0.2, 0.5, 0.8}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.1:1);
+%     y = ob_scope_data (result, 3);   % 0.2, 0.4, ... up to 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/ratelimiter.html

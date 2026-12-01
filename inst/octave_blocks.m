@@ -1,6 +1,40 @@
 function fig = octave_blocks (initial_model = ob_example ())
+  ## -*- texinfo -*-
+  ## @deftypefn {} {@var{fig} =} octave_blocks (@var{initial_model})
+  ## Open the visual block diagram editor and return its figure handle.
+  ## With no input, edit the Time--Gain--Scope example.  Otherwise,
+  ## @var{initial_model} is an Octave Blocks model struct to validate and edit.
+  ## Changes in the editor belong to the figure; use its Save button to persist
+  ## them.  A Qt graphics session is required.
+  ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item initial_model
+  ## Octave Blocks model struct to open (default: @code{ob_example ()}).
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item fig
+  ## Handle of the editor figure.
+  ## @end table
+  ##
+  ## Example:
+  ##
+  ## @example
+  ## fig = octave_blocks (ob_oscillator ());
+  ## @end example
+  ## @seealso{ob_run, ob_load_model, ob_save_model}
+  ## @end deftypefn
+
+  if (! any (strcmp (available_graphics_toolkits (), 'qt')))
+    error ('octave_blocks:QtUnavailable', ...
+           ['octave_blocks: Qt graphics are unavailable in this build or session; ' ...
+            'open a desktop GNU Octave session with Qt support']);
+  endif
   ob_validate_model (initial_model);
-  % Small Simulink-style editor whose execution engine is GNU Octave.
   fig = figure ("name", "Octave Blocks", "numbertitle", "off", ...
                 "menubar", "none", "position", [120 100 1100 650], ...
                 "closerequestfcn", @(src, evt) ob_close (src), ...
@@ -34,6 +68,10 @@ function fig = octave_blocks (initial_model = ob_example ())
                "units", "normalized", "position", [0.01+(k-1)*0.109 0.76 0.105 0.06], ...
                "callback", @(src, evt) ob_action (src, history_actions{k}, ""));
   endfor
+  uicontrol (fig, "style", "pushbutton", "string", "Library...", ...
+             "units", "normalized", "position", [0.556 0.76 0.105 0.06], ...
+             "tooltipstring", "Add a block from the Simulink-style library (the add_block paths)", ...
+             "callback", @(src, evt) ob_action (src, "library", ""));
   advanced_labels = {"Transport Delay", "Limited Int."};
   advanced_types = {"Transport Delay", "Limited Integrator"};
   for k = 1:numel (advanced_labels)
@@ -61,7 +99,7 @@ function fig = octave_blocks (initial_model = ob_example ())
                "callback", @(src, evt) ob_action (src, rate_actions{k}, rate_data{k}));
   endfor
   status = uicontrol (fig, "style", "text", "units", "normalized", ...
-                      "position", [0.56 0.76 0.43 0.055], ...
+                      "position", [0.667 0.76 0.323 0.055], ...
                       "horizontalalignment", "left");
   state = struct ("model", initial_model, "selected", 0, ...
                   "mode", "select", "source", 0, "axes", ax, ...
@@ -188,6 +226,18 @@ function ob_action (src, action, data)
         endif
       endif
       if (isfield (diagram, "sample_times")), diagram.sample_times(end + 1, :) = [0 0]; endif
+      state.selected = numel (diagram.blocks);
+    case "library"
+      % A block from the add_block library, built by ob_simulink itself.
+      [block, rate, accepted] = ob_library_dialog (diagram);
+      if (! accepted), return; endif
+      block.x = 0.18 + 0.14 * mod (numel (diagram.blocks), 5);
+      block.y = 0.77 - 0.17 * mod (floor (numel (diagram.blocks) / 5), 5);
+      diagram.blocks = ob_store_block (diagram.blocks, numel (diagram.blocks) + 1, block);
+      if (any (rate) && ! isfield (diagram, "sample_times"))
+        diagram.sample_times = zeros (numel (diagram.blocks) - 1, 2);
+      endif
+      if (isfield (diagram, "sample_times")), diagram.sample_times(end + 1, :) = rate; endif
       state.selected = numel (diagram.blocks);
     case "select"
       if (! strcmp (state.mode, "select"))
@@ -494,7 +544,7 @@ function ob_action (src, action, data)
         state.saved = ob_snapshot (state);
       endif
   endswitch
-  if (! selection_only && any (strcmp (action, {"add", "select", "edit", "delete", "sample_time"})))
+  if (! selection_only && any (strcmp (action, {"add", "library", "select", "edit", "delete", "sample_time"})))
     state.model = ob_set_model_at (state.model, state.path, diagram);
   endif
   if (! selection_only && ! any (strcmp (action, {"undo", "redo"})) ...
@@ -616,7 +666,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   if (isfield(state,'graphics'))
     cache = state.graphics;
     valid = all(isfield(cache,{'incident','path','blocks','handles','diagram','selected', ...
-                              'bodies','edges','wires','inputs','outputs'})) ...
+                              'bodies','edges','wires','inputs','outputs','routes','settled'})) ...
             && numel(cache.incident)==numel(diagram.blocks) ...
             && isequal(cache.path,state.path) && numel(cache.blocks)==numel(diagram.blocks) ...
             && all(isgraphics(cache.handles));
@@ -660,15 +710,19 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
             endfor
           endif
         endfor
-        if (isempty(moved)), incident = [];
-        else incident = unique([cache.incident{moved}]); endif
-        for k = reshape(incident,1,[])
-          edge = cache.edges(k,:);
-          [points,corners] = signal_geometry(diagram.blocks(edge(1)),diagram.blocks(edge(3)), ...
-              edge(2),cache.outputs(edge(1)),edge(4),cache.inputs(edge(3)));
-          set(cache.wires(k,1),'xdata',points(:,1),'ydata',points(:,2));
-          set(cache.wires(k,2),'xdata',corners(:,1),'ydata',corners(:,2));
-        endfor
+        % While a block moves, only its own wires are rerouted, around the
+        % unchanged routes of the others. The drop routes everything again.
+        if (! isempty(moved))
+          incident = unique([cache.incident{moved}]);
+          routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs, ...
+                                  cache.outputs,cache.routes,incident);
+          cache = update_routes(cache,routes,incident);
+          cache.settled = false;
+        endif
+      elseif (! cache.settled)
+        routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs,cache.outputs);
+        cache = update_routes(cache,routes,1:rows(cache.edges));
+        cache.settled = true;
       endif
       if (cache.selected != state.selected)
         if (cache.selected > 0), set(cache.bodies(cache.selected),'facecolor',[.86 .91 .99]); endif
@@ -691,18 +745,21 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
                   'blocks',{cell(1,numel(diagram.blocks))},'bodies',zeros(1,numel(diagram.blocks)), ...
                   'wires',zeros(rows(edges),2),'edges',edges,'handles',[], ...
                   'incident',{cell(1,numel(diagram.blocks))},'draw_key',key,'dirty',dirty, ...
-                  'inputs',zeros(1,numel(diagram.blocks)),'outputs',zeros(1,numel(diagram.blocks)));
+                  'inputs',zeros(1,numel(diagram.blocks)),'outputs',zeros(1,numel(diagram.blocks)), ...
+                  'routes',{cell(rows(edges),1)},'settled',true);
   for id = 1:numel(diagram.blocks)
     [inputs,outputs] = ob_block_ports(diagram.blocks(id));
     if (isinf(inputs)), inputs = max(1,max([0;edges(edges(:,3)==id,4)])); endif
     cache.inputs(id) = inputs; cache.outputs(id) = outputs;
   endfor
+  % Wires are routed together so that different signals never share a
+  % segment. Routes are display data only; the model stores no geometry.
+  cache.routes = ob_route_wires (block_centers(diagram), edges, cache.inputs, cache.outputs);
   for k = 1:rows (edges)
     edge = edges(k, :);
     cache.incident{edge(1)}(end+1) = k;
     if (edge(3)!=edge(1)), cache.incident{edge(3)}(end+1) = k; endif
-    a = diagram.blocks(edge(1)); b = diagram.blocks(edge(3));
-    cache.wires(k,:) = draw_signal (ax, a, b, edge(2),cache.outputs(edge(1)),edge(4),cache.inputs(edge(3)));
+    cache.wires(k,:) = draw_signal (ax, cache.routes{k});
   endfor
   for id = 1:numel (diagram.blocks)
     block = diagram.blocks(id);
@@ -920,6 +977,46 @@ function [signals, accepted] = ob_edit_root_inputs (model)
   signals = staged; accepted = true;
 endfunction
 
+function [block, rate, accepted] = ob_library_dialog (diagram)
+  % Choose an add_block library path, edit its dialog parameters (Simulink
+  % names and defaults) and build the block with ob_simulink ('library_block').
+  block = []; rate = [0 0]; accepted = false;
+  paths = ob_simulink ("library_paths");
+  % One entry per block: Commonly Used Blocks repeats other libraries, and
+  % ports, subsystems and From Workspace have their own controls.
+  hidden = regexp (paths, '^simulink/(Commonly Used Blocks|Ports & Subsystems)/|/From Workspace$', 'once');
+  paths = paths(cellfun (@isempty, hidden));
+  [choice, ok] = listdlg ("ListString", paths, "SelectionMode", "single", ...
+                          "Name", "Add library block", "PromptString", "Library block:", ...
+                          "ListSize", [420 360]);
+  if (! ok || isempty (choice)), return; endif
+  source = paths{choice};
+  name = regexprep (source, '^.*/', '');
+  existing = {diagram.blocks.name}; base = name; counter = 1;
+  while (any (strcmp (existing, name))), name = sprintf ("%s%d", base, counter); counter += 1; endwhile
+  try
+    [block, params, rate] = ob_simulink ("library_block", source, name);
+    fields = fieldnames (params);
+    if (! isempty (fields))
+      values = cellfun (@(f) ob_param_text (params.(f)), fields, "UniformOutput", false);
+      answer = inputdlg (strcat (fields, ":"), source, 1, values);
+      if (isempty (answer)), return; endif
+      changed = find (! strcmp (answer(:), values(:)));
+      if (! isempty (changed))
+        pairs = [fields(changed)'; answer(changed)'];
+        [block, unused, rate] = ob_simulink ("library_block", source, name, pairs{:});
+      endif
+    endif
+  catch err
+    errordlg (err.message, "Invalid library block"); block = []; return;
+  end_try_catch
+  accepted = true;
+endfunction
+
+function text = ob_param_text (value)
+  if (ischar (value)), text = value; else text = mat2str (value, 17); endif
+endfunction
+
 function [block, accepted] = ob_edit_subsystem (block)
   accepted = false;
   child = block.value;
@@ -1100,9 +1197,26 @@ function ob_close (fig)
   if (isempty (state) || ob_discard (state)), delete (fig); endif
 endfunction
 
-function handles = draw_signal (ax, source, target, source_port, outputs, target_port, inputs)
+function centers = block_centers (diagram)
+  centers = [[diagram.blocks.x]' [diagram.blocks.y]'];
+endfunction
+
+function cache = update_routes (cache, routes, wires)
+  % Move only the wires whose route changed; the line and arrow objects
+  % are kept.
+  for k = reshape (wires, 1, [])
+    if (! isequal (routes{k}, cache.routes{k}))
+      points = routes{k}; corners = arrow_corners (points);
+      set (cache.wires(k,1), 'xdata', points(:,1), 'ydata', points(:,2));
+      set (cache.wires(k,2), 'xdata', corners(:,1), 'ydata', corners(:,2));
+    endif
+  endfor
+  cache.routes = routes;
+endfunction
+
+function handles = draw_signal (ax, points)
   color = [0.28 0.36 0.55];
-  [points,corners] = signal_geometry(source,target,source_port,outputs,target_port,inputs);
+  corners = arrow_corners (points);
   wire = line (ax, points(:, 1), points(:, 2), "color", color, "linewidth", 1.6);
   arrow = patch ("parent",ax,"xdata",corners(:,1),"ydata",corners(:,2), ...
                  "facecolor",color,"edgecolor",color);
@@ -1112,16 +1226,9 @@ function handles = draw_signal (ax, source, target, source_port, outputs, target
   set (handles, 'hittest', 'off', 'pickableparts', 'none');
 endfunction
 
-function [points,corners] = signal_geometry (source, target, source_port, outputs, target_port, inputs)
-  start = [source.x + 0.105, source.y + port_offset(source_port, outputs)];
-  finish = [target.x - 0.105, target.y + port_offset(target_port, inputs)];
-  if (finish(1) > start(1))
-    points = [start; finish];
-  else
-    top = min (0.98, max (source.y, target.y) + 0.1);
-    points = [start; start + [0.02 0]; start(1)+0.02 top; ...
-              finish(1)-0.02 top; finish - [0.02 0]; finish];
-  endif
+function corners = arrow_corners (points)
+  % Arrowhead at the target port, along the last segment of the route.
+  finish = points(end, :);
   start = points(end - 1, :);
   direction = finish - start;
   length = norm (direction);

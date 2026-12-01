@@ -1,5 +1,7 @@
 function model = ob_chirp (f1 = 0.1, T = 100, f2 = 1)
 % OB_CHIRP  Build a Simulink-style Chirp Signal (linear swept sine) source.
+%   model = ob_chirp (f1, T, f2)
+%
 %   MODEL = OB_CHIRP([F1[, T[, F2]]]) generates
 %       y(t) = sin(2*pi*(F1*t + (F2 - F1)/(2*T)*t^2))
 %   whose frequency sweeps linearly from F1 Hz at t = 0 to F2 Hz at t = T
@@ -15,6 +17,26 @@ function model = ob_chirp (f1 = 0.1, T = 100, f2 = 1)
 %   no amplitude parameter).  The source has no inputs; place it in a
 %   Subsystem block.  Built from native Time, Product, Gain, Sum and sin
 %   Function blocks for strict C99 ob_codegen and ob_accelerate parity.
+%
+%   Inputs (all optional; finite real scalars or vectors of one length):
+%     f1  initial frequency in Hz, at t = 0 (default 0.1)
+%     T   target time in s, positive (default 100)
+%     f2  frequency in Hz reached at t = T (default 1)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: no Inports, Outport 1 is
+%            y (a scalar, or a column vector for vector parameters).
+%
+%   Example:
+%     % Sweep from 0.1 Hz to 2 Hz over 10 s
+%     m.blocks = struct ('type', {'Subsystem', 'Scope'}, ...
+%                        'value', {ob_chirp(0.1, 10, 2), []}, ...
+%                        'name', {'Chirp', 'y'}, ...
+%                        'x', {0.3, 0.8}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:0.01:10);
+%     y = ob_scope_data (result, 2);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/chirpsignal.html

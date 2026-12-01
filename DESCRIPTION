@@ -1,6 +1,6 @@
 Name: octave-blocks
-Version: 0.3.0
-Date: 2026-11-24
+Version: 1.0.0
+Date: 2026-11-30
 Author: Shannon Ruan
 Maintainer: Shannon Ruan
 Title: Visual block diagrams and simulation for GNU Octave
@@ -9,8 +9,10 @@ Description: Build continuous and discrete block diagrams, run ordinary
  Includes a Qt editor, multirate simulation, conditional subsystems and
  cached C acceleration.
 Categories: Simulation
-Depends: octave (>= 11.3.0)
+Depends: octave (>= 11.1.0)
 License: GPL-3.0-or-later
 Url: https://github.com/ShannoonRuaaa/octave-blocks
 Tracker: https://github.com/ShannoonRuaaa/octave-blocks/issues
 SystemRequirements: Qt graphics for the editor; a C99 compiler for exported code
+ and the accelerator; SUNDIALS IDA in Octave for the ode15s solver.
+ Verified on Windows and Linux; macOS: unverified.

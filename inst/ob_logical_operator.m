@@ -1,5 +1,7 @@
 function model = ob_logical_operator (op = 'AND', inputs = 2)
 % OB_LOGICAL_OPERATOR  Build a Simulink-style Logical Operator subsystem.
+%   model = ob_logical_operator (op, inputs)
+%
 %   MODEL = OB_LOGICAL_OPERATOR([OP[, INPUTS]]) combines INPUTS signals,
 %   each nonzero element counting as true, and outputs 1 (true) or 0:
 %     'AND'  (Simulink's default)  all inputs true
@@ -27,6 +29,28 @@ function model = ob_logical_operator (op = 'AND', inputs = 2)
 %   full Octave, strict C99 ob_codegen and ob_accelerate.  Like Simulink's
 %   Logic block, which has no ZeroCross parameter, it registers no
 %   zero-crossing guards.
+%
+%   Inputs (all optional):
+%     op      'AND' (default), 'OR', 'NAND', 'NOR', 'XOR', 'NXOR' or 'NOT',
+%             case-insensitive
+%     inputs  number of input signals, an integer >= 2 (default 2), or 1
+%             for 'NOT' (its default)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inports 1..INPUTS are
+%            u1, u2, ..., Outport 1 is the 0/1 output y.
+%
+%   Example:
+%     % Element-wise XOR of two constant vectors
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[0 1 0 1], [0 0 1 1], ob_logical_operator('XOR'), []}, ...
+%       'name', {'a', 'b', 'XOR', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 4)     % [0 1 1 0] at each sample
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/logicaloperator.html

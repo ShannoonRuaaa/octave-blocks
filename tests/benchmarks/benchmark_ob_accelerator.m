@@ -17,11 +17,14 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
   % or explains it).  All cases but control_zc_ode45 (zero crossings with
   % ode45) are accelerated.
   root = fileparts (fileparts (mfilename ('fullpath')));
+  % In the package tree this file is in tests/benchmarks/.
+  [unused, folder] = fileparts (root);
+  if (strcmp (folder, 'tests')), root = fileparts (root); endif
   addpath (root);
   reference = fullfile (root, 'simulink-benchmark-reference.json');
   if (exist (fullfile (root, 'ob_setup.m'), 'file'))
-    % Reorganized tree: its ob_setup adds src and examples; the recordings
-    % are in reference/.  A flat tree is the library folder itself.
+    % Package tree: ob_setup adds inst/ and inst/examples/; recordings
+    % are in tests/reference/.  A flat tree is the library folder itself.
     ob_setup ();
     reference = fullfile (root, 'tests', 'reference', 'simulink-benchmark-reference.json');
   endif
@@ -38,14 +41,16 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
                  'export_seconds', {}, 'compile_seconds', {}, 'interpreted_seconds', {}, ...
                  'accelerated_seconds', {}, 'simulation_seconds', {}, 'speedup', {}, ...
                  'max_scaled_error', {}, 'simulink_seconds', {}, 'simulink_fast_restart_seconds', {}, ...
-                 'simulink_max_error', {}, 'exporter', {});
+                 'simulink_max_error', {}, 'exporter', {}, 'interpreted_samples', {}, ...
+                 'accelerated_samples', {});
   unwind_protect
     for item = cases
       row = struct ('name', item.name, 'supported', false, 'reason', '', 'samples', numel (item.t), ...
                     'export_seconds', NaN, 'compile_seconds', NaN, 'interpreted_seconds', NaN, ...
                     'accelerated_seconds', NaN, 'simulation_seconds', NaN, 'speedup', NaN, ...
                     'max_scaled_error', NaN, 'simulink_seconds', NaN, 'simulink_fast_restart_seconds', NaN, ...
-                    'simulink_max_error', NaN, 'exporter', '');
+                    'simulink_max_error', NaN, 'exporter', '', 'interpreted_samples', [], ...
+                    'accelerated_samples', []);
       if (isfield (simulink, 'cases') && isfield (simulink.cases, item.name))
         recorded = simulink.cases.(item.name);
         if (isfield (recorded, 'median_seconds')), row.simulink_seconds = recorded.median_seconds; endif
@@ -76,6 +81,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
       for k = 1:repeats
         [accelerated(2+k), b, simulation(2+k)] = timed_accelerated (item);
       endfor
+      row.interpreted_samples = interpreted; row.accelerated_samples = accelerated;
       row.interpreted_seconds = mean (interpreted);
       row.accelerated_seconds = median (accelerated);
       row.simulation_seconds = median (simulation);

@@ -1,8 +1,12 @@
 function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = struct ())
 % OB_PID_CONTROLLER  Build a Simulink-style continuous or discrete PID controller.
-%   MODEL = OB_PID_CONTROLLER(P,I,D[,N[,OPTIONS]]) returns a virtual subsystem
-%   compatible with ob_run (rk4, ode45, ode15s), zero-crossing detection,
-%   save/load, the Qt editor, and strict C99 ob_codegen.
+%   model = ob_pid_controller ()
+%   model = ob_pid_controller (P, I, D)
+%   model = ob_pid_controller (P, I, D, N, options)
+%
+%   Returns a virtual subsystem compatible with ob_run (rk4, ode45,
+%   ode15s), zero-crossing detection, save/load, the Qt editor, and strict
+%   C99 ob_codegen.
 %
 %   Parallel form (default):
 %       u_unsat(s) = P*e + I*(1/s)*e + D*(N / (1 + N/s))*e
@@ -23,6 +27,43 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %                 reference r on port 1, measurement y on port 2)
 %     b         : proportional setpoint weight for 2-DOF (default 1)
 %     c         : derivative setpoint weight for 2-DOF (default 1)
+%
+%   Inputs:
+%     P        proportional gain (default 1)
+%     I        integral gain (default 0, no integrator)
+%     D        derivative gain (default 0, no derivative branch)
+%     N        derivative filter coefficient (default 100; must be
+%              positive when D != 0)
+%     options  scalar struct with any of the OPTIONS fields above
+%              (default struct (): parallel, continuous, unlimited, 1-DOF)
+%   P, I, D, N and the numeric options are finite real scalars.  In the
+%   discrete domain the integrator and filter states are Discrete
+%   Integrator blocks and the output is sampled at [Ts offset].
+%
+%   Outputs:
+%     model  virtual subsystem model (struct with fields blocks, edges,
+%            execution and, when discrete, sample_times) for the value of a
+%            Subsystem block: Inport 1 is e (or r and y on Inports 1 and 2
+%            with two_dof), Outport 1 is the controller output u.
+%
+%   Example:
+%     % PI control of the plant 1/(s + 1), unity feedback, unit setpoint
+%     pid = ob_pid_controller (2, 1, 0);
+%     plant = ob_transfer_function (1, [1 1]);
+%     m.blocks = struct ('type', {'Step', 'Sum', 'Subsystem', ...
+%                                 'Subsystem', 'Gain', 'Scope'}, ...
+%                        'value', {[0 0 1], [], pid, plant, -1, []}, ...
+%                        'name', {'r', 'e', 'PID', 'Plant', '-y', 'y'}, ...
+%                        'x', {0.1, 0.25, 0.45, 0.65, 0.45, 0.9}, ...
+%                        'y', {0.5, 0.5, 0.5, 0.5, 0.8, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 4 1 6 1; 4 1 5 1; 5 1 2 2];
+%     result = ob_run (m, 0:0.1:10);
+%     y = ob_scope_data (result, 6);   % settles at 1
+%
+%     % discrete PID with output limits and anti-windup
+%     opts = struct ('domain', 'discrete', 'Ts', 0.05, ...
+%                    'limits', [-1 1], 'Kb', 1);
+%     pid = ob_pid_controller (2, 1, 0.1, 50, opts);
 %
 %   References:
 %     https://www.mathworks.com/help/simulink/slref/discretepidcontroller.html

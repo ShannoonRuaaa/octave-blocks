@@ -1,5 +1,7 @@
 function model = ob_minmax (func = 'min', inputs = 2)
 % OB_MINMAX  Build a Simulink-style multi-input MinMax subsystem.
+%   model = ob_minmax (func, inputs)
+%
 %   MODEL = OB_MINMAX([FUNC[, INPUTS]]) outputs the element-wise minimum
 %   (FUNC = 'min', Simulink's default) or maximum (FUNC = 'max') of its
 %   INPUTS >= 2 input ports.  Scalar inputs expand against vector or matrix
@@ -22,6 +24,28 @@ function model = ob_minmax (func = 'min', inputs = 2)
 %   Built as a cascade of native Gain/Sum/Switch comparisons for full
 %   Octave, strict C99 ob_codegen and ob_accelerate parity; each Switch
 %   registers a zero-crossing guard (Simulink's ZeroCross = on).
+%
+%   Inputs (all optional):
+%     func    'min' (default) or 'max', case-insensitive
+%     inputs  number of input ports, an integer >= 2 (default 2)
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges and execution)
+%            for the value of a Subsystem block: Inports 1..INPUTS are
+%            u1, u2, ..., Outport 1 is y.
+%
+%   Example:
+%     % max(sin(t), cos(t), 0)
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Function', 'Function', 'Constant', ...
+%                'Subsystem', 'Scope'}, ...
+%       'value', {[], [], [], 0, ob_minmax('max', 3), []}, ...
+%       'name', {'t', 'sin', 'cos', 'zero', 'Max', 'y'}, ...
+%       'x', {0.1, 0.3, 0.3, 0.3, 0.6, 0.9}, ...
+%       'y', {0.5, 0.8, 0.5, 0.2, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 1 1 3 1; 2 1 5 1; 3 1 5 2; 4 1 5 3; 5 1 6 1];
+%     result = ob_run (m, 0:0.05:10);
+%     y = ob_scope_data (result, 6);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/minmax.html

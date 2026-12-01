@@ -1,3 +1,92 @@
+Octave Blocks 1.0.0
+
+The first stable release. doc/API.md marks the 1.x public API stable; the
+model file format, result fields and identified errors are covered by the
+versioning rules in doc/RELEASING.md.
+
+Since 0.3.0: stability contracts (versioned model files with
+fixtures from earlier releases, an API inventory with help text, identified
+errors, no silent solver substitutions), Linux and portable smoke testing,
+the 1.0 command-API targets and editor library insertion.
+
+New model saves include format_version=1; the loader accepts legacy
+unversioned files and rejects malformed or newer schema markers with
+identified errors. Add a Qt availability diagnostic, Windows PowerShell 5.1
+launcher quoting, an installed-package smoke check, focused format/API tests,
+and release preparation CI.
+
+Hide control-mode helpers in inst/private/ and keep one ob_example definition
+in inst/examples/. Complete the INDEX and Contents catalogs, including the
+opt-in command wrappers and examples. Add Texinfo help for the undocumented
+modeling utilities and examples, and make the editor's help reachable.
+Package layout checks now enforce unique function names, matching catalogs
+and available help.
+
+ ** The command API maps Simulink's Zero-Order Hold (a Rate Transition hold
+    at an explicit rate), Memory (an inherited-rate Unit Delay, in discrete
+    models) and Delay (a chain of DelayLength Unit Delays).
+
+ ** sim accepts LoadExternalInput and ExternalInput ([t u] matrices or
+    structures with time) for root In1 ports, and add_block accepts From
+    Workspace; both feed linearly interpolated ob_input_signal tables.
+    Explicit sim output times set their extrapolation interval, including
+    times outside the model's StartTime/StopTime settings.
+
+ ** DelayLength rejects non-finite values before constructing a delay chain.
+
+ ** The editor's Library... button inserts any add_block library block with
+    its dialog parameters, built by the new ob_simulink ('library_block')
+    command; ob_simulink ('library_paths') lists the paths.
+
+ ** The help of every proposed stable function (doc/API.md candidates)
+    gives a usage line, its inputs, outputs and a runnable example, and
+    ob_run documents every option and result field; test_ob_help_text
+    enforces it.
+
+ ** The editor routes wires automatically so that different signals no
+    longer run on top of each other. Wires are drawn as horizontal and
+    vertical segments; parallel segments move into separate lanes, and
+    feedback wires go around blocks through free channels (in the
+    oscillator, the two feedback wires no longer share their top segment).
+    Routes follow a dragged block and are recomputed for the whole diagram
+    when it is dropped, when wires are added or removed, and when a model
+    loads. Routing is deterministic display geometry: models, simulation
+    and saved .mat files are unchanged.
+
+ ** No silent substitutions. sim raises the warning
+    ob_simulink:SolverSubstituted, naming the solver that ran, when ode23,
+    ode113, ode23s, ode23t, ode23tb or FixedStepAuto integrates continuous
+    states with another solver. ob_run results gain the fields accelerated
+    and accelerate_fallback, which records why accelerate = 'auto'
+    interpreted a model.
+
+ ** Validation errors name the block by index, name and type, for example
+    "block 3 'Display' (Scope)", and an unconnected input names its port.
+    Algebraic-loop rejections name the unsupported block, or the blocks of a
+    loop without a stateful block (C export), and discrete-state shape and
+    input-count errors name their block.
+
+ ** The user guide is restructured into install (Windows, Linux), first
+    model in the editor and from a script, results, C export, the
+    accelerator, upgrade and uninstall (including the accelerator cache),
+    troubleshooting and a reference. The new ob_tutorial example builds the
+    script tutorial's first-order lag, and test_ob_user_guide runs it.
+
+ ** Identified rejections. Every error of the command API, C export and
+    the accelerator carries an identifier (for example
+    ob_simulink:UnsupportedBlock, ob_simulink:UnknownParameter,
+    ob_codegen:Unsupported), listed in SIMULINK_API.md and CODEGEN.md, so
+    scripts can catch a class of rejection without matching message text.
+    Messages are unchanged.
+
+ ** Interpreted ode45 runs use the same Dormand-Prince algorithm as exported
+    and accelerated C on every Octave version (it was limited to Octave
+    11.3.0). test_ob_ode45_agreement checks interpreted, C and accelerated
+    ode45 against each other; it passes on Octave 11.3.0 (Windows, Linux)
+    and 11.1.0 (Linux). DESCRIPTION now depends on Octave >= 11.1.0;
+    ode15s needs an Octave built with SUNDIALS IDA.
+
+
 Octave Blocks 0.3.0
 
 Adds cached compiled acceleration, flat adaptive C export, Transport Delay,

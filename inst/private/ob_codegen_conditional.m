@@ -2,10 +2,10 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
   % Atomic bodies are typed recursive units, never flattened into double state.
   options = ob_solver_options (options);
   if (!strcmp(options.solver,'rk4'))
-    error ('ob_codegen: C export requires rk4; adaptive solver code is not yet generated');
+    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: C export requires rk4; adaptive solver code is not yet generated');
   endif
   if (ob_has_continuous_control(model) && !options.zero_crossings)
-    error ('ob_codegen: continuous subsystem control requires zero_crossings');
+    error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
   unit = ob_c_conditional_unit (model);
   [unit, clocks] = ob_c_clock_inventory (unit);
@@ -22,11 +22,11 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
     fid = fopen(temporary,'wb');
-    if (fid < 0), error('ob_codegen: cannot write output directory'); endif
+    if (fid < 0), error('ob_codegen:WriteFailed', 'ob_codegen: cannot write output directory'); endif
     written = fwrite(fid,text,'char'); status = fclose(fid); fid = -1;
-    if (written != numel(text) || status != 0), error('ob_codegen: source write failed'); endif
+    if (written != numel(text) || status != 0), error('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
     [ok,message] = movefile(temporary,file,'f');
-    if (! ok), error('ob_codegen: %s',message); endif
+    if (! ok), error('ob_codegen:WriteFailed', 'ob_codegen: %s',message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose(fid); endif
     if (exist(temporary,'file')), unlink(temporary); endif

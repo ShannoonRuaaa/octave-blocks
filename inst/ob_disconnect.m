@@ -1,4 +1,43 @@
 function model = ob_disconnect (model, source, target, source_port = [], target_port = [])
+  ## -*- texinfo -*-
+  ## @deftypefn {} {@var{model} =} ob_disconnect (@var{model}, @var{source}, @var{target}, @var{source_port}, @var{target_port})
+  ## Remove one connection and return the updated model struct.
+  ## @var{source} and @var{target} are block indices.  Optional port indices
+  ## restrict the connection to remove; empty ports match any port.  An
+  ## ambiguous or missing connection raises an error.  Other input port
+  ## numbers remain unchanged.
+  ##
+  ## Inputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## Octave Blocks model struct.
+  ## @item source
+  ## Index of the source block of the connection.
+  ## @item target
+  ## Index of the target block of the connection.
+  ## @item source_port
+  ## Source output port to match; empty or omitted matches any port.
+  ## @item target_port
+  ## Target input port to match; empty or omitted matches any port.
+  ## @end table
+  ##
+  ## Outputs:
+  ##
+  ## @table @var
+  ## @item model
+  ## The model without that connection; @code{model.edges} is returned in
+  ## the canonical N-by-4 form (see @code{ob_edges}).
+  ## @end table
+  ##
+  ## Example:
+  ##
+  ## @example
+  ## m = ob_disconnect (ob_example (), 1, 2);
+  ## @end example
+  ## @seealso{ob_connect, ob_edges}
+  ## @end deftypefn
+
   if (isempty (source) || isempty (target))
     error ("ob_disconnect: use positive block and port indices");
   endif

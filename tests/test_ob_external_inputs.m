@@ -1,0 +1,180 @@
+function test_ob_external_inputs ()
+  % External input data in the command API (doc/ROADMAP.md 1.0 target):
+  % sim's LoadExternalInput/ExternalInput and the From Workspace block feed
+  % root Inports with 'linear' ob_input_signal tables. Inside the data each
+  % run matches the equivalent ob_input_signal model exactly; outside it
+  % the linear extrapolation (or From Workspace's held final value) is
+  % checked against its closed form; rejected settings raise identified
+  % errors.
+  test_path_cleanup = ob_test_setup ();
+  root = fileparts (fileparts (mfilename ('fullpath')));
+  addpath (fullfile (root, 'inst', 'simulink'));
+  accelerate = isempty (getenv ('OB_SKIP_ACCELERATOR'));
+  ob_simulink ('bdclose', 'all');
+  t = [0 0.3 0.7 1.2 2]'; u1 = [1 -2 0.5 4 3]'; u2 = [0 1 1 -1 2]';
+  assignin ('base', 'ext_data', [t u1 u2]);
+  data.time = t; data.signals(1).values = u1; data.signals(2).values = u2;
+  assignin ('base', 'ext_struct', data);
+  assignin ('base', 'fw_data', [t u1 u2]);
+  checked = 0;
+  unwind_protect
+    % Two root In1 ports fed by ExternalInput: a [t u] matrix and the
+    % equivalent structure with time give the ob_input_signal result.
+    new_system ('ext');
+    add_block ('simulink/Sources/In1', 'ext/u1');
+    add_block ('simulink/Sources/In1', 'ext/u2');
+    add_block ('simulink/Math Operations/Gain', 'ext/G', 'Gain', '2');
+    add_block ('simulink/Sinks/Out1', 'ext/y1');
+    add_block ('simulink/Sinks/Out1', 'ext/y2');
+    add_line ('ext', 'u1/1', 'y1/1'); add_line ('ext', 'u2/1', 'G/1'); add_line ('ext', 'G/1', 'y2/1');
+    run = {'StopTime', '2', 'FixedStep', '0.1', 'LoadExternalInput', 'on'};
+    out = sim ('ext', run{:}, 'ExternalInput', 'ext_data');
+    expected = reference ('ext', {ob_input_signal(t, u1, [1 1], 'linear'), ...
+                                  ob_input_signal(t, u2, [1 1], 'linear')}, out.tout);
+    assert (isequal (out.yout, expected), 'ExternalInput matrix differs from the ob_input_signal model');
+    assert (max (abs (out.yout(:, 1) - interp1 (t, u1, out.tout))) < 1e-12);
+    checked += 1;
+    structured = sim ('ext', run{:}, 'ExternalInput', 'ext_struct');
+    assert (isequal (structured.yout, expected), 'ExternalInput structure differs from the matrix');
+    checked += 1;
+    if (accelerate)
+      fast = sim ('ext', run{:}, 'ExternalInput', 'ext_data', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated, 'ExternalInput model was not accelerated');
+      assert (max (abs (fast.yout(:) - expected(:))) < 1e-12, 'accelerated ExternalInput run');
+      checked += 1;
+    endif
+    % Before the first sample and after the last, Simulink extrapolates
+    % linearly from the two nearest samples.
+    out = sim ('ext', 'StartTime', '-0.3', 'StopTime', '3', 'FixedStep', '0.1', ...
+               'LoadExternalInput', 'on', 'ExternalInput', 'ext_data');
+    check_extrapolated (out.tout, out.yout(:, 1), t, u1, true);
+    check_extrapolated (out.tout, out.yout(:, 2) / 2, t, u2, true);
+    checked += 1;
+
+    % Explicit output times, including times outside the model's default
+    % [0, 10] interval, also set the workspace input extrapolation bounds.
+    query = [-0.3 0 0.5 3 12];
+    queried = sim ('ext', query, 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data');
+    assert (isequal (queried.tout, query(:)));
+    check_extrapolated (queried.tout, queried.yout(:, 1), t, u1, true);
+    check_extrapolated (queried.tout, queried.yout(:, 2) / 2, t, u2, true);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('ext', query, 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated, 'explicit-time ExternalInput model was not accelerated');
+      assert (max (abs (fast.yout(:) - queried.yout(:))) < 1e-12, 'accelerated explicit-time ExternalInput run');
+      checked += 1;
+    endif
+
+    % From Workspace, numbered after the In1 port: a vector signal of the
+    % two data columns.
+    new_system ('fw');
+    add_block ('simulink/Sources/In1', 'fw/u');
+    add_block ('simulink/Sources/From Workspace', 'fw/F', 'VariableName', 'fw_data');
+    add_block ('simulink/Sinks/Out1', 'fw/y');
+    add_block ('simulink/Sinks/Out1', 'fw/v');
+    add_line ('fw', 'u/1', 'y/1'); add_line ('fw', 'F/1', 'v/1');
+    assert (strcmp (get_param ('fw/F', 'BlockType'), 'FromWorkspace'));
+    assert (strcmp (get_param ('fw/F', 'OutputAfterFinalValue'), 'Extrapolation'));
+    out = sim ('fw', run{:}, 'ExternalInput', '[ext_data(:, 1) ext_data(:, 3)]');
+    expected = reference ('fw', {ob_input_signal(t, u2, [1 1], 'linear'), ...
+                                 ob_input_signal(t, [u1 u2], [2 1], 'linear')}, out.tout);
+    assert (isequal (out.yout, expected), 'From Workspace differs from the ob_input_signal model');
+    checked += 1;
+    if (accelerate)
+      fast = sim ('fw', run{:}, 'ExternalInput', '[ext_data(:, 1) ext_data(:, 3)]', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated, 'From Workspace model was not accelerated');
+      assert (max (abs (fast.yout(:) - expected(:))) < 1e-12, 'accelerated From Workspace run');
+      checked += 1;
+    endif
+    % After the final sample: extrapolated (the default) or held.
+    queried = sim ('fw', query, 'LoadExternalInput', 'on', 'ExternalInput', '[ext_data(:, 1) ext_data(:, 3)]');
+    check_extrapolated (queried.tout, queried.yout(:, 2), t, u1, true);
+    check_extrapolated (queried.tout, queried.yout(:, 3), t, u2, true);
+    checked += 1;
+    late = {'StopTime', '3', 'FixedStep', '0.1', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data(:, 1:2)'};
+    out = sim ('fw', late{:});
+    check_extrapolated (out.tout, out.yout(:, 2), t, u1, true);
+    check_extrapolated (out.tout, out.yout(:, 3), t, u2, true);
+    set_param ('fw/F', 'OutputAfterFinalValue', 'Holding final value');
+    out = sim ('fw', late{:});
+    check_extrapolated (out.tout, out.yout(:, 2), t, u1, false);
+    check_extrapolated (out.tout, out.yout(:, 3), t, u2, false);
+    checked += 1;
+    held = sim ('fw', query, 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data(:, 1:2)');
+    check_extrapolated (held.tout, held.yout(:, 2), t, u1, false);
+    check_extrapolated (held.tout, held.yout(:, 3), t, u2, false);
+    checked += 1;
+    % The model behind the system carries the same tables (get_model).
+    set_param ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data(:, 1:2)', 'StopTime', '2');
+    [model, config] = ob_simulink ('get_model', 'fw');
+    assert (isequal (model.inputs{2}, ob_input_signal (t, [u1 u2], [2 1], 'linear')));
+    assert (isequal (config(2), 2));
+    % A saved and reloaded system keeps the block (sim options such as
+    % LoadExternalInput are not saved, as in a model file's run settings).
+    folder = tempname (); mkdir (folder); file = fullfile (folder, 'fw.mat');
+    save_system ('fw', file); close_system ('fw', 0); load_system (file);
+    delete (file); rmdir (folder);
+    assert (strcmp (get_param ('fw/F', 'BlockType'), 'FromWorkspace'));
+    add_block ('simulink/Sources/In1', 'fw/w');
+    assert (strcmp (get_param ('fw/w', 'Port'), '2'), 'a new In1 after From Workspace is port 2');
+    delete_block ('fw/w');
+    again = sim ('fw', late{:});
+    assert (isequal (again.yout, out.yout), 'reloaded From Workspace run differs');
+
+    % Rejections.
+    expect_id (@() set_param ('fw/F', 'SampleTime', '0.1'), 'ob_simulink:InvalidParameter', 'SampleTime must be 0');
+    expect_id (@() set_param ('fw/F', 'Interpolate', 'off'), 'ob_simulink:InvalidParameter', 'Interpolate');
+    expect_id (@() set_param ('fw/F', 'OutputAfterFinalValue', 'Setting to zero'), ...
+               'ob_simulink:InvalidParameter', 'OutputAfterFinalValue');
+    expect_id (@() set_param ('fw/F', 'ZeroCross', 'on'), 'ob_simulink:UnknownParameter', 'ZeroCross');
+    set_param ('fw/F', 'VariableName', 'ob_undefined_data');
+    expect_id (@() sim ('fw'), 'ob_simulink:InvalidParameter', 'cannot be evaluated');
+    set_param ('fw/F', 'VariableName', 'fw_data');
+    expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data'), 'ob_simulink:InvalidParameter', '2 data column(s) for 1 root In1');
+    expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'struct (''a'', 1)'), 'ob_simulink:UnsupportedFeature', 'Dataset');
+    expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', '[0 1; 0 2]'), 'ob_simulink:InvalidParameter', 'strictly increasing');
+    expect_id (@() sim ('fw', 'LoadExternalInput', 'maybe'), 'ob_simulink:InvalidParameter', 'LoadExternalInput');
+    add_block ('simulink/Ports & Subsystems/Subsystem', 'fw/S');
+    expect_id (@() add_block ('simulink/Sources/From Workspace', 'fw/S/F'), ...
+               'ob_simulink:UnsupportedFeature', 'root diagram only');
+  unwind_protect_cleanup
+    ob_simulink ('bdclose', 'all');
+    evalin ('base', 'clear ext_data ext_struct fw_data');
+  end_unwind_protect
+  printf ('External input data: %d ExternalInput/From Workspace runs matched ob_input_signal or closed form\n', checked);
+endfunction
+
+function y = reference (name, inputs, times)
+  % The system's model with INPUTS set directly, run by ob_run: root
+  % Outports in port order, one column per element.
+  [model, config, options] = ob_simulink ('get_model', name);
+  model.inputs = inputs;
+  result = ob_run (model, times(:)', options);
+  ports = find (strcmp ({model.blocks.type}, 'Outport'));
+  [unused, order] = sort ([model.blocks(ports).value]);
+  y = [];
+  for port = ports(order)
+    y = [y cell2mat(cellfun (@(v) v(:)', result.values(:, port), 'UniformOutput', false))];
+  endfor
+endfunction
+
+function check_extrapolated (tout, y, t, u, after)
+  % Linear interpolation inside [t(1), t(end)], linear extrapolation from
+  % the two nearest samples outside it (held after t(end) unless AFTER).
+  expected = interp1 (t, u, tout, 'linear', 'extrap');
+  if (! after), expected(tout > t(end)) = u(end); endif
+  assert (max (abs (y(:) - expected(:))) < 1e-12, 'extrapolation: got %s, expected %s', ...
+          mat2str (y(:)', 4), mat2str (expected(:)', 4));
+endfunction
+
+function expect_id (callback, identifier, fragment)
+  try
+    callback ();
+  catch err
+    assert (strcmp (err.identifier, identifier), 'expected %s, got %s: %s', identifier, err.identifier, err.message);
+    assert (! isempty (strfind (err.message, fragment)), 'message lacks "%s": %s', fragment, err.message);
+    return;
+  end_try_catch
+  error ('test_ob_external_inputs: expected %s', identifier);
+endfunction

@@ -1,7 +1,7 @@
 function test_ob_runtime_fast_paths (mode = 'check')
   test_path_cleanup = ob_test_setup ();
   % Regression tests for the interpreted engine's fast paths
-  % (RUNTIME_PERFORMANCE.md, 2026-11-21).
+  % (doc/archive/RUNTIME_PERFORMANCE.md, 2026-11-21).
   %
   % 1. Golden fingerprints of ob_run results recorded from the engine before
   %    the fast paths existed.  They cover the paths that do not depend on

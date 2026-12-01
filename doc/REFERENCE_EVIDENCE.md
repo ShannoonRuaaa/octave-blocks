@@ -125,7 +125,7 @@ The comparisons and their results (final gate, 2026-11-22):
   is closer to the exact solution. Simulink's warm `sim()` takes 0.10–0.14 s on these cases (Fast
   Restart 0.026–0.046 s). The interpreter is roughly 25–165 times slower than
   warm `sim()` (32–165 in the final gate, 25–142 in
-  [RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) run D); warm accelerated calls take 0.14–0.30 times its time, except
+  [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) run D); warm accelerated calls take 0.14–0.30 times its time, except
   Mackey-Glass, whose `.m` Function is called back into Octave (about 2.2
   times).
 

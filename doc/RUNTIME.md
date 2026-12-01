@@ -95,7 +95,7 @@ See [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md) for timing and initializati
 conditional descriptors. Missing/unknown-version metadata falls back to the
 legacy path; compatible same-version cache contents are trusted implementation
 data. Value/shape checks remain dynamic. See
-[RUNTIME_PERFORMANCE.md](RUNTIME_PERFORMANCE.md) for measurements and cache tests.
+[RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) for measurements and cache tests.
 
 Conditional children now use these contexts for sampled enable/trigger
 execution. Active enabled continuous child states participate in the root
