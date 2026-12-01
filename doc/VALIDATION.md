@@ -19,6 +19,56 @@ names the oldest version listed here.
 `SystemRequirements`); without it `ob_run` raises
 `ob_run:ode15sUnavailable`. The editor is verified on Windows only.
 
+## Independent PR review on this computer — 2026-11-30
+
+Reviewed PR #24 (`integration/v1-candidate`), including the histories of
+#14 and #16–#23. The local checkout started at `1d8846e`.
+
+Windows with GNU Octave 11.3.0, MinGW GCC 15.2.0 and PowerShell 7.6.9:
+
+- `tests/Run-Tests.ps1 -Workers 2 -Stages
+  engine,api,release-contract,audit,accelerator,package,launcher,editor`
+  passed all eight selected stages with unchanged source and
+  `Complete=true`. Local evidence:
+  `tests/.artifacts/gate-d3a97f1b3161401192372a0cdbdea941/manifest.json`.
+- The API suite passed 199 recorded-reference checks and 27
+  interpreted/accelerated/standalone-C comparisons for Zero-Order Hold,
+  Memory and Delay. All 22 historical model fixtures from four releases
+  passed, as did the help, API and package-layout checks.
+- The accelerator suite passed 75 cases. Seven `ode45` models agreed
+  between interpreter, exported C and accelerator, with worst scaled
+  error `3.33e-16` for C and accelerator.
+- Qt editor interaction and routing checks passed. Two models exported
+  through the editor compiled as strict C99 and matched all 16 numeric
+  channels exactly. Package installation and launcher checks passed.
+
+Review found two bugs, corrected in `fe5a40e`:
+
+- An explicit `sim` output-time vector outside the model's default
+  `[0, 10]` interval left workspace input tables extended only to the
+  model settings. For a `[0 0; 1 1]` input at `[-1 0 20]`, this produced
+  `[0 0 10]` instead of `[-1 0 20]`. The requested interval now controls
+  input extrapolation. Regressions cover ExternalInput (interpreted and
+  accelerated), From Workspace and its held-final-value option.
+- `DelayLength=Inf` passed the positive-integer check and reached delay
+  chain construction. Non-finite lengths now raise
+  `ob_simulink:InvalidParameter`; tests cover `Inf`, `-Inf` and `NaN`.
+
+After these fixes, `tests/Run-Tests.ps1 -Stages api` passed on `fe5a40e`
+with unchanged source and `Complete=true`, including all 11 workspace-input
+runs and the 27 interpreted/accelerated/C discrete-block comparisons.
+Local evidence:
+`tests/.artifacts/gate-215c9a002d944725b7030ace1f1a332c/manifest.json`.
+The PR's Linux smoke/API/builder and Windows launcher CI also passed on
+that commit. `test_ob_docs` passed with this review record added.
+
+This review uses focused merge verification. The full 23-stage release
+gate, other Octave versions and other platforms were not rerun here.
+The earlier full-gate reports below apply to their named commits; rerun
+the release gate on the final source before publishing a release. The
+new workspace-input expectations use closed-form extrapolation rather
+than new Simulink reference captures.
+
 ## Release-candidate integration — 2026-11-30
 
 Branch `integration/v1-candidate`: `main` (`ab0c886`) with the open pull
