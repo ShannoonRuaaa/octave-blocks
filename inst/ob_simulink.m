@@ -890,7 +890,7 @@ function [type, value, extra] = realize (meta, name)
       type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = [0 0];
     case 'Delay'
       n = E('DelayLength');
-      if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || n < 1 || n != fix (n))
+      if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || ! isfinite (n) || n < 1 || n != fix (n))
         error ('ob_simulink:InvalidParameter', ['ob_simulink: Delay %s DelayLength must be a positive integer ' ...
                '(a zero or external delay length is not supported)'], name);
       endif
@@ -2585,7 +2585,11 @@ function varargout = simulate (systems, count, name, varargin)
   model = realize_model (systems(index).model);
   [config, options] = run_settings (params, model);
   library_context (model, name);
-  model = external_inputs (model, params, config, name);
+  % An explicit output-time vector can extend beyond the model's settings.
+  % Extrapolate workspace inputs over the interval actually being simulated.
+  input_config = config;
+  if (! isempty (times)), input_config(1:2) = [times(1) times(end)]; endif
+  model = external_inputs (model, params, input_config, name);
   substitution_warning (params.Solver, options.solver, model);
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();

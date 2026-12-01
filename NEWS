@@ -29,6 +29,10 @@ and available help.
  ** sim accepts LoadExternalInput and ExternalInput ([t u] matrices or
     structures with time) for root In1 ports, and add_block accepts From
     Workspace; both feed linearly interpolated ob_input_signal tables.
+    Explicit sim output times set their extrapolation interval, including
+    times outside the model's StartTime/StopTime settings.
+
+ ** DelayLength rejects non-finite values before constructing a delay chain.
 
  ** The editor's Library... button inserts any add_block library block with
     its dialog parameters, built by the new ob_simulink ('library_block')

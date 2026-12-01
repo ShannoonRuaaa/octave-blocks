@@ -43,8 +43,8 @@ function test_ob_discrete_blocks ()
     assert (strcmp (get_param ('zoh/B', 'BlockType'), 'ZeroOrderHold'));
 
     % Rejections. Simulink's default inherited Zero-Order Hold can be added
-    % but not simulated; a zero or non-integer DelayLength is refused when
-    % set; Memory is refused in a model with continuous states.
+    % but not simulated; a non-finite, zero or non-integer DelayLength is
+    % refused when set; Memory is refused in a model with continuous states.
     new_system ('bad');
     add_block ('simulink/Sources/Clock', 'bad/t');
     add_block ('simulink/Discrete/Zero-Order Hold', 'bad/Z');
@@ -55,6 +55,9 @@ function test_ob_discrete_blocks ()
     add_block ('simulink/Discrete/Delay', 'bad/D');
     expect_id (@() set_param ('bad/D', 'DelayLength', '0'), 'ob_simulink:InvalidParameter', 'positive integer');
     expect_id (@() set_param ('bad/D', 'DelayLength', '1.5'), 'ob_simulink:InvalidParameter', 'positive integer');
+    for invalid = {'Inf', '-Inf', 'NaN'}
+      expect_id (@() set_param ('bad/D', 'DelayLength', invalid{1}), 'ob_simulink:InvalidParameter', 'positive integer');
+    endfor
     expect_id (@() set_param ('bad/D', 'ExternalReset', 'Rising'), 'ob_simulink:UnknownParameter', 'ExternalReset');
     add_block ('simulink/Discrete/Memory', 'bad/M'); add_block ('simulink/Sinks/Terminator', 'bad/T');
     add_line ('bad', 'Z/1', 'M/1'); add_line ('bad', 'M/1', 'T/1');

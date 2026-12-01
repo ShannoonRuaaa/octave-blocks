@@ -51,6 +51,21 @@ function test_ob_external_inputs ()
     check_extrapolated (out.tout, out.yout(:, 2) / 2, t, u2, true);
     checked += 1;
 
+    % Explicit output times, including times outside the model's default
+    % [0, 10] interval, also set the workspace input extrapolation bounds.
+    query = [-0.3 0 0.5 3 12];
+    queried = sim ('ext', query, 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data');
+    assert (isequal (queried.tout, query(:)));
+    check_extrapolated (queried.tout, queried.yout(:, 1), t, u1, true);
+    check_extrapolated (queried.tout, queried.yout(:, 2) / 2, t, u2, true);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('ext', query, 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated, 'explicit-time ExternalInput model was not accelerated');
+      assert (max (abs (fast.yout(:) - queried.yout(:))) < 1e-12, 'accelerated explicit-time ExternalInput run');
+      checked += 1;
+    endif
+
     % From Workspace, numbered after the In1 port: a vector signal of the
     % two data columns.
     new_system ('fw');
@@ -73,6 +88,10 @@ function test_ob_external_inputs ()
       checked += 1;
     endif
     % After the final sample: extrapolated (the default) or held.
+    queried = sim ('fw', query, 'LoadExternalInput', 'on', 'ExternalInput', '[ext_data(:, 1) ext_data(:, 3)]');
+    check_extrapolated (queried.tout, queried.yout(:, 2), t, u1, true);
+    check_extrapolated (queried.tout, queried.yout(:, 3), t, u2, true);
+    checked += 1;
     late = {'StopTime', '3', 'FixedStep', '0.1', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data(:, 1:2)'};
     out = sim ('fw', late{:});
     check_extrapolated (out.tout, out.yout(:, 2), t, u1, true);
@@ -81,6 +100,10 @@ function test_ob_external_inputs ()
     out = sim ('fw', late{:});
     check_extrapolated (out.tout, out.yout(:, 2), t, u1, false);
     check_extrapolated (out.tout, out.yout(:, 3), t, u2, false);
+    checked += 1;
+    held = sim ('fw', query, 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data(:, 1:2)');
+    check_extrapolated (held.tout, held.yout(:, 2), t, u1, false);
+    check_extrapolated (held.tout, held.yout(:, 3), t, u2, false);
     checked += 1;
     % The model behind the system carries the same tables (get_model).
     set_param ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data(:, 1:2)', 'StopTime', '2');
