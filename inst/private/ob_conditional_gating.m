@@ -1,4 +1,4 @@
-function gating = ob_conditional_gating (types, rates, edges, out_blocks)
+function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat)
   % When the numbered Outports of an enabled body with inner clocks take new
   % values, and which clocked blocks share an Outport's buffer.  Simulink
   % runs each Outport at the sample time it inherits from its source, so it
@@ -23,7 +23,7 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks)
   %                blocks without a period of their own (row vectors);
   %   port_every   per port, true when some path instead ends at a source
   %                that may change at every evaluation of the body (Inport,
-  %                Time, Constant, Integrator, inherited state, nested
+  %                Time, Integrator, inherited state, nested
   %                conditional output, ...); such a port follows the body's
   %                own execution rate;
   %   shared       per port, the gate that drives it directly (through
@@ -31,6 +31,8 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks)
   %                several ports shares the lowest-numbered one's buffer;
   %   buffer_port  per block, the port whose buffer the gate shares, or 0.
   n = numel (types);
+  fixed = strcmp (types, 'Constant');
+  if (isfield (flat, 'constant_inputs')), fixed(flat.constant_inputs) = true; endif
   rates = double (rates);
   stateful = strcmp (types, 'Unit Delay') | strcmp (types, 'Discrete Integrator');
   transitions = strcmp (types, 'Rate Transition');
@@ -57,6 +59,9 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks)
   gating.buffer_port = zeros (1, n);
   for p = 1:count
     [gating.port_blocks{p}, gating.port_every(p)] = walk (out_blocks(p));
+    % Pure constants still publish at activation. With a clocked operand
+    % they inherit its hits instead of publishing a partial expression.
+    if (isempty (gating.port_blocks{p})), gating.port_every(p) = true; endif
     % The block that writes this port's buffer: follow plain copies.
     b = out_blocks(p);
     while (any (strcmp (types{b}, {'Outport', 'Inport'})) && isscalar (sources{b}))
@@ -75,6 +80,8 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks)
     if (state(b) == 1), blocks = zeros (1, 0); every = false; return; endif
     if (clocked(b))
       blocks = b; every = false;
+    elseif (fixed(b))
+      blocks = zeros (1, 0); every = false;
     elseif (terminal(b) || isempty (sources{b}))
       blocks = zeros (1, 0); every = true;
     else

@@ -208,9 +208,12 @@ bodies with inner clocks; every recorded Simulink 26.2 trace
 
 - A port's *gates* are the Unit Delays, Discrete Integrators and Rate
   Transitions with their own period that drive it, through blocks without a
-  period of their own. A port that also depends on an Inport, Time,
-  Constant, continuous Integrator, inherited-rate state or nested
-  conditional output follows the body's own rate.
+  period of their own. A port that also depends on a changing Inport,
+  Time, continuous Integrator, inherited-rate state or nested conditional
+  output follows the body's own rate. Constants, including a Constant
+  wired directly to a subsystem data port, do not add clock hits. A port
+  driven entirely by constants still publishes at activation. See the
+  [enabled workspace example](INPUTS.md#from-workspace-inside-a-subsystem).
 - The port takes a new value only when one of its gates hits, or, for a
   port following the body's rate, at every evaluation of the body. Between
   those it keeps its held value, or its initial output before its first

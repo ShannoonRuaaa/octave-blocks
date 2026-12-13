@@ -3,6 +3,21 @@ function [flat, signal_map, block_paths] = ob_compile_model (model)
   ob_validate_model (model, true);
   [flat, signal_map, block_paths] = compile_level (model, []);
   flat.inputs = ob_model_inputs (model, true);
+  % A constant feeding an enabled body does not give a clocked expression
+  % an extra hit when the body activates between two clock ticks.
+  types = {flat.blocks.type};
+  fixed = strcmp (types, 'Constant');
+  if (isfield (model, 'constant_input_ports'))
+    for id = find (strcmp (types, 'External Input'))
+      fixed(id) = any (flat.blocks(id).value == model.constant_input_ports);
+    endfor
+    flat.constant_inputs = find (fixed & strcmp (types, 'External Input'));
+  endif
+  for id = find (strcmp (types, 'Conditional Subsystem'))
+    incoming = flat.edges(flat.edges(:, 3) == id, :);
+    ports = incoming(fixed(incoming(:, 1)), 4);
+    if (! isempty (ports)), flat.blocks(id).value.constant_input_ports = ports(:)'; endif
+  endfor
   if (isfield (model, 'port_shapes')), flat.port_shapes = model.port_shapes; endif
 endfunction
 

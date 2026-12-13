@@ -214,6 +214,44 @@ is held before the native table starts. From Workspace adds a clocked hold
 that supplies zero until an offset hit. The example matches MATLAB R2026b
 with Simulink's fixed-step `ode4` solver at a step size of 0.25 seconds.
 
+## From Workspace inside a subsystem
+
+Use the same block path inside a virtual or enabled subsystem. The command
+API keeps its public Inports and control connections unchanged. For example,
+this diagram adds a workspace signal to a constant supplied by the parent.
+
+```octave
+new_system ('nested');
+add_block ('simulink/Sources/Constant', 'nested/u', 'Value', '10');
+add_block ('simulink/Ports & Subsystems/Subsystem', 'nested/S');
+delete_line ('nested/S', 'In1/1', 'Out1/1');
+add_block ('simulink/Sources/From Workspace', 'nested/S/F', ...
+           'VariableName', '[0 2; 1 4; 2 8]', 'SampleTime', '0.5');
+add_block ('simulink/Math Operations/Add', 'nested/S/A');
+add_line ('nested/S', 'In1/1', 'A/1');
+add_line ('nested/S', 'F/1', 'A/2');
+add_line ('nested/S', 'A/1', 'Out1/1');
+add_block ('simulink/Sinks/Out1', 'nested/y');
+add_line ('nested', 'u/1', 'S/1');
+add_line ('nested', 'S/1', 'y/1');
+out = sim ('nested', [0 0.25 0.5 1 1.5 2]);
+disp (out.yout(:)');  % 12 12 13 14 16 18
+close_system ('nested', 0);
+```
+
+In an enabled subsystem a timestamped source reads simulation time at each
+active hit. An untimed sequence consumes one row per active hit. For example,
+when the gate opens at 0.75 seconds on a 0.5-second clock, the first active
+hit is at 1 second. The timed source then reads the value at 1 second and
+the untimed source reads its first row. Both behaviors were checked against
+Simulink R2026b with a constant added to the source.
+
+`get_model` returns the executable graph. It routes nested tables through
+private data ports and keeps the sampler in the source's own diagram.
+An enabled untimed sequence uses one Unit Delay per row so the sequence
+pauses while disabled. This increases generated code size for long sequences.
+`save_system` stores the original block and its workspace expression.
+
 ## Generated C
 
 Supported input tables, shapes, and interpolation are included in generated C

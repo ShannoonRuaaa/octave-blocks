@@ -396,14 +396,122 @@ function test_ob_external_inputs ()
     expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'struct (''a'', 1)'), 'ob_simulink:UnsupportedFeature', 'Dataset');
     expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', '[1 1; 0 2]'), 'ob_simulink:InvalidParameter', 'nondecreasing');
     expect_id (@() sim ('fw', 'LoadExternalInput', 'maybe'), 'ob_simulink:InvalidParameter', 'LoadExternalInput');
-    add_block ('simulink/Ports & Subsystems/Subsystem', 'fw/S');
-    expect_id (@() add_block ('simulink/Sources/From Workspace', 'fw/S/F'), ...
-               'ob_simulink:UnsupportedFeature', 'root diagram only');
+    checked += nested_sources (accelerate);
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
     evalin ('base', 'clear ext_data ext_struct fw_data ext_frames ext_sequence');
   end_unwind_protect
   printf ('External input data: %d ExternalInput/From Workspace runs matched ob_input_signal or closed form\n', checked);
+endfunction
+
+function checked = nested_sources (accelerate)
+  checked = 0;
+  % Two nested virtual boundaries, a public root port and same-named
+  % sources at three depths. The private ports must never become editable.
+  new_system ('layers');
+  add_block ('simulink/Sources/In1', 'layers/u');
+  add_block ('simulink/Sources/From Workspace', 'layers/F', 'VariableName', '[0 10; 2 10]');
+  add_block ('simulink/Ports & Subsystems/Subsystem', 'layers/S');
+  add_block ('simulink/Ports & Subsystems/Subsystem', 'layers/S/T');
+  for name = {'layers/S', 'layers/S/T'}
+    path = name{1};
+    delete_line (path, 'In1/1', 'Out1/1');
+    add_block ('simulink/Sources/From Workspace', [path '/F'], 'VariableName', '[0 1; 2 3]');
+    add_block ('simulink/Math Operations/Add', [path '/A']);
+    add_line (path, 'In1/1', 'A/1'); add_line (path, 'F/1', 'A/2');
+  endfor
+  add_line ('layers/S', 'A/1', 'T/1'); add_line ('layers/S', 'T/1', 'Out1/1');
+  set_param ('layers/S/T/F', 'VariableName', '[0 0; 2 4]', 'SampleTime', '0.5');
+  add_line ('layers/S/T', 'A/1', 'Out1/1');
+  add_block ('simulink/Sinks/Out1', 'layers/y');
+  add_block ('simulink/Sinks/Out1', 'layers/z');
+  add_line ('layers', 'u/1', 'S/1'); add_line ('layers', 'S/1', 'y/1');
+  add_line ('layers', 'F/1', 'z/1');
+  grid = [0 0.25 0.75 1 1.25 2];
+  args = {'LoadExternalInput', 'on', 'ExternalInput', '[0 3; 2 3]'};
+  want = [4 + grid + floor(2*grid); 10*ones(size(grid))]';
+  paths = find_system ('layers');
+  out = sim ('layers', grid, args{:});
+  assert (out.yout, want, 1e-12);
+  assert (get_param ('layers/S', 'Ports')(1), 1);
+  assert (get_param ('layers/S/T', 'Ports')(1), 1);
+  assert (find_system ('layers'), paths);
+  checked += 1;
+  if (accelerate)
+    fast = sim ('layers', grid, args{:}, 'SimulationMode', 'accelerator');
+    assert (fast.SimulationMetadata.Accelerated);
+    assert (fast.yout, want, 1e-12);
+    checked += 1;
+  endif
+  folder = tempname (); mkdir (folder); file = fullfile (folder, 'layers.mat');
+  unwind_protect
+    save_system ('layers', file); close_system ('layers', 0); load_system (file);
+    assert (find_system ('layers'), paths);
+    again = sim ('layers', grid, args{:});
+    assert (again.yout, want, 1e-12);
+    checked += 1;
+  unwind_protect_cleanup
+    if (exist (file, 'file')), delete (file); endif
+    rmdir (folder);
+  end_unwind_protect
+  % The adaptive solver must stop at the inner clock hits at 0.5 and 1.5,
+  % even though neither is a requested output time.
+  delete_line ('layers/S/T', 'A/1', 'Out1/1');
+  add_block ('simulink/Continuous/Integrator', 'layers/S/T/I');
+  add_line ('layers/S/T', 'A/1', 'I/1');
+  add_line ('layers/S/T', 'I/1', 'Out1/1');
+  n = floor (2*grid);
+  integral = 4*grid + grid.^2/2 + n.*grid - n.*(n+1)/4;
+  adaptive = sim ('layers', grid, args{:}, 'Solver', 'ode45');
+  assert (adaptive.yout(:, 1)', integral, 1e-9);
+  checked += 1;
+  if (accelerate)
+    fast = sim ('layers', grid, args{:}, 'Solver', 'ode45', 'SimulationMode', 'accelerator');
+    assert (fast.SimulationMetadata.Accelerated);
+    assert (fast.yout(:, 1)', integral, 1e-9);
+    checked += 1;
+  endif
+  set_param ('layers/S/T/F', 'VariableName', 'ob_undefined_nested_input');
+  expect_id (@() sim ('layers', grid, args{:}), 'ob_simulink:InvalidParameter', 'layers/S/T/F');
+
+  % Recorded in Simulink R2026b with ode4. At activation (0.75) the
+  % constant cannot publish before the next source hit (1.0). A timed
+  % source uses absolute time; the untimed sequence starts at row one.
+  new_system ('gated');
+  add_block ('simulink/Ports & Subsystems/Enabled Subsystem', 'gated/S');
+  delete_line ('gated/S', 'In1/1', 'Out1/1');
+  add_block ('simulink/Sources/From Workspace', 'gated/S/F', 'VariableName', ...
+             '[0 2; 0.5 4; 1 8; 1.5 16]', 'SampleTime', '0.5', ...
+             'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
+  add_block ('simulink/Math Operations/Add', 'gated/S/A');
+  add_line ('gated/S', 'In1/1', 'A/1'); add_line ('gated/S', 'F/1', 'A/2');
+  add_line ('gated/S', 'A/1', 'Out1/1');
+  add_block ('simulink/Sources/Constant', 'gated/u', 'Value', '10');
+  add_block ('simulink/Sources/Step', 'gated/Gate', 'Time', '0.75');
+  add_block ('simulink/Sinks/Out1', 'gated/y');
+  add_line ('gated', 'u/1', 'S/1'); add_line ('gated', 'Gate/1', 'S/Enable');
+  add_line ('gated', 'S/1', 'y/1');
+  % The first two traces are the Simulink probes. The last two apply
+  % the hold and zero policies to the same enabled sample schedule.
+  policies = {'Holding final value', 'Cyclic repetition', 'Holding final value', 'Setting to zero'};
+  traces = [0 0 0 0 18 18 26 26 26 26 26 26 26;
+            0 0 0 0 12 12 14 14 18 18 12 12 14;
+            0 0 0 0 12 12 14 14 18 18 18 18 18;
+            0 0 0 0 12 12 14 14 18 18 10 10 10];
+  for k = 1:rows (traces)
+    if (k > 1)
+      set_param ('gated/S/F', 'VariableName', 'ext_sequence', 'OutputAfterFinalValue', policies{k});
+    endif
+    out = sim ('gated', 0:0.25:3, 'Solver', 'ode4');
+    assert (out.yout(:)', traces(k, :));
+    checked += 1;
+    if (accelerate)
+      fast = sim ('gated', 0:0.25:3, 'Solver', 'ode4', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout(:)', traces(k, :));
+      checked += 1;
+    endif
+  endfor
 endfunction
 
 function y = reference (name, inputs, times)
