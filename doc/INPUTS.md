@@ -95,6 +95,21 @@ with the block. Deleting it removes its dataset. Configure newly added ports
 before running. A separate `ExternalInput` table still supplies columns in
 port-number order, so reorder that table yourself if needed.
 
+For matrix input through the command API, put each sample on a separate
+page. This example feeds a 2-by-3 signal to a single root Inport.
+
+```octave
+frames.time = [0; 1];
+frames.signals.dimensions = [2 3];
+a = [1 3 5; 2 4 6];
+frames.signals.values = cat (3, a, 3*a);
+out = sim ('plant', 'LoadExternalInput', 'on', 'ExternalInput', 'frames');
+```
+
+The same structure works as a From Workspace variable. At 0.5 seconds
+linear interpolation gives `2*a`. Native `ob_input_signal` tables still
+store one row per time, with each matrix flattened in column-major order.
+
 ```octave
 model = ob_input_example ();
 ob_save_model ('input-model.mat', model, [0 1 0.1]);

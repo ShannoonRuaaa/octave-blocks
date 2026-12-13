@@ -1656,9 +1656,9 @@ function model = external_inputs (model, params, config, name)
   if (strcmpi (params.LoadExternalInput, 'on'))
     label = sprintf ('ExternalInput ''%s''', params.ExternalInput);
     data = workspace_data (params.ExternalInput, label);
-    [t, parts] = workspace_columns (data, label, ports, false);
+    [t, parts, shapes] = workspace_columns (data, label, ports, false);
     for k = 1:ports
-      inputs{k} = extrapolated_signal (t, parts{k}, config, true, label);
+      inputs{k} = extrapolated_signal (t, parts{k}, shapes{k}, config, true, label);
     endfor
   endif
   for k = 1:numel (sources)
@@ -1666,9 +1666,9 @@ function model = external_inputs (model, params, config, name)
     meta = block_meta (block); p = meta.Params;
     label = sprintf ('From Workspace %s/%s', name, block.name);
     data = workspace_data (p.VariableName, label);
-    [t, parts] = workspace_columns (data, label, 1, true);
+    [t, parts, shapes] = workspace_columns (data, label, 1, true);
     after = strcmpi (p.OutputAfterFinalValue, 'Extrapolation');
-    inputs{block.value} = extrapolated_signal (t, parts{1}, config, after, label);
+    inputs{block.value} = extrapolated_signal (t, parts{1}, shapes{1}, config, after, label);
   endfor
   if (! isempty (inputs)), model.inputs = inputs; endif
 endfunction
@@ -1682,9 +1682,10 @@ function data = workspace_data (text, label)
   end_try_catch
 endfunction
 
-function [t, parts] = workspace_columns (data, label, ports, single)
+function [t, parts, shapes] = workspace_columns (data, label, ports, single)
   % Time and the per-port value matrices (one row per time) of a [t u]
   % matrix or a structure with time. SINGLE: one port takes every column.
+  shapes = cell (1, ports);
   if (isnumeric (data))
     if (! isreal (data) || ndims (data) != 2 || columns (data) < 2 || rows (data) < 1)
       error ('ob_simulink:InvalidParameter', ['sim: %s must be a real [t u] matrix: time in ' ...
@@ -1712,9 +1713,26 @@ function [t, parts] = workspace_columns (data, label, ports, single)
     parts = cell (1, count);
     for k = 1:count
       values = data.signals(k).values;
-      if (! isnumeric (values) || ! isreal (values) || ndims (values) != 2 || rows (values) != numel (t))
-        error ('ob_simulink:UnsupportedFeature', ['sim: %s signals(%d).values must be a real matrix ' ...
-               'with one row per time (matrix samples are not supported)'], label, k);
+      dims = [];
+      if (isfield (data.signals, 'dimensions')), dims = data.signals(k).dimensions; endif
+      if (! isempty (dims) && (! isnumeric (dims) || ! isreal (dims) || ! isvector (dims) ...
+          || numel (dims) > 2 || any (! isfinite (dims) | dims < 1 | dims != fix (dims))))
+        error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).dimensions must be a width or [rows columns]', label, k);
+      endif
+      if (! isnumeric (values) || ! isreal (values) || issparse (values))
+        error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values must be full real numeric data', label, k);
+      endif
+      if (numel (dims) == 2)
+        % Matrix samples have time last, including a singleton time axis.
+        shapes{k} = double (dims(:).');
+        if (ndims (values) > 3 || ! isequal ([rows(values), columns(values), size(values, 3)], ...
+                                             [shapes{k}, numel(t)]))
+          error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values must match [rows columns times]', label, k);
+        endif
+        values = reshape (values, [], numel (t)).';
+      elseif (ndims (values) != 2 || rows (values) != numel (t) ...
+              || (! isempty (dims) && columns (values) != dims))
+        error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values needs one row per time and the declared width', label, k);
       endif
       parts{k} = double (values);
     endfor
@@ -1728,9 +1746,10 @@ function text = ifelse_text (condition, yes, no)
   if (condition), text = yes; else text = no; endif
 endfunction
 
-function signal = extrapolated_signal (t, values, config, after, label)
+function signal = extrapolated_signal (t, values, shape, config, after, label)
+  if (isempty (shape)), shape = [columns(values) 1]; endif
   try
-    signal = ob_input_signal (t, values, [columns(values) 1], 'linear');
+    signal = ob_input_signal (t, values, shape, 'linear');
   catch err
     error ('ob_simulink:InvalidParameter', 'sim: %s: %s', label, strrep (err.message, 'ob_input_signal: ', ''));
   end_try_catch

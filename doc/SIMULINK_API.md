@@ -177,13 +177,17 @@ runs.
 With `LoadExternalInput` `'on'`, `sim` evaluates `ExternalInput` in the base
 workspace when it starts. It may be a `[t u1 u2 ...]` matrix (times in the
 first column, then one column per root In1 port in port order) or a
-structure with `time` and `signals(k).values` (one entry per In1 port, one
-row per time; a matrix entry makes that port a column vector). Each From
+structure with `time` and `signals(k).values` (one entry per In1 port).
+Scalar and vector signals use one row per time, with an optional scalar
+`dimensions` specifying the width. Matrix signals use `dimensions = [M N]`
+and an M-by-N-by-T array with time last, following the
+[Simulink input structure layout](https://www.mathworks.com/help/simulink/ug/load-data-to-root-level-input-ports-1.html).
+For a single time point, supply one M-by-N matrix. Each From
 Workspace block evaluates its `VariableName` in the same forms; all data
 columns of a `[t u]` matrix form one column-vector signal. Its root Inport
 is numbered after the In1 ports.
 
-Both become root-input tables `ob_input_signal (t, u, [n 1], 'linear')`
+Both become root-input tables `ob_input_signal (t, u, shape, 'linear')`
 ([INPUTS.md](INPUTS.md)): between samples the value is interpolated
 linearly, as with Simulink's Interpolate data. Before the first sample and
 after the last, Simulink extrapolates linearly from the two nearest samples;

@@ -122,6 +122,39 @@ function test_ob_external_inputs ()
     again = sim ('fw', late{:});
     assert (isequal (again.yout, out.yout), 'reloaded From Workspace run differs');
 
+    % Time-last matrix samples, including linear extrapolation and final hold.
+    a = [1 3 5; 2 4 6];
+    frames.time = [0; 1];
+    frames.signals.dimensions = [2 3];
+    frames.signals.values = cat (3, a, 3*a);
+    assignin ('base', 'ext_frames', frames);
+    set_param ('fw/F', 'VariableName', 'ext_frames', 'OutputAfterFinalValue', 'Holding final value');
+    set_param ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_frames');
+    model = ob_simulink ('get_model', 'fw');
+    assert (model.inputs{1}.shape, [2 3]);
+    assert (model.inputs{2}.shape, [2 3]);
+    grid = [-0.5 0 0.25 1 1.5];
+    want = {a .* reshape([0 1 1.5 3 4], 1, 1, []), a .* reshape([0 1 1.5 3 3], 1, 1, [])};
+    out = sim ('fw', grid);
+    assert (out.yout, want, 1e-12);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('fw', grid, 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout, want, 1e-12);
+      checked += 1;
+    endif
+    frames.time = 0;
+    frames.signals.values = a;
+    assignin ('base', 'ext_frames', frames);
+    out = sim ('fw', grid);
+    assert (out.yout, repmat ({repmat(a, 1, 1, numel(grid))}, 1, 2));
+    checked += 1;
+    frames.signals.dimensions = [3 2];
+    assignin ('base', 'ext_frames', frames);
+    expect_id (@() sim ('fw', grid), 'ob_simulink:InvalidParameter', 'rows columns times');
+    set_param ('fw', 'LoadExternalInput', 'off', 'ExternalInput', 'ext_data(:, 1:2)');
+
     % Rejections.
     expect_id (@() set_param ('fw/F', 'SampleTime', '0.1'), 'ob_simulink:InvalidParameter', 'SampleTime must be 0');
     expect_id (@() set_param ('fw/F', 'Interpolate', 'off'), 'ob_simulink:InvalidParameter', 'Interpolate');
@@ -140,7 +173,7 @@ function test_ob_external_inputs ()
                'ob_simulink:UnsupportedFeature', 'root diagram only');
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
-    evalin ('base', 'clear ext_data ext_struct fw_data');
+    evalin ('base', 'clear ext_data ext_struct fw_data ext_frames');
   end_unwind_protect
   printf ('External input data: %d ExternalInput/From Workspace runs matched ob_input_signal or closed form\n', checked);
 endfunction
