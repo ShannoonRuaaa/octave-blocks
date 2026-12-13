@@ -122,7 +122,7 @@ function test_ob_accelerate ()
     cases += 1;
 
     % Outside the subset: rejected before anything is compiled.
-    % ode15s has no C port; ode45 integration exists only on the flat path; the typed
+    % ode15s has no C port; ode45 integration requires double settings; the typed
     % exporter rejects user Functions and Transport Delays.
     inner = ob_conditional_example ();
     inner.blocks(3).value.blocks(2).type = 'Function';
@@ -130,8 +130,8 @@ function test_ob_accelerate ()
     inner.blocks(3).value.blocks(2).value = [];
     unsupported = {{dde.model, 0:0.1:1, struct('solver', 'ode15s'), 'solver ode15s'}, ...
                    {ob_control_example(), 0:0.1:1, struct('solver', 'ode45', 'zero_crossings', true), ...
-                    'solver ode45 with conditional subsystems'}, ...
-                   {ob_enabled_continuous_example(), 0:1:3, struct('solver', 'ode45'), 'typed C exporter uses rk4'}, ...
+                    'solver ode45 cannot export zero crossings'}, ...
+                   {ob_enabled_continuous_example(), 0:1:3, struct('solver', 'ode45', 'maxstep', single(.1)), 'needs double'}, ...
                    {inner, 0:1:3, struct(), 'ob_test_accel_double'}};
     for item = unsupported
       [model, t, options, fragment] = item{1}{:};
@@ -532,6 +532,12 @@ function cases = sample_models ()
   add ('typed_trigger_either', triggered, 0:1:9);
   add ('typed_multioutput', ob_multioutput_example (), 0:1:3);
   add ('typed_enabled_continuous', ob_enabled_continuous_example (), 0:0.1:4);
+  add ('typed_enabled_ode45', ob_enabled_continuous_example (), 0:.5:4, ...
+       struct ('solver','ode45','maxstep',.1,'reltol',1e-8,'abstol',1e-10));
+  reset_flow = ob_enabled_continuous_example ();
+  reset_flow.blocks(3).value.execution = struct ('mode','reset_rising');
+  add ('typed_reset_ode45', reset_flow, 0:.5:3, ...
+       struct ('solver','ode45','maxstep',.1,'reltol',1e-8,'abstol',1e-10));
   add ('typed_enabled_multirate', ob_enabled_multirate_example (), 0:0.1:3);
   add ('typed_multirate_ode45', ob_enabled_multirate_example (), 0:.1:3, struct ('solver','ode45'));
   add ('typed_combined', ob_combined_control_example (), 0:0.1:4);

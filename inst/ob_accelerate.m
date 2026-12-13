@@ -34,11 +34,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % Covered: flat models with solver rk4 or ode45 (ob_codegen's flat path,
   % including Transport Delay and Limited Integrator), and rk4 models that
   % need the typed recursive exporter (conditional subsystems, multiple-
-  % output Functions, zero_crossings=true). Purely sampled typed models
-  % without events can also retain ode45. Function blocks whose function
+  % output Functions, zero_crossings=true). Typed models without events
+  % can also use adaptive ode45. Function blocks whose function
   % has no C mapping (user .m functions) are evaluated by Octave through an
   % ob_external_call hook in flat models.  Everything else (ode15s, ode45
-  % with typed continuous states or events, flat ode45 with non-double tolerances, user
+  % with events, ode45 integration with non-double tolerances, user
   % Functions in typed models, algebraic loops, ...) fails before
   % anything is compiled, with error identifier
   % octave_blocks:accelerate_unsupported; a missing compiler gives
@@ -254,7 +254,9 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
     if (exist (scratch, 'file')), unlink (scratch); endif
   end_unwind_protect
   events = false; guards = [];
-  if (strcmp (plan.exporter, 'typed'))
+  % Adaptive typed exports already count accepted steps in the solver.
+  if (strcmp (plan.exporter, 'typed') && ...
+      ! (strcmp (options.solver, 'ode45') && generated.continuous_state_count > 0))
     [source, events] = instrument_typed (source);
     if (events), guards = event_guards (model); endif
   endif
@@ -483,10 +485,8 @@ function plan = require_subset (model, options)
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   if (typed)
     if (! strcmp (options.solver, 'rk4') && (options.zero_crossings ...
-        || ob_has_continuous_control (model) || ob_has_continuous (model)))
-      unsupported (['solver %s with conditional subsystems, multiple-output Functions or ' ...
-                    'zero crossings needs simulation without continuous states or events; ' ...
-                    'the typed C exporter uses rk4 for those features'], options.solver);
+        || ob_has_continuous_control (model)))
+      unsupported ('solver %s cannot export zero crossings or continuous controls. Use rk4 for event handling.', options.solver);
     endif
     plan.exporter = 'typed';
     return;

@@ -15,7 +15,7 @@ info = ob_codegen (ob_subsystem_example (), 'model.c', [0 10 0.1]);
 ```
 
 The export uses the whole root model, including nested subsystems, and requires
-`rk4` in simulation settings, or `ode45` for flat or purely sampled models (see
+`rk4` in simulation settings, or `ode45` for models without event handling (see
 [Adaptive ode45 export](#adaptive-ode45-export)); `ode15s` is interpreted only.
 It produces one C99 source file with a callable
 model API. Define `OB_STANDALONE` when compiling to add a CSV runner using the
@@ -38,7 +38,7 @@ validation and source generation. The editor places export metadata in
 | Unit Delay | Previous input on its explicit clock, or on requested output times when inherited. |
 | Discrete Integrator | Forward Euler on its explicit clock, or using the next output interval when inherited. |
 | Rate Transition | Samples its current input at its configured hit and holds it between hits; no extra Unit Delay. |
-| Integrator | RK4 with all continuous states integrated together; discrete states held during intermediate stages. Flat models may use adaptive ode45 instead (Octave's own algorithm, [below](#adaptive-ode45-export)). |
+| Integrator | RK4 or [adaptive ode45](#adaptive-ode45-export) integrates all active continuous states together. Discrete states are held during intermediate stages. |
 | Limited Integrator | RK4 with saturation decided from each step's initial state, clamping, and sampled rising/falling/either/level/level hold resets (see [below](#transport-delay-and-limited-integrator)). |
 | Transport Delay | Bounded input history reproducing `ob_run` exactly: left/right samples, cubic Hermite interpolation, delayed jumps as solver boundaries (see [below](#transport-delay-and-limited-integrator)). |
 | Subsystem, Inport, Outport | Virtual boundaries are flattened; explicit ports, branches, hierarchy, and multiple subsystem outputs are retained in metadata. |
@@ -219,11 +219,12 @@ Delete the cache directory to remove all builds.
 | --- | --- | --- |
 | Flat models: the blocks in the table above, including Transport Delay and Limited Integrator, root inputs, explicit clocks and virtual subsystems | flat `ob_codegen` | `rk4`, `ode45` |
 | Sampled conditional subsystems and multiple-output Functions without continuous states or events | typed `ob_codegen_conditional` | `rk4`, `ode45` (clock scheduling only) |
-| Typed models with continuous states, `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4` |
+| Continuous states in sampled conditional hierarchies without events | typed `ob_codegen_conditional` | `rk4`, `ode45` |
+| `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4` |
 | Function blocks whose function has no C mapping (user `.m` functions, shadowed builtins), in flat models only | flat, through `ob_external_call` | `rk4`, `ode45` |
 
-`ode15s`, `ode45` with typed continuous states or events (including `control_zc_ode45`
-of the benchmark set), flat `ode45` with `reltol`, `abstol` or `maxstep` of a class
+`ode15s`, `ode45` with events (including `control_zc_ode45`
+of the benchmark set), `ode45` integration with `reltol`, `abstol` or `maxstep` of a class
 other than double (`ob_run` then runs Octave's `ode45` in that class), user
 Functions anywhere in a typed model (inside or next to a conditional
 subsystem, with `zero_crossings=true`, or as a multiple-output Function),
@@ -653,8 +654,8 @@ options = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10);
 info = ob_codegen (ob_oscillator (), 'oscillator.c', [0 20 0.1], options);
 ```
 
-Flat models (no conditional subsystems, multiple-output Functions or zero
-crossings) export with an adaptive Dormand-Prince 5(4) integrator
+Flat models and sampled conditional hierarchies without event handling
+export with an adaptive Dormand-Prince 5(4) integrator
 (`ob_c_ode45_lines.m`) that ports Octave's own `ode45` as `ob_run` calls it,
 so a compiled run follows the interpreted one step for step:
 
@@ -696,14 +697,29 @@ so a compiled run follows the interpreted one step for step:
 - `integration_steps` (accelerated builds) counts accepted steps, as
   `ob_run` does; `info.solver` is `'ode45'`.
 
-Sampled conditional models such as `ob_enabled_multirate_example()` can
-keep `solver = 'ode45'` in standalone C and accelerator mode. The scheduler
-advances their discrete clocks. There are no differential equations to
-integrate. Adding an Integrator anywhere in this hierarchy or enabling
-zero crossings requires `rk4` for C export.
+For example, export a continuous ramp with a sampled enable and compare
+the compiled accelerator with the interpreted run.
+
+```octave
+m = ob_enabled_continuous_example ();
+opts = struct ('solver', 'ode45', 'maxstep', .1);
+ob_codegen (m, 'ramp.c', [0 4 .5], opts);
+ref = ob_run (m, 0:.5:4, opts);
+fast = ob_accelerate (m, 0:.5:4, opts);
+assert (ob_scope_data (fast, 4), ob_scope_data (ref, 4), 1e-9);
+assert (fast.integration_steps, ref.integration_steps);
+```
+
+The parent and active children share one solver vector. At each sample
+boundary the scheduler updates the enabled and resettable subsystems.
+Disabled states retain their values and contribute nothing to step selection.
+The solver skips intervals with no active continuous states. The generated
+context counts accepted steps and commits them along with the states only
+when the requested output time is reached. A failed call can be retried
+from the previous context. Purely discrete models advance by clock hits.
 
 `ode15s` (implicit, variable order, Jacobian updates) is rejected before an
-output file is replaced, as are flat `ode45` exports whose `reltol`,
+output file is replaced, as are `ode45` integrations whose `reltol`,
 `abstol` or `maxstep` is not a double (for example `single (1e-5)`): `ob_run`
 takes its Dormand-Prince path, which the C port reproduces, only for double
 settings, and otherwise runs Octave's `ode45` in the settings' class.
@@ -771,7 +787,7 @@ A model declaring `execution.control='continuous'` requires
 `zero_crossings=true`; omitting or disabling it fails before file replacement.
 Event-enabled C export requires RK4. Disabling events on a model with
 sampled controls can change its trajectory. General events,
-adaptive solvers for typed exports and the broader gaps in
+adaptive solvers for event exports and the broader gaps in
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) remain unfinished.
 
 ## Independent sample clocks

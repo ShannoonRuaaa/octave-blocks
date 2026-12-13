@@ -206,7 +206,7 @@ adaptive zero-crossing guard bands or all its Zeno-handling policies.
 typed event runtime with frozen incoming regimes, raw guards and accepted
 outgoing-mode reconciliation. Pass an appropriate `maxstep` to bound searched
 segments; it cannot guarantee arbitrary multiple or tangential roots. Event
-exports are RK4 only: `ode45` export is limited to flat models without zero
+exports are RK4 only. `ode45` export is limited to models without zero
 crossings ([CODEGEN.md](CODEGEN.md#adaptive-ode45-export)), so `ode45` or
 `ode15s` with `zero_crossings=true` fails before replacing an output file.
 The accelerator likewise runs zero-crossing models compiled with `rk4` only.

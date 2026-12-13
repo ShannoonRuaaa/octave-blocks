@@ -15,8 +15,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   file     Output path ending in .c; its folder must exist.
   %   config   [start stop step] output grid for the standalone runner
   %            (default [0 10 0.1]).
-  %   options  Optional solver settings struct, as for ob_run.  solver
-  %            rk4 (default), or ode45 for flat or purely sampled models.
+  %   options  Optional solver settings struct, as for ob_run. Choose
+  %            rk4 (default) or ode45 for models without event handling.
   %   build    Internal build options (see below).
   %
   % Outputs:
@@ -46,8 +46,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 Octave function); the output shape is fixed and the
   %                 source does not compile without that host function
   %
-  % Only flat models integrate with ode45. Purely discrete models can
-  % retain that solver setting without an integration step.
+  % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
   options = ob_solver_options (options);
   build = build_options (build, config);
