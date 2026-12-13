@@ -73,8 +73,8 @@ function test_ob_error_identifiers ()
   file = [tempname() '.c'];
   unwind_protect
     expect_id (@() ob_codegen (reduction, file), 'ob_codegen:Unsupported');
-    expect_id (@() ob_codegen (ob_conditional_example (), file, [0 1 0.1], struct ('solver', 'ode15s')), ...
-               'ob_codegen:UnsupportedSolver');
+    expect_id (@() ob_codegen (ob_zero_crossing_example (), file, [0 1 0.1], struct ('solver', 'ode15s', 'zero_crossings', true, 'maxstep', single (.1))), ...
+               'ob_codegen:InvalidOption');
     unsupported = ob_example ();
     unsupported.blocks(2).type = 'Function'; unsupported.blocks(2).name = 'ob_demo_function';
     unsupported.blocks(2).value = [];

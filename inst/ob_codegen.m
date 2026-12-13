@@ -17,7 +17,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %            (default [0 10 0.1]).
   %   options  Optional solver settings struct, as for ob_run. Choose
   %            rk4 (default) or ode45 with optional zero crossings.
-  %            Flat ode15s exports use SUNDIALS IDA for continuous states.
+  %            Continuous ode15s exports use SUNDIALS IDA for continuous states.
   %   build    Internal build options (see below).
   %
   % Outputs:
@@ -127,13 +127,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         build.capacity_scale * (1 + 3 * adaptive));
   endif
   lines = {};
-  method = 'RK4'; libraries = {};
+  method = 'RK4'; libraries = ob_c_solver_libraries (options.solver, ! isempty (continuous));
   if (stiff)
     method = 'ode15s (discrete clocks only)';
     if (! isempty (continuous))
       method = 'ode15s (SUNDIALS IDA, dense BDF)';
-      libraries = {'-lsundials_ida','-lsundials_nvecserial','-lsundials_sunlinsoldense', ...
-                   '-lsundials_sunmatrixdense','-lsundials_core'};
     endif
   elseif (adaptive)
     method = 'adaptive ode45 (Dormand-Prince 5(4))';
@@ -836,7 +834,7 @@ function o = adaptive_info (continuous, types, parameters, sources, offsets, sta
                              'source', offsets(sources{id}(1)), 'output', offsets(id), ...
                              'limited', limited, 'level', level, 'reset', reset);
   endfor
-  o = struct ('count', sum (sizes(continuous)), 'entries', entries, 'reltol', options.reltol, ...
+  o = struct ('solver', options.solver, 'count', sum (sizes(continuous)), 'entries', entries, 'reltol', options.reltol, ...
               'abstol', options.abstol, 'maxstep', options.maxstep, 'delays', delays, ...
               'count_steps', count_steps, 'points', points);
 endfunction

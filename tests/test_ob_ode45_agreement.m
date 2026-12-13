@@ -28,6 +28,31 @@ function test_ob_ode45_agreement (solver = 'ode45')
       models(k).options.reltol = 1e-6;
       models(k).options.abstol = 1e-9;
     endfor
+    enabled = ob_enabled_continuous_example ();
+    options = models(1).options;
+    options.maxstep = 0.1;
+    models(end+1) = struct ('name', 'enabled', 'model', enabled, 'config', [0 4 0.5], 'options', options);
+    reset = enabled;
+    reset.blocks(3).value.execution = struct ('mode', 'reset_rising');
+    models(end+1) = struct ('name', 'reset', 'model', reset, 'config', [0 3 0.5], 'options', options);
+    % When child 3 pauses, child 5 must move into the first active slot.
+    pair = enabled;
+    pair.blocks(5:6) = pair.blocks(3:4);
+    pair.blocks(5).name = 'Always enabled';
+    pair.blocks(6).name = 'Second output';
+    pair.edges(end+1:end+3,:) = [1 1 5 1; 1 1 5 2; 5 1 6 1];
+    pair.sample_times(5:6,:) = pair.sample_times(3:4,:);
+    models(end+1) = struct ('name', 'siblings', 'model', pair, 'config', [0 4 0.5], 'options', options);
+    models(end+1) = struct ('name', 'sampled', 'model', ob_conditional_example (), ...
+                            'config', [0 6 1], 'options', options);
+    models(end+1) = struct ('name', 'multiple', 'model', ob_multioutput_example (), ...
+                            'config', [0 3 1], 'options', options);
+    options.zero_crossings = true;
+    options.maxstep = 0.2;
+    models(end+1) = struct ('name', 'double_hit', 'model', ob_adaptive_crossing_case (), ...
+                            'config', [0 1 1], 'options', options);
+    models(end+1) = struct ('name', 'continuous_gate', 'model', ob_continuous_control_example (), ...
+                            'config', [0 1 1], 'options', options);
     % Independent reference for two decay rates separated by three decades.
     model = ob_linear_system_example ();
     model.blocks(1).type = 'Constant';
@@ -53,6 +78,9 @@ function test_ob_ode45_agreement (solver = 'ode45')
       source = fullfile (folder, [item.name '.c']);
       binary = fullfile (folder, item.name);
       info = ob_codegen (item.model, source, item.config, item.options);
+      if (strcmp (solver, 'ode15s'))
+        assert (! isempty (info.link_flags), info.continuous_state_count > 0);
+      endif
       compile_model (compiler, source, binary, info.link_flags, '-DOB_STANDALONE');
       csv = [binary '.csv'];
       [status, output] = system (sprintf ('"%s" > "%s"', binary, csv));
@@ -68,6 +96,11 @@ function test_ob_ode45_agreement (solver = 'ode45')
         assert (accelerated.accelerated);
         if (strcmp (solver, 'ode15s'))
           assert (accelerated.integration_steps, interpreted.integration_steps);
+          assert (isequal (accelerated.events, interpreted.events));
+          if (strcmp (item.name, 'double_hit'))
+            assert ([accelerated.events.time], [0.25 0.75], 1e-8);
+            assert ([accelerated.events.direction], [-1 1]);
+          endif
         endif
         error_a = scaled (flat_table (accelerated, info), expected);
         assert (error_a < tolerance, '%s: accelerated/interpreted mismatch %.3g', item.name, error_a);

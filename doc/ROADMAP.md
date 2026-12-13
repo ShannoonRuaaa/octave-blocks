@@ -491,7 +491,7 @@ tracks. All items below are additive in a 1.x release unless noted.
 - General zero crossings for Abs, Relational and Function outputs, and
   multiple or tangential crossing policies. These would change the results of
   existing models, so they ship as opt-ins.
-- Adaptive solver continuity, Refine output, typed `ode15s` C export and adaptive
+- Adaptive solver continuity, Refine output and adaptive
   conditional/event C. The current restart-at-output behaviour is documented
   and deterministic.
 - Accelerator and C coverage: `ode15s` acceleration; `ode45`, user-Function

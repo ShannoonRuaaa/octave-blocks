@@ -127,13 +127,13 @@ function test_ob_accelerate ()
     cases += 1;
 
     % Outside the subset: rejected before anything is compiled.
-    % ode15s requires flat models; ode45 integration requires double settings; the typed
+    % Adaptive integration requires double settings; the typed
     % exporter rejects user Functions and Transport Delays.
     inner = ob_conditional_example ();
     inner.blocks(3).value.blocks(2).type = 'Function';
     inner.blocks(3).value.blocks(2).name = 'ob_test_accel_double';
     inner.blocks(3).value.blocks(2).value = [];
-    unsupported = {{ob_conditional_example(), 0:0.1:1, struct('solver', 'ode15s'), 'solver ode15s'}, ...
+    unsupported = {{ob_zero_crossing_example(), 0:0.1:1, struct('solver', 'ode15s', 'zero_crossings', true, 'maxstep', single(.1)), 'needs double'}, ...
                    {ob_enabled_continuous_example(), 0:1:3, struct('solver', 'ode45', 'maxstep', single(.1)), 'needs double'}, ...
                    {inner, 0:1:3, struct(), 'ob_test_accel_double'}};
     for item = unsupported

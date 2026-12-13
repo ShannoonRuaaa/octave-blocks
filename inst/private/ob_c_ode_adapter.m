@@ -56,6 +56,12 @@ function lines = ob_c_ode_adapter (o, solver)
   else
     emit_flat_rhs ();
   endif
+  if (strcmp (o.solver, 'ode45') || isfield (o, 'event_search'))
+    add ('static double ob_ode_eps(double x) {', ...
+       '  int exponent;', '  x = fabs(x);', ...
+       '  if (x < DBL_MIN) return 4.9406564584124654e-324;', ...
+       '  frexp(x, &exponent);', '  return ldexp(1.0, exponent - 53);', '}');
+  endif
   lines = [lines solver];
   if (o.delays)
     % Same signature as the RK4 integrator called by ob_delay_segment.

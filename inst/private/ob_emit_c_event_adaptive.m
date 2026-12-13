@@ -1,7 +1,8 @@
-function lines = ob_emit_c_event_ode45 (entries, options)
+function lines = ob_emit_c_event_adaptive (entries, options)
   % Match ob_flow_segment: integrate in elapsed time, inspect only accepted
   % physical times and leave the origin immutable during all trials.
-  lines = ob_c_active_states (entries);
+  stiff = strcmp (options.solver, 'ode15s');
+  lines = ob_c_active_states (entries, stiff);
   ode = options;
   ode.event_search = true;
   ode.count = sum ([entries.size]); ode.points = 0; ode.delays = false;
@@ -28,7 +29,9 @@ function lines = ob_emit_c_event_ode45 (entries, options)
     '    *s->before=after;', ...
     '  }', ...
     '  s->previous=time;return OB_OK;}'};
-  lines = [lines ob_c_ode45_lines(ode) {
+  if (stiff), kernel = ob_c_ida_lines (ode);
+  else kernel = ob_c_ode45_lines (ode); endif
+  lines = [lines kernel {
     'static int ob_event_solve(ob_ode_search *s,int left,ob_model *result){', ...
     '  const double h=s->finish-s->begin;', ...
     '  if(!isfinite(h)||h<0.0)return OB_BAD_ARGUMENT;', ...

@@ -582,8 +582,8 @@ registered primitives and explicitly continuous enable/trigger controls in
 active enabled descendants. Accepted lifecycle changes preserve clock phase;
 trial stages cannot commit child execution. Generated contexts retain event
 counts/latest time rather than an unbounded event log. Continuous controls
-require the event option. Conditional exports support RK4 and adaptive
-`ode45`. The `ode15s` solver remains interpreted. See [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md)
+require the event option. Conditional exports support RK4, adaptive
+`ode45` and [stiff `ode15s`](CODEGEN.md#stiff-ode15s-export). See [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md)
 for initialization, plateau and event-search limits.
 Unsupported models are rejected
 before replacing an existing source. See [CODEGEN.md](CODEGEN.md) for metadata

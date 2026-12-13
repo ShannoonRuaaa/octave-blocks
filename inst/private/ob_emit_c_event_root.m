@@ -40,16 +40,12 @@ function lines = ob_emit_c_event_root (root)
       '  return ob_event_collect(m,snapshot);}', ...
       sprintf('enum { OB_CONTINUOUS_COUNT=%d,OB_CONTINUOUS_STORAGE=%d };',count,max(1,count)), ...
       'static int ob_event_rhs(ob_model *m,double time,double *dy,int left,const int *mode){', ...
-      '  int status=ob_event_evaluate(m,time,left ? 1 : -1,mode);if(status!=OB_OK)return status;', ...
-      '  memset(dy,0,OB_CONTINUOUS_STORAGE*sizeof(double));');
-  offset=0;
-  for e=entries
-    add(sprintf('  if(%s)memcpy(dy+%d,m->%svalue+%d,%d*sizeof(double));',e.guard,offset,e.access,e.source,e.size));
-    offset+=e.size;
-  endfor
+      '  int status=ob_event_evaluate(m,time,left ? 1 : -1,mode);if(status!=OB_OK)return status;');
+  stiff = adaptive && strcmp (root.adaptive_options.solver, 'ode15s');
+  lines = [lines ob_c_state_rates(entries, stiff)];
   add('  return OB_OK;}');
   if (adaptive)
-    lines = [lines ob_emit_c_event_ode45(entries,root.adaptive_options)];
+    lines = [lines ob_emit_c_event_adaptive(entries,root.adaptive_options)];
   else
     emit_rk4 ();
   endif

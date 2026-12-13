@@ -202,13 +202,13 @@ adaptive zero-crossing guard bands or all its Zeno-handling policies.
 
 ## C generation and verification scope
 
-`ob_codegen` accepts `zero_crossings=true` with `solver='rk4'`, selecting a
+`ob_codegen` accepts `zero_crossings=true` with all three solvers, selecting a
 typed event runtime with frozen incoming regimes, raw guards and accepted
 outgoing-mode reconciliation. Pass an appropriate `maxstep` to bound searched
 segments; it cannot guarantee arbitrary multiple or tangential roots. Event
-exports support RK4 and [adaptive ode45](CODEGEN.md#event-enabled-c-export).
+exports support RK4, [adaptive ode45](CODEGEN.md#event-enabled-c-export) and [stiff ode15s](CODEGEN.md#stiff-ode15s-export).
 The accelerator uses the same search and preserves accepted-step counts
-and event records. Export with `ode15s` fails before replacing an output file.
+and event records.
 
 Generated contexts retain cumulative `event_count` and `last_event_time`, not
 an unbounded copy of Octave's detailed event array. Output reads do not search

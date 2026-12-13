@@ -25,9 +25,9 @@ requires a desktop Qt session.
 
 `ob_codegen` supports real-double static-shape models: RK4 for flat and
 supported conditional/event models, and adaptive `ode45` for the same models.
-Flat `ode15s` models with continuous states require double-precision SUNDIALS
+Flat and conditional `ode15s` models with continuous states require double-precision SUNDIALS
 development files. This path has been tested on Windows with SUNDIALS 7.
-The exporter rejects typed `ode15s` models, algebraic loops,
+The exporter rejects algebraic loops,
 arbitrary user `.m` Functions and single-input MinMax reduction.
 
 The accelerator covers the same solver combinations

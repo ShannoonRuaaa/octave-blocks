@@ -6,7 +6,15 @@ The interpreter runs `ode45` through `ob_dormand_prince` (Octave 11.3's
 algorithm) on every Octave version, the same algorithm exported and
 accelerated C use. `test_ob_ode45_agreement` (accelerator stage) compares
 interpreted, strict-C99 exported and accelerated `ode45` on seven flat
-models at the documented 1e-9 scaled tolerance. `DESCRIPTION` `Depends`
+models at the documented 1e-9 scaled tolerance. The same stage calls
+`test_ob_ode45_agreement ('ode15s')` for stiff decay, delays, clocks,
+conditional states, multiple outputs and registered events. It compares
+standalone CSV output, accelerated traces, step counts and event records.
+A host callback test checks recovery after a nonfinite input. These tests
+require IDA and its development headers. The stiff suite skips when Octave
+lacks IDA or the POSIX compiler cannot find the headers.
+
+`DESCRIPTION` `Depends`
 names the oldest version listed here.
 
 | Octave | Platform and build | ode45 agreement | Stages |

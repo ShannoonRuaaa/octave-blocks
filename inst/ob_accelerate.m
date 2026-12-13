@@ -31,15 +31,14 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   plot (result.t, ob_scope_data (result, 4));
   %   info.cache_hit      % true when an earlier build was reused
   %
-  % Covered: flat models with solver rk4 or ode45 (ob_codegen's flat path,
+  % Covered: flat models with rk4, ode45 or ode15s (ob_codegen's flat path,
   % including Transport Delay and Limited Integrator), and models that
   % need the typed recursive exporter (conditional subsystems, multiple-
-  % output Functions, zero_crossings=true) with either solver.
+  % output Functions, zero_crossings=true) with all three solvers.
   % Function blocks whose function
   % has no C mapping (user .m functions) are evaluated by Octave through an
-  % ob_external_call hook in flat models. Flat ode15s uses SUNDIALS IDA.
-  % Everything else (typed ode15s,
-  % ode45 integration with non-double tolerances, user
+  % ob_external_call hook in flat models. Continuous ode15s uses SUNDIALS IDA.
+  % Everything else (adaptive integration with non-double tolerances, user
   % Functions in typed models, algebraic loops, ...) fails before
   % anything is compiled, with error identifier
   % octave_blocks:accelerate_unsupported; a missing compiler gives
@@ -257,7 +256,7 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   events = false; guards = [];
   % Adaptive typed exports already count accepted steps in the solver.
   if (strcmp (plan.exporter, 'typed'))
-    if (! (strcmp (options.solver, 'ode45') && generated.continuous_state_count > 0))
+    if (! (! strcmp (options.solver, 'rk4') && generated.continuous_state_count > 0))
       source = instrument_steps (source);
     endif
     [source, events] = instrument_events (source);
@@ -490,17 +489,14 @@ function plan = require_subset (model, options)
           || ob_has_continuous_control (model) || options.zero_crossings;
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   if (typed)
-    if (strcmp (options.solver, 'ode15s'))
-      unsupported ('solver ode15s requires a flat model without events');
-    endif
     plan.exporter = 'typed';
     return;
   endif
-  if (strcmp (options.solver, 'ode45') && ! (isa (options.reltol, 'double') ...
+  if (! strcmp (options.solver, 'rk4') && ! (isa (options.reltol, 'double') ...
       && isa (options.abstol, 'double') && isa (options.maxstep, 'double')))
     % ob_run takes the Dormand-Prince path that the C port reproduces only
     % for double settings; otherwise Octave's ode45 runs in their class.
-    unsupported ('ode45 C export needs double reltol, abstol and maxstep');
+    unsupported ('%s C export needs double reltol, abstol and maxstep', options.solver);
   endif
   % Function blocks without a C mapping (ob_c_function) call Octave.
   for id = find (strcmp (types, 'Function'))
