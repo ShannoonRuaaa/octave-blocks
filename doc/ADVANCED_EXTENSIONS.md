@@ -401,11 +401,16 @@ a Transfer Fcn step response and the 1-D Lookup Table default with recorded
 Simulink traces. The PID loop agrees to 2e-3 under ode4 because Simulink's
 fixed-step stages sample the Step at its grid time. The Rate Limiter and
 Relay are sampled here but continuous by default in Simulink (documented in
-SIMULINK_API.md). The resettable-subsystem traces are not yet compared live.
+SIMULINK_API.md). For live Simulink comparisons of resettable parents with
+triggered or resettable children, see the [wrapper reference models](CONDITIONAL.md#triggered-and-resettable-children).
 
-Run `test_ob_advanced_simulink()` to check analytical traces in Octave.
-`Test-CombinedCodegen.ps1 -AdvancedOnly` checks these models against generated
-C99. The default run includes the existing combined and nested reset cases.
+Run `test_ob_advanced_simulink()` to check analytical and recorded reference
+traces in Octave. `Test-CombinedCodegen.ps1 -AdvancedOnly` also compiles and
+runs each generated C99 model. The exporter uses the same Octave run that
+passed the reference check to write all expected numerical channels.
+The default run includes the existing combined and nested reset cases.
+On Windows the script compiles and runs two cases at a time. Add
+`-Workers 1` for serial execution or `-Workers 4` for four concurrent builds.
 
 ## Archive review
 

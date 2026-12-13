@@ -132,14 +132,18 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
     export_case(c.model,['simulink_continuous_' mode{1} '_high_compat'],[0 2 .05],options);
   endfor
   endif
-  for c = test_ob_advanced_simulink ()
-    export_case(c.model,c.name,c.config,c.options);
-  endfor
+  test_ob_advanced_simulink (@export_checked);
   fid=fopen(manifest_file,'w');assert(fid>=0);
   unwind_protect,fputs(fid,jsonencode(manifest));unwind_protect_cleanup,fclose(fid);end_unwind_protect
-  function export_case(model,name,config,options,scope_expected = [],scopes = [])
+  function export_checked (item, checked)
+    export_case (item.model, item.name, item.config, item.options, [], [], checked);
+  endfunction
+
+  function export_case(model,name,config,options,scope_expected = [],scopes = [],result = [])
           info=ob_codegen(model,fullfile(directory,[name '.c']),config,options);
-          result=ob_run(model,ob_time_grid(config(1),config(2),config(3)),options);
+          if (isempty (result))
+            result=ob_run(model,ob_time_grid(config(1),config(2),config(3)),options);
+          endif
           if(isempty(scopes)),scopes=3+(1:columns(scope_expected));endif
           for port = 1:columns(scope_expected)
             assert(ob_scope_data(result,scopes(port)),scope_expected(:,port),0);

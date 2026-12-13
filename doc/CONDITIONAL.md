@@ -477,6 +477,20 @@ MATLAB. Substitute `'Reset'` for `'Trigger'` and `'reset'` for `'held'`
 to cover all four combinations. Each call returns nine traces. These
 comparisons cover inherited delays and an always-enabled wrapper.
 
+For a wrapper that switches off at 3 seconds and back on at 6 seconds,
+run `reference_ob_reset_enabled('-1', 'Trigger', 'switched', 'held')`.
+With a rising trigger, the held wrapper publishes 11 at 6 seconds.
+Changing the last argument to `'reset'` gives −5. With either edge
+selected, the corresponding outputs are 12 and −5. The output stays
+at its last published value throughout the disabled interval in both
+cases. Moving the parent reset between 3, 4 and 5 seconds leaves these
+traces unchanged.
+
+Substitute `'Reset'` for `'Trigger'` to reproduce the resettable child.
+For a falling reset, the held wrapper resumes at 12 and the reset
+wrapper at −5. The regression suite checks all three edge settings
+with zero-crossing detection on and off for a parent reset at 4 seconds.
+
 #### Combined Enable and Trigger inside a resettable subsystem
 
 A sampled combined child accepts a trigger while enabled and keeps its

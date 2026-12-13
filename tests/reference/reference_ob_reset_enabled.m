@@ -3,7 +3,8 @@ function traces = reference_ob_reset_enabled(period, port, expression, wrapperSt
 % Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
 % A numeric third argument inserts a Gain. For an enabled child, a string
 % adds a Sum with 'constant', 'input' or a second child's sample time.
-% 'nested' inserts an always-enabled wrapper. The optional fourth argument
+% 'nested' inserts an always-enabled wrapper. 'switched' disables it from
+% t=3 until t=6. The optional fourth argument
 % selects 'held' (default) or 'reset' for StatesWhenEnabling.
   if nargin < 4, wrapperStates = 'held'; end
   if nargin == 0, period = '-1'; end
@@ -21,7 +22,8 @@ function traces = reference_ob_reset_enabled(period, port, expression, wrapperSt
   set_param(m, 'Solver', 'ode4', 'FixedStep', '1', 'StopTime', '8', ...
             'SaveFormat', 'Array', 'SaveOutput', 'on', 'ReturnWorkspaceOutputs', 'on');
   s = [m '/S'];
-  nested = nargin >= 3 && ~strcmp(port, 'Combined') && strcmp(expression, 'nested');
+  nested = nargin >= 3 && ~strcmp(port, 'Combined') && ...
+           (strcmp(expression, 'nested') || strcmp(expression, 'switched'));
   add_block('simulink/Ports & Subsystems/Resettable Subsystem', s);
   delete_line(s, 'In1/1', 'Out1/1');
   add_block('simulink/Sources/In1', [s '/Gate']);
@@ -32,7 +34,13 @@ function traces = reference_ob_reset_enabled(period, port, expression, wrapperSt
     delete_line(wrapper, 'In1/1', 'Out1/1');
     add_block('simulink/Sources/In1', [wrapper '/Gate']);
     set_param([wrapper '/Out1'], 'InitialOutput','-13');
-    add_block('simulink/Sources/Constant', [s '/On'], 'Value','1');
+    if strcmp(expression, 'switched')
+      add_block('simulink/Sources/From Workspace', [s '/On'], ...
+                'VariableName','[0 1;3 0;6 1;8 1]', 'SampleTime','1', ...
+                'Interpolate','off','OutputAfterFinalValue','Holding final value');
+    else
+      add_block('simulink/Sources/Constant', [s '/On'], 'Value','1');
+    end
     add_line(s, 'On/1', 'Wrapper/Enable');
     add_line(s, 'In1/1', 'Wrapper/1');
     add_line(s, 'Gate/1', 'Wrapper/2');

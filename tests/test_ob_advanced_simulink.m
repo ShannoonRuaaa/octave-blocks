@@ -1,4 +1,4 @@
-function cases = test_ob_advanced_simulink ()
+function cases = test_ob_advanced_simulink (on_checked = [])
   test_path_cleanup = ob_test_setup ();
 % TEST_OB_ADVANCED_SIMULINK  Verify Simulink-referenced advanced builders.
 %   Tests ob_pid_controller, ob_zero_pole, ob_discrete_state_space,
@@ -258,6 +258,21 @@ function cases = test_ob_advanced_simulink ()
   held_reset = [-5 -5 11 -5 13 14 -5 16 -5;
                 -5 10 -5 12 13 -5 15 -5 17;
                 -5 -5 -5 -5 13 -5 -5 -5 -5];
+  % reference_ob_reset_enabled('-1', port, 'switched', policy).
+  % A reset at 3, 4 or 5 yields the same trace. Keep one per edge and
+  % policy in the C export suite. Rows 1:3 held, 4:6 reset.
+  switched_trigger = [0 -5 -5 -5 -5 -5 11 11 16;
+                      0  0 -5 -5 -5 -5 -5 12 12;
+                      0 -5 11 11 11 11 12 16 17;
+                      0 -5 -5 -5 -5 -5 -5 -5 16;
+                      0  0 -5 -5 -5 -5 -5 -5 -5;
+                      0 -5 11 11 11 11 -5 16 17];
+  switched_reset = [-5 -5 11 11 11 11 -5 16 -5;
+                    -5 10 -5 -5 -5 -5 12 -5 17;
+                    -5 -5 -5 -5 -5 -5 -5 -5 -5;
+                    -5 -5 11 11 11 11 -5 16 -5;
+                    -5 10 -5 -5 -5 -5 -5 -5 17;
+                    -5 -5 -5 -5 -5 -5 -5 -5 -5];
   model.inputs{2} = ob_input_signal ([0 1 2 3 5 6 7 8], [-1;1;-1;1;-1;1;-1;1]);
   k = 0;
   for edge = {'rising','falling','either'}
@@ -273,12 +288,18 @@ function cases = test_ob_advanced_simulink ()
              [0 8 1], opts, held_trigger(ceil(k/3),:)', 0);
         add (sprintf('wrapped_trigger_reset_%d_%d',k,zc), enabled_wrapper(model,'reset'), ...
              [0 8 1], opts, triggered(k,:)', 0);
+        if (at == 4)
+          add_switched (model, 'trigger', ceil(k/3), opts, switched_trigger);
+        endif
         model.blocks(2).value.blocks(2).value.execution = struct ('mode',['reset_' edge{1}]);
         add (sprintf('reset_in_reset_%d_%d',k,zc), model, [0 8 1], opts, reset(k,:)', 0);
         add (sprintf('wrapped_reset_held_%d_%d',k,zc), enabled_wrapper(model,'held'), ...
              [0 8 1], opts, held_reset(ceil(k/3),:)', 0);
         add (sprintf('wrapped_reset_reset_%d_%d',k,zc), enabled_wrapper(model,'reset'), ...
              [0 8 1], opts, reset(k,:)', 0);
+        if (at == 4)
+          add_switched (model, 'reset', ceil(k/3), opts, switched_reset);
+        endif
         % The only two slow reference traces with a noninitial sample.
         % A parent reset must leave the global phase of the inner clock intact.
         if (k == 1 || k == 6)
@@ -302,6 +323,21 @@ function cases = test_ob_advanced_simulink ()
 
   fprintf ('advanced subsystem extensions: %d trace cases passed\n',numel(cases));
 
+  function add_switched (source, kind, row, settings, expected)
+    for policy = {'held','reset'}
+      switched = enabled_wrapper (source, policy{1});
+      switched.blocks(2).value.blocks(5).type = 'Inport';
+      switched.blocks(2).value.blocks(5).value = 3;
+      switched.blocks(6) = switched.blocks(5); switched.blocks(6).value = 4;
+      switched.edges = [1 1 2 1; 4 1 2 2; 5 1 2 3; 6 1 2 4; 2 1 3 1];
+      switched.inputs{4} = source.inputs{3};
+      switched.inputs{3} = ob_input_signal ([0 3 6], [1;0;1]);
+      label = sprintf ('switched_%s_%s_%d_%d', kind, policy{1}, row, settings.zero_crossings);
+      index = row + 3 * strcmp (policy{1}, 'reset');
+      add (label, switched, [0 8 1], settings, expected(index,:)', 0);
+    endfor
+  endfunction
+
   function add (name, model, config, options, want, tol)
     result = ob_run(model,ob_time_grid(config(1),config(2),config(3)),options);
     samples=ob_signal_values(result,3);
@@ -311,6 +347,8 @@ function cases = test_ob_advanced_simulink ()
       error('advanced extension %s: got %s, expected %s',name,mat2str(got),mat2str(want));
     endif
     cases(end+1) = struct('name',name,'model',model,'config',config,'options',options);
+    % Stream the checked trace to the exporter before discarding its history.
+    if (! isempty (on_checked)), on_checked (cases(end), result); endif
   endfunction
 endfunction
 
