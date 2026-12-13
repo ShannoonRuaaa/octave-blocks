@@ -491,6 +491,15 @@ For a falling reset, the held wrapper resumes at 12 and the reset
 wrapper at −5. The regression suite checks all three edge settings
 with zero-crossing detection on and off for a parent reset at 4 seconds.
 
+To reset the wrapper output while disabled, run
+`reference_ob_reset_enabled('2','Reset','switched','held','reset')`.
+Column 5 uses a falling child reset and resets the parent at 4 seconds.
+The wrapper switches off at 3 seconds. Its output changes to −13 at
+4 seconds, when the delay clock next ticks. At 6 seconds, the held
+state produces 12. Changing the fourth argument to `'reset'` gives −5.
+With the shifted clock `'[2 1]'`, the output instead resets at 3 seconds
+and stays at −13 through 6 seconds. The first active tick is at 7 seconds.
+
 #### Combined Enable and Trigger inside a resettable subsystem
 
 A sampled combined child accepts a trigger while enabled and keeps its

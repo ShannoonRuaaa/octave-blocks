@@ -335,6 +335,25 @@ function cases = test_ob_advanced_simulink (on_checked = [])
       label = sprintf ('switched_%s_%s_%d_%d', kind, policy{1}, row, settings.zero_crossings);
       index = row + 3 * strcmp (policy{1}, 'reset');
       add (label, switched, [0 8 1], settings, expected(index,:)', 0);
+      if (strcmp (kind, 'reset') && row == 2)
+        % Falling reset. The wrapper's reset output follows the delay clock
+        % even when the parent resets while the wrapper is disabled.
+        % reference_ob_reset_enabled(period,'Reset','switched',policy,'reset')(:,5)
+        clock_body = switched.blocks(2).value.blocks(2).value;
+        clock_body.execution.outputs = 'reset';
+        rates = [2 0; 2 1; 3 0];
+        clock_traces = [-5 -5 -5  -5 -13 -13  -5  -5 -5;
+                   0 -5 -5 -13 -13 -13 -13  -5 -5;
+                  -5 -5 -5 -13 -13 -13  -5  -5 -5];
+        if (strcmp (policy{1}, 'held')), clock_traces(1,7:8) = 12; endif
+        for rate_id = 1:rows (rates)
+          rate = rates(rate_id,:);
+          clock_body.blocks(2).value.sample_times = [0 0; rate; 0 0];
+          switched.blocks(2).value.blocks(2).value = clock_body;
+          clock_label = sprintf ('%s_output_reset_%d_%d', label, rate(1), rate(2));
+          add (clock_label, switched, [0 8 1], settings, clock_traces(rate_id,:)', 0);
+        endfor
+      endif
     endfor
   endfunction
 

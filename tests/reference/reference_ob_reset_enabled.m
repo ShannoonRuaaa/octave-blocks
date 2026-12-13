@@ -1,4 +1,4 @@
-function traces = reference_ob_reset_enabled(period, port, expression, wrapperStates)
+function traces = reference_ob_reset_enabled(period, port, expression, wrapperStates, wrapperOutputs)
 % Reproduce nested reset cases in test_ob_advanced_simulink.
 % Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
 % A numeric third argument inserts a Gain. For an enabled child, a string
@@ -6,6 +6,8 @@ function traces = reference_ob_reset_enabled(period, port, expression, wrapperSt
 % 'nested' inserts an always-enabled wrapper. 'switched' disables it from
 % t=3 until t=6. The optional fourth argument
 % selects 'held' (default) or 'reset' for StatesWhenEnabling.
+% The fifth argument selects OutputWhenDisabled for the wrapper Outport.
+  if nargin < 5, wrapperOutputs = 'held'; end
   if nargin < 4, wrapperStates = 'held'; end
   if nargin == 0, period = '-1'; end
   if nargin < 2, port = 'Enable'; end
@@ -33,7 +35,7 @@ function traces = reference_ob_reset_enabled(period, port, expression, wrapperSt
     set_param([wrapper '/Enable'], 'StatesWhenEnabling',wrapperStates);
     delete_line(wrapper, 'In1/1', 'Out1/1');
     add_block('simulink/Sources/In1', [wrapper '/Gate']);
-    set_param([wrapper '/Out1'], 'InitialOutput','-13');
+    set_param([wrapper '/Out1'], 'InitialOutput','-13', 'OutputWhenDisabled',wrapperOutputs);
     if strcmp(expression, 'switched')
       add_block('simulink/Sources/From Workspace', [s '/On'], ...
                 'VariableName','[0 1;3 0;6 1;8 1]', 'SampleTime','1', ...
