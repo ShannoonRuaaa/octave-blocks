@@ -155,9 +155,51 @@ function test_ob_external_inputs ()
     expect_id (@() sim ('fw', grid), 'ob_simulink:InvalidParameter', 'rows columns times');
     set_param ('fw', 'LoadExternalInput', 'off', 'ExternalInput', 'ext_data(:, 1:2)');
 
+    % Data knots, source clock and requested outputs need not coincide.
+    new_system ('sampled');
+    add_block ('simulink/Sources/From Workspace', 'sampled/F', ...
+               'VariableName', '[0.25 2; 0.75 4; 1.25 6]', ...
+               'OutputAfterFinalValue', 'Holding final value', 'Interpolate', 'off');
+    add_block ('simulink/Sinks/Out1', 'sampled/y');
+    add_line ('sampled', 'F/1', 'y/1');
+    grid = [0 0.25 0.4 0.6 0.75 1 1.3 1.6];
+    out = sim ('sampled', grid);
+    assert (out.yout(:)', [0 2 2 2 4 4 6 6]);
+    set_param ('sampled/F', 'SampleTime', '0.5');
+    set_param ('sampled', 'FixedStep', 'auto', 'StopTime', '2');
+    [model, config] = ob_simulink ('get_model', 'sampled');
+    assert (config(3), 0.5);
+    want = [0 0 0 2 2 4 4 6];
+    out = sim ('sampled', grid);
+    assert (out.yout(:)', want);
+    checked += 2;
+    if (accelerate)
+      fast = sim ('sampled', grid, 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout(:)', want);
+      checked += 1;
+    endif
+    set_param ('sampled/F', 'Interpolate', 'on');
+    out = sim ('sampled', grid);
+    assert (out.yout(:)', [1 1 1 3 3 5 5 6], 1e-12);
+    checked += 1;
+    folder = tempname (); mkdir (folder); file = fullfile (folder, 'sampled.mat');
+    save_system ('sampled', file); close_system ('sampled', 0); load_system (file);
+    delete (file); rmdir (folder);
+    again = sim ('sampled', grid);
+    assert (again.yout, out.yout);
+    add_block ('simulink/Continuous/Integrator', 'sampled/I');
+    add_block ('simulink/Sinks/Out1', 'sampled/area');
+    add_line ('sampled', 'F/1', 'I/1'); add_line ('sampled', 'I/1', 'area/1');
+    area = sim ('sampled', grid, 'Solver', 'ode45');
+    assert (area.yout(:, 2)', [0 0.25 0.4 0.8 1.25 2 3.5 5.1], 1e-7);
+    checked += 2;
+
     % Rejections.
-    expect_id (@() set_param ('fw/F', 'SampleTime', '0.1'), 'ob_simulink:InvalidParameter', 'SampleTime must be 0');
-    expect_id (@() set_param ('fw/F', 'Interpolate', 'off'), 'ob_simulink:InvalidParameter', 'Interpolate');
+    expect_id (@() set_param ('fw/F', 'SampleTime', '-2'), 'ob_simulink:InvalidParameter', 'SampleTime');
+    expect_id (@() set_param ('fw/F', 'Interpolate', 'maybe'), 'ob_simulink:InvalidParameter', 'Interpolate');
+    expect_id (@() set_param ('fw/F', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Extrapolation'), ...
+               'ob_simulink:InvalidParameter', 'Interpolate');
     expect_id (@() set_param ('fw/F', 'OutputAfterFinalValue', 'Setting to zero'), ...
                'ob_simulink:InvalidParameter', 'OutputAfterFinalValue');
     expect_id (@() set_param ('fw/F', 'ZeroCross', 'on'), 'ob_simulink:UnknownParameter', 'ZeroCross');

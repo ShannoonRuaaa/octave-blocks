@@ -117,6 +117,30 @@ ob_save_model ('input-model.mat', model, [0 1 0.1]);
 result = ob_run (model, ob_time_grid(settings(1), settings(2), settings(3)), options);
 ```
 
+## From Workspace sampling
+
+In the Simulink command interface, interpolation controls how the block
+reads the table. Sample time controls when it updates the output.
+
+```octave
+new_system ('sampled');
+add_block ('simulink/Sources/From Workspace', 'sampled/F', ...
+           'VariableName', '[0.25 2; 0.75 4; 1.25 6]', ...
+           'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value', ...
+           'SampleTime', '0.5');
+add_block ('simulink/Sinks/Out1', 'sampled/y');
+add_line ('sampled', 'F/1', 'y/1');
+out = sim ('sampled', [0 0.25 0.4 0.6 0.75 1 1.3 1.6]);
+disp (out.yout(:)');  % 0 0 0 2 2 4 4 6
+close_system ('sampled', 0);
+```
+
+At time zero the table has no preceding sample, so the output starts
+at zero. The first value arrives at 0.25 seconds and reaches the output
+at the 0.5-second clock hit. Set `SampleTime` to `'0'` to follow the
+table directly. See the [MathWorks From Workspace reference](https://www.mathworks.com/help/simulink/slref/fromworkspace.html)
+and [supported options](SIMULINK_API.md).
+
 ## Generated C
 
 Supported input tables, shapes, and interpolation are included in generated C
