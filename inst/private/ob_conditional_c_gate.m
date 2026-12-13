@@ -6,6 +6,8 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
   % the ob_conditional_gating analysis of an enabled body with inner clocks,
   % or [] (every port then follows the body's rate).  GUARD prefixes clock
   % tests, e.g. '!frame->reconcile&&' in event mode.  PART:
+  %   'init_children' restore nested gate contexts during body initialization;
+  %   'reset_edge' sample a reset port on a major hit;
   %   'init'     after the states are initialized, before the first body
   %              evaluation: a clocked block that drives an Outport directly
   %              and does not execute now starts from that Outport's held
@@ -18,6 +20,18 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
   %              block shows the initial output again);
   %   'enable'   the body is enabled: drop pending clocked resets.
   lines = {};
+  if (strcmp (part, 'init_children'))
+    for id = 1:u.n
+      child = u.children{id};
+      if (isempty (child)), continue; endif
+      lines{end+1} = sprintf ('  %sancestor_reset(&m->child_%d,time);', child.prefix, id);
+      if (! u.root && ob_is_resettable_mode (u.options.mode) && strcmp (child.options.states, 'reset'))
+        % Keep the child's held output until its next active sample.
+        lines{end+1} = sprintf ('  if(m->child_%d.initialized)m->child_%d.reset_pending=1;', id, id);
+      endif
+    endfor
+    return;
+  endif
   g = u.gating; p = u.prefix;
   mask = ob_conditional_reset_ports (u.options);
   switch (part)
@@ -45,7 +59,13 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
                         u.out_offsets(port), u.offsets(u.out_ids(port)), u.out_sizes(port));
         if (isempty (g) || g.port_every(port)), lines{end+1} = ['  ' copy]; continue; endif
         if (strcmp (part, 'flow')), continue; endif
-        lines{end+1} = sprintf ('  if(%s)%s', any_due (g.port_blocks{port}, u.clock_ids, guard), copy);
+        nested = g.nested{port};
+        if (isempty (nested))
+          due = any_due (g.port_blocks{port}, u.clock_ids, guard);
+        else
+          due = any_due (nested.blocks, u.children{nested.core}.clock_ids, guard);
+        endif
+        lines{end+1} = sprintf ('  if(%s)%s', due, copy);
       endfor
     case 'disable'
       if (isempty (g)), return; endif

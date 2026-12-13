@@ -98,7 +98,8 @@ function gating = analyse (source, descriptor)
     endfor
   endfor
   types = {flat.blocks.type};
-  gating = ob_conditional_gating (types, flat.sample_times, edges, out_blocks, flat);
+  gating = ob_conditional_gating (types, flat.sample_times, edges, out_blocks, flat, ...
+                                  ob_is_resettable_mode (descriptor.options.mode));
   gating.out_blocks = out_blocks;
   gating.rates = double (flat.sample_times);
   gating.delayed = strcmp (types, 'Unit Delay') | strcmp (types, 'Discrete Integrator');

@@ -65,8 +65,8 @@ function lines = ob_emit_c_conditional (root, times)
     % (ob_conditional_gating).
     u.gating=[];
     if(!u.root&&(strcmp(u.options.mode,'enabled')||ob_is_resettable_mode(u.options.mode)))
-      u.gating=ob_conditional_gating(u.types,u.flat.sample_times,u.edges,u.out_ids,u.flat);
-      if(!any(u.gating.clocked)),u.gating=[];endif
+      u.gating=ob_conditional_gating(u.types,u.flat.sample_times,u.edges,u.out_ids,u.flat,ob_is_resettable_mode(u.options.mode));
+      if(!any(u.gating.clocked)&&all(cellfun(@isempty,u.gating.nested))),u.gating=[];endif
     endif
     add(sprintf('enum { %s=%d,%s=%d,%s=%d,%s=%d,%s=%d,%s=%d };', ...
       cn(u,'BLOCK_COUNT'),u.n,cn(u,'VALUE_COUNT'),u.value_count,cn(u,'STATE_COUNT'),u.state_count, ...
@@ -398,7 +398,7 @@ function lines = ob_emit_c_conditional (root, times)
     add(sprintf('static int %sclock_process(%s *m,double time,const double *input,int major,double interval,const ob_clock_frame *frame){',p,t), ...
         '  if(!frame)return OB_BAD_ARGUMENT;');
     emit_clock_commits(u,'major');emit_clock_masks(u,'major');
-    add(sprintf('  int status=%seval(m,time,m->state,m->value,0,input,hit,m,interval,major?OB_INTERVAL_INHERITED:OB_INTERVAL_ELAPSED,frame);',p), ...
+    add(sprintf('  int status=%seval(m,time,m->state,m->value,0,input,hit,m,interval,major&&interval>0.0?OB_INTERVAL_INHERITED:OB_INTERVAL_ELAPSED,frame);',p), ...
         '  if(status!=OB_OK)return status;');
     emit_clock_captures(u);
     for id=reshape(find(u.clock_ids>0),1,[])
@@ -438,7 +438,7 @@ function lines = ob_emit_c_conditional (root, times)
       add('    active=1;');
     else
       add('    active=control>0.0;');
-      if(strcmp(u.options.states,'reset')),add('    reset=active&&!m->was_enabled;');endif
+      if(strcmp(u.options.states,'reset')),add('    reset=active&&(!m->was_enabled||m->reset_pending);if(reset)m->reset_pending=0;');endif
       add(sprintf('    if(!active&&m->was_enabled&&m->initialized){%ssuspend(m,time);',p));
       lines=[lines ob_conditional_c_gate(u,'disable')];
       add('    }','    if(active){');
@@ -469,12 +469,7 @@ function lines = ob_emit_c_conditional (root, times)
     for id=reshape(find(u.numeric_state),1,[])
       add(sprintf('  memcpy(m->state+%d,%sp%d,%d*sizeof(double));',u.state_offsets(id),p,id,u.sizes(id)));
     endfor
-    for id=1:u.n
-      if(!isempty(u.children{id}))
-        reset_function='ancestor_reset';
-        add(sprintf('  %s%s(&m->child_%d,time);',u.children{id}.prefix,reset_function,id));
-      endif
-    endfor
+    lines=[lines ob_conditional_c_gate(u,'init_children')];
     add('  m->time=time;m->start_time=time;m->initialized=1;');
   endfunction
 
@@ -559,7 +554,7 @@ function lines = ob_emit_c_conditional (root, times)
     endif
     if(strcmp(u.options.mode,'enabled'))
       add('  active=control>0.0;');
-      if(strcmp(u.options.states,'reset')),add('  reset=active&&!m->was_enabled;');endif
+      if(strcmp(u.options.states,'reset')),add('  reset=active&&(!m->was_enabled||m->reset_pending);if(reset)m->reset_pending=0;');endif
       add(sprintf('  if(!active&&m->was_enabled&&m->initialized)%ssuspend(m,time);',p), ...
           '  m->was_enabled=active;');
       emit_reset_block(u,'active');

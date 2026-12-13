@@ -317,8 +317,33 @@ contains six Simulink traces for the Unit Delay cases in `test_ob_external_input
 calculated values with all three reset modes and zero crossings on and off.
 The standalone C suite compares the generated traces with Octave.
 
-Current limitations include continuous resettable bodies, conditional
-descendants within a resettable body,
+#### Enabled child inside a resettable subsystem
+
+A sampled enabled child can keep or restart its discrete state when the
+parent detects a reset. Set the child's `execution.states` to `'held'` to
+keep the state, or `'reset'` to restart at the next active evaluation.
+When the enable signal stays high, that evaluation occurs on the reset hit.
+While disabled, the child's `execution.outputs` independently selects
+whether each output holds its last value or returns to its initial value.
+An output driven by a slow Unit Delay waits for that clock's next hit.
+
+For example, suppose the delay starts at −5, its input starts at 10 and
+increases by one each second, and the parent resets at 2 seconds while
+the enable signal stays high. At 2 seconds the inherited delay outputs 11
+with held states and −5 with reset states. If the delay runs at `[2 1]`,
+the parent Outport holds its own initial value until the first hit at
+1 second, even if the child has a different initial output.
+
+Run [`reference_ob_reset_enabled`](../tests/reference/reference_ob_reset_enabled.m)
+in MATLAB with no argument, then with `'2'` and `'[2 1]'`. Each call
+returns eight Simulink traces covering the two state policies, two output
+policies and resets while enabled or disabled. `test_ob_advanced_simulink`
+checks the same scenarios with zero-crossing detection on and off.
+
+Current limitations include continuous resettable bodies, trigger and
+reset ports nested inside resettable bodies, continuous enable controls
+inside resettable bodies, clock propagation through intermediate
+expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
 treated as a direct dependency). Full sample-time propagation remains a gap.

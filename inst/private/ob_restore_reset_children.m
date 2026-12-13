@@ -1,4 +1,4 @@
-function runtime = ob_restore_reset_children (runtime, previous)
+function runtime = ob_restore_reset_children (runtime, previous, parent_reset)
   % An ancestor reset rebuilt this runtime from fresh conditional states.
   % Enabled and combined descendants keep their whole context: their own
   % enable policy applies at the next accepted activation, and a combined
@@ -18,6 +18,9 @@ function runtime = ob_restore_reset_children (runtime, previous)
     enabled = strcmp(options.mode,'enabled') || ob_is_combined_mode(options.mode);
     seen = isfield(old,'trigger_seen') && old.trigger_seen;
     if (enabled && (old.initialized || isfield(old,'reset_seed') || seen))
+      % A Reset port also restarts a reset-policy Enable that stays high.
+      % Preserve its output until it executes, including while disabled.
+      if (parent_reset && strcmp (options.states, 'reset')), old.reset_pending = true; endif
       runtime.states{id} = old;
       continue;
     elseif (old.initialized)

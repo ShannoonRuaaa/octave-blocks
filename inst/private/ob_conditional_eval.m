@@ -60,7 +60,9 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     endif
   elseif (strcmp (options.mode, 'enabled'))
     active = control > 0;
-    reset = active && ! state.was_enabled && strcmp (options.states, 'reset');
+    pending = isfield (state, 'reset_pending') && state.reset_pending;
+    reset = active && (! state.was_enabled || pending) && strcmp (options.states, 'reset');
+    if (reset && pending), state.reset_pending = false; endif
     if (!active && state.was_enabled && state.initialized)
       state.child = ob_suspend_enabled(state.child,time);
       if (isfield (state, 'reset_due')), state.reset_due = reset_ports (descriptor); endif
@@ -119,7 +121,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     % to their port shapes from the start (ob_expand_initial_outputs).
     child = model; child.inputs = signals; child = ob_expand_initial_outputs (child);
     reset_source = [];
-    if (reset && state.initialized && !resettable), reset_source = state.child;
+    if (reset && state.initialized), reset_source = state.child;
     elseif (isfield(state,'reset_seed')), reset_source = state.reset_seed; endif
     if (clocked)
       state = ob_conditional_buffers ('init', state, child, descriptor, time, events, major, reset_source);

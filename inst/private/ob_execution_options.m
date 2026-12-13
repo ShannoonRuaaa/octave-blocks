@@ -80,22 +80,12 @@ function options = ob_execution_options (model, check_body = true)
   endif
   if (check_body && ! strcmp (options.mode, 'virtual'))
     require_body (model, strcmp (options.mode, 'enabled'), ob_is_resettable_mode (options.mode));
-    if (ob_is_resettable_mode(options.mode)), require_virtual_descendants (model); endif
   endif
-endfunction
-
-function require_virtual_descendants (model)
-  for id = reshape(find(strcmp({model.blocks.type},'Subsystem')),1,[])
-    child = model.blocks(id).value;
-    if (!strcmp(ob_execution_mode(child),'virtual'))
-      error ('ob_execution_options: resettable bodies currently allow only virtual descendants');
-    endif
-    require_virtual_descendants(child);
-  endfor
 endfunction
 
 function require_body (model, continuous, resettable)
   if (! continuous && any (ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'})))
+    if (resettable), error ('ob_execution_options: resettable bodies require discrete blocks'); endif
     error ('ob_execution_options: triggered bodies require discrete blocks; continuous Integrator is not supported');
   endif
   rates = ob_sample_times (model);
@@ -106,10 +96,13 @@ function require_body (model, continuous, resettable)
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     child_options = ob_execution_options (child, false);
+    if (resettable && (! any (strcmp (mode, {'virtual','enabled'})) || ! strcmp (child_options.control, 'sampled')))
+      error ('ob_execution_options: resettable bodies allow only virtual and sampled enabled descendants');
+    endif
     if (! continuous && strcmp (child_options.control, 'continuous'))
       error ('ob_execution_options: continuous controls cannot execute inside a triggered body');
     endif
     require_body (child, continuous && any (strcmp (mode, {'virtual','enabled'})), ...
-                  (resettable && strcmp (mode, 'virtual')) || (continuous && ob_is_resettable_mode (mode)));
+                  resettable || (continuous && ob_is_resettable_mode (mode)));
   endfor
 endfunction

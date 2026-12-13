@@ -41,7 +41,7 @@ function lines = ob_emit_c_event_child (u)
     endif
     add(sprintf('  hit[%d]=!frame->reconcile&&(%s);',id-1,condition));
   endfor
-  add(sprintf('  int status=%seval(m,time,m->state,m->value,0,input,hit,m,interval,major?OB_INTERVAL_INHERITED:OB_INTERVAL_ELAPSED,frame);',p), ...
+  add(sprintf('  int status=%seval(m,time,m->state,m->value,0,input,hit,m,interval,major&&interval>0.0?OB_INTERVAL_INHERITED:OB_INTERVAL_ELAPSED,frame);',p), ...
       '  if(status!=OB_OK)return status;');
   for id = delayed(u.clock_ids(delayed)>0)
     source=u.sources{id}; o=u.state_offsets(id); n=u.sizes(id);
@@ -65,10 +65,7 @@ function lines = ob_emit_c_event_child (u)
   for id = reshape(find(u.numeric_state),1,[])
     add(sprintf('  memcpy(m->state+%d,%sp%d,%d*sizeof(double));',u.state_offsets(id),p,id,u.sizes(id)));
   endfor
-  for id = 1:u.n
-    child=u.children{id};
-    if (!isempty(child)), add(sprintf('  %sancestor_reset(&m->child_%d,time);',child.prefix,id)); endif
-  endfor
+  add (ob_conditional_c_gate (u, 'init_children'){:});
   % Blocks sharing an Outport's buffer start from its held value.
   add (ob_conditional_c_gate (u, 'init', '!frame->reconcile&&'){:});
   add('  m->time=time;m->start_time=frame->origin;m->initialized=1;', ...
@@ -103,7 +100,7 @@ function lines = ob_emit_c_event_child (u)
       add('    }',sprintf('    if(previous&&!active&&m->initialized)%ssuspend(m,time);',p));
     endif
     if (strcmp(u.options.states,'reset'))
-      add('    reset=active&&!previous;', ...
+      add('    reset=active&&(!previous||m->reset_pending);if(reset)m->reset_pending=0;', ...
           '    if(reset){m->continuous_elapsed=0.0;m->advance_interval=0.0;}');
     endif
     disable = ob_conditional_c_gate (u, 'disable');

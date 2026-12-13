@@ -126,7 +126,7 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
     endif
   endfor
   if (!isempty(reset_source))
-    runtime = ob_restore_reset_children(runtime,reset_source);
+    runtime = ob_restore_reset_children (runtime, reset_source, ob_is_resettable_mode (ob_execution_mode (model)));
   endif
   runtime = process_hits (runtime, runtime.time, major, [], events);
   if (embedded), runtime.major_current = runtime.current; endif

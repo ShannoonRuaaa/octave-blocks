@@ -9,7 +9,12 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
       actual = dlmread(fullfile(directory,[cases(k).name '.csv']),',',1,0);
       assert(isequal(size(actual),size(expected)));
       assert(all(isfinite(actual(:))));
-      assert(max(abs(actual(:)-expected(:))./(1+abs(expected(:)))) < 1e-8);
+      [err, index] = max (abs(actual(:)-expected(:))./(1+abs(expected(:))));
+      if (err >= 1e-8)
+        [row, col] = ind2sub (size (expected), index);
+        error ('%s at row %d column %d: generated %.17g, expected %.17g', ...
+               cases(k).name, row, col, actual(index), expected(index));
+      endif
     endfor
     fprintf('combined generated C: %d cases passed\n',numel(cases));
     return;

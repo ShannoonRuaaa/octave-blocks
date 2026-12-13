@@ -256,6 +256,23 @@ function test_ob_conditional ()
   invalid.blocks(3).value.sample_times = [0 0;1 0;0 0];
   invalid.blocks(3).value.execution.mode = 'rising';
   assert_error (@() ob_validate_model(invalid), 'inherit its execution clock');
+  % A sampled reset allows discrete enabled descendants only.
+  inner = ob_subsystem_template ();
+  inner.execution = struct ('mode', 'enabled');
+  outer = wrap_child (inner);
+  outer.execution = struct ('mode', 'reset_rising');
+  ob_execution_options (outer);
+  for mode = {'rising', 'reset_falling'}
+    invalid = outer;
+    invalid.blocks(3).value.execution.mode = mode{1};
+    assert_error (@() ob_execution_options(invalid), 'virtual and sampled enabled');
+  endfor
+  invalid = outer;
+  invalid.blocks(3).value.execution.control = 'continuous';
+  assert_error (@() ob_execution_options(invalid), 'virtual and sampled enabled');
+  invalid = outer;
+  invalid.blocks(3).value.blocks(2).type = 'Integrator';
+  assert_error (@() ob_execution_options(invalid), 'resettable bodies require discrete blocks');
   invalid = ob_conditional_example ();
   invalid.blocks(3).value.execution.initial_outputs = {zeros(2)};
   assert_error (@() ob_run(invalid,0:6), 'initial output shape');

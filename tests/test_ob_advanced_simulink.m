@@ -133,6 +133,64 @@ function cases = test_ob_advanced_simulink ()
           struct('zero_crossings',zc),expected,1e-12);
     endfor
   endfor
+  % Simulink R2026b, reference_ob_reset_enabled. The parent resets at
+  % 2 (enabled) or 4 (disabled). Each pair of rows varies the reset time.
+  inner = ob_subsystem_template ();
+  inner.blocks(2).type = 'Unit Delay'; inner.blocks(2).value = -5;
+  outer = ob_subsystem_template ();
+  outer.execution = struct ('mode', 'reset_rising');
+  outer.blocks(2).type = 'Subsystem';
+  outer.blocks(4) = outer.blocks(1); outer.blocks(4).value = 2;
+  outer.edges = [1 1 2 1; 4 1 2 2; 2 1 3 1];
+  traces = [-5 10 11 11 11 12 15 16 17;
+            -5 10 11 11 11 12 15 16 17;
+            -5 10 11 -9 -9 12 15 16 17;
+            -5 10 11 -9 -9 12 15 16 17;
+            -5 10 -5 -5 -5 -5 15 16 17;
+            -5 10 11 11 11 -5 15 16 17;
+            -5 10 -5 -9 -9 -5 15 16 17;
+            -5 10 11 -9 -9 -5 15 16 17];
+  slow = [-5 -5 10 10 10 10 12 12 16;
+          -5 -5 10 10 10 10 12 12 16;
+          -5 -5 10 10 -9 -9 12 12 16;
+          -5 -5 10 10 -9 -9 12 12 16;
+          -5 -5 -5 -5 -5 -5 -5 -5 16;
+          -5 -5 10 10 10 10 -5 -5 16;
+          -5 -5 -5 -5 -9 -9 -5 -5 16;
+          -5 -5 10 10 -9 -9 -5 -5 16];
+  shifted = [0 -5 -5 -5 -5 11 11 15 15;
+             0 -5 -5 -9 -9 11 11 15 15;
+             0 -5 -5 -5 -5 -5 -5 15 15;
+             0 -5 -5 -9 -9 -5 -5 15 15];
+  k = 0;
+  for states = {'held','reset'}
+    for outputs = {'held','reset'}
+      inner.execution = struct ('mode','enabled','states',states{1}, ...
+                                'outputs',outputs{1},'initial_outputs',{{-9}});
+      outer.blocks(2).value = inner;
+      model = wrap_step_model (outer, [0 0 0]);
+      model.blocks(1).type = 'Inport'; model.blocks(1).value = 1;
+      model.blocks(4) = model.blocks(1); model.blocks(4).value = 2;
+      model.blocks(5) = model.blocks(1); model.blocks(5).value = 3;
+      model.edges = [1 1 2 1; 4 1 2 2; 5 1 2 3; 2 1 3 1];
+      for at = [2 4]
+        k += 1;
+        model.inputs = {ob_input_signal(0:8,(10:18)'), ob_input_signal([0 3 5],[1;0;1]), ...
+                        ob_input_signal([0 at],[0;1])};
+        for zc = [false true]
+          add (sprintf('nested_reset_%s_%s_%d_%d',states{1},outputs{1},at,zc), ...
+               model, [0 8 1], struct('zero_crossings',zc), traces(k,:)', 0);
+          timed = model;
+          timed.blocks(2).value.blocks(2).value.sample_times = [0 0; 2 0; 0 0];
+          add (sprintf('nested_slow_%d_%d',k,zc), timed, [0 8 1], ...
+               struct('zero_crossings',zc), slow(k,:)', 0);
+          timed.blocks(2).value.blocks(2).value.sample_times(2,2) = 1;
+          add (sprintf('nested_shifted_%d_%d',k,zc), timed, [0 8 1], ...
+               struct('zero_crossings',zc), shifted(ceil(k/2),:)', 0);
+        endfor
+      endfor
+    endfor
+  endfor
   nested=wrap_time_model(ob_state_space(-2,4,1,0));
   nested.blocks(1).type='Inport'; nested.blocks(1).value=1;
   nested.blocks(2).value.execution=struct('mode','enabled');

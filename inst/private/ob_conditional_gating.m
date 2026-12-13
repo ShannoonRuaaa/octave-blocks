@@ -1,4 +1,4 @@
-function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat)
+function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, resettable = false)
   % When the numbered Outports of an enabled body with inner clocks take new
   % values, and which clocked blocks share an Outport's buffer.  Simulink
   % runs each Outport at the sample time it inherits from its source, so it
@@ -57,6 +57,8 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat)
   gating.port_every = false (1, count);
   gating.shared = zeros (1, count);
   gating.buffer_port = zeros (1, n);
+  gating.nested = cell (1, count);
+  children = cell (1, n);
   for p = 1:count
     [gating.port_blocks{p}, gating.port_every(p)] = walk (out_blocks(p));
     % Pure constants still publish at activation. With a clocked operand
@@ -69,6 +71,30 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat)
     endwhile
     if (clocked(b) && gating.buffer_port(b) == 0)
       gating.shared(p) = b; gating.buffer_port(b) = p;
+    elseif (resettable && strcmp (types{b}, 'Conditional Output'))
+      % A direct copy of a clocked enabled output publishes at the
+      % child's rate. Until its first hit the parent holds its own IC.
+      core = sources{b}; port = flat.blocks(b).value;
+      if (isempty (children{core}))
+        body = flat.blocks(core).value;
+        [sub, map] = ob_compile_model (body, true);
+        outs = find (strcmp ({body.blocks.type}, 'Outport'));
+        ids = zeros (1, numel (outs));
+        for item = map
+          if (isscalar (item.path) && any (outs == item.path))
+            ids(body.blocks(item.path).value) = item.outputs(1);
+          endif
+        endfor
+        subgate = ob_conditional_gating ({sub.blocks.type}, sub.sample_times, sub.edges, ids, sub);
+        subgate.rates = sub.sample_times;
+        children{core} = subgate;
+      endif
+      subgate = children{core};
+      if (! subgate.port_every(port))
+        blocks = subgate.port_blocks{port};
+        gating.nested{p} = struct ('core', core, 'blocks', blocks, 'rates', subgate.rates(blocks,:));
+        gating.port_every(p) = false;
+      endif
     endif
   endfor
 
