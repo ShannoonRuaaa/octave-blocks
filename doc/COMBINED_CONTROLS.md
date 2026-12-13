@@ -61,8 +61,9 @@ either) or by a trigger-only wrapper that has not fired yet, and they cover
 coincident enable and trigger edges. `test_ob_simulink_conditional` checks every record, and
 [CONDITIONAL.md](CONDITIONAL.md#matlab-and-simulink-evidence) lists the
 producers. A [combined child inside a resettable subsystem](CONDITIONAL.md#continuous-child-controls-inside-a-resettable-subsystem)
-has also been checked under Simulink ode45 and ode15s with Enable held high
-and with Enable rising between two trigger edges.
+has also been checked under Simulink ode45 and ode15s with Enable held high,
+rising between two trigger edges, and crossing zero at the same time as
+Trigger in both the same and opposite directions.
 
 For nested subsystems, MathWorks documents that the [child Enable setting
 takes precedence](https://www.mathworks.com/help/simulink/ug/enabled-subsystems.html).

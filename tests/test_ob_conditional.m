@@ -286,6 +286,22 @@ function test_ob_conditional ()
     hits = [.625 2.125];
     if (strcmp (item.name, 'reset_child_ramp')), hits = [.625 1.5625 2.125]; endif
     if (strcmp (item.name, 'reset_child_switched')), hits = [.625 1.25 2.125]; endif
+    if (startsWith (item.name, 'reset_child_coincident_'))
+      hits = [.625 .625 2.125 2.125];
+      if (startsWith (item.name, 'reset_child_coincident_plateau_'))
+        hits = [.625 .625 .875 .875 2.125 2.125 2.375 2.375];
+      endif
+      channels = repmat ([1 2], 1, numel (hits) / 2);
+      assert ([result.events.channel], channels);
+      for solver = {'ode45','ode15s'}
+        opts.solver = solver{1};
+        opts.reltol = 1e-8; opts.abstol = 1e-10;
+        adaptive = ob_run (item.model, 0:.25:3, opts);
+        assert (ob_scope_data (adaptive, 4), item.expected, 1e-6);
+        assert ([adaptive.events.time], hits, 1e-7);
+        assert ([adaptive.events.channel], channels);
+      endfor
+    endif
     assert ([result.events.time], hits, 1e-7);
   endfor
   for item = ob_reset_integrator_cases (true)

@@ -49,6 +49,23 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     state.was_enabled = true;
     active = true;
   elseif (combined)
+    % At a shared rising root both ports can be exactly zero. Let the
+    % positive departure qualify the edge once Enable is actually high.
+    shared_zero = strcmp (options.control, 'continuous') && control == 0 ...
+                  && state.previous_sign < 0 && inputs{end-1} == 0 ...
+                  && state.enable_sign < 0;
+    % An immediate falling departure belongs to the disabled arrival.
+    % A later departure after a shared zero plateau is a new edge.
+    if (strcmp (options.control, 'continuous'))
+      if (control == 0 && inputs{end-1} == 0 && state.previous_sign > 0 && state.enable_sign < 0)
+        state.zero_arrival = time;
+      elseif (isfield (state, 'zero_arrival') && (control != 0 || inputs{end-1} != 0))
+        if (control < 0 && inputs{end-1} > 0 && time - state.zero_arrival > 1e-11 * max (1, abs (time)))
+          state.last_falling = false;
+        endif
+        state = rmfield (state, 'zero_arrival');
+      endif
+    endif
     state = ob_conditional_control (model,state,inputs,time,events,false);
     if (isfield(state,'trigger_seen') && ! state.trigger_seen)
       % Simulink's Enabled and Triggered Subsystem never triggers on its first
@@ -60,6 +77,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
       state.trigger_seen = true;
     endif
     [state, edge] = trigger_edge (state,control,options.mode(9:end),options.control);
+    if (shared_zero), state.last_rising = false; endif
     active = state.was_enabled && edge;
     reset = active && isfield(state,'reset_pending') && state.reset_pending;
   elseif (continuous_enabled)

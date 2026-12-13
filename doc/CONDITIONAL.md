@@ -444,6 +444,32 @@ at 2.125 seconds captures the current time. [The Octave fixtures](../tests/ob_re
 also check a continuously varying parent reset at 1.5625 seconds against
 the analytical solution.
 
+Use `reference_ob_reset_child_control('ode45','Coincident')` or replace
+`ode45` with `ode15s` to reproduce six Simulink R2026b traces. Columns
+1–3 use identical linear Enable and Trigger signals. Columns 4–6 negate
+Enable. Each group tests rising, falling and either edge in that order.
+Only columns 1 and 3 capture the clock at 0.625 seconds and hold it
+through the parent reset. The other four stay at zero. In Octave Blocks,
+when both signals rise from negative values to exactly zero, Enable is
+still inactive. The move into positive values can fire the trigger once.
+The reference samples are 0.25 seconds apart, so they establish the
+output after each crossing, without sampling the exact root.
+
+For a quarter-second pause at zero, run the same six cases with this
+waveform in MATLAB. Both solvers capture 0.875 seconds in columns 1 and 3
+and 2.375 seconds in columns 5 and 6. Columns 2 and 4 stay at zero.
+
+```matlab
+w = [0 -1.25; .625 0; .875 0; 1.375 1; 2.125 0; 2.375 0; 3 -1.25];
+y = reference_ob_reset_child_control('ode45', 'Coincident', w);
+```
+
+For the falling trigger with rising Enable, Octave Blocks and generated C
+distinguish a pause from the numerical delay in locating a zero crossing
+using a time tolerance of `1e-11 * max(1, abs(t))` seconds. Shorter pauses
+can be treated as a single crossing. Very short pauses and large time
+offsets have not been compared with Simulink.
+
 Current limitations include clock propagation through intermediate
 expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control

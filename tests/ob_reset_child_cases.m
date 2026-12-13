@@ -65,4 +65,29 @@ function cases = ob_reset_child_cases ()
   model.edges = [1 1 3 1; 2 1 3 2; 6 1 3 3; 5 1 3 4; 3 1 4 1];
   model.inputs{3} = ob_input_signal ([0 3], [-1.25;1.75], [], 'linear');
   cases(end+1) = struct ('name','reset_child_switched','model',model,'expected',2.125 * (t >= 2.125));
+  % Simulink R2026b ode45 and ode15s, reference_ob_reset_child_control
+  % with 'Coincident'. Only the shared rising edge captures the clock.
+  for polarity = [1 -1]
+    model.inputs{3} = ob_input_signal ([0 1.375 3], polarity * [-1.25;1.5;-1.75], [], 'linear');
+    for edge = {'rising','falling','either'}
+      model.blocks(3).value.blocks(2).value.execution.mode = ['enabled_' edge{1}];
+      accept = polarity == 1 && ! strcmp (edge{1}, 'falling');
+      name = sprintf ('reset_child_coincident_%d_%s', polarity == 1, edge{1});
+      cases(end+1) = struct ('name',name,'model',model,'expected',accept * .625 * (t >= .625));
+    endfor
+  endfor
+  % The same six simulations with a quarter second at zero on each pass.
+  w = [0 -1.25;.625 0;.875 0;1.375 1;2.125 0;2.375 0;3 -1.25];
+  model.inputs{1} = ob_input_signal (w(:,1)', w(:,2), [], 'linear');
+  for polarity = [1 -1]
+    model.inputs{3} = ob_input_signal (w(:,1)', polarity * w(:,2), [], 'linear');
+    for edge = {'rising','falling','either'}
+      model.blocks(3).value.blocks(2).value.execution.mode = ['enabled_' edge{1}];
+      expected = zeros (size (t));
+      if (polarity == 1 && ! strcmp (edge{1}, 'falling')), expected(t > .875) = .875; endif
+      if (polarity == -1 && ! strcmp (edge{1}, 'rising')), expected(t > 2.375) = 2.375; endif
+      name = sprintf ('reset_child_coincident_plateau_%d_%s', polarity == 1, edge{1});
+      cases(end+1) = struct ('name',name,'model',model,'expected',expected);
+    endfor
+  endfor
 endfunction

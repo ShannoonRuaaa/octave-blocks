@@ -136,6 +136,15 @@ function lines = ob_emit_c_event_child (u)
     if (continuous_control), lifecycle='1'; else lifecycle='major&&!frame->reconcile'; endif
     add(sprintf('  if(!(%s))return OB_OK;',lifecycle));
     if(combined)
+      if (continuous_control)
+        add('  const int shared_zero=control==0.0&&m->previous_sign<0&&enable==0.0&&m->enable_sign<0;', ...
+            '  if(control==0.0&&enable==0.0&&m->previous_sign>0&&m->enable_sign<0){', ...
+            '    m->zero_arrival=time;m->zero_arrival_valid=1;', ...
+            '  }else if(m->zero_arrival_valid&&(control!=0.0||enable!=0.0)){', ...
+            '    if(control<0.0&&enable>0.0&&time-m->zero_arrival>1e-11*fmax(1.0,fabs(time)))m->last_falling=0;', ...
+            '    m->zero_arrival_valid=0;', ...
+            '  }');
+      endif
       add('  if(!isfinite(enable))return OB_NONFINITE;', ...
           '  const int enabled=enable>0.0;');
       if(strcmp(u.options.states,'reset')),add('  if(enabled&&!m->was_enabled)m->reset_pending=1;');endif
@@ -159,6 +168,7 @@ function lines = ob_emit_c_event_child (u)
     add(['  active=' active ';']);
     if (continuous_control)
       add('  if(sign!=m->previous_sign&&(rising||falling)){m->last_rising=rising;m->last_falling=falling;}');
+      if (combined), add('  if(shared_zero)m->last_rising=0;'); endif
     else
       add('  m->last_rising=rising;m->last_falling=falling;');
     endif

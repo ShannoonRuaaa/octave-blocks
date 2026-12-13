@@ -91,6 +91,9 @@ function lines = ob_emit_c_conditional (root, times)
     endif
     if(event_mode && !u.root)
       add('  int control_sign,active_since_valid;double continuous_elapsed,active_since;size_t executions;');
+      if (ob_is_combined_mode (u.options.mode) && strcmp (u.options.control, 'continuous'))
+        add('  int zero_arrival_valid;double zero_arrival;');
+      endif
     endif
     if (u.root), add('  ob_input_provider input_provider; ob_input_event input_event; void *input_user;'); endif
     if(u.root&&event_mode)
