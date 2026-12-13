@@ -40,6 +40,13 @@ Both versions used the revised benchmark. Earlier timings that included
 target discovery are not directly comparable. Visible window latency and
 operating system input handling can differ.
 
+The status line shows block parameters and sample rates, which stay fixed
+during a position-only drag. On a trusted move of the same block the editor
+keeps that text. An external edit forces a refresh. The Qt regression in
+`test_ob_editor_graphics` checks that moving a Unit Delay skips
+`ob_sample_times` and that an external period and offset change appears
+on the next motion.
+
 ## Wire routing (2026-11-26)
 
 Wires are routed as horizontal and vertical segments by

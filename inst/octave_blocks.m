@@ -595,6 +595,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   state = guidata (fig);
   provenance = get(fig,'__appdata__');
   revision = provenance.ob_external_revision;
+  trusted_state = provenance.ob_state_listener && ! provenance.ob_external_state;
   ax = state.axes;
   diagram = ob_model_at (state.model, state.path);
   % A selection changes neither snapshot. The listener detects external
@@ -602,8 +603,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   key = struct('current',ob_snapshot(state),'saved',state.saved);
   cached_selection = selection_only && isfield(state,'graphics') ...
       && all(isfield(state.graphics,{'draw_key','dirty'})) ...
-      && ((provenance.ob_state_listener && ! provenance.ob_external_state) ...
-          || isequal(state.graphics.draw_key,key));
+      && (trusted_state || isequal(state.graphics.draw_key,key));
   if (cached_selection), dirty = state.graphics.dirty;
   else
     dirty = false;
@@ -623,7 +623,13 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
   set (fig, "name", title_text);
-  set (state.status, "string", ob_status_text (state, diagram));
+  % Position is absent from the status text. Avoid revalidating the
+  % diagram's sample times on every motion of a sampled block.
+  if (! (geometry_only && trusted_state && ! isempty (motion) ...
+         && isfield (state, 'graphics') && isfield (state.graphics, 'selected') ...
+         && state.graphics.selected == state.selected))
+    set (state.status, "string", ob_status_text (state, diagram));
+  endif
   if (isfield(state,'graphics'))
     cache = state.graphics;
     valid = all(isfield(cache,{'incident','path','blocks','handles','diagram','selected', ...
