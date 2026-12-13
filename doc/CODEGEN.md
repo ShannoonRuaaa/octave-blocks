@@ -15,7 +15,7 @@ info = ob_codegen (ob_subsystem_example (), 'model.c', [0 10 0.1]);
 ```
 
 The export uses the whole root model, including nested subsystems, and requires
-`rk4` in simulation settings, or `ode45` for flat models (see
+`rk4` in simulation settings, or `ode45` for flat or purely sampled models (see
 [Adaptive ode45 export](#adaptive-ode45-export)); `ode15s` is interpreted only.
 It produces one C99 source file with a callable
 model API. Define `OB_STANDALONE` when compiling to add a CSV runner using the
@@ -218,11 +218,12 @@ Delete the cache directory to remove all builds.
 | Model | Exporter | Solvers |
 | --- | --- | --- |
 | Flat models: the blocks in the table above, including Transport Delay and Limited Integrator, root inputs, explicit clocks and virtual subsystems | flat `ob_codegen` | `rk4`, `ode45` |
-| Conditional subsystems (all modes and policies, nested, continuous bodies, inner clocks), multiple-output Functions, `zero_crossings=true`, continuous controls | typed `ob_codegen_conditional` | `rk4` |
+| Sampled conditional subsystems and multiple-output Functions without continuous states or events | typed `ob_codegen_conditional` | `rk4`, `ode45` (clock scheduling only) |
+| Typed models with continuous states, `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4` |
 | Function blocks whose function has no C mapping (user `.m` functions, shadowed builtins), in flat models only | flat, through `ob_external_call` | `rk4`, `ode45` |
 
-`ode15s`, `ode45` with typed models or zero crossings (so `control_zc_ode45`
-of the benchmark set), `ode45` with `reltol`, `abstol` or `maxstep` of a class
+`ode15s`, `ode45` with typed continuous states or events (including `control_zc_ode45`
+of the benchmark set), flat `ode45` with `reltol`, `abstol` or `maxstep` of a class
 other than double (`ob_run` then runs Octave's `ode45` in that class), user
 Functions anywhere in a typed model (inside or next to a conditional
 subsystem, with `zero_crossings=true`, or as a multiple-output Function),
@@ -695,9 +696,14 @@ so a compiled run follows the interpreted one step for step:
 - `integration_steps` (accelerated builds) counts accepted steps, as
   `ob_run` does; `info.solver` is `'ode45'`.
 
+Sampled conditional models such as `ob_enabled_multirate_example()` can
+keep `solver = 'ode45'` in standalone C and accelerator mode. The scheduler
+advances their discrete clocks. There are no differential equations to
+integrate. Adding an Integrator anywhere in this hierarchy or enabling
+zero crossings requires `rk4` for C export.
+
 `ode15s` (implicit, variable order, Jacobian updates) is rejected before an
-output file is replaced, as are `ode45` exports of typed models (the
-conditional/event exporter is RK4 only) and `ode45` exports whose `reltol`,
+output file is replaced, as are flat `ode45` exports whose `reltol`,
 `abstol` or `maxstep` is not a double (for example `single (1e-5)`): `ob_run`
 takes its Dormand-Prince path, which the C port reproduces, only for double
 settings, and otherwise runs Octave's `ode45` in the settings' class.
@@ -763,10 +769,8 @@ state or replaying past events.
 
 A model declaring `execution.control='continuous'` requires
 `zero_crossings=true`; omitting or disabling it fails before file replacement.
-Adaptive (ode45) C solver selection is also rejected before replacement for
-these typed exports; flat models may use it. Disabling
-events on a model with only sampled controls selects ordinary RK4 behavior;
-it does not assert equality with an event-enabled trajectory. General events,
+Event-enabled C export requires RK4. Disabling events on a model with
+sampled controls can change its trajectory. General events,
 adaptive solvers for typed exports and the broader gaps in
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) remain unfinished.
 

@@ -122,7 +122,7 @@ function test_ob_accelerate ()
     cases += 1;
 
     % Outside the subset: rejected before anything is compiled.
-    % ode15s has no C port; ode45 exists only on the flat path; the typed
+    % ode15s has no C port; ode45 integration exists only on the flat path; the typed
     % exporter rejects user Functions and Transport Delays.
     inner = ob_conditional_example ();
     inner.blocks(3).value.blocks(2).type = 'Function';
@@ -131,7 +131,7 @@ function test_ob_accelerate ()
     unsupported = {{dde.model, 0:0.1:1, struct('solver', 'ode15s'), 'solver ode15s'}, ...
                    {ob_control_example(), 0:0.1:1, struct('solver', 'ode45', 'zero_crossings', true), ...
                     'solver ode45 with conditional subsystems'}, ...
-                   {ob_conditional_example(), 0:1:3, struct('solver', 'ode45'), 'typed C exporter uses rk4'}, ...
+                   {ob_enabled_continuous_example(), 0:1:3, struct('solver', 'ode45'), 'typed C exporter uses rk4'}, ...
                    {inner, 0:1:3, struct(), 'ob_test_accel_double'}};
     for item = unsupported
       [model, t, options, fragment] = item{1}{:};
@@ -523,8 +523,9 @@ function cases = sample_models ()
   add ('ode45_limited_reset', reset, 0:0.1:3, ode45);
   add ('ode45_limited_level', gate, 0:0.1:3, ode45);
 
-  % Typed exporter (rk4).
+  % Typed exporter. A discrete child uses only the sample clock.
   add ('typed_conditional', ob_conditional_example (), 0:1:6);
+  add ('typed_sampled_ode45', ob_conditional_example (), 0:1:6, struct ('solver','ode45'));
   triggered = ob_conditional_example ();
   triggered.inputs = {ob_input_signal(0:9, [-1;0;1;0;0;1;-1;0;0;1])};
   triggered.blocks(3).value.execution.mode = 'either';
@@ -532,6 +533,7 @@ function cases = sample_models ()
   add ('typed_multioutput', ob_multioutput_example (), 0:1:3);
   add ('typed_enabled_continuous', ob_enabled_continuous_example (), 0:0.1:4);
   add ('typed_enabled_multirate', ob_enabled_multirate_example (), 0:0.1:3);
+  add ('typed_multirate_ode45', ob_enabled_multirate_example (), 0:.1:3, struct ('solver','ode45'));
   add ('typed_combined', ob_combined_control_example (), 0:0.1:4);
   add ('typed_zero_crossing', ob_zero_crossing_example (), 0:0.5:3, ...
        struct ('solver', 'rk4', 'zero_crossings', true, 'maxstep', 0.1));

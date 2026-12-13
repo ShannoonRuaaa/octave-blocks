@@ -1,13 +1,19 @@
 function info = ob_codegen_conditional (model, file, config, options = struct ())
   % Atomic bodies are typed recursive units, never flattened into double state.
   options = ob_solver_options (options);
-  if (!strcmp(options.solver,'rk4'))
-    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: C export requires rk4; adaptive solver code is not yet generated');
+  if (! strcmp (options.solver, 'rk4') && (! strcmp (options.solver, 'ode45') ...
+      || options.zero_crossings || ob_has_continuous_control (model)))
+    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: event and continuous control C export requires rk4');
   endif
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
   unit = ob_c_conditional_unit (model);
+  % The recursive count includes states hidden inside conditional children.
+  % Without states or events the clock scheduler has no ODE steps to take.
+  if (strcmp (options.solver, 'ode45') && unit.continuous_count > 0)
+    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: typed C export with continuous states requires rk4');
+  endif
   [unit, clocks] = ob_c_clock_inventory (unit);
   unit.clock_inventory = clocks;
   if (options.zero_crossings)
@@ -36,7 +42,7 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
     'offsets',unit.offsets,'value_count',unit.value_count,'state_count',unit.state_count, ...
     'continuous_state_count',unit.continuous_count, ...
     'clock_count',numel(clocks),'clocks',{clocks}, ...
-    'signal_map',{unit.signal_map},'solver','rk4', ...
+    'signal_map',{unit.signal_map},'solver',options.solver, ...
     'input_shapes',{cellfun(@(s) s.shape,inputs,'uniformoutput',false)}, ...
     'input_offsets',unit.input_offsets,'input_value_count',unit.input_count, ...
     'sample_times',unit.flat.sample_times, ...

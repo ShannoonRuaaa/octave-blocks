@@ -568,7 +568,11 @@ function test_ob_codegen (directory, conditional_references_only = false)
   assert_error (@() ob_codegen (invalid, protected), 'algebraic loop');
   assert (strcmp (fileread(protected), 'keep me'));
   assert_error (@() ob_codegen (ob_example (), protected, [0 1 0.1], struct('solver','ode15s')), 'ode15s is interpreted only');
-  assert_error (@() ob_codegen (ob_conditional_example (), protected, [0 1 0.1], struct('solver','ode45')), 'requires rk4');
+  add_case ('sampled_enabled_ode45', ob_conditional_example (), [0 6 1], struct ('solver','ode45'));
+  add_case ('sampled_multirate_ode45', ob_enabled_multirate_example (), [0 3 .1], struct ('solver','ode45'));
+  continuous_child = ob_conditional_example ();
+  continuous_child.blocks(3).value.blocks(2).type = 'Integrator';
+  assert_error (@() ob_codegen (continuous_child, protected, [0 1 0.1], struct('solver','ode45')), 'requires rk4');
   assert_error (@() ob_codegen (ob_zero_crossing_example (), protected, [0 1 0.1], ...
                                 struct('solver','ode45','zero_crossings',true)), 'requires rk4');
   % ob_run reproduces Octave's ode45 in C arithmetic only for double settings.

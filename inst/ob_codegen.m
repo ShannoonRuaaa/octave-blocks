@@ -16,7 +16,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   config   [start stop step] output grid for the standalone runner
   %            (default [0 10 0.1]).
   %   options  Optional solver settings struct, as for ob_run.  solver
-  %            must be rk4, or ode45 for flat models (default rk4).
+  %            rk4 (default), or ode45 for flat or purely sampled models.
   %   build    Internal build options (see below).
   %
   % Outputs:
@@ -46,8 +46,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 Octave function); the output shape is fixed and the
   %                 source does not compile without that host function
   %
-  % options.solver may be rk4 or ode45 (flat models only; see
-  % ob_c_ode45_lines); ode15s is rejected.
+  % Only flat models integrate with ode45. Purely discrete models can
+  % retain that solver setting without an integration step.
   config = ob_validate_config (config);
   options = ob_solver_options (options);
   build = build_options (build, config);
@@ -77,7 +77,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   types = {flat.blocks.type};
   if (any (ismember (types, {'Conditional Subsystem', 'Multiple Function'})))
     reject_typed (model, options);
-    info = ob_codegen_conditional (model, file, config); return;
+    info = ob_codegen_conditional (model, file, config, options); return;
   endif
   if (adaptive && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                      && isa (options.maxstep, 'double')))
@@ -600,12 +600,6 @@ function reject_typed (model, options)
   if (isstruct (model) && isscalar (model) && isfield (model, 'blocks') ...
       && isstruct (model.blocks) && isfield (model.blocks, 'type'))
     ob_require_runtime_support (model, options, 'ob_codegen_conditional');
-  endif
-  % The adaptive C integrator exists only on the flat path.
-  if (! strcmp (options.solver, 'rk4'))
-    error ('ob_codegen:UnsupportedSolver', ['ob_codegen: the conditional/event C exporter requires rk4; ode45 C export ' ...
-            'supports flat models without conditional subsystems, multiple-output Functions ' ...
-            'or zero crossings']);
   endif
 endfunction
 

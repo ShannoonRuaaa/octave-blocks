@@ -34,10 +34,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % Covered: flat models with solver rk4 or ode45 (ob_codegen's flat path,
   % including Transport Delay and Limited Integrator), and rk4 models that
   % need the typed recursive exporter (conditional subsystems, multiple-
-  % output Functions, zero_crossings=true).  Function blocks whose function
+  % output Functions, zero_crossings=true). Purely sampled typed models
+  % without events can also retain ode45. Function blocks whose function
   % has no C mapping (user .m functions) are evaluated by Octave through an
   % ob_external_call hook in flat models.  Everything else (ode15s, ode45
-  % with typed models, zero crossings or non-double tolerances, user
+  % with typed continuous states or events, flat ode45 with non-double tolerances, user
   % Functions in typed models, algebraic loops, ...) fails before
   % anything is compiled, with error identifier
   % octave_blocks:accelerate_unsupported; a missing compiler gives
@@ -481,9 +482,11 @@ function plan = require_subset (model, options)
           || ob_has_continuous_control (model) || options.zero_crossings;
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   if (typed)
-    if (! strcmp (options.solver, 'rk4'))
+    if (! strcmp (options.solver, 'rk4') && (options.zero_crossings ...
+        || ob_has_continuous_control (model) || ob_has_continuous (model)))
       unsupported (['solver %s with conditional subsystems, multiple-output Functions or ' ...
-                    'zero crossings is interpreted only; their typed C exporter uses rk4'], options.solver);
+                    'zero crossings needs simulation without continuous states or events; ' ...
+                    'the typed C exporter uses rk4 for those features'], options.solver);
     endif
     plan.exporter = 'typed';
     return;
