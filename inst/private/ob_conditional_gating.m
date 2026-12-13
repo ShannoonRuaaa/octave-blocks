@@ -21,6 +21,8 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
   %                with their own period ("gates");
   %   port_blocks  per port, the gates reached backward from it through
   %                blocks without a period of their own (row vectors);
+  %   nested       per resettable Outport, the child cores, gate indices
+  %                and rates contributing to the same expression;
   %   port_every   per port, true when some path instead ends at a source
   %                that may change at every evaluation of the body (Inport,
   %                Time, Integrator, inherited state, nested
@@ -60,10 +62,11 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
   gating.nested = cell (1, count);
   children = cell (1, n);
   for p = 1:count
-    [gating.port_blocks{p}, gating.port_every(p)] = walk (out_blocks(p));
-    % Pure constants still publish at activation. With a clocked operand
-    % they inherit its hits instead of publishing a partial expression.
-    if (isempty (gating.port_blocks{p})), gating.port_every(p) = true; endif
+    % The walk collects both local clocks and nested output proxies.
+    % A changing parent input overrides all slower operands.
+    [drivers, every] = walk (out_blocks(p));
+    gating.port_blocks{p} = drivers(clocked(drivers));
+    gating.port_every(p) = every || isempty (drivers);
     % The block that writes this port's buffer: follow plain copies.
     b = out_blocks(p);
     while (any (strcmp (types{b}, {'Outport', 'Inport'})) && isscalar (sources{b}))
@@ -72,18 +75,8 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
     if (clocked(b) && gating.buffer_port(b) == 0)
       gating.shared(p) = b; gating.buffer_port(b) = p;
     endif
-    if (! resettable), continue; endif
-    % Gains inherit a single source clock but own their output buffer.
-    % Trace them only for timing, after the direct sharing check above.
-    % Bound the walk even for an algebraic feedback cycle.
-    for depth = 1:n
-      if (! isscalar (sources{b}) || ! any (strcmp (types{b}, {'Gain','Outport','Inport'})))
-        break;
-      endif
-      b = sources{b};
-    endfor
-    if (strcmp (types{b}, 'Conditional Output'))
-      % Until the child's first hit the parent holds its own IC.
+    if (gating.port_every(p)), continue; endif
+    for b = drivers(! clocked(drivers))
       core = sources{b}; port = flat.blocks(b).value;
       if (isempty (children{core}))
         body = flat.blocks(core).value;
@@ -100,12 +93,15 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
         children{core} = subgate;
       endif
       subgate = children{core};
-      if (! subgate.port_every(port))
-        blocks = subgate.port_blocks{port};
-        gating.nested{p} = struct ('core', core, 'blocks', blocks, 'rates', subgate.rates(blocks,:));
-        gating.port_every(p) = false;
+      if (subgate.port_every(port))
+        gating.port_every(p) = true;
+        gating.nested{p} = [];
+        break;
       endif
-    endif
+      blocks = subgate.port_blocks{port};
+      entry = struct ('core', core, 'blocks', blocks, 'rates', subgate.rates(blocks,:));
+      gating.nested{p} = [gating.nested{p} entry];
+    endfor
   endfor
 
   function [blocks, every] = walk (b)
@@ -114,7 +110,7 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
     % algebraic loops finite).
     if (state(b) == 2), blocks = memo_blocks{b}; every = memo_every(b); return; endif
     if (state(b) == 1), blocks = zeros (1, 0); every = false; return; endif
-    if (clocked(b))
+    if (clocked(b) || (resettable && strcmp (types{b}, 'Conditional Output')))
       blocks = b; every = false;
     elseif (fixed(b))
       blocks = zeros (1, 0); every = false;

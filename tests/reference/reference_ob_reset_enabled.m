@@ -1,6 +1,8 @@
-function traces = reference_ob_reset_enabled(period, port, gain)
+function traces = reference_ob_reset_enabled(period, port, expression)
 % Reproduce nested reset cases in test_ob_advanced_simulink.
 % Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
+% A numeric third argument inserts a Gain. For an enabled child, a string
+% adds a Sum with 'constant', 'input' or a second child's sample time.
   if nargin == 0, period = '-1'; end
   if nargin < 2, port = 'Enable'; end
   switch port
@@ -35,8 +37,25 @@ function traces = reference_ob_reset_enabled(period, port, gain)
   end
   if nargin < 3
     add_line(s, 'E/1', 'Out1/1');
+  elseif ischar(expression) && strcmp(port, 'Enable')
+    add_block('simulink/Math Operations/Sum', [s '/Sum'], 'Inputs','++');
+    add_line(s, 'E/1', 'Sum/1');
+    if strcmp(expression, 'constant')
+      add_block('simulink/Sources/Constant', [s '/Bias'], 'Value','3');
+      add_line(s, 'Bias/1', 'Sum/2');
+    elseif strcmp(expression, 'input')
+      add_line(s, 'In1/1', 'Sum/2');
+    else
+      add_block(e, [s '/Other']);
+      set_param([s '/Other/D'], 'SampleTime',expression, 'InitialCondition','-7');
+      set_param([s '/Other/Out1'], 'InitialOutput','-11');
+      add_line(s, 'In1/1', 'Other/1');
+      add_line(s, 'Gate/1', 'Other/Enable');
+      add_line(s, 'Other/1', 'Sum/2');
+    end
+    add_line(s, 'Sum/1', 'Out1/1');
   else
-    add_block('simulink/Math Operations/Gain', [s '/Scale'], 'Gain', num2str(gain));
+    add_block('simulink/Math Operations/Gain', [s '/Scale'], 'Gain', num2str(expression));
     add_line(s, 'E/1', 'Scale/1');
     add_line(s, 'Scale/1', 'Out1/1');
   end

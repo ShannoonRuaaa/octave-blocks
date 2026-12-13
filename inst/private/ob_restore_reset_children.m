@@ -22,10 +22,13 @@ function runtime = ob_restore_reset_children (runtime, previous, parent_reset)
       % A Reset port also restarts a reset-policy Enable that stays high.
       % State reset waits for execution, independent of each port policy.
       if (parent_reset && strcmp (options.states, 'reset')), old.reset_pending = true; endif
-      % A combined child may stay enabled without firing. Reset its
-      % reset-policy ports now, before any coincident trigger publishes.
-      if (parent_reset && ob_is_combined_mode (options.mode))
-        old = ob_conditional_disabled_reset (old, descriptor, runtime.time);
+      % A faster reader sees reset-policy outputs immediately, even
+      % between child ticks. A coincident execution can overwrite them.
+      if (parent_reset)
+        mask = ob_conditional_reset_ports (options);
+        initial = options.initial_outputs;
+        if (isfield (old, 'initial_outputs')), initial = old.initial_outputs; endif
+        old.outputs(mask) = initial(mask);
       endif
       runtime.states{id} = old;
       continue;

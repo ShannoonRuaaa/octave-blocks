@@ -29,7 +29,7 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
       if (strcmp (child.options.states, 'reset'))
         lines{end+1} = sprintf ('  if(m->child_%d.initialized)m->child_%d.reset_pending=1;', id, id);
       endif
-      if (ob_is_combined_mode (child.options.mode))
+      if (strcmp (child.options.mode, 'enabled') || ob_is_combined_mode (child.options.mode))
         % Parent reset precedes any coincident trigger, independently of
         % whether the enable level changed (ob_restore_reset_children).
         for port = find (ob_conditional_reset_ports (child.options))
@@ -72,13 +72,14 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
                         u.out_offsets(port), u.offsets(u.out_ids(port)), u.out_sizes(port));
         if (isempty (g) || g.port_every(port)), lines{end+1} = ['  ' copy]; continue; endif
         if (strcmp (part, 'flow')), continue; endif
-        nested = g.nested{port};
-        if (isempty (nested))
-          due = any_due (g.port_blocks{port}, u.clock_ids, guard);
-        else
-          due = any_due (nested.blocks, u.children{nested.core}.clock_ids, guard);
+        terms = {};
+        if (! isempty (g.port_blocks{port}))
+          terms{end+1} = any_due (g.port_blocks{port}, u.clock_ids, '');
         endif
-        lines{end+1} = sprintf ('  if(%s)%s', due, copy);
+        for nested = g.nested{port}
+          terms{end+1} = any_due (nested.blocks, u.children{nested.core}.clock_ids, '');
+        endfor
+        lines{end+1} = sprintf ('  if(%s(%s))%s', guard, strjoin (terms, '||'), copy);
       endfor
     case 'disable'
       if (isempty (g)), return; endif

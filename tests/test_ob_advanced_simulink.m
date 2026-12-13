@@ -200,6 +200,14 @@ function cases = test_ob_advanced_simulink ()
           scaled.blocks(2).value.blocks(2).value.sample_times(2,2) = 0;
           add (sprintf('nested_gain_slow_%d_%d',k,zc), scaled, [0 8 1], ...
                struct('zero_crossings',zc), 2 * slow(k,:)', 0);
+          if (k == 3)
+            % Held state, reset output, parent reset at t=2 (between hits).
+            [sums, expected] = nested_sums (timed);
+            for j = 1:numel (sums)
+              add (sprintf ('nested_sum_%d_%d',j,zc), sums{j}, [0 8 1], ...
+                   struct ('zero_crossings',zc), expected(j,:)', 0);
+            endfor
+          endif
         endfor
       endfor
     endfor
@@ -270,6 +278,41 @@ function cases = test_ob_advanced_simulink ()
     endif
     cases(end+1) = struct('name',name,'model',model,'config',config,'options',options);
   endfunction
+endfunction
+
+function [models, expected] = nested_sums (model)
+  % Column 3 of reference_ob_reset_enabled('[2 1]', 'Enable', operand)
+  % for 'constant', 'input', '[2 1]', '2', '[4 1]' and '1'.
+  expected = [  0  -2  -2  -6  -6  14  14  18  18;
+                1   6   3   4   5  26  27  32  33;
+                0 -12 -12 -16 -16  22  22  30  30;
+              -16 -12   1   1   1  21  23  27  31;
+                0 -12 -12 -16 -16  22  22  26  26;
+              -16   5   2   2   2  23  26  31  32];
+  rates = [2 1; 2 0; 4 1; 1 0];
+  models = cell (1, rows (expected));
+  for j = 1:numel (models)
+    body = model.blocks(2).value;
+    body.blocks(5) = body.blocks(1);
+    body.blocks(5).type = 'Sum'; body.blocks(5).value = [];
+    body.edges = [1 1 2 1; 4 1 2 2; 2 1 5 1; 5 1 3 1];
+    if (j == 1)
+      body.blocks(6) = body.blocks(1);
+      body.blocks(6).type = 'Constant'; body.blocks(6).value = 3;
+      body.edges(end+1,:) = [6 1 5 2];
+    elseif (j == 2)
+      body.edges(end+1,:) = [1 1 5 2];
+    else
+      other = body.blocks(2).value;
+      other.blocks(2).value = -7;
+      other.execution.outputs = 'held'; other.execution.initial_outputs = {-11};
+      other.sample_times(2,:) = rates(j-2,:);
+      body.blocks(6) = body.blocks(2); body.blocks(6).value = other;
+      body.edges = [body.edges; 1 1 6 1; 4 1 6 2; 6 1 5 2];
+    endif
+    models{j} = model;
+    models{j}.blocks(2).value = body;
+  endfor
 endfunction
 
 function model = wrap_signal (sub, values)

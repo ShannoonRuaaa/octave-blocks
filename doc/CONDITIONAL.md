@@ -396,6 +396,31 @@ Run `reference_ob_reset_enabled('[2 1]', 'Enable', 2)` and
 `reference_ob_reset_enabled('2', 'Enable', 2)` to reproduce the single-Gain
 reference cases in Simulink R2026b.
 
+#### Sums of clocked child outputs
+
+A Sum in a resettable parent can combine several enabled child outputs.
+The parent publishes when any contributing clock fires. A constant adds
+no clock. A changing parent Inport makes the Sum follow the parent rate.
+The parent holds its own initial output until the first publication.
+
+On a parent reset, a child's reset-policy output returns to its initial
+value before any coincident child execution. A faster reader can see that
+change immediately. The child's state still follows its separate state
+policy. For example, take a child delay with period 2, offset 1, initial
+state −5, held state and reset output −9. Its parent resets at 2 seconds.
+
+| Parent expression | 0 s | 1 s | 2 s |
+| --- | ---: | ---: | ---: |
+| Child + 3 | 0 | −2 | −2 |
+| Child + input starting at 10 and rising by 1 each second | 1 | 6 | 3 |
+| Child + second delay with period 2, offset 0 and initial state −7 | −16 | −12 | 1 |
+
+Reproduce these rows with column 3 of
+`reference_ob_reset_enabled('[2 1]', 'Enable', operand)` in MATLAB.
+Use `'constant'`, `'input'` and `'2'` respectively. The second delay has
+held state and output. The tests also cover sibling clocks `'[2 1]'`,
+`'[4 1]'` and `'1'` with zero-crossing detection on and off.
+
 #### Triggered and resettable children
 
 A sampled resettable parent can contain a triggered or resettable child.
@@ -479,9 +504,8 @@ using a time tolerance of `1e-11 * max(1, abs(t))` seconds. Shorter pauses
 can be treated as a single crossing. Very short pauses and large time
 offsets have not been compared with Simulink.
 
-Current limitations include clock propagation through expressions other
-than Gain and plain port copies between a child Outport and its resettable
-parent's Outport,
+Current limitations include clock propagation across multiple nested
+conditional boundaries and feedback paths,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
 treated as a direct dependency). Full sample-time propagation remains a gap.
