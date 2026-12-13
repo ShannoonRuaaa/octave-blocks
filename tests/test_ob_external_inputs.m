@@ -397,6 +397,7 @@ function test_ob_external_inputs ()
     expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', '[1 1; 0 2]'), 'ob_simulink:InvalidParameter', 'nondecreasing');
     expect_id (@() sim ('fw', 'LoadExternalInput', 'maybe'), 'ob_simulink:InvalidParameter', 'LoadExternalInput');
     checked += nested_sources (accelerate);
+    checked += inherited_sources (accelerate);
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
     evalin ('base', 'clear ext_data ext_struct fw_data ext_frames ext_sequence');
@@ -511,6 +512,89 @@ function checked = nested_sources (accelerate)
       assert (fast.yout(:)', traces(k, :));
       checked += 1;
     endif
+  endfor
+endfunction
+
+function checked = inherited_sources (accelerate)
+  % Simulink R2026b, ode4 at 0.25 s. ext_sequence has rows 2, 4, 8.
+  checked = 0;
+  new_system ('inherited');
+  set_param ('inherited', 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '2');
+  add_block ('simulink/Sources/From Workspace', 'inherited/F', 'VariableName', 'ext_sequence', ...
+             'SampleTime', '-1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Cyclic repetition');
+  add_block ('simulink/Sinks/Out1', 'inherited/y');
+  add_line ('inherited', 'F/1', 'y/1');
+  out = sim ('inherited');
+  assert (out.yout(:)', [2 4 8 2 4 8 2 4 8]);
+  delete_line ('inherited', 'F/1', 'y/1');
+  add_block ('simulink/Math Operations/Gain', 'inherited/G', 'Gain', '1');
+  add_block ('simulink/Discrete/Unit Delay', 'inherited/D', 'SampleTime', '0.5');
+  add_line ('inherited', 'F/1', 'G/1');
+  add_line ('inherited', 'G/1', 'D/1');
+  add_line ('inherited', 'D/1', 'y/1');
+  out = sim ('inherited');
+  assert (out.yout(:)', [0 0 2 2 4 4 8 8 2]);
+  checked += 2;
+  if (accelerate)
+    fast = sim ('inherited', 'SimulationMode', 'accelerator');
+    assert (fast.SimulationMetadata.Accelerated);
+    assert (fast.yout, out.yout);
+    checked += 1;
+  endif
+  add_block ('simulink/Continuous/Integrator', 'inherited/I');
+  add_line ('inherited', 'G/1', 'I/1');
+  expect_id (@() sim ('inherited'), 'ob_simulink:UnsupportedFeature', 'conflicting consumer clocks');
+  delete_block ('inherited/D');
+  add_line ('inherited', 'I/1', 'y/1');
+  expect_id (@() sim ('inherited'), 'ob_simulink:InvalidParameter', 'discrete SampleTime');
+  set_param ('inherited/F', 'VariableName', '[0 2; 1 4; 2 8]', 'Interpolate', 'on', ...
+             'OutputAfterFinalValue', 'Holding final value');
+  area = [0 0.5625 1.25 2.0625 3 4.125 5.5 7.125 9];
+  for solver = {'ode4', 'ode45'}
+    out = sim ('inherited', 'Solver', solver{1});
+    assert (out.yout(:)', area, 1e-9);
+    checked += 1;
+  endfor
+
+  % Irregular rising edges at 0.5, 1.5, 2 and 3.5 seconds. A timed
+  % lookup reads the simulation clock. Untimed rows count trigger hits.
+  new_system ('triggered');
+  set_param ('triggered', 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '4');
+  add_block ('simulink/Ports & Subsystems/Triggered Subsystem', 'triggered/S');
+  delete_line ('triggered/S', 'In1/1', 'Out1/1');
+  add_block ('simulink/Sources/From Workspace', 'triggered/S/F', ...
+             'VariableName', '[0 2; 1 4; 2 8; 3 16]', 'SampleTime', '-1', ...
+             'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
+  add_block ('simulink/Math Operations/Add', 'triggered/S/A');
+  add_line ('triggered/S', 'In1/1', 'A/1'); add_line ('triggered/S', 'F/1', 'A/2');
+  add_line ('triggered/S', 'A/1', 'Out1/1');
+  add_block ('simulink/Sources/Constant', 'triggered/u', 'Value', '10');
+  add_block ('simulink/Sources/From Workspace', 'triggered/Gate', ...
+             'VariableName', '[0 0; 0.5 1; 0.75 0; 1.5 1; 1.75 0; 2 1; 2.25 0; 3.5 1]', ...
+             'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value', 'SampleTime', '0.25');
+  add_block ('simulink/Sinks/Out1', 'triggered/y');
+  add_line ('triggered', 'u/1', 'S/1'); add_line ('triggered', 'Gate/1', 'S/Trigger');
+  add_line ('triggered', 'S/1', 'y/1');
+  policies = {'Holding final value', 'Cyclic repetition', 'Holding final value', 'Setting to zero'};
+  last = [26 12 18 10];
+  for k = 1:numel (policies)
+    if (k > 1)
+      set_param ('triggered/S/F', 'VariableName', 'ext_sequence', 'OutputAfterFinalValue', policies{k});
+    endif
+    expected = [0 0 12 12 12 12 14 14 18 18 18 18 18 18 repmat(last(k), 1, 3)];
+    out = sim ('triggered');
+    assert (out.yout(:)', expected);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('triggered', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout(:)', expected);
+      checked += 1;
+    endif
+  endfor
+  for invalid = {'0', '0.25'}
+    set_param ('triggered/S/F', 'SampleTime', invalid{1});
+    expect_id (@() sim ('triggered'), 'ob_simulink:InvalidParameter', 'must inherit SampleTime');
   endfor
 endfunction
 

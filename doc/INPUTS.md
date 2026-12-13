@@ -183,7 +183,7 @@ and [supported options](SIMULINK_API.md).
 ## Repeating a sequence without timestamps
 
 Set the From Workspace structure's `time` field to `[]`, disable interpolation
-and specify a positive sample period. Each clock hit consumes one row
+and specify a positive sample period or inherit a discrete clock. Each clock hit consumes one row
 or one matrix frame. Choose `Cyclic repetition` to restart after the final
 sample. The other supported choices are `Holding final value` and
 `Setting to zero`.
@@ -216,7 +216,7 @@ with Simulink's fixed-step `ode4` solver at a step size of 0.25 seconds.
 
 ## From Workspace inside a subsystem
 
-Use the same block path inside a virtual or enabled subsystem. The command
+Use the same block path inside a virtual, enabled or triggered subsystem. The command
 API keeps its public Inports and control connections unchanged. For example,
 this diagram adds a workspace signal to a constant supplied by the parent.
 
@@ -248,9 +248,32 @@ Simulink R2026b with a constant added to the source.
 
 `get_model` returns the executable graph. It routes nested tables through
 private data ports and keeps the sampler in the source's own diagram.
-An enabled untimed sequence uses one Unit Delay per row so the sequence
-pauses while disabled. This increases generated code size for long sequences.
+An untimed sequence inside an enabled or triggered body uses one Unit Delay
+per row so the sequence advances only on active hits. This increases generated
+code size for long sequences.
 `save_system` stores the original block and its workspace expression.
+
+## Inherited sample time and triggers
+
+Set `SampleTime` to `'-1'` to inherit the clock. In a triggered subsystem
+this is required, including for sources inside a virtual child of that
+subsystem. With timestamps, the source evaluates the table at each trigger
+time. Without timestamps it consumes one row per trigger and holds the
+output between triggers.
+
+For example, with rows 2, 4, 8 and `Cyclic repetition`, rising edges at
+0.5, 1.5, 2 and 3.5 seconds produce 2, 4, 8 and 2. The same sequence with
+`Holding final value` ends at 8 and with `Setting to zero` ends at 0.
+`test_ob_external_inputs` checks these cases against Simulink R2026b traces
+with a constant of 10 added to the signal inside the subsystem.
+
+Outside a triggered body, Octave Blocks follows downstream connections in
+the same diagram through stateless operations such as Gain. An explicit
+Unit Delay clock supplies its period and offset. A continuous Integrator
+requires timestamped data. When no consumer imposes a local clock, the
+source uses the configured model step. Rate inference stops at subsystem
+boundaries and inherited state blocks. For conflicting consumer clocks
+specify an explicit source period.
 
 ## Generated C
 

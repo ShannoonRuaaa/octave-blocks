@@ -954,10 +954,13 @@ function [type, value, extra] = realize (meta, name)
       % of workspace data. Only the executable graph needs input tables.
       timing = E('SampleTime');
       if (! isnumeric (timing) || ! isreal (timing) || ! isrow (timing) ...
-          || ! any (numel (timing) == [1 2]) || any (! isfinite (timing)) || timing(1) < 0)
-        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be 0, T or [T offset]', name);
+          || ! any (numel (timing) == [1 2]) || any (! isfinite (timing)))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be -1, 0, T or [T offset]', name);
       endif
       extra.workspace_rate = sample_rate (double (timing));
+      % Retain the distinction between inherited and continuous sources
+      % until we know the enclosing execution mode and downstream clocks.
+      if (timing(1) == -1), extra.workspace_rate = [-1 0]; endif
       if (! any (strcmpi (p.Interpolate, {'on', 'off'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs Interpolate on or off', name);
       endif
@@ -1671,12 +1674,12 @@ function model = external_inputs (model, params, config, name)
       inputs{k} = extrapolated_signal (t, parts{k}, shapes{k}, config, true, label);
     endfor
   endif
-  [model, signals] = bind_workspace_sources (model, config, name, false);
+  [model, signals] = bind_workspace_sources (model, config, name, false, false);
   inputs(ports + (1:numel (signals))) = signals;
   if (! isempty (inputs)), model.inputs = inputs; endif
 endfunction
 
-function [model, signals] = bind_workspace_sources (model, config, name, enabled)
+function [model, signals] = bind_workspace_sources (model, config, name, enabled, triggered)
   % The runtime owns input tables at the root. Append private data ports
   % in the executable copy, preserving public port numbers and block IDs.
   sources = from_workspace_ids (model);
@@ -1686,19 +1689,27 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
   for local = sources
     block = model.blocks(local);
     meta = block_meta (block);
-    [signal, untimed] = workspace_signal (block, config, name);
-    if (enabled && untimed)
-      % The sequence advances on enabled hits only, independent of time
-      % spent disabled. Keep that state inside the conditional body.
+    rate = meta.WorkspaceRate;
+    if (triggered && rate(1) != -1)
+      error ('ob_simulink:InvalidParameter', ...
+             'sim: From Workspace %s/%s inside a triggered subsystem must inherit SampleTime (-1)', name, block.name);
+    endif
+    if (! triggered && rate(1) == -1)
+      rate = workspace_consumer_rate (model, local, config(3));
+    endif
+    [signal, untimed] = workspace_signal (block, config, name, rate);
+    if ((enabled || triggered) && untimed)
+      % Untimed sequences advance only on active hits or trigger events.
+      if (triggered), rate = [0 0]; endif
       model.blocks(local).type = 'Subsystem';
-      model.blocks(local).value = enabled_sequence (signal, meta.WorkspaceRate);
+      model.blocks(local).value = conditional_sequence (signal, rate);
       model.blocks(local).simulink = [];
       continue;
     endif
     signals{end+1} = signal;
     model.blocks(local).type = 'Inport';
     model.blocks(local).value = public + numel (signals);
-    if (meta.WorkspaceRate(1) > 0)
+    if (rate(1) > 0)
       % Sample on the native clock, including hits between requested outputs.
       % Only the executable copy gets the hold, preserving saved block IDs.
       id = numel (model.blocks) + 1;
@@ -1708,7 +1719,7 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
       model.edges = ob_edges (model);
       model.edges(model.edges(:, 1) == local, 1) = id;
       model.edges(end+1, :) = [local 1 id 1];
-      model.sample_times(id, :) = meta.WorkspaceRate;
+      model.sample_times(id, :) = rate;
     endif
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
@@ -1716,8 +1727,10 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
     meta = block_meta (parent);
     if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
     count = sum (strcmp ({parent.value.blocks.type}, 'Inport'));
-    gate = enabled || strcmp (ob_execution_mode (parent.value), 'enabled');
-    [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], gate);
+    mode = ob_execution_mode (parent.value);
+    gate = enabled || strcmp (mode, 'enabled');
+    event = triggered || ob_is_combined_mode (mode) || any (strcmp (mode, {'rising', 'falling', 'either'}));
+    [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], gate, event);
     model.blocks(id).value = child;
     if (isempty (tables)), continue; endif
     % Enable, trigger and reset follow the data ports in the native graph.
@@ -1737,7 +1750,38 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
   endfor
 endfunction
 
-function model = enabled_sequence (signal, rate)
+function rate = workspace_consumer_rate (model, source, step)
+  % Back-propagate a local consumer clock through stateless operations.
+  % A sink alone imposes no clock. Stop at state and rate boundaries.
+  edges = ob_edges (model);
+  rates = ob_sample_times (model);
+  pending = source;
+  seen = false (1, numel (model.blocks));
+  candidates = zeros (0, 2);
+  while (! isempty (pending))
+    id = pending(end); pending(end) = [];
+    if (seen(id)), continue; endif
+    seen(id) = true;
+    kind = model.blocks(id).type;
+    if (rates(id, 1) > 0)
+      candidates(end+1, :) = rates(id, :);
+    elseif (any (strcmp (kind, {'Integrator', 'Limited Integrator', 'Transport Delay'})))
+      candidates(end+1, :) = [0 0];
+    elseif (! any (strcmp (kind, {'Subsystem', 'Unit Delay', 'Discrete Integrator', 'Rate Transition'})))
+      pending = [pending edges(edges(:, 1) == id, 3)'];
+    endif
+  endwhile
+  if (isempty (candidates))
+    rate = [step 0];
+  elseif (any (any (candidates != candidates(1, :))))
+    error ('ob_simulink:UnsupportedFeature', ...
+           'sim: From Workspace %s has conflicting consumer clocks; specify SampleTime', model.blocks(source).name);
+  else
+    rate = candidates(1, :);
+  endif
+endfunction
+
+function model = conditional_sequence (signal, rate)
   % A shift register updates only on active clock hits. The last stage
   % recirculates the first sample, holds its own value or shifts in zeros.
   model = ob_builder_block ();
@@ -1759,7 +1803,7 @@ function model = enabled_sequence (signal, rate)
   model.sample_times([1:n hold_id], :) = repmat (rate, n+1, 1);
 endfunction
 
-function [signal, untimed] = workspace_signal (block, config, name)
+function [signal, untimed] = workspace_signal (block, config, name, rate)
   meta = block_meta (block); p = meta.Params;
   label = sprintf ('From Workspace %s/%s', name, block.name);
   data = workspace_data (p.VariableName, label);
@@ -1768,7 +1812,7 @@ function [signal, untimed] = workspace_signal (block, config, name)
   if (cyclic && ! untimed)
     error ('ob_simulink:InvalidParameter', 'sim: %s Cyclic repetition requires a structure without time', label);
   endif
-  if (untimed && meta.WorkspaceRate(1) == 0)
+  if (untimed && rate(1) == 0)
     error ('ob_simulink:InvalidParameter', 'sim: %s needs a discrete SampleTime for a structure without time', label);
   endif
   if (untimed && strcmpi (p.Interpolate, 'on'))
@@ -1780,8 +1824,9 @@ function [signal, untimed] = workspace_signal (block, config, name)
   if (untimed)
     % Advance one data row per source hit. The sampler below supplies
     % the initial zero until the first offset hit.
-    step = meta.WorkspaceRate(1);
-    first = config(1) + meta.WorkspaceRate(2);
+    % Triggered sequences use row indices, never wall-clock timestamps.
+    if (rate(1) == -1), step = 1; first = 0;
+    else step = rate(1); first = config(1) + rate(2); endif
     t = first + (0:rows(parts{1})-1)' * step;
     signal = extrapolated_signal (t, parts{1}, shapes{1}, [first config(2)], false, label, false);
     if (cyclic && numel (t) > 1), signal.repeat_step = step; endif
