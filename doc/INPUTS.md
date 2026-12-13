@@ -132,12 +132,21 @@ add_block ('simulink/Sinks/Out1', 'sampled/y');
 add_line ('sampled', 'F/1', 'y/1');
 out = sim ('sampled', [0 0.25 0.4 0.6 0.75 1 1.3 1.6]);
 disp (out.yout(:)');  % 0 0 0 2 2 4 4 6
+set_param ('sampled/F', 'SampleTime', '[0.5 0.125]');
+out = sim ('sampled', [0 0.25 0.4 0.6 0.75 1 1.3 1.6]);
+disp (out.yout(:)');  % 0 0 0 0 2 2 4 4
 close_system ('sampled', 0);
 ```
 
 At time zero the table has no preceding sample, so the output starts
 at zero. The first value arrives at 0.25 seconds and reaches the output
-at the 0.5-second clock hit. Set `SampleTime` to `'0'` to follow the
+at the 0.5-second clock hit. With the offset, the source samples at
+0.125, 0.625, 1.125 and 1.625 seconds. The first data value therefore
+reaches the output at 0.625 seconds. The source starts with a zero of
+the signal's shape and keeps it until the first hit. The native clock
+measures offsets from the start of the run.
+
+Set `SampleTime` to `'0'` to follow the
 table directly. See the [MathWorks From Workspace reference](https://www.mathworks.com/help/simulink/slref/fromworkspace.html)
 and [supported options](SIMULINK_API.md).
 

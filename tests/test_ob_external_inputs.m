@@ -144,6 +144,21 @@ function test_ob_external_inputs ()
       assert (fast.yout, want, 1e-12);
       checked += 1;
     endif
+    % An offset source holds a shaped zero until the first hit. The
+    % ordinary root input continues interpolating on the same output grid.
+    set_param ('fw/F', 'SampleTime', '[0.5 0.125]', 'Interpolate', 'off');
+    hits = [0 0.125 0.4 0.625 1 1.125 1.5];
+    want = {a .* reshape(1 + 2*hits, 1, 1, []), a .* reshape([0 1 1 1 1 3 3], 1, 1, [])};
+    out = sim ('fw', hits);
+    assert (out.yout, want, 1e-12);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('fw', hits, 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout, want, 1e-12);
+      checked += 1;
+    endif
+    set_param ('fw/F', 'SampleTime', '0', 'Interpolate', 'on');
     frames.time = 0;
     frames.signals.values = a;
     assignin ('base', 'ext_frames', frames);
@@ -183,6 +198,24 @@ function test_ob_external_inputs ()
     out = sim ('sampled', grid);
     assert (out.yout(:)', [1 1 1 3 3 5 5 6], 1e-12);
     checked += 1;
+    % The offset participates in the automatic step and shifts only the
+    % source clock. Data timestamps stay in simulation time.
+    set_param ('sampled/F', 'SampleTime', '[0.5 0.125]');
+    [model, config] = ob_simulink ('get_model', 'sampled');
+    assert (config(3), 0.125);
+    assert (model.sample_times(end, :), [0.5 0.125]);
+    want = [0 1.5 1.5 1.5 3.5 3.5 5.5 5.5];
+    out = sim ('sampled', grid);
+    assert (out.yout(:)', want, 1e-12);
+    automatic = sim ('sampled');
+    assert (automatic.yout(:)', [0 repelem([1.5 3.5 5.5 6], 4)], 1e-12);
+    checked += 2;
+    if (accelerate)
+      fast = sim ('sampled', grid, 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout(:)', want, 1e-12);
+      checked += 1;
+    endif
     folder = tempname (); mkdir (folder); file = fullfile (folder, 'sampled.mat');
     save_system ('sampled', file); close_system ('sampled', 0); load_system (file);
     delete (file); rmdir (folder);
@@ -192,10 +225,18 @@ function test_ob_external_inputs ()
     add_block ('simulink/Sinks/Out1', 'sampled/area');
     add_line ('sampled', 'F/1', 'I/1'); add_line ('sampled', 'I/1', 'area/1');
     area = sim ('sampled', grid, 'Solver', 'ode45');
+    integral = 1.5 * max (grid - 0.125, 0) + 2 * max (grid - 0.625, 0) + 2 * max (grid - 1.125, 0);
+    assert (area.yout(:, 2)', integral, 1e-7);
+    checked += 1;
+    set_param ('sampled/F', 'SampleTime', '0.5');
+    area = sim ('sampled', grid, 'Solver', 'ode45');
     assert (area.yout(:, 2)', [0 0.25 0.4 0.8 1.25 2 3.5 5.1], 1e-7);
     checked += 2;
 
     % Rejections.
+    for invalid = {'[1 1]', '[1 -0.1]', '[0 0.1]', '[1; 0.1]', '[1 NaN]', '[Inf 0]', '[]'}
+      expect_id (@() set_param ('fw/F', 'SampleTime', invalid{1}), 'ob_simulink:InvalidParameter', 'SampleTime');
+    endfor
     expect_id (@() set_param ('fw/F', 'SampleTime', '-2'), 'ob_simulink:InvalidParameter', 'SampleTime');
     expect_id (@() set_param ('fw/F', 'Interpolate', 'maybe'), 'ob_simulink:InvalidParameter', 'Interpolate');
     expect_id (@() set_param ('fw/F', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Extrapolation'), ...

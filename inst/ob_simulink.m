@@ -953,11 +953,12 @@ function [type, value, extra] = realize (meta, name)
       % A placeholder source, so stored diagrams never count it as an In1
       % port; realize_model turns it into a root Inport numbered after the
       % In1 ports, and external_inputs loads the data.
-      period = E('SampleTime');
-      if (! isnumeric (period) || ! isscalar (period) || ! isreal (period) || ! isfinite (period) || period < 0)
-        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be a finite nonnegative scalar', name);
+      timing = E('SampleTime');
+      if (! isnumeric (timing) || ! isreal (timing) || ! isrow (timing) ...
+          || ! any (numel (timing) == [1 2]) || any (! isfinite (timing)) || timing(1) < 0)
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be 0, T or [T offset]', name);
       endif
-      extra.workspace_period = double (period);
+      extra.workspace_rate = sample_rate (double (timing));
       if (! any (strcmpi (p.Interpolate, {'on', 'off'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs Interpolate on or off', name);
       endif
@@ -1585,7 +1586,7 @@ function diagram = realize_block (diagram, id)
   if (strcmp (meta_kind (meta), 'SubSystem')), return; endif
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
-  if (isfield (extra, 'workspace_period')), block.simulink.WorkspacePeriod = extra.workspace_period; endif
+  if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
   old_inputs = []; old_outputs = [];
   try
     [old_inputs, old_outputs] = ob_block_ports (block);
@@ -1682,7 +1683,7 @@ function model = external_inputs (model, params, config, name)
     linear = strcmpi (p.Interpolate, 'on');
     signal = extrapolated_signal (t, parts{1}, shapes{1}, config, after, label, linear);
     inputs{block.value} = signal;
-    if (meta.WorkspacePeriod > 0)
+    if (meta.WorkspaceRate(1) > 0)
       % Sample on the native clock, including hits between requested outputs.
       % Only the executable copy gets the hold, preserving saved block IDs.
       id = numel (model.blocks) + 1;
@@ -1692,7 +1693,7 @@ function model = external_inputs (model, params, config, name)
       model.edges = ob_edges (model);
       model.edges(model.edges(:, 1) == sources(k), 1) = id;
       model.edges(end+1, :) = [sources(k) 1 id 1];
-      model.sample_times(id, :) = [meta.WorkspacePeriod 0];
+      model.sample_times(id, :) = meta.WorkspaceRate;
     endif
   endfor
   if (! isempty (inputs)), model.inputs = inputs; endif
@@ -2535,8 +2536,8 @@ endfunction
 function values = discrete_times (model)
   values = [];
   for id = from_workspace_ids (model)
-    period = model.blocks(id).simulink.WorkspacePeriod;
-    if (period > 0), values(end+1) = period; endif
+    rate = model.blocks(id).simulink.WorkspaceRate;
+    values = [values rate(rate > 0)];
   endfor
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times))
     rates = model.sample_times;
