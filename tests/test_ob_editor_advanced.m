@@ -1,6 +1,6 @@
 function test_ob_editor_advanced ()
   test_path_cleanup = ob_test_setup ();
-  % Drive the Transport Delay and Limited Integrator editor callbacks with
+  % Drive block, library, port and external input editor callbacks with
   % scripted dialog answers.  Requires the Qt graphics toolkit.
   if (! any (strcmp (available_graphics_toolkits (), 'qt')))
     error ('test_ob_editor_advanced: run under the Octave GUI runtime with Qt available');
@@ -26,6 +26,11 @@ function test_ob_editor_advanced ()
   write_stub (stubs, 'errordlg', ...
     {'function h = errordlg (message, varargin)', '  global OB_TEST_ERRORS', ...
      '  OB_TEST_ERRORS{end+1} = message; h = [];', 'endfunction'});
+  for chooser = {'uiputfile', 'uigetfile'}
+    write_stub (stubs, chooser{1}, ...
+      {sprintf('function [file, folder] = %s (varargin)', chooser{1}), ...
+       '  file = ''editor-inputs.mat''; folder = fileparts (mfilename (''fullpath''));', 'endfunction'});
+  endfor
   addpath (stubs); rehash ();
   previous = get (0, 'defaultfigurevisible'); set (0, 'defaultfigurevisible', 'off');
   fig = [];
@@ -220,6 +225,54 @@ function test_ob_editor_advanced ()
     ob_validate_model (changed, true);
     press_button (fig, 'Undo');
     assert (guidata (fig).model, moved);
+
+    % Inputs stages every port together. Rejecting the second port must
+    % preserve both the data and the redo stack from the first edit.
+    delete (fig);
+    source = ob_input_example ();
+    source.blocks(4) = B ('Inport', 2, 'Vector');
+    source.port_shapes = {[1 1], [2 1]};
+    source.inputs{2} = ob_input_signal (0, [1 2], [2 1]);
+    fig = octave_blocks (source); drawnow ();
+    original = guidata (fig);
+    first = {'[0 1]', '[2; 4]', '[1 1]', 'linear', 'zero'};
+    second = {'0', '[3 4]', '[2 1]', 'zoh', 'zero'};
+    OB_TEST_ANSWERS = {first, second};
+    press_button (fig, 'Inputs');
+    edited = guidata (fig);
+    assert (OB_TEST_DEFAULTS{5}, 'hold');
+    assert (edited.model.inputs{1}.zero_after && edited.model.inputs{2}.zero_after);
+    assert (edited.graphics.dirty && numel (edited.undo) == 1);
+    press_button (fig, 'Undo');
+    restored = guidata (fig);
+    assert (restored.model, original.model);
+    assert (! restored.graphics.dirty && numel (restored.redo) == 1);
+    bad_shape = second; bad_shape{3} = '[1 2]';
+    bad_policy = second; bad_policy{5} = 'repeat';
+    for rejected = {{}, bad_shape, bad_policy}
+      OB_TEST_ANSWERS = {first, rejected{1}};
+      press_button (fig, 'Inputs');
+      unchanged = guidata (fig);
+      assert (unchanged.model, restored.model);
+      assert (unchanged.undo, restored.undo);
+      assert (unchanged.redo, restored.redo);
+    endfor
+    assert (! isempty (strfind (OB_TEST_ERRORS{end-1}, 'Inport 2 expects shape 2x1')));
+    assert (! isempty (strfind (OB_TEST_ERRORS{end}, 'hold or zero')));
+    press_button (fig, 'Redo');
+    assert (guidata (fig).model, edited.model);
+    press_button (fig, 'Save');
+    assert (! guidata (fig).graphics.dirty);
+    delete (fig);
+    fig = octave_blocks (ob_input_example ()); drawnow ();
+    press_button (fig, 'Load');
+    loaded = guidata (fig).model;
+    assert (loaded.inputs, edited.model.inputs);
+    OB_TEST_ANSWERS = {{}};
+    press_button (fig, 'Inputs');
+    assert (OB_TEST_DEFAULTS{5}, 'zero');
+    result = ob_run (loaded, [0 0.5 1 2]);
+    assert (ob_scope_data(result, 3)', [0 1.25 3 3], 1e-10);
   unwind_protect_cleanup
     if (! isempty (fig) && isgraphics (fig)), delete (fig); endif
     set (0, 'defaultfigurevisible', previous);

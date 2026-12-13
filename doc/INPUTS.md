@@ -87,8 +87,11 @@ for the output after the last sample. Expressions are evaluated
 in the Octave base workspace when submitted. **Inputs** always configures root
 data, including when the editor is displaying a subsystem's contents.
 
-The editor stages all port datasets and applies them together. Cancellation or
-an invalid entry leaves the previous configuration intact. The edits participate
+The editor checks each signal against its declared `model.port_shapes` entry.
+For example, a port expecting `[2 1]` rejects a row vector of shape `[1 2]`.
+The editor applies all port datasets together. Cancelling a later port or
+entering invalid data leaves earlier ports and the undo and redo history
+unchanged. The edits participate
 in Undo/Redo and the unsaved-change marker. **Input demo** loads a model with a
 sampled input feeding an Integrator and Scope.
 

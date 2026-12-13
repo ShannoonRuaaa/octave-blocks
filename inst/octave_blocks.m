@@ -968,6 +968,10 @@ function [signals, accepted] = ob_edit_root_inputs (model)
       after = lower (strtrim (answer{5}));
       if (! any (strcmp (after, {"hold", "zero"}))), error ("After last sample must be hold or zero"); endif
       staged{port} = ob_input_signal (sample_times, sample_rows, sample_shape, strtrim(answer{4}), strcmp (after, "zero"));
+      if (isfield (model, "port_shapes") && port <= numel (model.port_shapes) ...
+          && ! isempty (model.port_shapes{port}))
+        ob_check_port_shape (port, model.port_shapes{port}, staged{port}.shape);
+      endif
     catch err
       errordlg (err.message, sprintf("Invalid root input %d", port));
       return;
