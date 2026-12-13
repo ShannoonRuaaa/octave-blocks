@@ -463,6 +463,20 @@ cover rising, falling and either edge. Each group varies the parent reset
 time from 3 to 5 seconds. For the two slower Reset examples use
 `'2'` and `'[2 1]'` as the first argument.
 
+An always-enabled intermediate wrapper changes which state restarts.
+With `states = 'held'`, the triggered or resettable child keeps running
+as if the outer reset had not occurred. With `states = 'reset'`, the
+same child behaves as it does directly inside the resettable parent.
+For example, a delay starting at −5 captures 11 on a rising trigger at
+1 second. If the next rising trigger coincides with the outer reset at
+3 seconds, the held wrapper publishes 11 and the reset wrapper publishes
+−5. Both recognize the trigger.
+
+Use `reference_ob_reset_enabled('-1', 'Trigger', 'nested', 'held')` in
+MATLAB. Substitute `'Reset'` for `'Trigger'` and `'reset'` for `'held'`
+to cover all four combinations. Each call returns nine traces. These
+comparisons cover inherited delays and an always-enabled wrapper.
+
 #### Combined Enable and Trigger inside a resettable subsystem
 
 A sampled combined child accepts a trigger while enabled and keeps its

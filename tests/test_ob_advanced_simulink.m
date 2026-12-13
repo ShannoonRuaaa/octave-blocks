@@ -189,16 +189,7 @@ function cases = test_ob_advanced_simulink ()
                struct('zero_crossings',zc), shifted(ceil(k/2),:)', 0);
           % reference_ob_reset_enabled('[2 1]', 'Enable', 'nested') and
           % '2' give the same traces through a held, always-on wrapper.
-          deep = timed;
-          wrapper = timed.blocks(2).value;
-          wrapper.execution = struct ('mode','enabled','initial_outputs',{{-13}});
-          body = wrapper;
-          body.execution = outer.execution;
-          body.blocks(2).value = wrapper;
-          body.blocks(5) = body.blocks(1);
-          body.blocks(5).type = 'Constant'; body.blocks(5).value = 1;
-          body.edges = [1 1 2 1; 4 1 2 2; 5 1 2 3; 2 1 3 1];
-          deep.blocks(2).value = body;
+          [deep, wrapper] = enabled_wrapper (timed, 'held');
           add (sprintf('nested_deep_shifted_%d_%d',k,zc), deep, [0 8 1], ...
                struct('zero_crossings',zc), shifted(ceil(k/2),:)', 0);
           deep.blocks(2).value.blocks(2).value.blocks(2).value.sample_times(2,2) = 0;
@@ -259,6 +250,14 @@ function cases = test_ob_advanced_simulink ()
            -5 -5 -5 -5 13 -5 -5 -5 -5;
            -5 -5 -5 -5 -5 -5 -5 -5 -5;
            -5 -5 -5 -5 13 -5 -5 -5 -5];
+  % reference_ob_reset_enabled('-1', port, 'nested', 'held'). Rows
+  % are rising, falling and either; all three parent reset times agree.
+  held_trigger = [0 -5 -5 11 11 11 13 13 16;
+                  0  0 -5 -5 -5 12 12 15 15;
+                  0 -5 11 12 12 13 15 16 17];
+  held_reset = [-5 -5 11 -5 13 14 -5 16 -5;
+                -5 10 -5 12 13 -5 15 -5 17;
+                -5 -5 -5 -5 13 -5 -5 -5 -5];
   model.inputs{2} = ob_input_signal ([0 1 2 3 5 6 7 8], [-1;1;-1;1;-1;1;-1;1]);
   k = 0;
   for edge = {'rising','falling','either'}
@@ -269,8 +268,17 @@ function cases = test_ob_advanced_simulink ()
         opts = struct ('zero_crossings', zc);
         model.blocks(2).value.blocks(2).value.execution = struct ('mode',edge{1},'initial_control','compatibility');
         add (sprintf('trigger_in_reset_%d_%d',k,zc), model, [0 8 1], opts, triggered(k,:)', 0);
+        % With 'reset', Simulink reproduces the direct child's trace.
+        add (sprintf('wrapped_trigger_held_%d_%d',k,zc), enabled_wrapper(model,'held'), ...
+             [0 8 1], opts, held_trigger(ceil(k/3),:)', 0);
+        add (sprintf('wrapped_trigger_reset_%d_%d',k,zc), enabled_wrapper(model,'reset'), ...
+             [0 8 1], opts, triggered(k,:)', 0);
         model.blocks(2).value.blocks(2).value.execution = struct ('mode',['reset_' edge{1}]);
         add (sprintf('reset_in_reset_%d_%d',k,zc), model, [0 8 1], opts, reset(k,:)', 0);
+        add (sprintf('wrapped_reset_held_%d_%d',k,zc), enabled_wrapper(model,'held'), ...
+             [0 8 1], opts, held_reset(ceil(k/3),:)', 0);
+        add (sprintf('wrapped_reset_reset_%d_%d',k,zc), enabled_wrapper(model,'reset'), ...
+             [0 8 1], opts, reset(k,:)', 0);
         % The only two slow reference traces with a noninitial sample.
         % A parent reset must leave the global phase of the inner clock intact.
         if (k == 1 || k == 6)
@@ -304,6 +312,17 @@ function cases = test_ob_advanced_simulink ()
     endif
     cases(end+1) = struct('name',name,'model',model,'config',config,'options',options);
   endfunction
+endfunction
+
+function [model, wrapper] = enabled_wrapper (model, policy)
+  body = model.blocks(2).value;
+  wrapper = body;
+  wrapper.execution = struct ('mode','enabled','states',policy,'initial_outputs',{{-13}});
+  body.blocks(2).value = wrapper;
+  body.blocks(5) = body.blocks(1);
+  body.blocks(5).type = 'Constant'; body.blocks(5).value = 1;
+  body.edges = [1 1 2 1; 4 1 2 2; 5 1 2 3; 2 1 3 1];
+  model.blocks(2).value = body;
 endfunction
 
 function [models, expected] = nested_sums (model)

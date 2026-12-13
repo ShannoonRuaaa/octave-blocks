@@ -1,9 +1,11 @@
-function traces = reference_ob_reset_enabled(period, port, expression)
+function traces = reference_ob_reset_enabled(period, port, expression, wrapperStates)
 % Reproduce nested reset cases in test_ob_advanced_simulink.
 % Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
 % A numeric third argument inserts a Gain. For an enabled child, a string
 % adds a Sum with 'constant', 'input' or a second child's sample time.
-% 'nested' inserts an always-enabled wrapper with its own initial output.
+% 'nested' inserts an always-enabled wrapper. The optional fourth argument
+% selects 'held' (default) or 'reset' for StatesWhenEnabling.
+  if nargin < 4, wrapperStates = 'held'; end
   if nargin == 0, period = '-1'; end
   if nargin < 2, port = 'Enable'; end
   switch port
@@ -19,13 +21,14 @@ function traces = reference_ob_reset_enabled(period, port, expression)
   set_param(m, 'Solver', 'ode4', 'FixedStep', '1', 'StopTime', '8', ...
             'SaveFormat', 'Array', 'SaveOutput', 'on', 'ReturnWorkspaceOutputs', 'on');
   s = [m '/S'];
-  nested = nargin >= 3 && strcmp(port, 'Enable') && strcmp(expression, 'nested');
+  nested = nargin >= 3 && ~strcmp(port, 'Combined') && strcmp(expression, 'nested');
   add_block('simulink/Ports & Subsystems/Resettable Subsystem', s);
   delete_line(s, 'In1/1', 'Out1/1');
   add_block('simulink/Sources/In1', [s '/Gate']);
   if nested
     wrapper = [s '/Wrapper'];
     add_block('simulink/Ports & Subsystems/Enabled Subsystem', wrapper);
+    set_param([wrapper '/Enable'], 'StatesWhenEnabling',wrapperStates);
     delete_line(wrapper, 'In1/1', 'Out1/1');
     add_block('simulink/Sources/In1', [wrapper '/Gate']);
     set_param([wrapper '/Out1'], 'InitialOutput','-13');
