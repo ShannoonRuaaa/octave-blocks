@@ -273,6 +273,14 @@ function test_ob_editor_advanced ()
     assert (OB_TEST_DEFAULTS{5}, 'zero');
     result = ob_run (loaded, [0 0.5 1 2]);
     assert (ob_scope_data(result, 3)', [0 1.25 3 3], 1e-10);
+    first{4} = 'zoh'; first{5} = 'repeat 1';
+    OB_TEST_ANSWERS = {first, second};
+    press_button (fig, 'Inputs');
+    OB_TEST_ANSWERS = {{}};
+    press_button (fig, 'Inputs');
+    assert (OB_TEST_DEFAULTS{5}, 'repeat 1');
+    result = ob_run (guidata (fig).model, [0 1 4]);
+    assert (ob_scope_data(result, 3)', [0 2 12], 1e-10);
   unwind_protect_cleanup
     if (! isempty (fig) && isgraphics (fig)), delete (fig); endif
     set (0, 'defaultfigurevisible', previous);

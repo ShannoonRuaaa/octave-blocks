@@ -26,6 +26,21 @@ function value = ob_input_value (signal, time, left_limit = false)
     error ('ob_input_value: query time must be a finite real scalar');
   endif
   times = signal.t;
+  if (isfield (signal, 'repeat_step') && time >= times(1))
+    step = signal.repeat_step;
+    tick = round ((time - times(1)) / step);
+    if (! isfinite (tick) || tick > flintmax () - 1)
+      error ('ob_input_value: repetition count exceeds the exact clock range');
+    endif
+    % Use the clock tolerance for decimal times such as 0.3 and 3*0.1.
+    hit = times(1) + tick*step;
+    slack = min (step / 16, 8 * eps (1) * max ([realmin() abs(times(1)) abs(time) abs(hit)]));
+    if (tick > 0 && (hit - time > slack || (left_limit && abs (hit-time) <= slack)))
+      tick -= 1;
+    endif
+    value = reshape (signal.values(1 + mod (tick, numel(times)), :), signal.shape);
+    return;
+  endif
   if (isfield (signal, 'zero_after') && signal.zero_after ...
       && (time > times(end) || (time == times(end) && ! left_limit && isfield (signal, 'flow_read'))))
     value = zeros (signal.shape);

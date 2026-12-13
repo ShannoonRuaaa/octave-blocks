@@ -952,13 +952,14 @@ function [signals, accepted] = ob_edit_root_inputs (model)
         if (isfield (current, "shape") && isnumeric (current.shape)), shape = mat2str (current.shape, 17); endif
         if (isfield (current, "method") && ischar (current.method)), method = current.method; endif
         if (isfield (current, "zero_after") && current.zero_after), after = "zero"; endif
+        if (isfield (current, "repeat_step")), after = sprintf ("repeat %.17g", current.repeat_step); endif
       endif
     endif
     defaults = {times, values, shape, method, after};
     title_text = sprintf ("Root input %d", port);
     answer = inputdlg ({"Times (Octave expression)", "Sample rows (one row per time)", ...
                        "Signal shape [rows cols]", "Interpolation: zoh or linear", ...
-                       "After last sample: hold or zero"}, ...
+                       "After last sample: hold, zero or repeat T"}, ...
                        title_text, 1, defaults);
     if (isempty (answer)), return; endif
     try
@@ -966,8 +967,14 @@ function [signals, accepted] = ob_edit_root_inputs (model)
       sample_rows = evalin ("base", answer{2});
       sample_shape = evalin ("base", answer{3});
       after = lower (strtrim (answer{5}));
-      if (! any (strcmp (after, {"hold", "zero"}))), error ("After last sample must be hold or zero"); endif
+      if (! any (strcmp (after, {"hold", "zero"})) && ! strncmp (after, "repeat ", 7))
+        error ("After last sample must be hold or zero, or repeat T with a sample interval T");
+      endif
       staged{port} = ob_input_signal (sample_times, sample_rows, sample_shape, strtrim(answer{4}), strcmp (after, "zero"));
+      if (strncmp (after, "repeat ", 7))
+        staged{port}.repeat_step = str2double (after(8:end));
+        staged{port} = ob_input_signal (staged{port});
+      endif
       if (isfield (model, "port_shapes") && port <= numel (model.port_shapes) ...
           && ! isempty (model.port_shapes{port}))
         ob_check_port_shape (port, model.port_shapes{port}, staged{port}.shape);

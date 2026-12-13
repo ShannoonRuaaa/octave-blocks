@@ -11,7 +11,8 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
   %   t       Sample times: a nonempty, finite, nondecreasing real
   %           vector. Equal times encode a jump from the first row at
   %           that time to the last. Alternatively a struct s with t and
-  %           values and optional shape, method and zero_after.
+  %           values and optional shape, method, zero_after and repeat_step.
+  %           repeat_step repeats equally spaced zoh rows at that interval.
   %   values  Full, finite, real double matrix with one row per time; each
   %           row is one complete sample flattened in column order.
   %   shape   [rows cols] of each sample; prod (shape) must equal
@@ -32,16 +33,18 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
   %   plot (result.t, ob_scope_data (result, 3));
   %
   % See also: ob_input_value, ob_run.
+  repeating = false;
   if (nargin == 1 && isstruct (t) && isscalar (t))
     input = t;
     if (! all (isfield (input, {'t', 'values'})) ...
-        || ! all (ismember (fieldnames(input), {'t', 'values', 'shape', 'method', 'zero_after'})))
-      error ('ob_input_signal: signal fields are t, values, shape, method and zero_after');
+        || ! all (ismember (fieldnames(input), {'t', 'values', 'shape', 'method', 'zero_after', 'repeat_step'})))
+      error ('ob_input_signal: signal fields are t, values, shape, method, zero_after and repeat_step');
     endif
     t = input.t; values = input.values;
     if (isfield (input, 'shape')), shape = input.shape; endif
     if (isfield (input, 'method')), method = input.method; endif
     if (isfield (input, 'zero_after')), zero_after = input.zero_after; endif
+    repeating = isfield (input, 'repeat_step');
   endif
   if (! isnumeric (t) || ! isreal (t) || ! isvector (t) || isempty (t) ...
       || any (! isfinite (t(:))))
@@ -72,4 +75,13 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
     error ('ob_input_signal: zero_after must be a logical scalar');
   endif
   if (zero_after), signal.zero_after = true; endif
+  if (repeating)
+    step = input.repeat_step;
+    if (! isnumeric (step) || ! isreal (step) || ! isscalar (step) || ! isfinite (step) ...
+        || step <= 0 || zero_after || ! strcmp (method, 'zoh') || any (intervals <= 0) ...
+        || ! isequal (t, t(1) + (0:numel(t)-1)' * double (step)))
+      error ('ob_input_signal: repeat_step needs a uniformly spaced zoh signal without zero_after');
+    endif
+    signal.repeat_step = double (step);
+  endif
 endfunction

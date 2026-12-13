@@ -160,7 +160,21 @@ function test_ob_external_inputs ()
       assert (fast.yout, want, 1e-12);
       checked += 1;
     endif
-    set_param ('fw/F', 'SampleTime', '0', 'Interpolate', 'on');
+    untimed = frames; untimed.time = [];
+    assignin ('base', 'ext_sequence', untimed);
+    set_param ('fw/F', 'VariableName', 'ext_sequence', 'OutputAfterFinalValue', 'Cyclic repetition');
+    want{2} = a .* reshape ([0 1 1 3 3 1 1], 1, 1, []);
+    out = sim ('fw', hits);
+    assert (out.yout, want, 1e-12);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('fw', hits, 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout, want, 1e-12);
+      checked += 1;
+    endif
+    set_param ('fw/F', 'SampleTime', '0', 'Interpolate', 'on', ...
+               'VariableName', 'ext_frames', 'OutputAfterFinalValue', 'Holding final value');
     frames.time = 0;
     frames.signals.values = a;
     assignin ('base', 'ext_frames', frames);
@@ -307,6 +321,63 @@ function test_ob_external_inputs ()
     assert (out.yout(:, 1)', [2 2 8 8 12 12]);
     checked += 1;
 
+    % Untimed input traces from MATLAB R2026b, ode4, fixed step 0.25.
+    sequence.time = [];
+    sequence.signals = struct ('values', [2; 4; 8], 'dimensions', 1);
+    assignin ('base', 'ext_sequence', sequence);
+    set_param ('sampled/F', 'VariableName', 'ext_sequence', 'SampleTime', '0.5', ...
+               'Interpolate', 'off', 'OutputAfterFinalValue', 'Cyclic repetition');
+    grid = 0:0.25:4;
+    cycle = [2 2 4 4 8 8 2 2 4 4 8 8 2 2 4 4 8];
+    % A native table must repeat even without a Rate Transition. Literal
+    % decimal output times can differ from the clock by a rounding unit.
+    periodic = ob_input_example ();
+    periodic.inputs = {ob_input_signal((0:2)*0.1, [2; 4; 8])};
+    periodic.inputs{1}.repeat_step = 0.1;
+    decimals = [0 .1 .2 .3 .4 .5 .6 .7 .8 .9 1];
+    expected = [2 4 8 2 4 8 2 4 8 2 4];
+    assert (ob_input_value (periodic.inputs{1}, .3, true), 8);
+    for solver = {'rk4', 'ode45'}
+      options = struct ('solver', solver{1});
+      native = ob_run (periodic, decimals, options);
+      assert (ob_scope_data(native, 1)', expected);
+      assert (ob_scope_data(native, 3)', [0 cumsum(expected(1:end-1))*0.1], 1e-9);
+      checked += 1;
+      if (accelerate)
+        fast = ob_accelerate (periodic, [0 .1 1], options);
+        assert (ob_scope_data(fast, 3)', [0 .2 4.4], 1e-9);
+        checked += 1;
+      endif
+    endfor
+    for offset = [0 0.25]
+      set_param ('sampled/F', 'SampleTime', [0.5 offset]);
+      want = [zeros(1, 4*offset) cycle(1:end-4*offset)];
+      area = [0 cumsum(want(1:end-1)) * 0.25];
+      out = sim ('sampled', grid);
+      assert (out.yout, [want; area]', 1e-10);
+      checked += 1;
+      if (accelerate)
+        fast = sim ('sampled', grid, 'SimulationMode', 'accelerator');
+        assert (fast.SimulationMetadata.Accelerated);
+        assert (fast.yout, [want; area]', 1e-10);
+        checked += 1;
+      endif
+    endfor
+    set_param ('sampled/F', 'OutputAfterFinalValue', 'Setting to zero');
+    out = sim ('sampled', grid);
+    assert (out.yout(:, 1)', [0 2 2 4 4 8 8 zeros(1, 10)]);
+    set_param ('sampled/F', 'OutputAfterFinalValue', 'Holding final value');
+    out = sim ('sampled', grid);
+    assert (out.yout(:, 1)', [0 2 2 4 4 8*ones(1, 12)]);
+    checked += 2;
+    set_param ('sampled/F', 'SampleTime', '0');
+    expect_id (@() sim ('sampled'), 'ob_simulink:InvalidParameter', 'discrete SampleTime');
+    set_param ('sampled/F', 'SampleTime', '1', 'Interpolate', 'on');
+    expect_id (@() sim ('sampled'), 'ob_simulink:InvalidParameter', 'Interpolate off');
+    set_param ('sampled/F', 'VariableName', '[0 2; 1 3]', 'Interpolate', 'off', ...
+               'OutputAfterFinalValue', 'Cyclic repetition');
+    expect_id (@() sim ('sampled'), 'ob_simulink:InvalidParameter', 'structure without time');
+
     % Rejections.
     for invalid = {'[1 1]', '[1 -0.1]', '[0 0.1]', '[1; 0.1]', '[1 NaN]', '[Inf 0]', '[]'}
       expect_id (@() set_param ('fw/F', 'SampleTime', invalid{1}), 'ob_simulink:InvalidParameter', 'SampleTime');
@@ -330,7 +401,7 @@ function test_ob_external_inputs ()
                'ob_simulink:UnsupportedFeature', 'root diagram only');
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
-    evalin ('base', 'clear ext_data ext_struct fw_data ext_frames');
+    evalin ('base', 'clear ext_data ext_struct fw_data ext_frames ext_sequence');
   end_unwind_protect
   printf ('External input data: %d ExternalInput/From Workspace runs matched ob_input_signal or closed form\n', checked);
 endfunction

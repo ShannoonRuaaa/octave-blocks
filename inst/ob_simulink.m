@@ -965,9 +965,12 @@ function [type, value, extra] = realize (meta, name)
       if (strcmpi (p.Interpolate, 'off') && strcmpi (p.OutputAfterFinalValue, 'Extrapolation'))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s cannot use Extrapolation with Interpolate off', name);
       endif
-      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation', 'Setting to zero'})))
+      if (strcmpi (p.OutputAfterFinalValue, 'Cyclic repetition') && strcmpi (p.Interpolate, 'on'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s OutputAfterFinalValue Cyclic repetition requires Interpolate off', name);
+      endif
+      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation', 'Setting to zero', 'Cyclic repetition'})))
         error ('ob_simulink:InvalidParameter', ['ob_simulink: From Workspace %s OutputAfterFinalValue must be ' ...
-               '''Holding final value'', ''Setting to zero'' or ''Extrapolation''' ], name);
+               '''Holding final value'', ''Setting to zero'', ''Cyclic repetition'' or ''Extrapolation''' ], name);
       endif
       if (! ischar (p.VariableName) || isempty (strtrim (p.VariableName)))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs a VariableName', name);
@@ -1678,10 +1681,31 @@ function model = external_inputs (model, params, config, name)
     meta = block_meta (block); p = meta.Params;
     label = sprintf ('From Workspace %s/%s', name, block.name);
     data = workspace_data (p.VariableName, label);
+    untimed = isstruct (data) && isscalar (data) && isfield (data, 'time') && isempty (data.time);
+    cyclic = strcmpi (p.OutputAfterFinalValue, 'Cyclic repetition');
+    if (cyclic && ! untimed)
+      error ('ob_simulink:InvalidParameter', 'sim: %s Cyclic repetition requires a structure without time', label);
+    endif
+    if (untimed && meta.WorkspaceRate(1) == 0)
+      error ('ob_simulink:InvalidParameter', 'sim: %s needs a discrete SampleTime for a structure without time', label);
+    endif
+    if (untimed && strcmpi (p.Interpolate, 'on'))
+      error ('ob_simulink:InvalidParameter', 'sim: %s needs Interpolate off for a structure without time', label);
+    endif
     [t, parts, shapes] = workspace_columns (data, label, 1, true);
     after = strcmpi (p.OutputAfterFinalValue, 'Extrapolation');
     linear = strcmpi (p.Interpolate, 'on');
-    signal = extrapolated_signal (t, parts{1}, shapes{1}, config, after, label, linear);
+    if (untimed)
+      % Advance one data row per source hit. The sampler below supplies
+      % the initial zero until the first offset hit.
+      step = meta.WorkspaceRate(1);
+      first = config(1) + meta.WorkspaceRate(2);
+      t = first + (0:rows(parts{1})-1)' * step;
+      signal = extrapolated_signal (t, parts{1}, shapes{1}, [first config(2)], false, label, false);
+      if (cyclic && numel (t) > 1), signal.repeat_step = step; endif
+    else
+      signal = extrapolated_signal (t, parts{1}, shapes{1}, config, after, label, linear);
+    endif
     if (strcmpi (p.OutputAfterFinalValue, 'Setting to zero')), signal.zero_after = true; endif
     inputs{block.value} = signal;
     if (meta.WorkspaceRate(1) > 0)
@@ -1729,7 +1753,7 @@ function [t, parts, shapes] = workspace_columns (data, label, ports, single)
     endif
   elseif (isstruct (data) && isscalar (data) && all (isfield (data, {'time', 'signals'})))
     t = data.time;
-    if (isempty (t))
+    if (isempty (t) && ! single)
       error ('ob_simulink:UnsupportedFeature', 'sim: %s is a structure without time; give its time vector', label);
     endif
     count = numel (data.signals);
@@ -1748,6 +1772,14 @@ function [t, parts, shapes] = workspace_columns (data, label, ports, single)
       endif
       if (! isnumeric (values) || ! isreal (values) || issparse (values))
         error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values must be full real numeric data', label, k);
+      endif
+      if (isempty (t))
+        % Validate dimensions using row indices until the source clock
+        % supplies the timestamps. Matrices store the sample axis last.
+        samples = rows (values);
+        if (numel (dims) == 2), samples = size (values, 3); endif
+        if (samples == 0), error ('ob_simulink:InvalidParameter', 'sim: %s has no samples', label); endif
+        t = (0:samples-1)';
       endif
       if (numel (dims) == 2)
         % Matrix samples have time last, including a singleton time axis.

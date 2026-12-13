@@ -28,7 +28,7 @@ finite and nondecreasing. Samples must be full, finite, real doubles.
 `shape` is a two-element positive-integer vector `[rows cols]`; it defaults to
 `[1 columns(values)]`. The default method is `zoh`.
 The constructor also accepts a scalar struct with `t` and `values` fields and
-optional `shape`, `method` and `zero_after` fields. It applies the same defaults and rejects
+optional `shape`, `method`, `zero_after` and `repeat_step` fields. It applies the same defaults and rejects
 unknown fields. Simulation normalizes the input data without modifying the
 supplied model, and records the normalized tables in `result.inputs`.
 
@@ -103,7 +103,8 @@ segment endpoints automatically.
 
 Add numbered **Inport** blocks at the root, then use **Inputs** to configure
 each root port. The dialog accepts Octave expressions for sample times, sample
-rows, and shape, plus `zoh` or `linear` as the method. Choose `hold` or `zero`
+rows, and shape, plus `zoh` or `linear` as the method. Choose `hold`, `zero` or
+`repeat T` (for example, `repeat 0.5` for a half-second sample interval)
 for the output after the last sample. Expressions are evaluated
 in the Octave base workspace when submitted. **Inputs** always configures root
 data, including when the editor is displaying a subsystem's contents.
@@ -178,6 +179,40 @@ measures offsets from the start of the run.
 Set `SampleTime` to `'0'` to follow the
 table directly. See the [MathWorks From Workspace reference](https://www.mathworks.com/help/simulink/slref/fromworkspace.html)
 and [supported options](SIMULINK_API.md).
+
+## Repeating a sequence without timestamps
+
+Set the From Workspace structure's `time` field to `[]`, disable interpolation
+and specify a positive sample period. Each clock hit consumes one row
+or one matrix frame. Choose `Cyclic repetition` to restart after the final
+sample. The other supported choices are `Holding final value` and
+`Setting to zero`.
+
+```octave
+seq.time = [];
+seq.signals.values = [2; 4; 8];
+seq.signals.dimensions = 1;
+new_system ('looped');
+add_block ('simulink/Sources/From Workspace', 'looped/F', ...
+           'VariableName', 'seq', 'SampleTime', '[0.5 0.25]', ...
+           'Interpolate', 'off', 'OutputAfterFinalValue', 'Cyclic repetition');
+add_block ('simulink/Sinks/Out1', 'looped/y');
+add_line ('looped', 'F/1', 'y/1');
+out = sim ('looped', 0:0.25:2);
+disp (out.yout(:)');  % 0 2 2 4 4 8 8 2 2
+close_system ('looped', 0);
+```
+
+For a native table, set `s = ob_input_signal ((0:2)*0.5, [2; 4; 8]);`
+and `s.repeat_step = 0.5;`. The interval must match the uniform spacing
+of the supplied rows. Repetition requires `zoh` and cannot be combined
+with `zero_after`. Octave and generated C store one cycle. For direct
+native inputs, the Octave integrator limits each integration interval to
+one million repeated segments. Use a shorter output interval for faster
+signals. The first sample
+is held before the native table starts. From Workspace adds a clocked hold
+that supplies zero until an offset hit. The example matches MATLAB R2026b
+with Simulink's fixed-step `ode4` solver at a step size of 0.25 seconds.
 
 ## Generated C
 

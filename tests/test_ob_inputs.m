@@ -9,6 +9,13 @@ function test_ob_inputs ()
   assert (ob_input_value (held, 0.4, true) == 1);
   assert (ob_input_value (held, 1, true) == 3);
   assert (ob_input_value (held, 2) == 5);
+  invalid_cycle = held; invalid_cycle.repeat_step = 0.4;
+  assert_fails (@() ob_input_signal (invalid_cycle));
+  invalid_cycle = ob_input_signal ([0 1], [1; 2], [], 'linear');
+  invalid_cycle.repeat_step = 1;
+  assert_fails (@() ob_input_signal (invalid_cycle));
+  invalid_cycle.method = 'zoh'; invalid_cycle.zero_after = true;
+  assert_fails (@() ob_input_signal (invalid_cycle));
   pulse = ob_input_signal ([0 1], [1 2; 3 4], [2 1], 'zoh', true);
   assert (ob_input_signal (pulse), pulse);
   assert (ob_input_value (pulse, 1, true), [1; 2]);

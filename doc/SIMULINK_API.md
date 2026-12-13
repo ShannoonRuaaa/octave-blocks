@@ -209,7 +209,10 @@ to automatic fixed-step selection in discrete models. See the
 
 Input times must be nondecreasing. [Repeated timestamps](INPUTS.md#jumps-at-repeated-timestamps)
 encode jumps for both From Workspace and `ExternalInput`.
-`Dataset`, `timeseries` and structures without time are
+From Workspace also accepts [untimed sequences](INPUTS.md#repeating-a-sequence-without-timestamps)
+with `time = []`, an explicit discrete clock and interpolation off.
+Only these sequences support `'Cyclic repetition'`.
+`Dataset`, `timeseries` and untimed structures for root `ExternalInput` are
 rejected with `ob_simulink:UnsupportedFeature`; a wrong number of data
 columns or an expression that cannot be evaluated raises
 `ob_simulink:InvalidParameter`. `save_system` does not keep
@@ -280,7 +283,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discontinuities/Relay` | Relay | switch points, outputs, `SampleTime` (−1) | Sampled `ob_relay` |
 | `Sinks/Scope`, `Commonly Used Blocks/Scope`; `Sinks/Display`; `Sinks/Terminator`, `Commonly Used Blocks/Terminator`; `Sinks/To Workspace` | Scope; Display; Terminator; ToWorkspace | `VariableName`, `SaveFormat` (To Workspace) | Scope; Scope and To Workspace are logged by `sim` |
 | `Sources/In1`, `Ports & Subsystems/In1`, `Commonly Used Blocks/In1`; `Sinks/Out1`, `Ports & Subsystems/Out1`, `Commonly Used Blocks/Out1` | Inport; Outport | `Port` (automatic when omitted); Outport `OutputWhenDisabled` (`held`; also `reset`) and `InitialOutput` (`[]`, meaning 0) | Inport, Outport; inside a conditional subsystem the Outport parameters set its `execution.outputs` (per port) and `initial_outputs` |
-| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (0, positive scalar or `[T offset]`), `Interpolate` (`on` or `off`), `OutputAfterFinalValue` (`Extrapolation`, `Holding final value` or `Setting to zero`) | Root Inport numbered after the In1 ports. Extrapolation requires interpolation. Root diagram only. |
+| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (0, positive scalar or `[T offset]`), `Interpolate` (`on` or `off`), `OutputAfterFinalValue` (`Extrapolation`, `Holding final value`, `Setting to zero` or `Cyclic repetition`) | Root Inport numbered after the In1 ports. Extrapolation requires interpolation. Cyclic repetition requires untimed data. Root diagram only. |
 | `Ports & Subsystems/Subsystem`, `Commonly Used Blocks/Subsystem`, `Enabled Subsystem`, `Triggered Subsystem`, `Enabled and Triggered Subsystem`, `Resettable Subsystem` | SubSystem | — | Editable subsystem with In1 → Out1 and its control block; `built-in/SubSystem` starts empty, like Simulink |
 | `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType` | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
 | `Discontinuities/Backlash` | Backlash | `BacklashWidth` (1), `InitialOutput` (0), `SampleTime` (−1; also T or [T offset]) | `ob_backlash` |
