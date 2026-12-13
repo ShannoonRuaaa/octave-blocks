@@ -46,6 +46,12 @@ to them.
 
 ### Sampled FIR filters (development)
 
+In the editor select **Library...** and choose **simulink/Discrete/Discrete FIR Filter**.
+The default averages two samples. For a four-sample moving average set
+`Coefficients` to `[0.25 0.25 0.25 0.25]` and `SampleTime` to `0.5` for
+two updates per second. The library accepts one initial value shared by
+all delays. The [command API](SIMULINK_API.md) uses the same block path.
+
 Use `ob_discrete_fir(b, Ts, x0, offset)` as a Subsystem value. The first
 coefficient multiplies the current sample and later coefficients multiply
 successively older samples. For example, `ob_discrete_fir([1 -1], 0.1)`

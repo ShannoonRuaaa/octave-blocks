@@ -162,6 +162,7 @@ function test_ob_editor_advanced ()
     shown = paths(cellfun (@isempty, regexp (paths, ...
       '^simulink/(Commonly Used Blocks|Ports & Subsystems)/|/From Workspace$', 'once')));
     cases = {'simulink/Continuous/Transfer Fcn', {'Numerator', '[2 1]', 'Denominator', '[1 3 2]'};
+             'simulink/Discrete/Discrete FIR Filter', {'Coefficients', '[0.25 0.5 0.25]', 'SampleTime', '[0.5 0.125]'};
              'simulink/Continuous/PID Controller', {'P', '2', 'I', '0.5', 'D', '0.1', 'N', '50'};
              'simulink/Math Operations/Sum', {'Inputs', '+-'}};
     ob_simulink ('bdclose', 'all'); ob_simulink ('new_system', 'libref');

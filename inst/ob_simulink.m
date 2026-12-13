@@ -466,6 +466,10 @@ function meta = library_block (source)
       kind = 'StateSpace'; params = P('A', '1', 'B', '1', 'C', '1', 'D', '1', 'InitialCondition', '0');
     case {'simulink/Continuous/Zero-Pole', 'built-in/ZeroPole'}
       kind = 'ZeroPole'; params = P('Zeros', '[1]', 'Poles', '[0 -1]', 'Gain', '[1]');
+    case 'simulink/Discrete/Discrete FIR Filter'
+      kind = 'DiscreteFir';
+      params = P('Coefficients', '[0.5 0.5]', 'InitialStates', '0', 'SampleTime', '-1', ...
+                 'FilterStructure', 'Direct form', 'InputProcessing', 'Elements as channels (sample based)');
     case {'simulink/Discrete/Discrete Transfer Fcn', 'built-in/DiscreteTransferFcn'}
       kind = 'DiscreteTransferFcn';
       params = P('Numerator', '[1]', 'Denominator', '[1 0.5]', 'SampleTime', '-1');
@@ -664,6 +668,7 @@ function paths = library_paths ()
     'simulink/Continuous/Transfer Fcn', ...
     'simulink/Continuous/State-Space', ...
     'simulink/Continuous/Zero-Pole', ...
+    'simulink/Discrete/Discrete FIR Filter', ...
     'simulink/Discrete/Discrete Transfer Fcn', ...
     'simulink/Discrete/Discrete State-Space', ...
     'simulink/Continuous/PID Controller', ...
@@ -972,6 +977,19 @@ function [type, value, extra] = realize (meta, name)
       if (isscalar (x0)), x0 = x0 * ones (rows (A), 1); endif
       value = ob_state_space (A, E('B'), E('C'), E('D'), x0);
     case 'ZeroPole', type = 'Subsystem'; value = ob_zero_pole (E('Zeros'), E('Poles'), E('Gain'));
+    case 'DiscreteFir'
+      if (! strcmpi (p.FilterStructure, 'Direct form') ...
+          || ! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
+        error ('ob_simulink:UnsupportedFeature', ...
+               'Discrete FIR Filter supports sample-based direct form only');
+      endif
+      initial = E('InitialStates');
+      if (! isscalar (initial))
+        error ('ob_simulink:UnsupportedFeature', ...
+               'Discrete FIR Filter requires a scalar InitialStates value shared by all delays');
+      endif
+      [period, offset] = discrete_rate (E('SampleTime'));
+      type = 'Subsystem'; value = ob_discrete_fir (E('Coefficients'), period, initial, offset);
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
