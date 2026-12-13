@@ -103,6 +103,10 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       % Scope, Inport, Outport
       if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       current{id} = current{sources};
+      if (numel (blocks(id).value) == 3 && strcmp (blocks(id).type, 'Inport'))
+        spec = blocks(id).value;
+        ob_check_port_shape (spec(1), spec(2:3), size (current{id}));
+      endif
     elseif (code == 8 || code == 9 || code == 10)
       % Saturation, Dead Zone, Switch
       mode = [];

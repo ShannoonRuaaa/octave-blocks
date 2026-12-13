@@ -33,6 +33,10 @@ function signals = ob_model_inputs (model, required = false)
       catch err
         error ('ob_model_inputs: root Inport %d: %s', port, err.message);
       end_try_catch
+      if (isfield (model, 'port_shapes') && port <= numel (model.port_shapes) ...
+          && ! isempty (model.port_shapes{port}))
+        ob_check_port_shape (port, model.port_shapes{port}, signals{port}.shape);
+      endif
     endif
   endfor
 endfunction

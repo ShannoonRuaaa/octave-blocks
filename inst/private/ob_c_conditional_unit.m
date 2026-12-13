@@ -118,7 +118,11 @@ function [shape, expression] = numeric_shape (block, inputs, signals, location)
     case 'Gain', shape = product_shape(size(block.value), inputs{1}, location);
     case 'Product', shape = product_shape(inputs{1}, inputs{2}, location);
     case 'Sum', shape = broadcast_shape(inputs{1}, inputs{2}, location);
-    case {'Scope','Inport','Outport','Saturation','Dead Zone'}, shape = inputs{1};
+    case {'Scope','Inport','Outport','Saturation','Dead Zone'}
+      shape = inputs{1};
+      if (strcmp (block.type, 'Inport') && numel (block.value) == 3)
+        ob_check_port_shape (block.value(1), block.value(2:3), shape);
+      endif
     case 'Switch'
       if (! isequal(inputs{1},inputs{3}) || (prod(inputs{2}) != 1 && ! isequal(inputs{1},inputs{2})))
         error ('ob_codegen:InvalidShape', 'ob_codegen: Switch block %s has incompatible data/control shapes',location);

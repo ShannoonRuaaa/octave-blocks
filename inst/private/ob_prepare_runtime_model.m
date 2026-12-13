@@ -62,7 +62,7 @@ function model = ob_prepare_runtime_model (model, order = [])
   plan = evaluation_plan (types, sources, loop_at, parameters, conditional_mask, ...
                           integrator_mask, limited_mask, delay_mask, step_mask, primitive_mask);
   if (! isempty (order))
-    program = evaluation_program (plan, order);
+    program = evaluation_program (plan, order, model.blocks);
     if (! isempty (program)), plan.program = program; endif
   endif
   model.runtime_info = struct ('kind','octave-blocks-runtime-info-v1', ...
@@ -79,7 +79,7 @@ function model = ob_prepare_runtime_model (model, order = [])
       'plan',plan);
 endfunction
 
-function program = evaluation_program (plan, order)
+function program = evaluation_program (plan, order, blocks)
   % Evaluation program for one execution order, used by ob_program_eval.
   % It exists only for models that ob_runtime_eval evaluates without
   % lifecycle or solver state: no algebraic loops and no Conditional
@@ -117,6 +117,12 @@ function program = evaluation_program (plan, order)
   endfor
   read = false (1, count);
   read([sources{:}]) = true;
+  % Checked ports must execute even when their output is otherwise unused.
+  for id = reshape (find (codes == 12), 1, [])
+    if (strcmp (blocks(id).type, 'Inport') && numel (blocks(id).value) == 3)
+      codes(id) = 21;
+    endif
+  endfor
   coded = codes(order);
   held = coded == 18;
   constants = coded == 2;

@@ -3,6 +3,7 @@ function [flat, signal_map, block_paths] = ob_compile_model (model)
   ob_validate_model (model, true);
   [flat, signal_map, block_paths] = compile_level (model, []);
   flat.inputs = ob_model_inputs (model, true);
+  if (isfield (model, 'port_shapes')), flat.port_shapes = model.port_shapes; endif
 endfunction
 
 function [flat, signal_map, block_paths, interface_in, interface_out] = compile_level (model, prefix)
@@ -76,6 +77,10 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
                      "x", block.x, "y", block.y);
       if (isempty (prefix) && strcmp (block.type, 'Inport'))
         leaf.type = 'External Input';
+      elseif (strcmp (block.type, 'Inport') && isfield (model, 'port_shapes') ...
+              && block.value <= numel (model.port_shapes) && ! isempty (model.port_shapes{block.value}))
+        % Only flattened internal ports carry [number rows columns].
+        leaf.value = [double(block.value) double(model.port_shapes{block.value})];
       endif
       flat.blocks(end + 1) = leaf;
       flat.sample_times(end + 1, :) = rates(id, :);

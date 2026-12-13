@@ -70,7 +70,9 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dia
   B = @ob_builder_block;
   model = B ();
   model = B (model, 'Inport', 1, 'u', 0.08, 0.8);
+  if (! isempty (frame_size)), model.port_shapes = {frame_size}; endif
   if (external)
+    model.port_shapes{2} = [numel(b) 1];
     model = B (model, 'Inport', 2, 'Num', 0.04, 0.36);
     held = zeros (size (held));
   endif

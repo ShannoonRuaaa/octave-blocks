@@ -89,6 +89,14 @@ frame. For example, `ob_moving_average(4, 0.1, 0, 0, [8 2])` processes
 eight rows from each of two channels every 0.1 seconds. Use small frames
 because the generated subsystem stores dense convolution matrices.
 
+Frame and coefficient ports check the declared dimensions during simulation
+and C export. A scalar cannot stand in for a three-weight column or a
+multirow frame. A mismatch reports the port number and both dimensions.
+Native subsystems can opt in by setting `model.port_shapes` to a cell vector
+indexed by Inport number. For example, `{[], [3 1]}` leaves port 1
+unconstrained and requires a 3-by-1 column on port 2. Omitted trailing
+ports are unconstrained. Keep this list aligned when renumbering ports.
+
 Other gaps include Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
 element names).
 

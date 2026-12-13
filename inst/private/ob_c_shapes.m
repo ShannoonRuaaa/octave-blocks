@@ -117,6 +117,9 @@ function [shapes, expressions] = propagate (model, order, paths, sources, learne
         else shapes{id} = broadcast_shape (inputs{1}, inputs{2}, location); endif
       case {"Scope", "Inport", "Outport"}
         shapes{id} = inputs{1};
+        if (strcmp (block.type, 'Inport') && numel (block.value) == 3)
+          ob_check_port_shape (block.value(1), block.value(2:3), inputs{1});
+        endif
       otherwise
         error ('ob_codegen:Unsupported', "ob_codegen: block %s type %s is not supported", location, block.type);
     endswitch

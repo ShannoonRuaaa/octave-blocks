@@ -111,6 +111,18 @@ function ob_validate_model (model, complete = false, depth = 0)
     endif
   endfor
   ob_sample_times (model);
+  if (isfield (model, 'port_shapes'))
+    shapes = model.port_shapes;
+    if (! iscell (shapes) || ! isvector (shapes) || numel (shapes) > sum (strcmp ({model.blocks.type}, 'Inport')))
+      error ('ob_validate_model: port_shapes must be a cell vector indexed by Inport number');
+    endif
+    for k = 1:numel (shapes)
+      if (! isempty (shapes{k}))
+        validateattributes (shapes{k}, {'numeric'}, {'size', [1 2], 'real', 'finite', 'positive', 'integer'}, ...
+                            'ob_validate_model', 'port_shapes');
+      endif
+    endfor
+  endif
   ob_execution_options (model);
   if (depth == 0)
     ob_model_inputs (model, complete);

@@ -435,6 +435,15 @@ function test_ob_routing_builders (reference_file)
   assert (run_trace (dynamic, 0:0.25:2), [0 repelem(expected, 2)]', 1e-12);
   compiled{end+1} = {'fir_varying', dynamic, [0 2 0.125], struct()};
   checks += 1;
+  bad_weights = routed_model ({'clock', '1'}, varying, 1);
+  bad_frame = routed_model ({'1'}, ob_moving_average (1, -1, 0, 0, [3 2]), 1);
+  assert_error (@() run_trace (bad_weights, [0 1]), 'expects shape 3x1');
+  assert_error (@() run_trace (bad_frame, [0 1]), 'expects shape 3x2');
+  assert_error (@() ob_codegen (bad_weights, [tempname() '.c'], [0 1 0.25]), 'expects shape 3x1');
+  root_frame = ob_moving_average (2, 1, 0, 0, [3 2]);
+  root_frame.inputs = {ob_input_signal(0, 1)};
+  assert_error (@() ob_run (root_frame, [0 1]), 'expects shape 3x2');
+  checks += 4;
 
   % Average consecutive samples across a changing frame boundary.
   smooth = ob_moving_average (2, 1, 0, 0, [3 1]);

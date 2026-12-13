@@ -18,6 +18,9 @@ function value = ob_direct_output (block, inputs, id, mode = [])
     case {'Scope', 'Inport', 'Outport'}
       require_inputs (inputs, 1, block.type);
       value = inputs{1};
+      if (strcmp (block.type, 'Inport') && numel (block.value) == 3)
+        ob_check_port_shape (block.value(1), block.value(2:3), size (value));
+      endif
     otherwise
       error ('ob_run: unsupported direct-feedthrough block %d (%s)', id, block.type);
   endswitch
