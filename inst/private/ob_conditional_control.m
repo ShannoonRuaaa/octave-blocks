@@ -26,10 +26,14 @@ function state = ob_conditional_control (model, state, inputs, time, events, ini
     state.continuous_active_since = time;
   endif
   if (active && isfield (state, 'reset_due')), state.reset_due(:) = false; endif
-  reset = active && !previous && strcmp(options.states,'reset');
+  % A parent Reset port may restart an enabled body without an enable edge.
+  pending = ! combined && isfield (state, 'reset_pending') && state.reset_pending;
+  reset = active && (!previous || pending) && strcmp(options.states,'reset');
   if (reset)
     if (combined), state.reset_pending = true;
     else
+      state.reset_pending = false;
+      state.continuous_active_since = time;
       if (state.initialized), state.reset_seed = state.child; endif
       state.initialized = false; state.child = [];
     endif

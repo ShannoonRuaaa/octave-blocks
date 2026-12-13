@@ -77,11 +77,11 @@ function options = ob_execution_options (model, check_body = true)
   endif
   if (check_body && ! strcmp (options.mode, 'virtual'))
     resettable = ob_is_resettable_mode (options.mode);
-    require_body (model, strcmp (options.mode, 'enabled') || resettable, resettable);
+    require_body (model, strcmp (options.mode, 'enabled') || resettable);
   endif
 endfunction
 
-function require_body (model, continuous, resettable)
+function require_body (model, continuous)
   if (! continuous && any (ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'})))
     error ('ob_execution_options: triggered bodies require discrete blocks; continuous Integrator is not supported');
   endif
@@ -93,9 +93,6 @@ function require_body (model, continuous, resettable)
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     child_options = ob_execution_options (child, false);
-    if (resettable && ! strcmp (child_options.control, 'sampled'))
-      error ('ob_execution_options: resettable bodies require sampled descendants');
-    endif
     if (! continuous && strcmp (child_options.control, 'continuous'))
       error ('ob_execution_options: continuous controls cannot execute inside a triggered body');
     endif
@@ -103,7 +100,6 @@ function require_body (model, continuous, resettable)
     % ancestor. Descendants must inherit that clock throughout its body.
     follows_parent = any (strcmp (mode, {'virtual','enabled'}));
     child_reset = ob_is_resettable_mode (mode);
-    require_body (child, continuous && (follows_parent || child_reset), ...
-                  (resettable && follows_parent) || (continuous && child_reset));
+    require_body (child, continuous && (follows_parent || child_reset));
   endfor
 endfunction

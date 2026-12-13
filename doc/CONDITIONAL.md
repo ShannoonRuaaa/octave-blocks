@@ -419,8 +419,32 @@ determines which ports return to their initial values on the parent reset.
 An accepted trigger at that instant publishes after the reset. See the
 [timing example and reference cases](COMBINED_CONTROLS.md#sampled-parent-reset).
 
-Current limitations include continuous child controls inside resettable
-bodies, clock propagation through intermediate
+#### Continuous child controls inside a resettable subsystem
+
+Set the child's `execution.control` to `'continuous'` and run with
+`zero_crossings` enabled. A child Enable, Trigger or Reset port can
+change between the parent's samples. The solver also tracks both control
+ports of a combined child. A child crossing alone does not advance
+inherited discrete state in the parent. A triggered body still requires
+its descendants to inherit its execution clock.
+
+For an Integrator starting at −3 with derivative 2, suppose the child
+enables at 0.625 seconds, the parent resets at 1.5 seconds and the child
+disables at 2.125 seconds. With held outputs the final value is 0 for
+held states and −1.75 for reset states. With reset outputs the final
+value is the Outport's initial value, −9 in this example.
+
+Run [`reference_ob_reset_child_control('ode45','Enable')`](../tests/reference/reference_ob_reset_child_control.m)
+in MATLAB for the four state and output combinations. Use `'Trigger'`,
+`'Reset'` or `'Combined'` for the other traces. Both `ode45` and `ode15s`
+were checked in Simulink R2026b. The combined example keeps Enable high
+while Trigger crosses zero twice. With `'Switched'`, Enable rises at 1.25
+seconds. The first edge at 0.625 seconds is ignored and the second edge
+at 2.125 seconds captures the current time. [The Octave fixtures](../tests/ob_reset_child_cases.m)
+also check a continuously varying parent reset at 1.5625 seconds against
+the analytical solution.
+
+Current limitations include clock propagation through intermediate
 expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively

@@ -269,13 +269,25 @@ function test_ob_conditional ()
   assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
   invalid.blocks(3).value.execution.mode = 'enabled_either';
   assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
+  outer.blocks(3).value.execution.control = 'continuous';
+  ob_execution_options (outer);
   invalid = outer;
-  invalid.blocks(3).value.execution.control = 'continuous';
-  assert_error (@() ob_execution_options(invalid), 'sampled descendants');
+  invalid.execution.mode = 'rising';
+  assert_error (@() ob_execution_options(invalid), 'continuous controls cannot execute');
+  outer.blocks(3).value.execution.control = 'sampled';
   outer.blocks(3).value.blocks(2).type = 'Integrator';
   ob_execution_options (outer);
   outer.blocks(3).value.execution.mode = 'rising';
   assert_error (@() ob_execution_options(outer), 'discrete blocks');
+  for item = ob_reset_child_cases ()
+    opts = struct ('maxstep',.25,'zero_crossings',true);
+    result = ob_run (item.model, 0:.25:3, opts);
+    assert (ob_scope_data (result, 4), item.expected, 1e-6);
+    hits = [.625 2.125];
+    if (strcmp (item.name, 'reset_child_ramp')), hits = [.625 1.5625 2.125]; endif
+    if (strcmp (item.name, 'reset_child_switched')), hits = [.625 1.25 2.125]; endif
+    assert ([result.events.time], hits, 1e-7);
+  endfor
   for item = ob_reset_integrator_cases (true)
     for solver = {'rk4','ode45','ode15s'}
       opts = struct ('solver',solver{1},'reltol',1e-8,'abstol',1e-10, ...

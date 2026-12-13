@@ -101,7 +101,7 @@ function lines = ob_emit_c_event_child (u)
     endif
     if (strcmp(u.options.states,'reset'))
       add('    reset=active&&(!previous||m->reset_pending);if(reset)m->reset_pending=0;', ...
-          '    if(reset){m->continuous_elapsed=0.0;m->advance_interval=0.0;}');
+          '    if(reset){m->continuous_elapsed=0.0;m->advance_interval=0.0;m->active_since=time;}');
     endif
     disable = ob_conditional_c_gate (u, 'disable');
     if (!isempty(disable)), add('    if(previous&&!active&&m->initialized){', disable{:}, '    }'); endif
@@ -126,8 +126,12 @@ function lines = ob_emit_c_event_child (u)
         '    m->control_sign=sign;m->was_enabled=1;}', ...
         '  if(major&&!frame->reconcile){', ...
         '    m->advance_interval=interval_kind==OB_INTERVAL_ELAPSED?time-m->last_sample:inherited_interval;', ...
-        '    m->last_sample=time;m->last_executed=0;', ...
-        sprintf('  }else if(!reset&&(!m->initialized||frame->reconcile||!(%s)))return OB_OK;',clock_test(u.all_clocks)));
+        '    m->last_sample=time;m->last_executed=0;}');
+    % Accepted descendant guards need a nonmajor evaluation even when
+    % neither the parent reset nor a child clock fires.
+    if (!any(cellfun(@(c) !isempty(c) && c.continuous_controls, u.children)))
+      add(sprintf('  else if(!reset&&(!m->initialized||frame->reconcile||!(%s)))return OB_OK;',clock_test(u.all_clocks)));
+    endif
   else
     if (continuous_control), lifecycle='1'; else lifecycle='major&&!frame->reconcile'; endif
     add(sprintf('  if(!(%s))return OB_OK;',lifecycle));
@@ -186,6 +190,9 @@ function lines = ob_emit_c_event_child (u)
   add('  if(major&&!frame->reconcile)m->last_executed=1;');
   if (enabled)
     add(sprintf('  if(entering||(!frame->reconcile&&(major||(%s)))){++m->executions;}',clock_test(u.all_clocks)));
+  elseif (ob_is_resettable_mode (u.options.mode))
+    % Refreshing a descendant guard alone is not a parent execution.
+    add(sprintf('  if(reset||(!frame->reconcile&&(major||(%s)))){++m->executions;}',clock_test(u.all_clocks)));
   else
     add('  ++m->executions;');
   endif

@@ -244,7 +244,8 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
         else
           states{id} = ob_conditional_eval (block.value,states{id},inputs,time,[],true,child_events);
         endif
-      elseif (accepted && strcmp(execution.mode,'enabled') && descriptor.continuous_controls)
+      elseif (accepted && descriptor.continuous_controls && ...
+              (strcmp(execution.mode,'enabled') || ob_is_resettable_mode (execution.mode)))
         states{id} = ob_conditional_gate_flow (block.value,states{id},inputs,time,child_events);
       endif
       if (descriptor.needs_flow && (strcmp (execution.mode, 'enabled') || ob_is_resettable_mode (execution.mode)))

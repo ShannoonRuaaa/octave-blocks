@@ -60,9 +60,9 @@ show a first evaluation delayed by a disabled ancestor (rising, falling and
 either) or by a trigger-only wrapper that has not fired yet, and they cover
 coincident enable and trigger edges. `test_ob_simulink_conditional` checks every record, and
 [CONDITIONAL.md](CONDITIONAL.md#matlab-and-simulink-evidence) lists the
-producers. Combined continuous controls under a variable-step solver have
-not been compared live (only root trigger-only ones have, under ode45), so
-this does not establish full Simulink parity.
+producers. A [combined child inside a resettable subsystem](CONDITIONAL.md#continuous-child-controls-inside-a-resettable-subsystem)
+has also been checked under Simulink ode45 and ode15s with Enable held high
+and with Enable rising between two trigger edges.
 
 For nested subsystems, MathWorks documents that the [child Enable setting
 takes precedence](https://www.mathworks.com/help/simulink/ug/enabled-subsystems.html).
