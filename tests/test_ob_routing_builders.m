@@ -387,6 +387,37 @@ function test_ob_routing_builders (reference_file)
   compiled{end+1} = {'filter_tustin', routed_model({'sin'}, ob_first_order_filter('highpass', 0.5, 1, 0.2, 'tustin', 1), 1), ...
                      [0 3 0.1], struct()};
 
+  % Compare with Octave filter on the sample clock, then hold on the finer grid.
+  t = 0:0.125:2;
+  hits = 0.125:0.25:2;
+  for item = {ob_moving_average(4, 0.25, 2, 0.125), ones(1, 4)/4, 'moving_average'; ...
+              ob_discrete_fir([2 -1 0.5], 0.25, 2, 0.125), [2 -1 0.5], 'fir'}'
+    [dut, b, name] = item{:};
+    m = routed_model ({'sin'}, dut, 1);
+    samples = filter (b, 1, [2 * ones(1, numel(b)), sin(hits)]);
+    want = [samples(numel(b)), repelem(samples(numel(b)+1:end), 2)]';
+    for solver = {'rk4', 'ode45', 'ode15s'}
+      assert (run_trace (m, t, struct ('solver', solver{1})), want, 1e-12);
+    endfor
+    compiled{end+1} = {name, m, [0 2 0.125], struct()};
+    checks += 3;
+  endfor
+  assert (run_trace (routed_model ({'clock'}, ob_moving_average (1, 0.25), 1), t), ...
+          floor (t(:) * 4) / 4);
+  assert (run_trace (routed_model ({'4'}, ob_moving_average (4, 0.5), 1), 0:0.5:2), [1;2;3;4;4]);
+  assert (run_trace (routed_model ({'4'}, ob_moving_average (4, -1), 1), 0:0.1:0.4), [1;2;3;4;4]);
+  matrix_filter = routed_model ({'[2 4;6 8]'}, ob_moving_average (2, 0.25, zeros (2)), 1);
+  assert (run_trace (matrix_filter, [0 0.125 0.25]), [1 3 2 4; 1 3 2 4; 2 6 4 8]);
+  % The requested output grid skips the filter hits at 0.5, 1 and 1.5.
+  integrated = integrate_output (routed_model ({'4'}, ob_moving_average (4, 0.5), 1));
+  for solver = {'rk4', 'ode45', 'ode15s'}
+    assert (run_trace (integrated, [0 0.75 1.25 2], struct ('solver', solver{1})), ...
+            [0; 1; 2.25; 5], 1e-6);
+  endfor
+  assert_error (@() ob_moving_average (1.5), 'ob_moving_average');
+  assert_error (@() ob_discrete_fir ([1 NaN]), 'ob_discrete_fir');
+  checks += 9;
+
   % ---------------------------------------------------------- C export and acceleration
   directory = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'routing-builders');
   if (! exist (directory, 'dir')), mkdir (directory); endif

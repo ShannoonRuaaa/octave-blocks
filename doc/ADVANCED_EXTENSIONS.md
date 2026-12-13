@@ -44,8 +44,23 @@ to them.
 | `ob_rate_transition(in, out, ic, det, integrity)` | Rate Transition (modes) | Simulink's Integrity/Deterministic semantics between explicit rates (see [MULTIRATE.md](MULTIRATE.md#rate-transition)). |
 | `ob_first_order_filter(kind, tau, gain, Ts, method, x0, offset)` | (wrapper) | Continuous or ZOH/Tustin-discretized first-order low-pass, high-pass or lead-lag filter; `x0` is the lag state. Not a Simulink block. |
 
-Not provided: Zero-Order Hold (use a native Rate Transition), Moving
-Average, and Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
+### Sampled FIR filters (development)
+
+Use `ob_discrete_fir(b, Ts, x0, offset)` as a Subsystem value. The first
+coefficient multiplies the current sample and later coefficients multiply
+successively older samples. For example, `ob_discrete_fir([1 -1], 0.1)`
+computes the change over one tenth of a second.
+
+`ob_moving_average(4, 0.5)` uses four equal weights. A constant input of
+4 produces 1, 2, 3, 4 at successive half-second hits. Missing samples
+start at `x0` (default zero). Supply an initial matrix of the same shape
+as a matrix input to filter each element independently across time.
+With an explicit period, the output holds between hits and starts at
+`sum(b)*x0` before a positive offset. With an inherited period (0 or -1),
+the delays use the model step and the current tap follows the input.
+Frame processing, variable weights and exponential averaging are unsupported.
+
+Other gaps include Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
 element names).
 
 ## Linearization and analysis
