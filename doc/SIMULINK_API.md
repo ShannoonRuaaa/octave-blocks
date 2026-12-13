@@ -213,7 +213,8 @@ encode jumps for both From Workspace and `ExternalInput`.
 From Workspace also accepts [untimed sequences](INPUTS.md#repeating-a-sequence-without-timestamps)
 with `time = []`, a discrete clock and interpolation off.
 Only these sequences support `'Cyclic repetition'`.
-`SampleTime` set to `'-1'` [inherits the trigger or a local consumer clock](INPUTS.md#inherited-sample-time-and-triggers).
+`SampleTime` set to `'-1'` [inherits the trigger or a common downstream clock](INPUTS.md#inherited-sample-time-and-triggers)
+across virtual subsystem ports.
 Triggered subsystems require this setting.
 `Dataset`, `timeseries` and untimed structures for root `ExternalInput` are
 rejected with `ob_simulink:UnsupportedFeature`; a wrong number of data

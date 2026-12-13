@@ -1,7 +1,10 @@
-function [flat, signal_map, block_paths] = ob_compile_model (model)
+function [flat, signal_map, block_paths] = ob_compile_model (model, topology_only = false)
   % Inline virtual subsystem boundaries before dependency sorting/integration.
-  ob_validate_model (model, true);
+  % Clock inheritance needs the same port mapping before workspace input
+  % tables exist. That graph is for analysis only and cannot be executed.
+  ob_validate_model (model, ! topology_only);
   [flat, signal_map, block_paths] = compile_level (model, []);
+  if (topology_only), return; endif
   flat.inputs = ob_model_inputs (model, true);
   % A constant feeding an enabled body does not give a clocked expression
   % an extra hit when the body activates between two clock ticks.

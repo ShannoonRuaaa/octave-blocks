@@ -267,13 +267,29 @@ For example, with rows 2, 4, 8 and `Cyclic repetition`, rising edges at
 `test_ob_external_inputs` checks these cases against Simulink R2026b traces
 with a constant of 10 added to the signal inside the subsystem.
 
-Outside a triggered body, Octave Blocks follows downstream connections in
-the same diagram through stateless operations such as Gain. An explicit
-Unit Delay clock supplies its period and offset. A continuous Integrator
-requires timestamped data. When no consumer imposes a local clock, the
-source uses the configured model step. Rate inference stops at subsystem
-boundaries and inherited state blocks. For conflicting consumer clocks
-specify an explicit source period.
+Outside a triggered body, Octave Blocks follows downstream connections
+through stateless operations and numbered ports of virtual subsystems.
+A source can feed a Unit Delay in a sibling subsystem and inherit its
+period and offset. A consumer with a continuous state, such as an
+Integrator, takes precedence and requires timestamped data.
+
+If several discrete blocks consume the same signal, the source uses a
+common clock. These examples use two Unit Delays and match Simulink R2026b
+with a 0.25-second fixed step.
+
+| First delay | Second delay | Inherited sample time |
+| --- | --- | --- |
+| `0.5` | `1` | `0.5` |
+| `0.5` | `0.75` | `0.25` |
+| `[0.5 0.25]` | `[1 0.25]` | `[0.5 0.25]` |
+| `[0.5 0.25]` | `[1 0.75]` | `0.25` |
+
+The common period is the greatest common divisor of the periods. If the
+offsets agree and fit inside that period, the source retains the offset.
+Otherwise the offsets also contribute to the divisor and the clock starts
+at the simulation origin. Inference stops at conditional boundaries and
+inherited state blocks. If no consumer supplies a rate, the source uses
+the configured model step.
 
 ## Generated C
 

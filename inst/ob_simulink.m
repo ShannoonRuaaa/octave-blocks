@@ -1679,10 +1679,13 @@ function model = external_inputs (model, params, config, name)
   if (! isempty (inputs)), model.inputs = inputs; endif
 endfunction
 
-function [model, signals] = bind_workspace_sources (model, config, name, enabled, triggered)
+function [model, signals] = bind_workspace_sources (model, config, name, enabled, triggered, resolve_rate = [], prefix = [])
   % The runtime owns input tables at the root. Append private data ports
   % in the executable copy, preserving public port numbers and block IDs.
   sources = from_workspace_ids (model);
+  if (isempty (resolve_rate) && ! triggered)
+    resolve_rate = workspace_clock_resolver (model, config(3));
+  endif
   public = sum (strcmp ({model.blocks.type}, 'Inport')) ...
            - sum (strcmp ({model.blocks(sources).type}, 'Inport'));
   signals = {};
@@ -1695,7 +1698,7 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
              'sim: From Workspace %s/%s inside a triggered subsystem must inherit SampleTime (-1)', name, block.name);
     endif
     if (! triggered && rate(1) == -1)
-      rate = workspace_consumer_rate (model, local, config(3));
+      rate = resolve_rate ([prefix local]);
     endif
     [signal, untimed] = workspace_signal (block, config, name, rate);
     if ((enabled || triggered) && untimed)
@@ -1730,7 +1733,12 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
     mode = ob_execution_mode (parent.value);
     gate = enabled || strcmp (mode, 'enabled');
     event = triggered || ob_is_combined_mode (mode) || any (strcmp (mode, {'rising', 'falling', 'either'}));
-    [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], gate, event);
+    if (strcmp (mode, 'virtual'))
+      [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], ...
+                                                gate, event, resolve_rate, [prefix id]);
+    else
+      [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], gate, event);
+    endif
     model.blocks(id).value = child;
     if (isempty (tables)), continue; endif
     % Enable, trigger and reset follow the data ports in the native graph.
@@ -1750,11 +1758,30 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
   endfor
 endfunction
 
-function rate = workspace_consumer_rate (model, source, step)
-  % Back-propagate a local consumer clock through stateless operations.
+function resolve_rate = workspace_clock_resolver (diagram, step)
+  % Share one lazily compiled graph among all inherited sources in a
+  % virtual hierarchy. Conditional bodies have separate execution clocks.
+  flat = []; paths = {}; consumers = {};
+  resolve_rate = @resolve_source;
+  function rate = resolve_source (path)
+    if (isempty (flat))
+      [flat, ~, paths] = ob_compile_model (diagram, true);
+      % Index the reversed edges once so the incoming adjacency lists
+      % give each source's consumers, including across virtual ports.
+      consumers = ob_c_adjacency (numel (flat.blocks), flat.edges(:, [3 1]));
+    endif
+    source = find (cellfun (@(p) isequal (p, path), paths), 1);
+    if (isempty (source))
+      error ('ob_simulink:InvalidParameter', 'sim: cannot locate workspace source %s', mat2str (path));
+    endif
+    rate = workspace_consumer_rate (flat, consumers, source, step);
+  endfunction
+endfunction
+
+function rate = workspace_consumer_rate (model, consumers, source, step)
+  % Back-propagate a consumer clock through stateless operations.
   % A sink alone imposes no clock. Stop at state and rate boundaries.
-  edges = ob_edges (model);
-  rates = ob_sample_times (model);
+  rates = model.sample_times;
   pending = source;
   seen = false (1, numel (model.blocks));
   candidates = zeros (0, 2);
@@ -1767,17 +1794,27 @@ function rate = workspace_consumer_rate (model, source, step)
       candidates(end+1, :) = rates(id, :);
     elseif (any (strcmp (kind, {'Integrator', 'Limited Integrator', 'Transport Delay'})))
       candidates(end+1, :) = [0 0];
-    elseif (! any (strcmp (kind, {'Subsystem', 'Unit Delay', 'Discrete Integrator', 'Rate Transition'})))
-      pending = [pending edges(edges(:, 1) == id, 3)'];
+    elseif (! any (strcmp (kind, {'Conditional Subsystem', 'Unit Delay', 'Discrete Integrator', 'Rate Transition'})))
+      pending = [pending consumers{id}'];
     endif
   endwhile
   if (isempty (candidates))
     rate = [step 0];
-  elseif (any (any (candidates != candidates(1, :))))
-    error ('ob_simulink:UnsupportedFeature', ...
-           'sim: From Workspace %s has conflicting consumer clocks; specify SampleTime', model.blocks(source).name);
-  else
+  elseif (any (candidates(:, 1) == 0))
+    rate = [0 0];
+  elseif (all (all (candidates == candidates(1, :))))
     rate = candidates(1, :);
+  else
+    % Simulink preserves an identical offset when it fits inside the
+    % common period. Different offsets require an origin-aligned clock.
+    periods = candidates(:, 1)';
+    offsets = candidates(:, 2)';
+    period = common_step (periods);
+    if (all (offsets == offsets(1)) && offsets(1) < period)
+      rate = [period offsets(1)];
+    else
+      rate = [common_step([periods offsets(offsets > 0)]) 0];
+    endif
   endif
 endfunction
 
@@ -2672,7 +2709,10 @@ endfunction
 function step = fundamental_step (model)
   % GCD of every explicit discrete period and offset, including those
   % inside library-built subsystems; [] when the model has none.
-  values = discrete_times (model);
+  step = common_step (discrete_times (model));
+endfunction
+
+function step = common_step (values)
   step = [];
   if (isempty (values)), return; endif
   step = values(1);

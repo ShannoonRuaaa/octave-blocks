@@ -398,6 +398,7 @@ function test_ob_external_inputs ()
     expect_id (@() sim ('fw', 'LoadExternalInput', 'maybe'), 'ob_simulink:InvalidParameter', 'LoadExternalInput');
     checked += nested_sources (accelerate);
     checked += inherited_sources (accelerate);
+    checked += virtual_clocks (accelerate);
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
     evalin ('base', 'clear ext_data ext_struct fw_data ext_frames ext_sequence');
@@ -543,7 +544,8 @@ function checked = inherited_sources (accelerate)
   endif
   add_block ('simulink/Continuous/Integrator', 'inherited/I');
   add_line ('inherited', 'G/1', 'I/1');
-  expect_id (@() sim ('inherited'), 'ob_simulink:UnsupportedFeature', 'conflicting consumer clocks');
+  % Continuous consumers dominate discrete clocks and require timestamps.
+  expect_id (@() sim ('inherited'), 'ob_simulink:InvalidParameter', 'discrete SampleTime');
   delete_block ('inherited/D');
   add_line ('inherited', 'I/1', 'y/1');
   expect_id (@() sim ('inherited'), 'ob_simulink:InvalidParameter', 'discrete SampleTime');
@@ -596,6 +598,85 @@ function checked = inherited_sources (accelerate)
     set_param ('triggered/S/F', 'SampleTime', invalid{1});
     expect_id (@() sim ('triggered'), 'ob_simulink:InvalidParameter', 'must inherit SampleTime');
   endfor
+endfunction
+
+function checked = virtual_clocks (accelerate)
+  % MATLAB R2026b, ode4, 0.25 s. The source in S drives a delay in
+  % sibling V and a second delay at the root. The source must see both.
+  checked = 0;
+  new_system ('boundary');
+  set_param ('boundary', 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '3');
+  add_block ('simulink/Ports & Subsystems/Subsystem', 'boundary/S');
+  delete_line ('boundary/S', 'In1/1', 'Out1/1');
+  delete_block ('boundary/S/In1');
+  add_block ('simulink/Sources/From Workspace', 'boundary/S/F', 'VariableName', 'ext_sequence', ...
+             'SampleTime', '-1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Cyclic repetition');
+  add_line ('boundary/S', 'F/1', 'Out1/1');
+  add_block ('simulink/Ports & Subsystems/Subsystem', 'boundary/V');
+  add_line ('boundary', 'S/1', 'V/1');
+  add_block ('simulink/Discrete/Unit Delay', 'boundary/V/D', 'SampleTime', '0.5');
+  delete_line ('boundary/V', 'In1/1', 'Out1/1');
+  add_line ('boundary/V', 'In1/1', 'D/1');
+  add_line ('boundary/V', 'D/1', 'Out1/1');
+  add_block ('simulink/Sinks/Out1', 'boundary/y');
+  add_line ('boundary', 'V/1', 'y/1');
+  slow = [0 0 2 2 4 4 8 8 2 2 4 4 8];
+  fast = [0 0 2 2 8 8 4 4 2 2 8 8 4];
+  shifted = [0 0 0 2 2 4 4 8 8 2 2 4 4];
+  aligned = [0 0 0 4 4 2 2 8 8 4 4 2 2];
+  out = sim ('boundary');
+  assert (out.yout(:)', slow);
+  checked += 1;
+  add_block ('simulink/Discrete/Unit Delay', 'boundary/D2');
+  add_line ('boundary', 'S/1', 'D2/1');
+  add_block ('simulink/Sinks/Out1', 'boundary/z');
+  add_line ('boundary', 'D2/1', 'z/1');
+  cases = {
+    '0.5', '1',           slow,    [0 0 0 0 2 2 2 2 8 8 8 8 4];
+    '0.5', '0.75',        fast,    [0 0 0 2 2 2 2 2 2 2 2 2 2];
+    '0.5', '[0.5 0.25]', fast,    [0 0 0 4 4 2 2 8 8 4 4 2 2];
+    '[0.5 0.25]', '[1 0.25]',    shifted, [0 0 0 0 0 2 2 2 2 8 8 8 8];
+    '[0.5 0.25]', '[1 0.75]',    aligned, [0 0 0 0 0 0 0 2 2 2 2 4 4];
+    '[0.5 0.25]', '[0.75 0.25]', aligned, [0 0 0 0 4 4 4 4 4 4 4 4 4]
+  };
+  for k = 1:rows (cases)
+    set_param ('boundary/V/D', 'SampleTime', cases{k, 1});
+    set_param ('boundary/D2', 'SampleTime', cases{k, 2});
+    expected = [cases{k, 3}; cases{k, 4}]';
+    out = sim ('boundary');
+    assert (out.yout, expected);
+    checked += 1;
+    if (accelerate)
+      compiled = sim ('boundary', 'SimulationMode', 'accelerator');
+      assert (compiled.SimulationMetadata.Accelerated);
+      assert (compiled.yout, expected);
+      checked += 1;
+    endif
+  endfor
+  add_block ('simulink/Continuous/Integrator', 'boundary/I');
+  add_line ('boundary', 'S/1', 'I/1');
+  expect_id (@() sim ('boundary'), 'ob_simulink:InvalidParameter', 'discrete SampleTime');
+  % Independent sources in one diagram must resolve by port, even
+  % though both use the same workspace variable and compiled graph.
+  delete_block ('boundary/I');
+  delete_line ('boundary', 'S/1', 'D2/1');
+  add_block ('simulink/Sources/From Workspace', 'boundary/S/F2', 'VariableName', 'ext_sequence', ...
+             'SampleTime', '-1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Cyclic repetition');
+  add_block ('simulink/Sinks/Out1', 'boundary/S/Out2');
+  add_line ('boundary/S', 'F2/1', 'Out2/1');
+  add_line ('boundary', 'S/2', 'D2/1');
+  set_param ('boundary/V/D', 'SampleTime', '0.5');
+  set_param ('boundary/D2', 'SampleTime', '1');
+  expected = [slow; 0 0 0 0 2 2 2 2 4 4 4 4 8]';
+  out = sim ('boundary');
+  assert (out.yout, expected);
+  checked += 1;
+  if (accelerate)
+    compiled = sim ('boundary', 'SimulationMode', 'accelerator');
+    assert (compiled.SimulationMetadata.Accelerated);
+    assert (compiled.yout, expected);
+    checked += 1;
+  endif
 endfunction
 
 function y = reference (name, inputs, times)
