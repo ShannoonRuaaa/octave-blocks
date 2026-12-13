@@ -5,7 +5,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
   combined = ob_is_combined_mode (options.mode);
   resettable = ob_is_resettable_mode (options.mode);
   uses_interval = resettable || strcmp (options.mode, 'enabled');
-  [unused, control] = ob_conditional_signals (model, inputs, time, false, ports);
+  control = ob_conditional_signals (inputs, ports, combined);
   clocked = descriptor.clocked;
   continuous_enabled = strcmp(options.mode,'enabled') && strcmp(options.control,'continuous');
   if (major && state.last_executed && ! continuous_enabled)

@@ -2,8 +2,8 @@ function state = ob_conditional_control (model, state, inputs, time, events, ini
   % Accepted enable transition, separate from the child's discrete sample clock.
   descriptor = ob_event_execution (model,events);
   options = descriptor.options;
-  [unused, control] = ob_conditional_signals (model, inputs, time, false, descriptor.input_ports);
   combined = ob_is_combined_mode(options.mode);
+  control = ob_conditional_signals (inputs, descriptor.input_ports, combined);
   if (combined), control = inputs{end-1}; endif
   if ((! isnumeric(control) && ! islogical(control)) || ! isreal(control) ...
       || ! isscalar(control) || ! isfinite(control))
@@ -46,7 +46,7 @@ function state = ob_conditional_control (model, state, inputs, time, events, ini
   endif
   if (! initialize || combined), return; endif
   if (! state.initialized)
-    [signals, unused] = ob_conditional_signals (model, inputs, time, true, descriptor.input_ports);
+    signals = ob_conditional_inputs (inputs, time, descriptor.input_ports);
     child = model; child.inputs = signals; child = ob_expand_initial_outputs (child);
     reset_source = [];
     if (isfield(state,'reset_seed')), reset_source = state.reset_seed; endif
