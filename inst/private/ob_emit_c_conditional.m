@@ -570,7 +570,7 @@ function lines = ob_emit_c_conditional (root, times)
       else active='(rising&&!m->last_rising)||(falling&&!m->last_falling)';endif
       add(['  active=' active ';'],'  m->previous_sign=sign;m->last_rising=rising;m->last_falling=falling;');
     endif
-    if(ob_is_resettable_mode(u.options.mode)),add('  reset=active;active=1;');endif
+    if(ob_is_resettable_mode(u.options.mode)),add('  reset=active;active=1;m->was_enabled=1;');endif
     if(combined),add('  active=active&&enabled;reset=m->reset_pending;');endif
     add('  if(!active)return OB_OK;');
     if(u.input_count>0),add(sprintf('  for(size_t i=0;i<%s;++i)if(!isfinite(input[i]))return OB_NONFINITE;',cn(u,'INPUT_VALUE_COUNT')));endif

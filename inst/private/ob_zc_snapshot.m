@@ -184,7 +184,7 @@ function [snapshot, simple] = ob_zc_snapshot (model, edges, current, prefix = []
         endfor
         snapshot.flow.modes{id} = modes;
       endif
-      if (enabled && state.initialized && state.was_enabled)
+      if (state.initialized && state.was_enabled && (enabled || ob_is_resettable_mode (ob_execution_mode (block.value))))
         child = state.child;
         nested = ob_zc_snapshot (child.model, child.edges, child.current, path);
         snapshot.values = [snapshot.values; nested.values];

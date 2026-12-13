@@ -627,7 +627,7 @@ function boundaries = enabled_boundaries (model, states, begin, finish)
       state = states{id};
       descriptor = ob_runtime_execution (model,id);
       options = descriptor.options;
-      if (strcmp (options.mode, 'enabled') && state.initialized && state.was_enabled)
+      if (state.initialized && state.was_enabled && (strcmp (options.mode, 'enabled') || ob_is_resettable_mode (options.mode)))
         boundaries = [boundaries enabled_boundaries(state.child.model, state.child.states, begin, finish)];
       endif
     endif

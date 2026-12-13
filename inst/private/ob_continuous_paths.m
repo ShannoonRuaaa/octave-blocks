@@ -1,5 +1,5 @@
 function paths = ob_continuous_paths (model, states)
-  % One shared solver vector includes every active enabled child's states.
+  % One shared solver vector includes active enabled and resettable bodies.
   paths = {};
   indexed = false; ids = []; integrator_ids = []; conditional_ids = [];
   if (isfield (model, 'runtime_info') && isfield (model.runtime_info, 'plan') ...
@@ -25,12 +25,12 @@ function paths = ob_continuous_paths (model, states)
   if (indexed)
     % Fast path: add all flat integrators directly as scalar-path cells.
     paths = num2cell (integrator_ids);
-    % Only recurse into enabled conditional children.
+    % Triggers have no continuous state.
     for id = conditional_ids
       state = states{id};
       descriptor = ob_runtime_execution (model, id);
       options = descriptor.options;
-      if (strcmp (options.mode, 'enabled') && state.initialized && state.was_enabled)
+      if (state.initialized && state.was_enabled && (strcmp (options.mode, 'enabled') || ob_is_resettable_mode (options.mode)))
         child_paths = ob_continuous_paths (state.child.model, state.child.states);
         for path = child_paths
           paths{end + 1} = [id path{1}];
@@ -48,7 +48,7 @@ function paths = ob_continuous_paths (model, states)
         state = states{id};
         descriptor = ob_runtime_execution (model, id);
         options = descriptor.options;
-        if (strcmp (options.mode, 'enabled') && state.initialized && state.was_enabled)
+        if (state.initialized && state.was_enabled && (strcmp (options.mode, 'enabled') || ob_is_resettable_mode (options.mode)))
           child_paths = ob_continuous_paths (state.child.model, state.child.states);
           for path = child_paths
             paths{end + 1} = [id path{1}];

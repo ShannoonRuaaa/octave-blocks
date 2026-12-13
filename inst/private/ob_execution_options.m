@@ -79,17 +79,17 @@ function options = ob_execution_options (model, check_body = true)
     options.initial_control = double (options.initial_control);
   endif
   if (check_body && ! strcmp (options.mode, 'virtual'))
-    require_body (model, strcmp (options.mode, 'enabled'), ob_is_resettable_mode (options.mode));
+    resettable = ob_is_resettable_mode (options.mode);
+    require_body (model, strcmp (options.mode, 'enabled') || resettable, resettable);
   endif
 endfunction
 
 function require_body (model, continuous, resettable)
   if (! continuous && any (ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'})))
-    if (resettable), error ('ob_execution_options: resettable bodies require discrete blocks'); endif
     error ('ob_execution_options: triggered bodies require discrete blocks; continuous Integrator is not supported');
   endif
   rates = ob_sample_times (model);
-  if (! continuous && ! resettable && any (rates(:) != 0))
+  if (! continuous && any (rates(:) != 0))
     error ('ob_execution_options: blocks inside a triggered body must inherit its execution clock');
   endif
   for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
@@ -105,7 +105,8 @@ function require_body (model, continuous, resettable)
     % A nested trigger has its own event clock even under a resettable
     % ancestor. Descendants must inherit that clock throughout its body.
     follows_parent = any (strcmp (mode, {'virtual','enabled'}));
-    require_body (child, continuous && follows_parent, ...
-                  (resettable && follows_parent) || ((continuous || resettable) && ob_is_resettable_mode (mode)));
+    child_reset = ob_is_resettable_mode (mode);
+    require_body (child, continuous && (follows_parent || child_reset), ...
+                  (resettable && follows_parent) || (continuous && child_reset));
   endfor
 endfunction

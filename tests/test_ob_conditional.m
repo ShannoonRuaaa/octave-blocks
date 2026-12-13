@@ -272,9 +272,22 @@ function test_ob_conditional ()
   invalid = outer;
   invalid.blocks(3).value.execution.control = 'continuous';
   assert_error (@() ob_execution_options(invalid), 'sampled descendants');
-  invalid = outer;
-  invalid.blocks(3).value.blocks(2).type = 'Integrator';
-  assert_error (@() ob_execution_options(invalid), 'resettable bodies require discrete blocks');
+  outer.blocks(3).value.blocks(2).type = 'Integrator';
+  ob_execution_options (outer);
+  outer.blocks(3).value.execution.mode = 'rising';
+  assert_error (@() ob_execution_options(outer), 'discrete blocks');
+  for item = ob_reset_integrator_cases ()
+    for solver = {'rk4','ode45','ode15s'}
+      opts = struct ('solver',solver{1},'reltol',1e-8,'abstol',1e-10);
+      result = ob_run (item.model, 0:.25:3, opts);
+      tol = 1e-6;
+      if (strcmp (solver{1}, 'rk4'))
+        tol = 1e-12;
+        if (strcmp (item.name, 'reset_feedback')), tol = 2e-5; endif
+      endif
+      assert (ob_scope_data (result, 4), item.expected, tol);
+    endfor
+  endfor
   invalid = ob_conditional_example ();
   invalid.blocks(3).value.execution.initial_outputs = {zeros(2)};
   assert_error (@() ob_run(invalid,0:6), 'initial output shape');

@@ -310,7 +310,7 @@ function lines = ob_emit_c_event_root (root)
     endfor
     for id=1:u.n
       child=u.children{id};
-      if(!isempty(child)&&strcmp(child.options.mode,'enabled'))
+      if(!isempty(child)&&(strcmp(child.options.mode,'enabled')||ob_is_resettable_mode(child.options.mode)))
         next=sprintf('%schild_%d.',access,id);
         emit_boundaries(child,next,sprintf('(%s)&&%sinitialized&&%swas_enabled',active,next,next));
       endif
@@ -322,7 +322,7 @@ function [access,active]=guard_access(unit,path)
   access='';active='1';
   for id=path(1:end-1)
     unit=unit.children{id};
-    if(!strcmp(unit.options.mode,'enabled')),active='0';endif
+    if(!strcmp(unit.options.mode,'enabled')&&!ob_is_resettable_mode(unit.options.mode)),active='0';endif
     access=sprintf('%schild_%d.',access,id);
     active=sprintf('(%s)&&m->%sinitialized&&m->%swas_enabled',active,access,access);
   endfor
@@ -340,7 +340,7 @@ function entries=continuous_entries(u,access,guard)
   endfor
   for id=1:u.n
     child=u.children{id};
-    if(!isempty(child)&&strcmp(child.options.mode,'enabled'))
+    if(!isempty(child)&&(strcmp(child.options.mode,'enabled')||ob_is_resettable_mode(child.options.mode)))
       next=sprintf('%schild_%d.',access,id);
       active=sprintf('(%s)&&m->%sinitialized&&m->%swas_enabled',guard,next,next);
       nested=continuous_entries(child,next,active);

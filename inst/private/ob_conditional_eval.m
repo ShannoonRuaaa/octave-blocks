@@ -33,6 +33,9 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     endif
   elseif (resettable)
     [state, reset] = trigger_edge (state,control,options.mode(7:end),options.control);
+    % Reset samples restore the state. Between hits the solver keeps
+    % integrating the body regardless of the reset signal's level.
+    state.was_enabled = true;
     active = true;
   elseif (combined)
     state = ob_conditional_control (model,state,inputs,time,events,false);
@@ -130,7 +133,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     else
       state.child = ob_runtime_init (child, time, events.options);
     endif
-    if (strcmp (options.mode, 'enabled') && descriptor.needs_flow)
+    if (uses_interval && descriptor.needs_flow)
       state.child.major_current = state.child.current;
     endif
     state.initialized = true;
@@ -141,7 +144,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     else interval = time - state.child.time; endif
     if (clocked)
       state.child = ob_runtime_engine ('clock-hit',state.child,time,signals,interval,major,events);
-    elseif (strcmp (options.mode, 'enabled') && descriptor.needs_flow)
+    elseif (uses_interval && descriptor.needs_flow)
       state.child = ob_runtime_engine ('flow-hit', state.child, time, signals, interval, events);
     else
       state.child = ob_runtime_engine ('execute', state.child, time, signals, interval, false, events);

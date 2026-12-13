@@ -300,7 +300,7 @@ transactional failures.
 
 ### Sampled resettable subsystems
 
-Use `reset_rising`, `reset_falling` or `reset_either` for a discrete body
+Use `reset_rising`, `reset_falling` or `reset_either` for a body
 that runs while its reset input is low or high. The parent samples the
 reset port on its own hits. A faster inner clock can update state between
 those hits without sampling the reset port again.
@@ -316,6 +316,26 @@ contains six Simulink traces for the Unit Delay cases in `test_ob_external_input
 `test_ob_advanced_simulink` checks a faster Discrete Integrator against
 calculated values with all three reset modes and zero crossings on and off.
 The standalone C suite compares the generated traces with Octave.
+
+#### Continuous state with a sampled Reset port
+
+An Integrator inside a resettable subsystem shares the parent solver.
+The reset port samples its input at its configured hits. When it detects
+the selected edge, the Integrator publishes its initial condition at
+that hit. Integration resumes immediately, even if the reset input stays
+high. A pulse entirely between hits can go undetected.
+
+For example, with initial condition −3, derivative 2 and a rising reset
+at 1 second, the output is −1.5 at 0.75 seconds, −3 at 1 second and
+−2.5 at 1.25 seconds. A falling reset at 2 seconds instead lets the
+output reach 0.5 at 1.75 seconds before it returns to −3.
+
+Run [`reference_ob_reset_integrator`](../tests/reference/reference_ob_reset_integrator.m)
+in MATLAB with `'ode4'`, `'ode45'` or `'ode15s'`. Columns correspond to
+rising, falling and either edge. The comparison uses the 13 reset sample
+times from 0 to 3 seconds. [The Octave cases](../tests/ob_reset_integrator_cases.m)
+also check exponential decay with feedback and a Step between samples
+against their analytical solutions. Generated C uses RK4.
 
 #### Enabled child inside a resettable subsystem
 
@@ -372,8 +392,8 @@ determines which ports return to their initial values on the parent reset.
 An accepted trigger at that instant publishes after the reset. See the
 [timing example and reference cases](COMBINED_CONTROLS.md#sampled-parent-reset).
 
-Current limitations include continuous resettable bodies, continuous
-controls inside resettable bodies, clock propagation through intermediate
+Current limitations include continuous edge detection on Reset ports,
+continuous controls inside resettable bodies, clock propagation through intermediate
 expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
