@@ -29,6 +29,13 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     all_knots = cellfun (@(sig) sig.t(sig.t > start_time & sig.t < end_time)', ...
                          model.inputs, 'UniformOutput', false);
     boundaries = [boundaries all_knots{:}];
+    % On this private copy, start the outgoing flow at the right limit.
+    % Accepted outputs and clock hits still read the exact final sample.
+    for port = 1:numel (model.inputs)
+      if (isfield (model.inputs{port}, 'zero_after') && model.inputs{port}.t(end) <= end_time)
+        model.inputs{port}.flow_read = true;
+      endif
+    endfor
   endif
   % unique () of an already increasing pair is the pair itself.
   if (numel (boundaries) != 2 || ! (boundaries(1) < boundaries(2)))

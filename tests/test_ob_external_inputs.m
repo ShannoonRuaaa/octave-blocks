@@ -1,11 +1,9 @@
 function test_ob_external_inputs ()
   % External input data in the command API (doc/ROADMAP.md 1.0 target):
   % sim's LoadExternalInput/ExternalInput and the From Workspace block feed
-  % root Inports with 'linear' ob_input_signal tables. Inside the data each
-  % run matches the equivalent ob_input_signal model exactly; outside it
-  % the linear extrapolation (or From Workspace's held final value) is
-  % checked against its closed form; rejected settings raise identified
-  % errors.
+  % root Inports with linear or held tables. Check interpolation, clock
+  % hits, extrapolation, final hold and zero-after behavior against the
+  % equivalent native model or closed form.
   test_path_cleanup = ob_test_setup ();
   root = fileparts (fileparts (mfilename ('fullpath')));
   addpath (fullfile (root, 'inst', 'simulink'));
@@ -233,6 +231,53 @@ function test_ob_external_inputs ()
     assert (area.yout(:, 2)', [0 0.25 0.4 0.8 1.25 2 3.5 5.1], 1e-7);
     checked += 2;
 
+    % The final value is visible at the knot, but contributes no area
+    % to the next integration interval, even when the output skips a knot.
+    set_param ('sampled/F', 'SampleTime', '0', 'OutputAfterFinalValue', 'Setting to zero', ...
+               'VariableName', '[0 2; 1 4]');
+    grid = [0 0.5 1 1.25 2];
+    for interpolation = {'on', 'off'}
+      set_param ('sampled/F', 'Interpolate', interpolation{1});
+      if (strcmp (interpolation{1}, 'on'))
+        want = [2 3 4 0 0; 0 1.25 3 3 3]';
+      else
+        want = [2 2 4 0 0; 0 1 2 2 2]';
+      endif
+      for solver = {'ode4', 'ode45'}
+        out = sim ('sampled', grid, 'Solver', solver{1});
+        assert (out.yout, want, 1e-9);
+        skipped = sim ('sampled', [0 0.5 2], 'Solver', solver{1});
+        assert (skipped.yout, want([1 2 5], :), 1e-9);
+        checked += 2;
+        if (accelerate)
+          fast = sim ('sampled', grid, 'Solver', solver{1}, 'SimulationMode', 'accelerator');
+          assert (fast.SimulationMetadata.Accelerated);
+          assert (fast.yout, want, 1e-9);
+          checked += 1;
+        endif
+      endfor
+    endfor
+    set_param ('sampled/F', 'SampleTime', '0.5');
+    out = sim ('sampled', [0 0.5 1 1.25 1.5 2]);
+    assert (out.yout(:, 1)', [2 2 4 4 0 0]);
+    checked += 1;
+
+    % Exercise the shared continuous solver in an enabled subsystem and
+    % its separate typed C exporter. Only the data port should go to zero.
+    enabled = ob_conditional_example ();
+    enabled.blocks(1).type = 'Inport'; enabled.blocks(1).value = 2;
+    enabled.blocks(3).value.blocks(2).type = 'Integrator';
+    enabled.inputs = {ob_input_signal(0, 1), ob_input_signal([0 1], [2; 4], [], 'linear', true)};
+    options = struct ('solver', 'rk4');
+    native = ob_run (enabled, grid, options);
+    assert (ob_scope_data(native, 4)', [0 1.25 3 3 3], 1e-10);
+    checked += 1;
+    if (accelerate)
+      compiled = ob_accelerate (enabled, grid, options);
+      assert (ob_scope_data(compiled, 4)', [0 1.25 3 3 3], 1e-10);
+      checked += 1;
+    endif
+
     % Rejections.
     for invalid = {'[1 1]', '[1 -0.1]', '[0 0.1]', '[1; 0.1]', '[1 NaN]', '[Inf 0]', '[]'}
       expect_id (@() set_param ('fw/F', 'SampleTime', invalid{1}), 'ob_simulink:InvalidParameter', 'SampleTime');
@@ -241,7 +286,7 @@ function test_ob_external_inputs ()
     expect_id (@() set_param ('fw/F', 'Interpolate', 'maybe'), 'ob_simulink:InvalidParameter', 'Interpolate');
     expect_id (@() set_param ('fw/F', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Extrapolation'), ...
                'ob_simulink:InvalidParameter', 'Interpolate');
-    expect_id (@() set_param ('fw/F', 'OutputAfterFinalValue', 'Setting to zero'), ...
+    expect_id (@() set_param ('fw/F', 'OutputAfterFinalValue', 'Cyclic repetition'), ...
                'ob_simulink:InvalidParameter', 'OutputAfterFinalValue');
     expect_id (@() set_param ('fw/F', 'ZeroCross', 'on'), 'ob_simulink:UnknownParameter', 'ZeroCross');
     set_param ('fw/F', 'VariableName', 'ob_undefined_data');

@@ -194,7 +194,9 @@ after the last, Simulink extrapolates linearly from the two nearest samples;
 `sim` adds one knot at the start and stop times on that line, so a
 single-sample table stays constant. From Workspace with
 `OutputAfterFinalValue` `'Holding final value'` holds the last sample
-instead. With `Interpolate` set to `'off'`, select `'Holding final value'`.
+instead. `'Setting to zero'` preserves the final sample at its timestamp
+and supplies zeros afterward. With `Interpolate` set to `'off'`, select
+`'Holding final value'` or `'Setting to zero'`.
 The source then supplies zeros before its first sample and holds each value
 until the next data point. A positive scalar `SampleTime` samples either
 table on its own clock and holds the result between hits. A row vector
@@ -277,7 +279,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discontinuities/Relay` | Relay | switch points, outputs, `SampleTime` (−1) | Sampled `ob_relay` |
 | `Sinks/Scope`, `Commonly Used Blocks/Scope`; `Sinks/Display`; `Sinks/Terminator`, `Commonly Used Blocks/Terminator`; `Sinks/To Workspace` | Scope; Display; Terminator; ToWorkspace | `VariableName`, `SaveFormat` (To Workspace) | Scope; Scope and To Workspace are logged by `sim` |
 | `Sources/In1`, `Ports & Subsystems/In1`, `Commonly Used Blocks/In1`; `Sinks/Out1`, `Ports & Subsystems/Out1`, `Commonly Used Blocks/Out1` | Inport; Outport | `Port` (automatic when omitted); Outport `OutputWhenDisabled` (`held`; also `reset`) and `InitialOutput` (`[]`, meaning 0) | Inport, Outport; inside a conditional subsystem the Outport parameters set its `execution.outputs` (per port) and `initial_outputs` |
-| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (0, positive scalar or `[T offset]`), `Interpolate` (`on` or `off`), `OutputAfterFinalValue` (`Extrapolation` or `Holding final value`) | Root Inport numbered after the In1 ports. Disabling interpolation requires final hold. Root diagram only. |
+| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (0, positive scalar or `[T offset]`), `Interpolate` (`on` or `off`), `OutputAfterFinalValue` (`Extrapolation`, `Holding final value` or `Setting to zero`) | Root Inport numbered after the In1 ports. Extrapolation requires interpolation. Root diagram only. |
 | `Ports & Subsystems/Subsystem`, `Commonly Used Blocks/Subsystem`, `Enabled Subsystem`, `Triggered Subsystem`, `Enabled and Triggered Subsystem`, `Resettable Subsystem` | SubSystem | — | Editable subsystem with In1 → Out1 and its control block; `built-in/SubSystem` starts empty, like Simulink |
 | `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType` | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
 | `Discontinuities/Backlash` | Backlash | `BacklashWidth` (1), `InitialOutput` (0), `SampleTime` (−1; also T or [T offset]) | `ob_backlash` |

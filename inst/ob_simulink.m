@@ -965,9 +965,9 @@ function [type, value, extra] = realize (meta, name)
       if (strcmpi (p.Interpolate, 'off') && strcmpi (p.OutputAfterFinalValue, 'Extrapolation'))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s cannot use Extrapolation with Interpolate off', name);
       endif
-      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation'})))
+      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation', 'Setting to zero'})))
         error ('ob_simulink:InvalidParameter', ['ob_simulink: From Workspace %s OutputAfterFinalValue must be ' ...
-               '''Holding final value'' or ''Extrapolation''' ], name);
+               '''Holding final value'', ''Setting to zero'' or ''Extrapolation''' ], name);
       endif
       if (! ischar (p.VariableName) || isempty (strtrim (p.VariableName)))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs a VariableName', name);
@@ -1682,6 +1682,7 @@ function model = external_inputs (model, params, config, name)
     after = strcmpi (p.OutputAfterFinalValue, 'Extrapolation');
     linear = strcmpi (p.Interpolate, 'on');
     signal = extrapolated_signal (t, parts{1}, shapes{1}, config, after, label, linear);
+    if (strcmpi (p.OutputAfterFinalValue, 'Setting to zero')), signal.zero_after = true; endif
     inputs{block.value} = signal;
     if (meta.WorkspaceRate(1) > 0)
       % Sample on the native clock, including hits between requested outputs.

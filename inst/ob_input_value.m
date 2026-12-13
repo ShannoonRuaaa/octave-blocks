@@ -1,5 +1,5 @@
 function value = ob_input_value (signal, time, left_limit = false)
-  % Query a normalized ob_input_signal. Outside its range, hold the endpoint.
+  % Query a normalized ob_input_signal. Default to holding the endpoint.
   %
   %   value = ob_input_value (signal, time, left_limit)
   %
@@ -26,6 +26,11 @@ function value = ob_input_value (signal, time, left_limit = false)
     error ('ob_input_value: query time must be a finite real scalar');
   endif
   times = signal.t;
+  if (isfield (signal, 'zero_after') && signal.zero_after ...
+      && (time > times(end) || (time == times(end) && ! left_limit && isfield (signal, 'flow_read'))))
+    value = zeros (signal.shape);
+    return;
+  endif
   if (time <= times(1))
     row = signal.values(1, :);
   elseif (strcmp (signal.method, 'zoh'))

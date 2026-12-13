@@ -942,6 +942,7 @@ function [signals, accepted] = ob_edit_root_inputs (model)
   staged = cell (1, numel (ids));
   for port = 1:numel (ids)
     times = "[0; 1]"; values = "[0; 0]"; shape = "[1 1]"; method = "zoh";
+    after = "hold";
     if (isfield (model, "inputs") && iscell (model.inputs) ...
         && port <= numel (model.inputs) && ! isempty (model.inputs{port}))
       current = model.inputs{port};
@@ -950,19 +951,23 @@ function [signals, accepted] = ob_edit_root_inputs (model)
         if (isfield (current, "values") && isnumeric (current.values)), values = mat2str (current.values, 17); endif
         if (isfield (current, "shape") && isnumeric (current.shape)), shape = mat2str (current.shape, 17); endif
         if (isfield (current, "method") && ischar (current.method)), method = current.method; endif
+        if (isfield (current, "zero_after") && current.zero_after), after = "zero"; endif
       endif
     endif
-    defaults = {times, values, shape, method};
+    defaults = {times, values, shape, method, after};
     title_text = sprintf ("Root input %d", port);
     answer = inputdlg ({"Times (Octave expression)", "Sample rows (one row per time)", ...
-                       "Signal shape [rows cols]", "Interpolation: zoh or linear"}, ...
+                       "Signal shape [rows cols]", "Interpolation: zoh or linear", ...
+                       "After last sample: hold or zero"}, ...
                        title_text, 1, defaults);
     if (isempty (answer)), return; endif
     try
       sample_times = evalin ("base", answer{1});
       sample_rows = evalin ("base", answer{2});
       sample_shape = evalin ("base", answer{3});
-      staged{port} = ob_input_signal (sample_times, sample_rows, sample_shape, strtrim(answer{4}));
+      after = lower (strtrim (answer{5}));
+      if (! any (strcmp (after, {"hold", "zero"}))), error ("After last sample must be hold or zero"); endif
+      staged{port} = ob_input_signal (sample_times, sample_rows, sample_shape, strtrim(answer{4}), strcmp (after, "zero"));
     catch err
       errordlg (err.message, sprintf("Invalid root input %d", port));
       return;

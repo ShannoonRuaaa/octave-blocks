@@ -9,6 +9,15 @@ function test_ob_inputs ()
   assert (ob_input_value (held, 0.4, true) == 1);
   assert (ob_input_value (held, 1, true) == 3);
   assert (ob_input_value (held, 2) == 5);
+  pulse = ob_input_signal ([0 1], [1 2; 3 4], [2 1], 'zoh', true);
+  assert (ob_input_signal (pulse), pulse);
+  assert (ob_input_value (pulse, 1, true), [1; 2]);
+  assert (ob_input_value (pulse, 1), [3; 4]);
+  assert (ob_input_value (pulse, 1 + eps), zeros (2, 1));
+  single_knot = ob_input_signal (0, [2 4], [1 2], 'linear', true);
+  assert (ob_input_value (single_knot, 0), [2 4]);
+  assert (ob_input_value (single_knot, eps), [0 0]);
+  assert_fails (@() ob_input_signal (0, 1, [], 'linear', 'yes'));
   constant = ob_input_signal (0, [2 4], [1 2], 'linear');
   assert (isequal (ob_input_value (constant, -3), [2 4]));
   assert (isequal (ob_input_value (constant, 10, true), [2 4]));
@@ -50,6 +59,12 @@ function test_ob_inputs ()
     matrix.inputs = {matrix_signal}; matrix.blocks(2).value = zeros (2);
     result = ob_run (matrix, [0 0.3 1], options);
     assert_close (result.values{end, 3}, 1.5*[1 2; 3 4], 2e-6);
+    matrix.inputs{1}.zero_after = true;
+    result = ob_run (matrix, [0 1 2], options);
+    assert_close (result.values{2, 1}, [2 4; 6 8], 1e-12);
+    assert_close (result.values{3, 1}, zeros (2), 1e-12);
+    assert_close (result.values{3, 3}, 1.5*[1 2; 3 4], 2e-6);
+    assert (result.inputs, matrix.inputs);
 
     child = ob_subsystem_template ();
     child.blocks(2).type = 'Integrator'; child.blocks(2).value = 0;

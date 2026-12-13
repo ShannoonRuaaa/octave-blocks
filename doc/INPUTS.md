@@ -20,7 +20,7 @@ result = ob_run (model, 0:0.1:1);
 plot (result.t, ob_scope_data (result, 3));
 ```
 
-`ob_input_signal(times, values, shape, method)` validates and normalizes a
+`ob_input_signal(times, values, shape, method, zero_after)` validates and normalizes a
 dataset. The result has `t`, `values`, `shape`, and `method` fields. Times become
 a column vector; each row of `values` contains one complete signal sample.
 There must be one row per time and `prod(shape)` columns per row. Times must be
@@ -28,7 +28,7 @@ finite and strictly increasing. Samples must be full, finite, real doubles.
 `shape` is a two-element positive-integer vector `[rows cols]`; it defaults to
 `[1 columns(values)]`. The default method is `zoh`.
 The constructor also accepts a scalar struct with `t` and `values` fields and
-optional `shape`/`method` fields; it applies the same defaults and rejects
+optional `shape`, `method` and `zero_after` fields. It applies the same defaults and rejects
 unknown fields. Simulation normalizes the input data without modifying the
 supplied model, and records the normalized tables in `result.inputs`.
 
@@ -56,9 +56,13 @@ with `value = 2` appears before the Inport with `value = 1`, it still receives
 | `zoh` | Holds the preceding sample. | Uses the new sample for outputs and discrete sampling. Continuous integration ending at the knot uses the previous sample's left limit. |
 | `linear` | Interpolates each matrix component between adjacent rows. | Uses the supplied sample continuously. |
 
-Before the first supplied time and after the last supplied time, the first or
-last sample is held. Input coverage does not have to match the simulation
-interval. Input shapes remain fixed throughout a run.
+By default, the table holds its first and last samples outside the supplied
+interval. Pass `true` as the optional fifth argument to return a zero of the
+signal's shape strictly after the final sample. For example, with
+`ob_input_signal ([0 1], [2; 4], [1 1], 'linear', true)`, the value at
+one second is 4. The integral from zero to two seconds is 3. This option
+corresponds to From Workspace's `OutputAfterFinalValue` setting
+`'Setting to zero'`. A discrete source updates at its next clock hit.
 
 RK4, ode45, and ode15s split continuous integration intervals at input knots.
 This preserves jumps even when an input changes between requested output
@@ -78,7 +82,8 @@ segment endpoints automatically.
 
 Add numbered **Inport** blocks at the root, then use **Inputs** to configure
 each root port. The dialog accepts Octave expressions for sample times, sample
-rows, and shape, plus `zoh` or `linear` as the method. Expressions are evaluated
+rows, and shape, plus `zoh` or `linear` as the method. Choose `hold` or `zero`
+for the output after the last sample. Expressions are evaluated
 in the Octave base workspace when submitted. **Inputs** always configures root
 data, including when the editor is displaying a subsystem's contents.
 

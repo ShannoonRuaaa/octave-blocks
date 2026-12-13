@@ -1,7 +1,7 @@
-function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh')
+function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', zero_after = false)
   % Validate and normalize an external input signal for a root Inport.
   %
-  %   signal = ob_input_signal (t, values, shape, method)
+  %   signal = ob_input_signal (t, values, shape, method, zero_after)
   %   signal = ob_input_signal (s)
   %
   % One row per sample; components reshape into the declared column-order
@@ -10,12 +10,13 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh')
   % Inputs:
   %   t       Sample times: a nonempty, finite, strictly increasing real
   %           vector.  Alternatively a scalar struct s with fields t and
-  %           values and optional shape and method (no other fields).
+  %           values and optional shape, method and zero_after.
   %   values  Full, finite, real double matrix with one row per time; each
   %           row is one complete sample flattened in column order.
   %   shape   [rows cols] of each sample; prod (shape) must equal
   %           columns (values) (default [1 columns(values)]).
   %   method  'zoh' (default, hold the preceding sample) or 'linear'.
+  %   zero_after  Logical true returns zero strictly after the final knot.
   %
   % Outputs:
   %   signal  Struct with fields t (column vector), values, shape (row)
@@ -33,12 +34,13 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh')
   if (nargin == 1 && isstruct (t) && isscalar (t))
     input = t;
     if (! all (isfield (input, {'t', 'values'})) ...
-        || ! all (ismember (fieldnames(input), {'t', 'values', 'shape', 'method'})))
-      error ('ob_input_signal: signal fields are t, values, shape, and method');
+        || ! all (ismember (fieldnames(input), {'t', 'values', 'shape', 'method', 'zero_after'})))
+      error ('ob_input_signal: signal fields are t, values, shape, method and zero_after');
     endif
     t = input.t; values = input.values;
     if (isfield (input, 'shape')), shape = input.shape; endif
     if (isfield (input, 'method')), method = input.method; endif
+    if (isfield (input, 'zero_after')), zero_after = input.zero_after; endif
   endif
   if (! isnumeric (t) || ! isreal (t) || ! isvector (t) || isempty (t) ...
       || any (! isfinite (t(:))))
@@ -64,4 +66,8 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh')
     error ('ob_input_signal: method must be zoh or linear');
   endif
   signal = struct ('t', t, 'values', values, 'shape', full(double(shape(:)')), 'method', method);
+  if (! islogical (zero_after) || ! isscalar (zero_after))
+    error ('ob_input_signal: zero_after must be a logical scalar');
+  endif
+  if (zero_after), signal.zero_after = true; endif
 endfunction
