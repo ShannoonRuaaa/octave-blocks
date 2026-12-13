@@ -1,12 +1,14 @@
 function traces = reference_ob_reset_enabled(period, port)
 % Reproduce nested reset cases in test_ob_advanced_simulink.
-% Use 'Enable' (default), 'Trigger' or 'Reset' as the child's control port.
+% Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
   if nargin == 0, period = '-1'; end
   if nargin < 2, port = 'Enable'; end
   switch port
     case 'Enable', kind = 'Enabled';
     case 'Trigger', kind = 'Triggered'; param = 'TriggerType';
     case 'Reset', kind = 'Resettable'; param = 'ResetTriggerType';
+    case 'Combined', kind = 'Enabled and Triggered';
+    otherwise, error('Unknown child control %s', port);
   end
   m = 'ob_reset_enabled_ref';
   new_system(m);
@@ -24,7 +26,13 @@ function traces = reference_ob_reset_enabled(period, port)
   add_line(e, 'In1/1', 'D/1');
   add_line(e, 'D/1', 'Out1/1');
   add_line(s, 'In1/1', 'E/1');
-  add_line(s, 'Gate/1', ['E/' port]);
+  if strcmp(port, 'Combined')
+    add_block('simulink/Sources/In1', [s '/Edge']);
+    add_line(s, 'Gate/1', 'E/Enable');
+    add_line(s, 'Edge/1', 'E/Trigger');
+  else
+    add_line(s, 'Gate/1', ['E/' port]);
+  end
   add_line(s, 'E/1', 'Out1/1');
   add_block('simulink/Sources/From Workspace', [m '/U'], ...
             'VariableName', '[(0:8)'' (10:18)'']', 'SampleTime', '1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
@@ -36,6 +44,31 @@ function traces = reference_ob_reset_enabled(period, port)
   add_line(m, 'G/1', 'S/2');
   add_line(m, 'R/1', 'S/Reset');
   add_line(m, 'S/1', 'Y/1');
+  if strcmp(port, 'Combined')
+    set_param([m '/G'], 'VariableName', '[0 1;4 0;6 1;8 1]');
+    add_block('simulink/Sources/From Workspace', [m '/Edge'], ...
+              'VariableName', '[0 -1;1 1;2 -1;3 1;4 -1;5 1;6 -1;7 1;8 -1]', ...
+              'SampleTime', '1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
+    add_line(m, 'Edge/1', 'S/3');
+    traces = zeros(9, 36);
+    k = 0;
+    for edge = {'rising','falling','either'}
+      set_param([e '/Trigger'], 'TriggerType', edge{1});
+      for states = {'held','reset'}
+        set_param([e '/Enable'], 'StatesWhenEnabling', states{1});
+        for outputs = {'held','reset'}
+          set_param([e '/Out1'], 'OutputWhenDisabled', outputs{1}, 'InitialOutput', '-9');
+          for resetTime = {'2','3','5'}
+            set_param([m '/R'], 'Time', resetTime{1});
+            result = sim(m);
+            k = k + 1;
+            traces(:, k) = result.yout;
+          end
+        end
+      end
+    end
+    return
+  end
   if ~strcmp(port, 'Enable')
     set_param([m '/G'], 'VariableName', '[0 -1;1 1;2 -1;3 1;5 -1;6 1;7 -1;8 1]');
     traces = zeros(9, 9);

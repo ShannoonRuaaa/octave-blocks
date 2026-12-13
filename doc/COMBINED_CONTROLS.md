@@ -112,6 +112,31 @@ Simulink 26.2 traces confirm all of these lifecycle details:
 `reference_ob_nested_reset.m` for Enable nesting, and the nested probes of
 `reference_ob_conditional_probes.m` for combined and trigger-only children.
 
+## Sampled parent reset
+
+Consider an enabled, rising-edge child with a Unit Delay initialized to
+−5 and an Outport initialized to −9. The data input starts at 10 and
+increases by one each second. Triggers arrive at 1 and 3 seconds. The
+parent resets at 2 seconds while the child stays enabled.
+
+| Child states | Child output | At 1 s | At 2 s | At 3 s |
+| --- | --- | --- | --- | --- |
+| held | held | −5 | −5 | 11 |
+| held | reset | −5 | −9 | 11 |
+| reset | held | −5 | −5 | −5 |
+| reset | reset | −5 | −9 | −5 |
+
+The output can reset between triggers. The delay restarts only on an
+accepted trigger when the state policy is `reset`. If the parent resets
+at 3 seconds instead, the coincident trigger publishes the delay output
+on that same hit.
+
+In MATLAB, run [`reference_ob_reset_enabled('-1','Combined')`](../tests/reference/reference_ob_reset_enabled.m).
+Its 36 columns vary trigger direction (rising, falling, either), state
+and output policies (held, reset) and parent reset time (2, 3, 5 seconds).
+The child is disabled at 4 and 5 seconds. [The Octave fixtures](../tests/ob_reset_combined_cases.m)
+group the three reset times into parallel subsystems for each policy pair.
+
 ## Verification
 
 `test_ob_combined_controls()` exercises all three Octave solvers, directional

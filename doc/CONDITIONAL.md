@@ -363,9 +363,17 @@ cover rising, falling and either edge. Each group varies the parent reset
 time from 3 to 5 seconds. For the two slower Reset examples use
 `'2'` and `'[2 1]'` as the first argument.
 
-Current limitations include continuous resettable bodies, combined
-enable-and-trigger children and continuous controls inside resettable
-bodies, clock propagation through intermediate
+#### Combined Enable and Trigger inside a resettable subsystem
+
+A sampled combined child accepts a trigger while enabled and keeps its
+edge history across a parent reset. Its `states` policy determines whether
+to restart at the next accepted trigger. Its `outputs` policy independently
+determines which ports return to their initial values on the parent reset.
+An accepted trigger at that instant publishes after the reset. See the
+[timing example and reference cases](COMBINED_CONTROLS.md#sampled-parent-reset).
+
+Current limitations include continuous resettable bodies, continuous
+controls inside resettable bodies, clock propagation through intermediate
 expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively

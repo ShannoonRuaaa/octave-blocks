@@ -267,9 +267,8 @@ function test_ob_conditional ()
   invalid.blocks(3).value.blocks(2).type = 'Unit Delay';
   invalid.blocks(3).value.sample_times = [0 0;1 0;0 0];
   assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
-  invalid = outer;
   invalid.blocks(3).value.execution.mode = 'enabled_either';
-  assert_error (@() ob_execution_options(invalid), 'sampled descendants');
+  assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
   invalid = outer;
   invalid.blocks(3).value.execution.control = 'continuous';
   assert_error (@() ob_execution_options(invalid), 'sampled descendants');

@@ -96,8 +96,8 @@ function require_body (model, continuous, resettable)
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     child_options = ob_execution_options (child, false);
-    if (resettable && (ob_is_combined_mode (mode) || ! strcmp (child_options.control, 'sampled')))
-      error ('ob_execution_options: resettable bodies require sampled descendants with a single control port');
+    if (resettable && ! strcmp (child_options.control, 'sampled'))
+      error ('ob_execution_options: resettable bodies require sampled descendants');
     endif
     if (! continuous && strcmp (child_options.control, 'continuous'))
       error ('ob_execution_options: continuous controls cannot execute inside a triggered body');

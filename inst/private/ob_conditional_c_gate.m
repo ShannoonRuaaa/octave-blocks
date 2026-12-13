@@ -25,9 +25,17 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
       child = u.children{id};
       if (isempty (child)), continue; endif
       lines{end+1} = sprintf ('  %sancestor_reset(&m->child_%d,time);', child.prefix, id);
-      if (! u.root && ob_is_resettable_mode (u.options.mode) && strcmp (child.options.states, 'reset'))
-        % Keep the child's held output until its next active sample.
+      if (u.root || ! ob_is_resettable_mode (u.options.mode)), continue; endif
+      if (strcmp (child.options.states, 'reset'))
         lines{end+1} = sprintf ('  if(m->child_%d.initialized)m->child_%d.reset_pending=1;', id, id);
+      endif
+      if (ob_is_combined_mode (child.options.mode))
+        % Parent reset precedes any coincident trigger, independently of
+        % whether the enable level changed (ob_restore_reset_children).
+        for port = find (ob_conditional_reset_ports (child.options))
+          lines{end+1} = sprintf ('  memcpy(m->child_%d.held+%d,%sinitial+%d,%d*sizeof(double));', ...
+                                  id, child.out_offsets(port), child.prefix, child.out_offsets(port), child.out_sizes(port));
+        endfor
       endif
     endfor
     return;

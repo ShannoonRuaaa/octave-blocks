@@ -75,6 +75,14 @@ function test_ob_combined_controls ()
   for t=3:6, runtime=ob_runtime_step(runtime,t); endfor
   for t=3:6, saved=ob_runtime_step(saved,t); endfor
   assert(isequaln(runtime,saved));
+  for item = ob_reset_combined_cases ()
+    for zc = [false true]
+      result = ob_run (item.model, 0:8, struct ('zero_crossings', zc));
+      for port = 1:numel (item.scopes)
+        assert (ob_scope_data (result, item.scopes(port)), item.expected(:,port));
+      endfor
+    endfor
+  endfor
   fprintf('combined controls: passed\n');
 endfunction
 

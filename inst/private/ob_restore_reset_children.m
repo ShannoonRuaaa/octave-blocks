@@ -14,13 +14,19 @@ function runtime = ob_restore_reset_children (runtime, previous, parent_reset)
   history = {'previous_sign','control_sign','last_rising','last_falling','trigger_seen'};
   for id = ids
     old = previous.states{id};
-    options = ob_runtime_execution(runtime.model,id).options;
+    descriptor = ob_runtime_execution (runtime.model, id);
+    options = descriptor.options;
     enabled = strcmp(options.mode,'enabled') || ob_is_combined_mode(options.mode);
     seen = isfield(old,'trigger_seen') && old.trigger_seen;
     if (enabled && (old.initialized || isfield(old,'reset_seed') || seen))
       % A Reset port also restarts a reset-policy Enable that stays high.
-      % Preserve its output until it executes, including while disabled.
+      % State reset waits for execution, independent of each port policy.
       if (parent_reset && strcmp (options.states, 'reset')), old.reset_pending = true; endif
+      % A combined child may stay enabled without firing. Reset its
+      % reset-policy ports now, before any coincident trigger publishes.
+      if (parent_reset && ob_is_combined_mode (options.mode))
+        old = ob_conditional_disabled_reset (old, descriptor, runtime.time);
+      endif
       runtime.states{id} = old;
       continue;
     elseif (old.initialized)
