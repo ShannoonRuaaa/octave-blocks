@@ -89,7 +89,7 @@ deliberately take precedence over same-named functions on the path.
 | Octave functions | Ordinary `.m` functions on the Octave path, including multiple outputs |
 | Controls and hierarchy | Enabled/triggered subsystems, state/output policies, Saturation, Dead Zone, Switch and registered zero crossings |
 | Linear systems | Continuous state-space and proper SISO transfer-function builders |
-| C export | Static real-double C99 subset with RK4 and flat-model adaptive ode45, supported events and transactional APIs |
+| C export | Static real-double C99 subset with RK4, adaptive `ode45`, [flat `ode15s`](doc/CODEGEN.md#stiff-ode15s-export), supported events and transactional APIs |
 | Acceleration | Cached compiled MEX simulation for supported flat and conditional models; explicit fallback outside the subset |
 | Additional blocks | PID and discrete-system builders, lookup tables, Transport Delay and Limited Integrator within the documented subsets |
 | Library builders | Backlash, Quantizer, MinMax, Saturation/Dead Zone Dynamic, Sign, Coulomb & Viscous Friction, Relational and Logical Operators, Mux/Demux, Multiport Switch, Pulse Generator, Chirp, second-order integrator and Rate Transition modes, built from exportable primitives |

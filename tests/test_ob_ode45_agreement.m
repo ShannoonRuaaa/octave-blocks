@@ -1,4 +1,5 @@
-function test_ob_ode45_agreement ()
+function test_ob_ode45_agreement (solver = 'ode45')
+  % Pass 'ode15s' for the stiff suite, which also needs SUNDIALS development files.
   % Interpreted, exported C and accelerated ode45 agree on this Octave
   % version. The interpreter always runs ob_dormand_prince (Octave 11.3's
   % ode45 algorithm), so this holds whatever ode45 the installed Octave has;
@@ -7,22 +8,52 @@ function test_ob_ode45_agreement ()
   % SUNDIALS (no ode15s) and outside the PowerShell gate. Set
   % OB_SKIP_ACCELERATOR to skip the accelerated comparison.
   test_path_cleanup = ob_test_setup ();
+  models = cases ();
+  if (strcmp (solver, 'ode15s'))
+    if (! ob_ode15s_available ())
+      printf ('Skipping ode15s agreement (Octave lacks IDA)\n');
+      return;
+    endif
+    % Distribution builds may have the runtime library without development headers.
+    if (! ispc ())
+      cc = strtrim (mkoctfile ('-p', 'CC'));
+      command = sprintf ('"%s" -E -x c -include ida/ida.h - </dev/null >/dev/null 2>&1', cc);
+      if (system (command) != 0)
+        printf ('Skipping ode15s agreement (IDA headers unavailable)\n');
+        return;
+      endif
+    endif
+    for k = 1:numel (models)
+      models(k).options.solver = solver;
+      models(k).options.reltol = 1e-6;
+      models(k).options.abstol = 1e-9;
+    endfor
+    % Independent reference for two decay rates separated by three decades.
+    model = ob_linear_system_example ();
+    model.blocks(1).type = 'Constant';
+    model.blocks(1).value = 0;
+    model.blocks(2).value = ob_state_space (diag ([-1 -1000]), zeros (2,1), eye (2), zeros (2,1), [1;1]);
+    options = models(1).options;
+    t = 0:0.001:0.02;
+    result = ob_run (model, t, options);
+    assert (ob_scope_data (result, 3), exp (-t(:) * [1 1000]), 3e-6);
+    models(end+1) = struct ('name', 'stiff_decay', 'model', model, 'config', [0 0.02 0.001], 'options', options);
+  endif
   tolerance = 1e-9;   % the documented ode45 export tolerance (CODEGEN.md)
   compiler = strtrim (mkoctfile ('-p', 'CC'));
   folder = tempname (); mkdir (folder);
   accelerate = isempty (getenv ('OB_SKIP_ACCELERATOR'));
   worst = struct ('c', 0, 'accelerated', 0);
   unwind_protect
-    for item = cases ()
+    if (strcmp (solver, 'ode15s')), check_retry (folder, compiler, options); endif
+    for item = models
       t = ob_time_grid (item.config(1), item.config(2), item.config(3));
       interpreted = ob_run (item.model, t, item.options);
       % Strict C99 standalone export, compiled and run.
       source = fullfile (folder, [item.name '.c']);
       binary = fullfile (folder, item.name);
       info = ob_codegen (item.model, source, item.config, item.options);
-      [status, output] = system (sprintf ('"%s" -std=c99 -O2 -Wall -Wextra -Werror -DOB_STANDALONE "%s" -lm -o "%s"', ...
-                                          compiler, source, binary));
-      assert (status == 0, '%s: C compilation failed:\n%s', item.name, output);
+      compile_model (compiler, source, binary, info.link_flags, '-DOB_STANDALONE');
       csv = [binary '.csv'];
       [status, output] = system (sprintf ('"%s" > "%s"', binary, csv));
       assert (status == 0, '%s: compiled model failed:\n%s', item.name, output);
@@ -30,12 +61,16 @@ function test_ob_ode45_agreement ()
       expected = flat_table (interpreted, info);
       assert (isequal (size (actual), size (expected)), '%s: CSV shape mismatch', item.name);
       error_c = scaled (actual, expected);
-      assert (error_c < tolerance, '%s: C/interpreted ode45 mismatch %.3g', item.name, error_c);
+      assert (error_c < tolerance, '%s: C/interpreted mismatch %.3g', item.name, error_c);
       worst.c = max (worst.c, error_c);
       if (accelerate)
         accelerated = ob_run (item.model, t, setfield (item.options, 'accelerate', true));
+        assert (accelerated.accelerated);
+        if (strcmp (solver, 'ode15s'))
+          assert (accelerated.integration_steps, interpreted.integration_steps);
+        endif
         error_a = scaled (flat_table (accelerated, info), expected);
-        assert (error_a < tolerance, '%s: accelerated/interpreted ode45 mismatch %.3g', item.name, error_a);
+        assert (error_a < tolerance, '%s: accelerated/interpreted mismatch %.3g', item.name, error_a);
         worst.accelerated = max (worst.accelerated, error_a);
       endif
     endfor
@@ -46,8 +81,8 @@ function test_ob_ode45_agreement ()
   end_unwind_protect
   if (accelerate), detail = sprintf ('accelerated %.3g', worst.accelerated);
   else detail = 'accelerated skipped (OB_SKIP_ACCELERATOR)'; endif
-  printf ('ode45 agreement on Octave %s: %d models, worst scaled error C %.3g, %s\n', ...
-          OCTAVE_VERSION, numel (cases ()), worst.c, detail);
+  printf ('%s agreement on Octave %s: %d models, worst scaled error C %.3g, %s\n', ...
+          solver, OCTAVE_VERSION, numel (models), worst.c, detail);
 endfunction
 
 function table = flat_table (result, info)
@@ -101,4 +136,45 @@ function list = cases ()
                  B('Scope', [], 'Scope') B('Sum', [], 'Gate')];
   gate.edges = [1 1 2 1; 3 1 6 1; 4 1 6 2; 6 1 2 2; 2 1 5 1];
   list(end+1) = struct ('name', 'limited_level', 'model', gate, 'config', [0 3 0.1], 'options', tight);
+endfunction
+
+function compile_model (compiler, source, binary, libraries, mode)
+  build = @(flags) sprintf ('"%s" -std=c99 -O2 -Wall -Wextra -Werror %s "%s" %s -lm -o "%s"', ...
+                            compiler, mode, source, strjoin (flags), binary);
+  flags = libraries;
+  [status, output] = system (build (flags));
+  if (status && any (strcmp (flags, '-lsundials_core')))
+    [status, output] = system (build (flags(! strcmp (flags, '-lsundials_core'))));
+  endif
+  assert (status == 0, '%s: C compilation failed:\n%s', source, output);
+endfunction
+
+function check_retry (folder, compiler, options)
+  model = ob_example ();
+  model.blocks(1).type = 'Inport';
+  model.blocks(1).value = 1;
+  model.blocks(2).type = 'Integrator';
+  model.blocks(2).value = 0;
+  model.inputs = {ob_input_signal([0; 1], [1; 1], [1 1], 'linear')};
+  info = ob_codegen (model, fullfile (folder, 'input.c'), [0 1 0.1], options);
+  source = fullfile (folder, 'retry.c');
+  binary = fullfile (folder, 'retry');
+  lines = {'#include <assert.h>', '#include "input.c"', ...
+           'static int input(double t, int left, double *out, size_t n, void *user) {', ...
+           '  (void)left; assert(n == 1);', ...
+           '  out[0] = (*(int *)user && t > 0.5) ? NAN : 1.0; return OB_OK;', ...
+           '}', 'int main(void) {', '  ob_model m, saved; int fail = 1;', ...
+           '  assert(ob_model_init_inputs(&m, 0, input, NULL, &fail) == OB_OK);', ...
+           '  assert(ob_model_step(&m, 0.25) == OB_OK);', ...
+           '  memcpy(&saved, &m, sizeof(m));', ...
+           '  assert(ob_model_step(&m, 1) == OB_NONFINITE);', ...
+           '  assert(memcmp(&m, &saved, sizeof(m)) == 0);', ...
+           '  fail = 0; assert(ob_model_step(&m, 1) == OB_OK);', ...
+           '  assert(fabs(m.value[ob_block_offset[1]] - 1) < 1e-8); return 0;', '}'};
+  fid = fopen (source, 'w');
+  fprintf (fid, '%s\n', lines{:});
+  fclose (fid);
+  compile_model (compiler, source, binary, info.link_flags, '');
+  [status, output] = system (sprintf ('"%s" 2>&1', binary));
+  assert (status == 0, 'ode15s retry failed: %s', output);
 endfunction

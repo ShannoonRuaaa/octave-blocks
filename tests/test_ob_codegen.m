@@ -583,7 +583,9 @@ function test_ob_codegen (directory, conditional_references_only = false)
   invalid = control_switch (7, -7, 1, 0); invalid.edges(1, 1) = 4;
   assert_error (@() ob_codegen (invalid, protected), 'algebraic loop');
   assert (strcmp (fileread(protected), 'keep me'));
-  assert_error (@() ob_codegen (ob_example (), protected, [0 1 0.1], struct('solver','ode15s')), 'ode15s is interpreted only');
+  assert_error (@() ob_codegen (ob_conditional_example (), protected, [0 1 0.1], struct('solver','ode15s')), 'requires a flat model');
+  assert_error (@() ob_codegen (ob_zero_crossing_example (), protected, [0 1 0.1], ...
+                                struct('solver','ode15s','zero_crossings',true)), 'requires a flat model');
   add_case ('sampled_enabled_ode45', ob_conditional_example (), [0 6 1], struct ('solver','ode45'));
   add_case ('sampled_multirate_ode45', ob_enabled_multirate_example (), [0 3 .1], struct ('solver','ode45'));
   continuous_child = ob_conditional_example ();

@@ -2,7 +2,7 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
   % Atomic bodies are typed recursive units, never flattened into double state.
   options = ob_solver_options (options);
   if (! any (strcmp (options.solver, {'rk4','ode45'})))
-    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: C export requires rk4 or ode45');
+    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: ode15s C export requires a flat model without events');
   endif
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
@@ -50,6 +50,7 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
     'sample_times',unit.flat.sample_times, ...
     'typed_conditional',any(strcmp(unit.types,'Conditional Subsystem')));
   info.zero_crossings = options.zero_crossings;
+  info.link_flags = {};
   info.event_guard_count = 0;
   if (options.zero_crossings), info.event_guard_count = numel(unit.event_inventory); endif
 endfunction

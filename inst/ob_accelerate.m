@@ -37,7 +37,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % output Functions, zero_crossings=true) with either solver.
   % Function blocks whose function
   % has no C mapping (user .m functions) are evaluated by Octave through an
-  % ob_external_call hook in flat models. Everything else (ode15s,
+  % ob_external_call hook in flat models. Flat ode15s uses SUNDIALS IDA.
+  % Everything else (typed ode15s,
   % ode45 integration with non-double tolerances, user
   % Functions in typed models, algebraic loops, ...) fails before
   % anything is compiled, with error identifier
@@ -118,7 +119,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     clock = tic ();
     cache_hit = exist (entry.binary, 'file') != 0;
     if (! cache_hit)
-      compile (entry.source, entry.binary, entry.text, compile_flags ());
+      compile (entry.source, entry.binary, entry.text, compile_flags (), entry.link_flags);
     endif
     on_path = strsplit (path (), pathsep ());
     if (! any (same_folder (on_path, cache)))
@@ -263,19 +264,19 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
     if (events), guards = event_guards (model); endif
   endif
   gateway = ob_accelerate_gateway (! isempty (plan.ids), events);
-  source = hide_export_symbols (source);
-  key = hash ('sha1', [source gateway compile_flags() OCTAVE_VERSION computer() 'ob-accelerate-v2']);
+  source = hide_export_symbols (source, generated.link_flags);
+  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() 'ob-accelerate-v3']);
   name = ['ob_accel_' key(1:32)];
   entry = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                   'binary', fullfile (cache, [name '.' mexext()]), 'text', [source gateway], ...
-                  'delay_capacity', delay_capacity (source), ...
+                  'link_flags', {generated.link_flags}, 'delay_capacity', delay_capacity (source), ...
                   'delay_shortest', delay_shortest (source), 'capacity_scale', scale, ...
                   'generated', struct ('shapes', {generated.shapes}, 'offsets', generated.offsets, ...
                                        'sample_times', generated.sample_times), ...
                   'plan', plan, 'statics', statics, 'events', events, 'guards', guards);
 endfunction
 
-function source = hide_export_symbols (source)
+function source = hide_export_symbols (source, link_flags)
   % Give the export's external symbols (ob_sample_period, ob_model_step, ...)
   % hidden visibility outside Windows.  Octave loads MEX files with
   % RTLD_GLOBAL, so on ELF systems a default-visible symbol of a later
@@ -294,6 +295,11 @@ function source = hide_export_symbols (source)
   prefix = {guard, '#include <math.h>', '#include <float.h>', '#include <stddef.h>', ...
           '#include <string.h>', '#include <stdio.h>', '#include <stdlib.h>', ...
           '#pragma GCC visibility push(hidden)', '#endif', ''};
+  if (! isempty (link_flags))
+    % Library imports need default visibility just like the system headers.
+    headers = regexp (source, '(?m)^#include <(?:ida|nvector|sunmatrix|sunlinsol)/[^>]+>', 'match');
+    prefix = [prefix(1:end-3) headers(:)' prefix(end-2:end)];
+  endif
   suffix = {'', guard, '#pragma GCC visibility pop', '#endif', ''};
   source = [strjoin(prefix, char (10)) source strjoin(suffix, char (10))];
 endfunction
@@ -475,9 +481,6 @@ function plan = require_subset (model, options)
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
   endif
-  if (strcmp (options.solver, 'ode15s'))
-    unsupported ('solver ode15s is interpreted only; the C subset uses rk4 or ode45');
-  endif
   flat = ob_compile_model (model);
   types = {flat.blocks.type};
   if (isempty (types))
@@ -487,6 +490,9 @@ function plan = require_subset (model, options)
           || ob_has_continuous_control (model) || options.zero_crossings;
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   if (typed)
+    if (strcmp (options.solver, 'ode15s'))
+      unsupported ('solver ode15s requires a flat model without events');
+    endif
     plan.exporter = 'typed';
     return;
   endif
@@ -628,7 +634,7 @@ function flags = compile_flags ()
   if (! ispc ()), flags = [flags ' -pthread -DOB_ACCEL_PTHREAD']; endif
 endfunction
 
-function compile (file, binary, text, flags)
+function compile (file, binary, text, flags, libraries)
   % Write the source and compile to a private name, then rename, so that
   % concurrent sessions never load a partial file.
   [folder, base] = fileparts (binary);
@@ -647,9 +653,17 @@ function compile (file, binary, text, flags)
         for variable = temporary_variables, setenv(variable{1},'.'); endfor
         [unused,source_name,source_extension] = fileparts(file);
         [unused,binary_name] = fileparts(temporary);
-        [output, status] = mkoctfile ('--mex', '-o', [binary_name '.' mexext()], [source_name source_extension]);
+        target = [binary_name '.' mexext()];
+        source = [source_name source_extension];
       else
-        [output, status] = mkoctfile ('--mex', '-o', [temporary '.' mexext()], file);
+        target = [temporary '.' mexext()];
+        source = file;
+      endif
+      [output, status] = mkoctfile ('--mex', '-o', target, source, libraries{:});
+      if (status != 0 && any (strcmp (libraries, '-lsundials_core')))
+        % SUNDIALS 6 provides the core routines in the component libraries.
+        libraries(strcmp (libraries, '-lsundials_core')) = [];
+        [output, status] = mkoctfile ('--mex', '-o', target, source, libraries{:});
       endif
     catch err
       unavailable ('mkoctfile failed: %s', err.message);

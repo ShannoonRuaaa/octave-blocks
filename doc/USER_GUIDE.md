@@ -206,7 +206,7 @@ blocks, Conditional Subsystems as typed child contexts, and, with zero
 crossings enabled, located events of registered primitives and continuous
 controls. Choose `rk4` or `ode45` for [event handling](CODEGEN.md#event-enabled-c-export),
 including continuous states inside enabled and resettable subsystems.
-`ode15s` is interpreted only.
+Flat models can also use [ode15s export and acceleration](CODEGEN.md#stiff-ode15s-export) with SUNDIALS.
 
 The source has a reusable C API and an optional CSV runner. Compile it with
 the same strict flags the tests use:

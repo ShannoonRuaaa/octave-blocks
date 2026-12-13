@@ -15,7 +15,8 @@ Earlier MIT-only release tags retain their original terms.
 
 `inst/private/ob_dormand_prince.m` reproduces the supported Octave 11.3.0
 ode45 path with prevalidated settings and a project monitor interface.
-`inst/private/ob_c_ode45_lines.m` ports that path into generated C, adding
+`inst/private/ob_c_ode45_lines.m` ports that path into generated C.
+`inst/private/ob_c_ode_adapter.m` supplies shared adaptive solver support for
 project state packing, delay-history recording and limited-state handling.
 These files are GPL-3.0-or-later and retain upstream attribution to The
 Octave Project Developers and the modifications attribution to Shannon Ruan.
@@ -31,6 +32,8 @@ Upstream author information is recorded in the
 
 ## Generated code and compiled acceleration
 
+Continuous ode15s exports use the shared adapter and link to a separately
+installed SUNDIALS IDA library. The project does not bundle that library.
 Adaptive ode45 C output contains the adapted GPL solver implementation.
 The emitter includes an SPDX license identifier, upstream attribution,
 modification attribution and redistribution notice in the generated source.
