@@ -1,6 +1,10 @@
-function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dialog parameters')
+function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dialog parameters', frame_size = [])
 % OB_DISCRETE_FIR  Build a tapped delay line with fixed or time-varying weights.
-%   model = ob_discrete_fir (b, Ts, x0, offset, source)
+%   model = ob_discrete_fir (b, Ts, x0, offset, source, frame_size)
+%
+%   Set frame_size to [samples channels] to filter down each column and
+%   retain history across frames. Ts is then the frame period. Each
+%   history sample is a scalar or a vector with one value per channel.
 %
 %   With source 'Input port', b declares the tap count. Port 2 supplies a
 %   column of weights at each hit. All taps use the current weights, even
@@ -51,13 +55,42 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dia
     history = repmat ({x0}, 1, numel (b) - 1);
     held = sum (b) * x0;
   endif
+  if (! isempty (frame_size))
+    validateattributes (frame_size, {'numeric'}, {'vector', 'numel', 2, 'real', 'finite', 'positive', 'integer'}, ...
+                        'ob_discrete_fir', 'frame_size');
+    frame_size = double (frame_size(:).');
+    if (isscalar (held))
+      held = repmat (held, frame_size);
+    elseif (isvector (held) && numel (held) == frame_size(2))
+      held = repmat (held(:).', frame_size(1), 1);
+    else
+      error ('ob_discrete_fir: frame history needs one value per channel');
+    endif
+  endif
   B = @ob_builder_block;
   model = B ();
-  [model, tap] = B (model, 'Inport', 1, 'u', 0.08, 0.8);
+  model = B (model, 'Inport', 1, 'u', 0.08, 0.8);
   if (external)
-    [model, weights] = B (model, 'Inport', 2, 'Num', 0.04, 0.36);
+    model = B (model, 'Inport', 2, 'Num', 0.04, 0.36);
     held = zeros (size (held));
   endif
+  if (! isempty (frame_size))
+    [model, total, delays] = frame_filter (model, b, history, frame_size, external);
+  else
+    [model, total, delays] = sample_filter (model, b, history, external);
+  endif
+  [model, out] = B (model, 'Outport', 1, 'y', 0.95, 0.2, total);
+  if (Ts > 0)
+    model.sample_times = zeros (numel (model.blocks), 2);
+    model.sample_times(delays, :) = repmat ([Ts offset], numel (delays), 1);
+    model = ob_hold_builder_output (model, out, held, [Ts offset]);
+  endif
+endfunction
+
+function [model, total, delays] = sample_filter (model, b, history, external)
+  B = @ob_builder_block;
+  tap = 1;
+  weights = 2;
   delays = zeros (1, numel (b) - 1);
   for k = 1:numel (b)
     x = 0.08 + 0.68 * (k - 1) / max (1, numel (b) - 1);
@@ -79,12 +112,60 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dia
       [model, total] = B (model, 'Sum', [], sprintf ('Sum %d', k), x, 0.2, [total term]);
     endif
   endfor
-  [model, out] = B (model, 'Outport', 1, 'y', 0.95, 0.2, total);
-  if (Ts > 0)
-    model.sample_times = zeros (numel (model.blocks), 2);
-    model.sample_times(delays, :) = repmat ([Ts offset], numel (delays), 1);
-    model = ob_hold_builder_output (model, out, held, [Ts offset]);
-  endif
+endfunction
+
+function [model, total, delays] = frame_filter (model, b, history, shape, external)
+  B = @ob_builder_block;
+  m = shape(1);
+  count = ceil (numel (history) / m);
+  delays = zeros (1, count);
+  previous = 1;
+  total = [];
+  % A frame j hits ago contributes tap j*m + row - column (zero based).
+  % Group fixed coefficients into one convolution matrix per stored frame.
+  for j = 0:count
+    x = 0.12 + 0.6 * j / max (1, count);
+    if (j > 0)
+      initial = zeros (shape);
+      for row = 1:m
+        lag = j*m - row + 1;
+        if (lag <= numel (history)), initial(row, :) = history{lag}(:).'; endif
+      endfor
+      [model, previous] = B (model, 'Unit Delay', initial, sprintf ('Frame %d', j), x, 0.85, previous);
+      delays(j) = previous;
+    endif
+    index = 1 + j*m + (1:m)' - (1:m);
+    if (external)
+      taps = max (1, min (index(:))):min (numel (b), max (index(:)));
+    else
+      taps = 0;
+    endif
+    for k = taps
+      if (external)
+        fraction = (k - taps(1) + 0.5) / numel (taps);
+        x = 0.12 + 0.7 * (j + fraction) / (count + 1);
+      endif
+      if (external)
+        gain = double (index == k);
+      else
+        gain = zeros (m);
+        valid = index >= 1 & index <= numel (b);
+        gain(valid) = b(index(valid));
+      endif
+      [model, term] = B (model, 'Gain', gain, sprintf ('Frame %d tap %d', j, k), x, 0.65, previous);
+      if (external)
+        selector = zeros (1, numel (b));
+        selector(k) = 1;
+        [model, w] = B (model, 'Gain', selector, sprintf ('Weight %d:%d', j, k), x, 0.5, 2);
+        [model, term] = B (model, 'Function', [], 'times', x, 0.35, [term w]);
+      endif
+      if (isempty (total))
+        total = term;
+      else
+        [model, total] = B (model, 'Sum', [], sprintf ('Sum %d:%d', j, k), x, 0.2, [total term]);
+      endif
+    endfor
+  endfor
 endfunction
 
 function sample = initial_sample (sample)

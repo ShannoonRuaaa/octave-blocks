@@ -45,6 +45,11 @@ function test_ob_library_insert ()
     [block, params] = ob_simulink ('library_block', fir, 'Smooth');
     assert (strcmp (params.Coefficients, '[0.5 0.5]'));
     assert (isequal (block.value, ob_moving_average (2, -1)));
+    framed = 'Columns as channels (frame based)';
+    expect_id (@() ob_simulink ('library_block', fir, 'F', 'InputProcessing', framed), ...
+               'ob_simulink:InvalidParameter');
+    block = ob_simulink ('library_block', fir, 'F', 'InputProcessing', framed, 'FrameSize', '[3 2]');
+    assert (isequal (block.value, ob_discrete_fir ([0.5 0.5], -1, 0, 0, 'Dialog parameters', [3 2])));
     expect_id (@() ob_simulink ('library_block', fir, 'F', 'FilterStructure', 'Lattice MA'), ...
                'ob_simulink:UnsupportedFeature');
     expect_id (@() ob_simulink ('library_block', fir, 'F', 'Coefficients', '[1 2 3]', ...

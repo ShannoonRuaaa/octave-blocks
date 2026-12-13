@@ -78,8 +78,16 @@ so the number of taps must be known before simulation. For example,
 `ob_discrete_fir([0 0 0], 0.5, 0, 0, 'Input port')` accepts three weights.
 At each hit, the new weights multiply the current and stored samples.
 Before the first hit the output is zero. The same weights apply to every
-channel. Frame processing, changing tap counts and exponential averaging
-are unsupported.
+channel. Changing tap counts and exponential averaging are unsupported.
+
+For frames, set `InputProcessing` to `Columns as channels (frame based)`.
+Octave Blocks requires the additional `FrameSize` parameter, a vector
+`[samples channels]`. Each update consumes one matrix, filtering down each
+column and retaining the trailing samples for the next frame. The sample
+period is the interval between frames. Input-port weights apply to a whole
+frame. For example, `ob_moving_average(4, 0.1, 0, 0, [8 2])` processes
+eight rows from each of two channels every 0.1 seconds. Use small frames
+because the generated subsystem stores dense convolution matrices.
 
 Other gaps include Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
 element names).

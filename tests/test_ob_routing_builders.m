@@ -436,6 +436,30 @@ function test_ob_routing_builders (reference_file)
   compiled{end+1} = {'fir_varying', dynamic, [0 2 0.125], struct()};
   checks += 1;
 
+  % Average consecutive samples across a changing frame boundary.
+  smooth = ob_moving_average (2, 1, 0, 0, [3 1]);
+  ramp = routed_model ({'gain:[1;2;3]'}, smooth, 1);
+  assert (run_trace (ramp, 0:2), [0 0 0; 0.5 1.5 2.5; 2.5 3 5]);
+  checks += 1;
+
+  % A five-tap filter spans three two-row frames. Compare against a
+  % continuous stream with two independent channels and nonzero history.
+  b = [1 -2 3 4 -1];
+  past = [1 2; 3 4; 5 6; 7 8];
+  frame = [1 3; 2 4];
+  stream = [flipud(past); frame; frame; frame];
+  filtered = filter (b, 1, stream);
+  expected = reshape (permute (reshape (filtered(5:end,:), 2, 3, 2), [2 1 3]), 3, 4);
+  for mode = {'Dialog parameters', 'Input port'}
+    dut = ob_discrete_fir (b, 0.5, num2cell (past, 2), 0, mode{1}, [2 2]);
+    inputs = {mat2str(frame)};
+    if (strcmp (mode{1}, 'Input port')), inputs{2} = mat2str (b'); endif
+    framed = routed_model (inputs, dut, 1);
+    assert (run_trace (framed, 0:0.25:1), expected([1 1 2 2 3], :), 1e-12);
+    compiled{end+1} = {sprintf('fir_frame_%d', numel(inputs)), framed, [0 1 0.25], struct()};
+    checks += 1;
+  endfor
+
   % ---------------------------------------------------------- C export and acceleration
   directory = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'routing-builders');
   if (! exist (directory, 'dir')), mkdir (directory); endif

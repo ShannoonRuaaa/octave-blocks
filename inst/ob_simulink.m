@@ -469,7 +469,8 @@ function meta = library_block (source)
     case 'simulink/Discrete/Discrete FIR Filter'
       kind = 'DiscreteFir';
       params = P('CoefSource', 'Dialog parameters', 'Coefficients', '[0.5 0.5]', 'InitialStates', '0', 'SampleTime', '-1', ...
-                 'FilterStructure', 'Direct form', 'InputProcessing', 'Elements as channels (sample based)');
+                 'FilterStructure', 'Direct form', 'InputProcessing', 'Elements as channels (sample based)', ...
+                 'FrameSize', '[]');
     case {'simulink/Discrete/Discrete Transfer Fcn', 'built-in/DiscreteTransferFcn'}
       kind = 'DiscreteTransferFcn';
       params = P('Numerator', '[1]', 'Denominator', '[1 0.5]', 'SampleTime', '-1');
@@ -978,10 +979,17 @@ function [type, value, extra] = realize (meta, name)
       value = ob_state_space (A, E('B'), E('C'), E('D'), x0);
     case 'ZeroPole', type = 'Subsystem'; value = ob_zero_pole (E('Zeros'), E('Poles'), E('Gain'));
     case 'DiscreteFir'
-      if (! strcmpi (p.FilterStructure, 'Direct form') ...
-          || ! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
-        error ('ob_simulink:UnsupportedFeature', ...
-               'Discrete FIR Filter supports sample-based direct form only');
+      if (! strcmpi (p.FilterStructure, 'Direct form'))
+        error ('ob_simulink:UnsupportedFeature', 'Discrete FIR Filter supports direct form only');
+      endif
+      frame = [];
+      if (strcmpi (p.InputProcessing, 'Columns as channels (frame based)'))
+        frame = E('FrameSize');
+        if (isempty (frame))
+          error ('ob_simulink:InvalidParameter', 'Set FrameSize to [samples channels] for frame processing');
+        endif
+      elseif (! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
+        error ('ob_simulink:InvalidParameter', 'Unknown FIR InputProcessing mode');
       endif
       initial = E('InitialStates');
       taps = E('Coefficients');
@@ -996,7 +1004,7 @@ function [type, value, extra] = realize (meta, name)
         initial = num2cell (reshape (initial, n, []).', 1);
       endif
       [period, offset] = discrete_rate (E('SampleTime'));
-      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource);
+      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource, frame);
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
