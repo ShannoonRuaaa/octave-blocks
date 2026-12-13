@@ -340,9 +340,32 @@ returns eight Simulink traces covering the two state policies, two output
 policies and resets while enabled or disabled. `test_ob_advanced_simulink`
 checks the same scenarios with zero-crossing detection on and off.
 
-Current limitations include continuous resettable bodies, trigger and
-reset ports nested inside resettable bodies, continuous enable controls
-inside resettable bodies, clock propagation through intermediate
+#### Triggered and resettable children
+
+A sampled resettable parent can contain a triggered or resettable child.
+Use `rising`, `falling` or `either` for the trigger and `reset_rising`,
+`reset_falling` or `reset_either` for a reset port.
+
+* A triggered child executes only on a trigger. With the default Simulink
+  trigger initialization (`initial_control = 'compatibility'`), a parent
+  reset preserves the edge history and the last published output. A
+  coincident trigger executes with the reset state. Otherwise a Unit Delay
+  publishes its initial condition at the next trigger. Blocks inside this
+  child must inherit the trigger clock.
+* A resettable child continues executing at its own hits. Either reset
+  restores the child's discrete state. A slower Unit Delay keeps its clock
+  phase and publishes the initial condition on its next hit.
+
+To reproduce the Simulink R2026b comparisons, run
+`reference_ob_reset_enabled('-1', 'Trigger')` and
+`reference_ob_reset_enabled('-1', 'Reset')`. Columns 1–3, 4–6 and 7–9
+cover rising, falling and either edge. Each group varies the parent reset
+time from 3 to 5 seconds. For the two slower Reset examples use
+`'2'` and `'[2 1]'` as the first argument.
+
+Current limitations include continuous resettable bodies, combined
+enable-and-trigger children and continuous controls inside resettable
+bodies, clock propagation through intermediate
 expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively

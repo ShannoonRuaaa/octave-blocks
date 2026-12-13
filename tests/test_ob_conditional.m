@@ -256,20 +256,23 @@ function test_ob_conditional ()
   invalid.blocks(3).value.sample_times = [0 0;1 0;0 0];
   invalid.blocks(3).value.execution.mode = 'rising';
   assert_error (@() ob_validate_model(invalid), 'inherit its execution clock');
-  % A sampled reset allows discrete enabled descendants only.
+  % A parent Reset port does not relax a nested trigger's clock rules.
   inner = ob_subsystem_template ();
   inner.execution = struct ('mode', 'enabled');
   outer = wrap_child (inner);
   outer.execution = struct ('mode', 'reset_rising');
   ob_execution_options (outer);
-  for mode = {'rising', 'reset_falling'}
-    invalid = outer;
-    invalid.blocks(3).value.execution.mode = mode{1};
-    assert_error (@() ob_execution_options(invalid), 'virtual and sampled enabled');
-  endfor
+  invalid = outer;
+  invalid.blocks(3).value.execution.mode = 'rising';
+  invalid.blocks(3).value.blocks(2).type = 'Unit Delay';
+  invalid.blocks(3).value.sample_times = [0 0;1 0;0 0];
+  assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
+  invalid = outer;
+  invalid.blocks(3).value.execution.mode = 'enabled_either';
+  assert_error (@() ob_execution_options(invalid), 'sampled descendants');
   invalid = outer;
   invalid.blocks(3).value.execution.control = 'continuous';
-  assert_error (@() ob_execution_options(invalid), 'virtual and sampled enabled');
+  assert_error (@() ob_execution_options(invalid), 'sampled descendants');
   invalid = outer;
   invalid.blocks(3).value.blocks(2).type = 'Integrator';
   assert_error (@() ob_execution_options(invalid), 'resettable bodies require discrete blocks');

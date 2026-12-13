@@ -191,6 +191,51 @@ function cases = test_ob_advanced_simulink ()
       endfor
     endfor
   endfor
+  % Same parent and data ramp as above. Simulink R2026b reference from
+  % reference_ob_reset_enabled('-1', 'Trigger') and the 'Reset' variant.
+  % Each edge type spans a parent reset at 3, 4 or 5 seconds.
+  triggered = [0 -5 -5 -5 -5 -5 13 13 16;
+               0 -5 -5 11 11 11 -5 -5 16;
+               0 -5 -5 11 11 11 -5 -5 16;
+               0  0 -5 -5 -5 -5 -5 15 15;
+               0  0 -5 -5 -5 -5 -5 15 15;
+               0  0 -5 -5 -5 -5 -5 15 15;
+               0 -5 11 -5 -5 13 15 16 17;
+               0 -5 11 12 12 -5 15 16 17;
+               0 -5 11 12 12 -5 15 16 17];
+  reset = [-5 -5 11 -5 13 14 -5 16 -5;
+           -5 -5 11 -5 -5 14 -5 16 -5;
+           -5 -5 11 -5 13 -5 -5 16 -5;
+           -5 10 -5 -5 13 -5 15 -5 17;
+           -5 10 -5 12 -5 -5 15 -5 17;
+           -5 10 -5 12 13 -5 15 -5 17;
+           -5 -5 -5 -5 13 -5 -5 -5 -5;
+           -5 -5 -5 -5 -5 -5 -5 -5 -5;
+           -5 -5 -5 -5 13 -5 -5 -5 -5];
+  model.inputs{2} = ob_input_signal ([0 1 2 3 5 6 7 8], [-1;1;-1;1;-1;1;-1;1]);
+  k = 0;
+  for edge = {'rising','falling','either'}
+    for at = 3:5
+      k += 1;
+      model.inputs{3} = ob_input_signal ([0 at], [0;1]);
+      for zc = [false true]
+        opts = struct ('zero_crossings', zc);
+        model.blocks(2).value.blocks(2).value.execution = struct ('mode',edge{1},'initial_control','compatibility');
+        add (sprintf('trigger_in_reset_%d_%d',k,zc), model, [0 8 1], opts, triggered(k,:)', 0);
+        model.blocks(2).value.blocks(2).value.execution = struct ('mode',['reset_' edge{1}]);
+        add (sprintf('reset_in_reset_%d_%d',k,zc), model, [0 8 1], opts, reset(k,:)', 0);
+        % The only two slow reference traces with a noninitial sample.
+        % A parent reset must leave the global phase of the inner clock intact.
+        if (k == 1 || k == 6)
+          timed = model;
+          timed.blocks(2).value.blocks(2).value.sample_times = [0 0; 2 (k == 1); 0 0];
+          if (k == 1), expected = [0 -5 -5 -5 -5 13 13 -5 -5];
+          else expected = [-5 -5 -5 -5 12 12 -5 -5 -5]; endif
+          add (sprintf('slow_reset_in_reset_%d_%d',k,zc), timed, [0 8 1], opts, expected', 0);
+        endif
+      endfor
+    endfor
+  endfor
   nested=wrap_time_model(ob_state_space(-2,4,1,0));
   nested.blocks(1).type='Inport'; nested.blocks(1).value=1;
   nested.blocks(2).value.execution=struct('mode','enabled');

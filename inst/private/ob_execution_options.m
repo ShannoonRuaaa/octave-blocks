@@ -96,13 +96,16 @@ function require_body (model, continuous, resettable)
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     child_options = ob_execution_options (child, false);
-    if (resettable && (! any (strcmp (mode, {'virtual','enabled'})) || ! strcmp (child_options.control, 'sampled')))
-      error ('ob_execution_options: resettable bodies allow only virtual and sampled enabled descendants');
+    if (resettable && (ob_is_combined_mode (mode) || ! strcmp (child_options.control, 'sampled')))
+      error ('ob_execution_options: resettable bodies require sampled descendants with a single control port');
     endif
     if (! continuous && strcmp (child_options.control, 'continuous'))
       error ('ob_execution_options: continuous controls cannot execute inside a triggered body');
     endif
-    require_body (child, continuous && any (strcmp (mode, {'virtual','enabled'})), ...
-                  resettable || (continuous && ob_is_resettable_mode (mode)));
+    % A nested trigger has its own event clock even under a resettable
+    % ancestor. Descendants must inherit that clock throughout its body.
+    follows_parent = any (strcmp (mode, {'virtual','enabled'}));
+    require_body (child, continuous && follows_parent, ...
+                  (resettable && follows_parent) || ((continuous || resettable) && ob_is_resettable_mode (mode)));
   endfor
 endfunction

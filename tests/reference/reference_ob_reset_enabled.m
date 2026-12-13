@@ -1,6 +1,13 @@
-function traces = reference_ob_reset_enabled(period)
-% Reproduce the nested reset and enable cases in test_ob_advanced_simulink.
+function traces = reference_ob_reset_enabled(period, port)
+% Reproduce nested reset cases in test_ob_advanced_simulink.
+% Use 'Enable' (default), 'Trigger' or 'Reset' as the child's control port.
   if nargin == 0, period = '-1'; end
+  if nargin < 2, port = 'Enable'; end
+  switch port
+    case 'Enable', kind = 'Enabled';
+    case 'Trigger', kind = 'Triggered'; param = 'TriggerType';
+    case 'Reset', kind = 'Resettable'; param = 'ResetTriggerType';
+  end
   m = 'ob_reset_enabled_ref';
   new_system(m);
   cleanup = onCleanup(@() close_system(m, 0));
@@ -11,13 +18,13 @@ function traces = reference_ob_reset_enabled(period)
   add_block('simulink/Ports & Subsystems/Resettable Subsystem', s);
   delete_line(s, 'In1/1', 'Out1/1');
   add_block('simulink/Sources/In1', [s '/Gate']);
-  add_block('simulink/Ports & Subsystems/Enabled Subsystem', e);
+  add_block(['simulink/Ports & Subsystems/' kind ' Subsystem'], e);
   delete_line(e, 'In1/1', 'Out1/1');
   add_block('simulink/Discrete/Unit Delay', [e '/D'], 'InitialCondition', '-5', 'SampleTime', period);
   add_line(e, 'In1/1', 'D/1');
   add_line(e, 'D/1', 'Out1/1');
   add_line(s, 'In1/1', 'E/1');
-  add_line(s, 'Gate/1', 'E/Enable');
+  add_line(s, 'Gate/1', ['E/' port]);
   add_line(s, 'E/1', 'Out1/1');
   add_block('simulink/Sources/From Workspace', [m '/U'], ...
             'VariableName', '[(0:8)'' (10:18)'']', 'SampleTime', '1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
@@ -29,6 +36,21 @@ function traces = reference_ob_reset_enabled(period)
   add_line(m, 'G/1', 'S/2');
   add_line(m, 'R/1', 'S/Reset');
   add_line(m, 'S/1', 'Y/1');
+  if ~strcmp(port, 'Enable')
+    set_param([m '/G'], 'VariableName', '[0 -1;1 1;2 -1;3 1;5 -1;6 1;7 -1;8 1]');
+    traces = zeros(9, 9);
+    k = 0;
+    for edge = {'rising','falling','either'}
+      set_param([e '/' port], param, edge{1});
+      for resetTime = {'3','4','5'}
+        set_param([m '/R'], 'Time', resetTime{1});
+        result = sim(m);
+        k = k + 1;
+        traces(:, k) = result.yout;
+      end
+    end
+    return
+  end
   traces = zeros(9, 8);
   k = 0;
   for states = {'held','reset'}
