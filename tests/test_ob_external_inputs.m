@@ -35,6 +35,10 @@ function test_ob_external_inputs ()
     structured = sim ('ext', run{:}, 'ExternalInput', 'ext_struct');
     assert (isequal (structured.yout, expected), 'ExternalInput structure differs from the matrix');
     checked += 1;
+    jump = sim ('ext', [-1 0 0.5 1 1.5 2 3], 'LoadExternalInput', 'on', ...
+                'ExternalInput', '[0 1 3; 0 2 4; 1 4 6; 1 8 2; 2 10 0; 2 12 1]');
+    assert (jump.yout, [1 2 3 8 9 12 12; 6 8 10 4 2 2 2]', 1e-12);
+    checked += 1;
     if (accelerate)
       fast = sim ('ext', run{:}, 'ExternalInput', 'ext_data', 'SimulationMode', 'accelerator');
       assert (fast.SimulationMetadata.Accelerated, 'ExternalInput model was not accelerated');
@@ -278,6 +282,31 @@ function test_ob_external_inputs ()
       checked += 1;
     endif
 
+    % A repeated timestamp represents a jump. The incoming and outgoing
+    % ramps have different endpoints, even when a requested time skips it.
+    set_param ('sampled/F', 'SampleTime', '0', 'Interpolate', 'on', ...
+               'VariableName', '[0 1; 0 2; 1 4; 1 8; 2 10; 2 12]', ...
+               'OutputAfterFinalValue', 'Extrapolation');
+    grid = [0 0.5 1 1.5 2 2.5];
+    want = [2 3 8 9 12 12; 0 1.25 3 7.25 12 18]';
+    for solver = {'ode4', 'ode45'}
+      out = sim ('sampled', grid, 'Solver', solver{1});
+      assert (out.yout, want, 1e-9);
+      skipped = sim ('sampled', [0 0.5 2.5], 'Solver', solver{1});
+      assert (skipped.yout, want([1 2 6], :), 1e-9);
+      checked += 2;
+      if (accelerate)
+        fast = sim ('sampled', grid, 'Solver', solver{1}, 'SimulationMode', 'accelerator');
+        assert (fast.SimulationMetadata.Accelerated);
+        assert (fast.yout, want, 1e-9);
+        checked += 1;
+      endif
+    endfor
+    set_param ('sampled/F', 'SampleTime', '1');
+    out = sim ('sampled', grid);
+    assert (out.yout(:, 1)', [2 2 8 8 12 12]);
+    checked += 1;
+
     % Rejections.
     for invalid = {'[1 1]', '[1 -0.1]', '[0 0.1]', '[1; 0.1]', '[1 NaN]', '[Inf 0]', '[]'}
       expect_id (@() set_param ('fw/F', 'SampleTime', invalid{1}), 'ob_simulink:InvalidParameter', 'SampleTime');
@@ -294,7 +323,7 @@ function test_ob_external_inputs ()
     set_param ('fw/F', 'VariableName', 'fw_data');
     expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'ext_data'), 'ob_simulink:InvalidParameter', '2 data column(s) for 1 root In1');
     expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', 'struct (''a'', 1)'), 'ob_simulink:UnsupportedFeature', 'Dataset');
-    expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', '[0 1; 0 2]'), 'ob_simulink:InvalidParameter', 'strictly increasing');
+    expect_id (@() sim ('fw', 'LoadExternalInput', 'on', 'ExternalInput', '[1 1; 0 2]'), 'ob_simulink:InvalidParameter', 'nondecreasing');
     expect_id (@() sim ('fw', 'LoadExternalInput', 'maybe'), 'ob_simulink:InvalidParameter', 'LoadExternalInput');
     add_block ('simulink/Ports & Subsystems/Subsystem', 'fw/S');
     expect_id (@() add_block ('simulink/Sources/From Workspace', 'fw/S/F'), ...

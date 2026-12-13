@@ -31,26 +31,29 @@ function value = ob_input_value (signal, time, left_limit = false)
     value = zeros (signal.shape);
     return;
   endif
-  if (time <= times(1))
+  if (time < times(1))
     row = signal.values(1, :);
-  elseif (strcmp (signal.method, 'zoh'))
-    if (numel(times) > 4096 && isa(time,'double') && isa(times,'double'))
-      if (time > times(end) || (time == times(end) && !left_limit))
-        index = numel(times);
-      else
-        index = lookup(times,time);
-        if (left_limit && times(index)==time), index -= 1; endif
-      endif
-    elseif (left_limit), index = find (times < time, 1, 'last');
-    else index = find (times <= time, 1, 'last'); endif
-    row = signal.values(index, :);
-  elseif (time >= times(end))
+  elseif (time > times(end))
     row = signal.values(end, :);
   else
-    if (numel(times) > 4096 && isa(time,'double') && isa(times,'double')), index = lookup (times, time);
+    % lookup returns the last matching row, so interpolation never uses
+    % a zero-width interval. At a jump the incoming linear segment ends
+    % on the first matching row, while a hold still uses the prior knot.
+    if (isa (time, 'double')), index = lookup (times, time);
     else index = find (times <= time, 1, 'last'); endif
-    alpha = (time - times(index)) / (times(index + 1) - times(index));
-    row = (1 - alpha) * signal.values(index, :) + alpha * signal.values(index + 1, :);
+    held = strcmp (signal.method, 'zoh');
+    if (times(index) == time)
+      if (left_limit)
+        while (index > 1 && times(index-1) == time), index -= 1; endwhile
+        if (held && index > 1), index -= 1; endif
+      endif
+      row = signal.values(index, :);
+    elseif (held)
+      row = signal.values(index, :);
+    else
+      alpha = (time - times(index)) / (times(index + 1) - times(index));
+      row = (1 - alpha) * signal.values(index, :) + alpha * signal.values(index + 1, :);
+    endif
   endif
   value = reshape (row, signal.shape);
 endfunction

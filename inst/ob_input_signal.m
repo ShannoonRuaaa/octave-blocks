@@ -8,8 +8,9 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
   % shape.  Assign the result to model.inputs{port} (see doc/INPUTS.md).
   %
   % Inputs:
-  %   t       Sample times: a nonempty, finite, strictly increasing real
-  %           vector.  Alternatively a scalar struct s with fields t and
+  %   t       Sample times: a nonempty, finite, nondecreasing real
+  %           vector. Equal times encode a jump from the first row at
+  %           that time to the last. Alternatively a struct s with t and
   %           values and optional shape, method and zero_after.
   %   values  Full, finite, real double matrix with one row per time; each
   %           row is one complete sample flattened in column order.
@@ -47,8 +48,9 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
     error ('ob_input_signal: times must be a nonempty finite real vector');
   endif
   t = full (double (t(:)));
-  if (any (diff(t) <= 0) || any (! isfinite (diff(t))))
-    error ('ob_input_signal: times must be strictly increasing with finite intervals');
+  intervals = diff (t);
+  if (any (intervals < 0) || any (! isfinite (intervals)))
+    error ('ob_input_signal: times must be nondecreasing with finite intervals');
   endif
   if (! isa (values, 'double') || ! isreal (values) || issparse (values) ...
       || ndims (values) != 2 || isempty (values) || any (! isfinite (values(:))) ...

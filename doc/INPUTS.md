@@ -24,7 +24,7 @@ plot (result.t, ob_scope_data (result, 3));
 dataset. The result has `t`, `values`, `shape`, and `method` fields. Times become
 a column vector; each row of `values` contains one complete signal sample.
 There must be one row per time and `prod(shape)` columns per row. Times must be
-finite and strictly increasing. Samples must be full, finite, real doubles.
+finite and nondecreasing. Samples must be full, finite, real doubles.
 `shape` is a two-element positive-integer vector `[rows cols]`; it defaults to
 `[1 columns(values)]`. The default method is `zoh`.
 The constructor also accepts a scalar struct with `t` and `values` fields and
@@ -54,7 +54,28 @@ with `value = 2` appears before the Inport with `value = 1`, it still receives
 | Method | Between samples | At an input knot |
 | --- | --- | --- |
 | `zoh` | Holds the preceding sample. | Uses the new sample for outputs and discrete sampling. Continuous integration ending at the knot uses the previous sample's left limit. |
-| `linear` | Interpolates each matrix component between adjacent rows. | Uses the supplied sample continuously. |
+| `linear` | Interpolates each matrix component between adjacent rows. | Uses the last sample at that time. |
+
+### Jumps at repeated timestamps
+
+Use consecutive rows at the same time to represent a jump. Linear
+interpolation approaches the first row at that time. The exact output,
+discrete samples and the outgoing segment use the last row. A zero-order
+hold keeps the value from the preceding distinct time until the jump.
+
+```octave
+s = ob_input_signal ([0 1 1 2], [2; 4; 8; 10], [], 'linear');
+ob_input_value (s, 1, true)  % 4, incoming limit
+ob_input_value (s, 1)        % 8, value at the jump
+ob_input_value (s, 1.5)      % 9, on the outgoing ramp
+```
+
+These rules apply to data timestamps only. Requested simulation output
+times must still increase strictly. When a workspace table starts or ends
+with a jump, Octave Blocks uses the outermost sample for linear extrapolation
+on that side because the two endpoint rows define no finite slope.
+
+### Endpoint values
 
 By default, the table holds its first and last samples outside the supplied
 interval. Pass `true` as the optional fifth argument to return a zero of the

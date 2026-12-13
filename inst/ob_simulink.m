@@ -1790,11 +1790,13 @@ function signal = extrapolated_signal (t, values, shape, config, after, label, l
     return;
   endif
   if (numel (t) < 2), return; endif
-  if (config(1) < t(1))
+  % At a repeated endpoint the adjacent interval has no slope. Hold
+  % the outer value on that side of the jump.
+  if (config(1) < t(1) && t(2) > t(1))
     slope = (values(2, :) - values(1, :)) / (t(2) - t(1));
     values = [values(1, :) + (config(1) - t(1)) * slope; values]; t = [config(1); t];
   endif
-  if (after && config(2) > t(end))
+  if (after && config(2) > t(end) && t(end) > t(end-1))
     slope = (values(end, :) - values(end-1, :)) / (t(end) - t(end-1));
     values = [values; values(end, :) + (config(2) - t(end)) * slope]; t = [t; config(2)];
   endif

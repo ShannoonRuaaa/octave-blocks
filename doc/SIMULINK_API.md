@@ -207,8 +207,9 @@ to automatic fixed-step selection in discrete models. See the
 `get_model` returns the model with these tables and any required Rate Transition blocks, so `ob_run`,
 `ob_codegen` and the accelerator use the same data.
 
-Times must be strictly increasing (Simulink's repeated times for a step are
-rejected), and `Dataset`, `timeseries` and structures without time are
+Input times must be nondecreasing. [Repeated timestamps](INPUTS.md#jumps-at-repeated-timestamps)
+encode jumps for both From Workspace and `ExternalInput`.
+`Dataset`, `timeseries` and structures without time are
 rejected with `ob_simulink:UnsupportedFeature`; a wrong number of data
 columns or an expression that cannot be evaluated raises
 `ob_simulink:InvalidParameter`. `save_system` does not keep

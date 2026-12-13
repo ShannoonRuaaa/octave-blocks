@@ -65,6 +65,12 @@ function test_ob_inputs ()
     assert_close (result.values{3, 1}, zeros (2), 1e-12);
     assert_close (result.values{3, 3}, 1.5*[1 2; 3 4], 2e-6);
     assert (result.inputs, matrix.inputs);
+    matrix.inputs = {ob_input_signal([0 1 1 2], [2; 4; 8; 10] * [1 3 2 4], [2 2], 'linear')};
+    % The largest integrated component reaches 48. Tighten solver
+    % tolerances so the same absolute error bound applies to every entry.
+    precise = options; precise.reltol = 1e-10; precise.abstol = 1e-12;
+    result = ob_run (matrix, [0 0.5 2], precise);
+    assert_close (result.values{end, 3}, 12 * [1 2; 3 4], 2e-6);
 
     child = ob_subsystem_template ();
     child.blocks(2).type = 'Integrator'; child.blocks(2).value = 0;
@@ -104,7 +110,18 @@ function test_ob_inputs ()
   assert (result.values{end, 1} == 3 && result.values{end, 2} == 2);
   assert (result.values{end, 4} == 8);
 
-  assert_fails (@() ob_input_signal ([0 0], [1; 2]));
+  jump = ob_input_signal ([0 0], [1; 2]);
+  assert (ob_input_value (jump, 0, true), 1);
+  assert (ob_input_value (jump, 0), 2);
+  for method = {'linear', 'zoh'}
+    jump = ob_input_signal ([0 0 1 1 1 2 2], [1; 2; 3; 4; 5; 6; 7], [], method{1});
+    assert (ob_input_value (jump, 0, true), 1);
+    assert (ob_input_value (jump, 0), 2);
+    assert (ob_input_value (jump, 1), 5);
+    assert (ob_input_value (jump, 2), 7);
+    assert (ob_input_value (jump, 1, true), 2 + strcmp (method{1}, 'linear'));
+    assert (ob_input_value (jump, 2, true), 5 + strcmp (method{1}, 'linear'));
+  endfor
   assert_fails (@() ob_input_signal ([1 0], [1; 2]));
   assert_fails (@() ob_input_signal ([0 Inf], [1; 2]));
   assert_fails (@() ob_input_signal ([-realmax realmax], [1; 2]));
