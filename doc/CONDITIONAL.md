@@ -298,10 +298,10 @@ continuous/discrete bodies, Outport timing of clocked sources with per-port
 reset at the port's clock (`ob_gated_outputs_example`), checkpoints, and
 transactional failures.
 
-### Sampled resettable subsystems
+### Resettable subsystems
 
 Use `reset_rising`, `reset_falling` or `reset_either` for a body
-that runs while its reset input is low or high. The parent samples the
+that runs while its reset input is low or high. By default the parent samples the
 reset port on its own hits. A faster inner clock can update state between
 those hits without sampling the reset port again.
 
@@ -336,6 +336,33 @@ rising, falling and either edge. The comparison uses the 13 reset sample
 times from 0 to 3 seconds. [The Octave cases](../tests/ob_reset_integrator_cases.m)
 also check exponential decay with feedback and a Step between samples
 against their analytical solutions. Generated C uses RK4.
+
+#### Continuous Reset port
+
+Set `execution.control` to `'continuous'` on the subsystem and enable
+zero-crossing detection in the solver. Leave the subsystem sample time
+inherited. A reset can then occur between output requests. Blocks with
+their own clocks keep their original phase.
+
+```octave
+m = ob_conditional_example ();
+m.blocks(1).type = 'Constant';
+m.blocks(1).value = 2;
+m.blocks(3).value.blocks(2).type = 'Integrator';
+m.blocks(3).value.blocks(2).value = -3;
+m.blocks(3).value.execution = struct ('mode', 'reset_either', 'control', 'continuous');
+m.inputs = {ob_input_signal([0 1.375 3], [-1.25; 1.5; -1.75], [], 'linear')};
+opts = struct ('zero_crossings', true, 'maxstep', .1);
+r = ob_run (m, 0:.25:3, opts);
+disp ([r.events.time]);  % 0.625 and 2.125
+```
+
+The Integrator returns to −3 at both crossings. At 0.75 and 2.25 seconds
+its value is already −2.75. Use `reference_ob_reset_integrator('ode45', true)`
+or `reference_ob_reset_integrator('ode15s', true)` in MATLAB to reproduce
+the rising, falling and either-edge traces. The event log includes both
+crossings even when only one direction resets the state. A step small
+enough to bracket each crossing is still necessary.
 
 #### Enabled child inside a resettable subsystem
 
@@ -392,8 +419,8 @@ determines which ports return to their initial values on the parent reset.
 An accepted trigger at that instant publishes after the reset. See the
 [timing example and reference cases](COMBINED_CONTROLS.md#sampled-parent-reset).
 
-Current limitations include continuous edge detection on Reset ports,
-continuous controls inside resettable bodies, clock propagation through intermediate
+Current limitations include continuous child controls inside resettable
+bodies, clock propagation through intermediate
 expressions between a child Outport and its parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively

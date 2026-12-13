@@ -18,9 +18,6 @@ function options = ob_execution_options (model, check_body = true)
   if (! ischar (options.control) || ! any (strcmp (options.control, {'sampled','continuous'})))
     error ('ob_execution_options: control must be sampled or continuous');
   endif
-  if (ob_is_resettable_mode(options.mode) && !strcmp(options.control,'sampled'))
-    error ('ob_execution_options: resettable subsystems currently require sampled reset');
-  endif
   if (strcmp (options.mode, 'virtual'))
     % Conditional output contracts do not constrain a virtual interface.
     options.states = options.outputs = 'held';

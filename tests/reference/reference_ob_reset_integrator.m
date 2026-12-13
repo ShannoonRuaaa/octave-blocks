@@ -1,6 +1,7 @@
-function traces = reference_ob_reset_integrator(solver)
-% A continuous state with a sampled reset and a constant derivative.
+function traces = reference_ob_reset_integrator(solver, continuous)
+% A continuous state with a sampled or interpolated reset signal.
   if nargin == 0, solver = 'ode4'; end
+  if nargin < 2, continuous = false; end
   m = 'ob_reset_integrator_ref';
   new_system(m);
   cleanup = onCleanup(@() close_system(m, 0));
@@ -22,6 +23,12 @@ function traces = reference_ob_reset_integrator(solver)
             'VariableName','[0 0;1 1;2 0;3 0]', 'SampleTime','0.25', ...
             'Interpolate','off','OutputAfterFinalValue','Holding final value');
   add_block('simulink/Sinks/Out1', [m '/Y']);
+  if continuous
+    % Cross zero at 0.625 and 2.125, between the requested samples.
+    set_param([m '/R'], 'SampleTime','0', 'Interpolate','on', ...
+              'VariableName','[0 -1.25;1.375 1.5;3 -1.75]');
+    set_param(m, 'OutputOption','AdditionalOutputTimes','OutputTimes','0:0.25:3');
+  end
   add_line(m, 'U/1', 'S/1');
   add_line(m, 'R/1', 'S/Reset');
   add_line(m, 'S/1', 'Y/1');

@@ -44,7 +44,7 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
   mask = ob_conditional_reset_ports (u.options);
   switch (part)
     case 'reset_edge'
-      % Inner clock hits execute the body but never sample the reset port.
+      % Continuous controls remember an edge across a zero plateau.
       switch (u.options.mode)
         case 'reset_rising', edge = 'rising&&!m->last_rising';
         case 'reset_falling', edge = 'falling&&!m->last_falling';
@@ -53,8 +53,13 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
       lines = {'    const int sign=(control>0.0)-(control<0.0);', ...
                '    const int rising=(m->previous_sign<0&&sign>=0)||(m->previous_sign==0&&sign>0);', ...
                '    const int falling=(m->previous_sign>0&&sign<=0)||(m->previous_sign==0&&sign<0);', ...
-               ['    reset=' edge ';'], ...
-               '    m->previous_sign=sign;m->last_rising=rising;m->last_falling=falling;'};
+               ['    reset=' edge ';']};
+      if (strcmp (u.options.control, 'continuous'))
+        lines{end+1} = '    if(sign!=m->previous_sign&&(rising||falling)){m->last_rising=rising;m->last_falling=falling;}';
+      else
+        lines{end+1} = '    m->last_rising=rising;m->last_falling=falling;';
+      endif
+      lines{end+1} = '    m->previous_sign=sign;';
     case 'init'
       if (isempty (g)), return; endif
       for port = find (g.shared > 0)

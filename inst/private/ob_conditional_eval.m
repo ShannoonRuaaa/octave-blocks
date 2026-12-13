@@ -21,6 +21,12 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
   if (major), state.last_sample = time; state.last_executed = false; endif
   reset = false;
   if (!major)
+    if (resettable && strcmp (options.control, 'continuous') && events.accepted)
+      [state, reset] = trigger_edge (state, control, options.mode(7:end), options.control);
+      % Other accepted events only update the edge history. They must
+      % not clock inherited delays or consume a pending sample.
+      if (! reset && isempty (events.paths)), return; endif
+    endif
     if (continuous_enabled && isfield(events,'accepted') && events.accepted)
       % A descendant clock is not an inherited sample, but its accepted frame
       % must reconcile this gate before deciding whether that clock can run.

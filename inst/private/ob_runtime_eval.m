@@ -238,6 +238,9 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       elseif (accepted && strcmp(execution.control,'continuous'))
         if (strcmp(execution.mode,'enabled'))
           states{id} = ob_conditional_control (block.value,states{id},inputs,time,child_events);
+        elseif (ob_is_resettable_mode (execution.mode))
+          % An accepted crossing can reset state without creating a sample.
+          states{id} = ob_conditional_eval (block.value,states{id},inputs,time,[],false,child_events);
         else
           states{id} = ob_conditional_eval (block.value,states{id},inputs,time,[],true,child_events);
         endif

@@ -256,7 +256,7 @@ in MATLAB with Simulink to reproduce the traces in `test_ob_external_inputs`.
 
 `get_model` returns the executable graph. It routes nested tables through
 private data ports and places the sampler outside a resettable subsystem
-to preserve the held value. A [clocked Unit Delay](CONDITIONAL.md#sampled-resettable-subsystems)
+to preserve the held value. A [clocked Unit Delay](CONDITIONAL.md#resettable-subsystems)
 inside the body can sample the source at a different rate.
 An untimed sequence inside an enabled or triggered body uses one Unit Delay
 per row so the sequence advances only on active hits. This increases generated

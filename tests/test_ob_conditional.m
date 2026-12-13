@@ -276,6 +276,15 @@ function test_ob_conditional ()
   ob_execution_options (outer);
   outer.blocks(3).value.execution.mode = 'rising';
   assert_error (@() ob_execution_options(outer), 'discrete blocks');
+  for item = ob_reset_integrator_cases (true)
+    for solver = {'rk4','ode45','ode15s'}
+      opts = struct ('solver',solver{1},'reltol',1e-8,'abstol',1e-10, ...
+                     'maxstep',.1,'zero_crossings',true);
+      result = ob_run (item.model, 0:.25:3, opts);
+      assert (ob_scope_data (result, 4), item.expected, 1e-6);
+      assert ([result.events.time], [.625 2.125], 1e-7);
+    endfor
+  endfor
   for item = ob_reset_integrator_cases ()
     for solver = {'rk4','ode45','ode15s'}
       opts = struct ('solver',solver{1},'reltol',1e-8,'abstol',1e-10);

@@ -22,6 +22,10 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
   if (!exist(directory,'dir')),mkdir(directory);endif
   manifest = struct('name',{},'source',{},'standalone',{},'expected',{});
   if (!advanced_only)
+  for item = ob_reset_integrator_cases (true)
+    export_case (item.model, ['continuous_' item.name], [0 3 .25], ...
+                 struct('zero_crossings',true,'maxstep',.1));
+  endfor
   for item = ob_reset_integrator_cases ()
     for zc = [false true]
       export_case (item.model, sprintf('%s_%d',item.name,zc), [0 3 .25], ...
