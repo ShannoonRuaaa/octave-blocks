@@ -138,16 +138,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     state = ob_conditional_output_shapes (model, state, inputs, time, events, descriptor, active);
   endif
   if (! active), return; endif
-  signals = cell (1, ports);
-  for port = 1:ports
-    value = inputs{port};
-    if (! isnumeric (value) || ! isreal (value) || isempty (value) ...
-        || ndims (value) > 2 || any (! isfinite (value(:))))
-      error ('ob_run: conditional data input %d must be a finite real numeric matrix', port);
-    endif
-    value = full (double (value));
-    signals{port} = ob_input_signal (time, value(:)', size(value));
-  endfor
+  signals = ob_conditional_inputs (inputs, time, ports);
   if (! state.initialized || reset)
     % Nested conditional bodies hold their scalar initial outputs expanded
     % to their port shapes from the start (ob_expand_initial_outputs).

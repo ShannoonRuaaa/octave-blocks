@@ -2,6 +2,15 @@ function test_ob_performance_metadata ()
   test_path_cleanup = ob_test_setup ();
   % Category indexes are optional additions to the serializable v1 cache.
   private_path = ob_test_private_path ();  % calls inst/private functions directly
+  % Internally held input rows must match the public table constructor.
+  samples = {single(3), int16([1;2]), sparse([0 1;2 3]), [4 5 6]};
+  signals = ob_conditional_inputs (samples, single(.5), numel (samples));
+  for k = 1:numel (samples)
+    v = full (double (samples{k}));
+    assert (isequal (signals{k}, ob_input_signal (.5, v(:)', size (v))));
+  endfor
+  assert_error (@() ob_conditional_inputs ({1, NaN}, 0, 2), 'conditional data input 2');
+  assert_error (@() ob_conditional_inputs ({1}, Inf, 1), 'times must be');
   fields = {'conditional_ids','integrator_ids','step_ids','zc_ids', ...
             'continuous_path_ids','boundary_ids'};
   models = {ob_control_example(),ob_enabled_continuous_example(),ob_oscillator()};
