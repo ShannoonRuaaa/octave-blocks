@@ -14,6 +14,21 @@ models with fixed parameters.
 | `ob_rate_limiter`, `ob_relay` | Scalar sampled slew limiting and sampled hysteresis, respectively. Both hold their outputs between clock ticks. The limiter uses its initial value and one period of allowance at the first hit; the relay starts off. |
 | `ob_atomic_feedthrough` | Logical matrix indexed by numbered input and output ports. Nested controls are treated conservatively. This is structural analysis only; atomic scheduling is unchanged. |
 
+## Reading the feedthrough matrix
+
+`[paths, direct] = ob_atomic_feedthrough(body)` reports which current
+inputs can affect current outputs. Rows follow the body's numbered Inports
+and columns follow its numbered Outports. Internal virtual ports can reuse
+these numbers without changing the matrix dimensions. Nested conditional
+control inputs conservatively count as direct for every child output.
+
+For a Limited Integrator with an external reset, the derivative input
+affects the next interval. The reset input can change the output on the
+current hit. With ports ordered as derivative, reset and one output,
+`paths` is `logical([0; 1])`. A positive Transport Delay reads past input
+history, so its data path is indirect. The scheduler still treats an
+atomic subsystem as a dependency when checking feedback loops.
+
 ## Simulink library builders (0.3.0)
 
 These builders reproduce Simulink library blocks from native primitives

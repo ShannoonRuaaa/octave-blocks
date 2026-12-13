@@ -3,8 +3,9 @@ function [matrix, any_direct] = ob_atomic_feedthrough (model)
 %   [MATRIX, ANY_DIRECT] = OB_ATOMIC_FEEDTHROUGH(MODEL) returns an
 %   n_in-by-n_out logical matrix where MATRIX(i, j) is true iff Inport i has
 %   a combinational (direct-feedthrough) path to Outport j inside MODEL.
-%   State-breaking blocks (Integrator, Unit Delay, Discrete Integrator)
-%   break direct-feedthrough paths. Virtual Subsystems are flattened first;
+%   Integrators, Unit Delays and positive Transport Delays break data
+%   paths. A Limited Integrator's reset port can affect its output at
+%   the current hit. Virtual Subsystems are flattened first;
 %   nested Conditional Subsystems are analyzed recursively.
 %
 %   This reports structural paths for diagnostics. The scheduler does not
@@ -17,11 +18,14 @@ function [matrix, any_direct] = ob_atomic_feedthrough (model)
   ob_validate_model (model, false);
   count = sum(strcmp({model.blocks.type},'Inport'));
   model.inputs = repmat({ob_input_signal(0,0)},1,count);
-  flat = ob_compile_model (model);
+  [flat, ~, paths] = ob_compile_model (model);
   n = numel (flat.blocks);
   types = {flat.blocks.type};
-  in_ids = find (strcmp (types, 'Inport') | strcmp (types, 'External Input'));
-  out_ids = find (strcmp (types, 'Outport'));
+  % Flattened virtual ports are internal copies. Their numbers are local
+  % to their original bodies and can overlap the root port numbers.
+  root = cellfun (@isscalar, paths);
+  in_ids = find (root & strcmp (types, 'External Input'));
+  out_ids = find (root & strcmp (types, 'Outport'));
 
   n_in = numel (in_ids);
   n_out = numel (out_ids);
@@ -38,7 +42,8 @@ function [matrix, any_direct] = ob_atomic_feedthrough (model)
 
   edges = ob_edges (flat);
   state_break = strcmp (types, 'Integrator') | strcmp (types, 'Unit Delay') ...
-              | strcmp (types, 'Discrete Integrator');
+              | strcmp (types, 'Discrete Integrator') | strcmp (types, 'Transport Delay');
+  limited = strcmp (types, 'Limited Integrator');
 
   % Build reverse direct-feedthrough adjacency list
   rev = cell (1, n);
@@ -46,7 +51,9 @@ function [matrix, any_direct] = ob_atomic_feedthrough (model)
   for k = 1:rows (edges)
     src = edges(k, 1);
     tgt = edges(k, 3);
-    if (! state_break(tgt))
+    % At an accepted hit the reset signal is read before publishing the
+    % state, while the derivative only contributes over the next interval.
+    if (! state_break(tgt) && ! (limited(tgt) && edges(k, 4) == 1))
       rev{tgt}(end + 1) = src;
     endif
     if (strcmp(types{tgt},'Conditional Subsystem'))

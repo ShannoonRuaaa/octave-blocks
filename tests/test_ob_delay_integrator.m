@@ -5,6 +5,28 @@ function test_ob_delay_integrator ()
   B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
   solvers = {'rk4', 'ode45', 'ode15s'};
 
+  % Changing the input at the final hit cannot change a past sample or
+  % an integrated state. A reset at that hit can change the state.
+  probe = ob_subsystem_template ();
+  probe.blocks(2).type = 'Transport Delay'; probe.blocks(2).value = [.5 -2];
+  [paths, direct] = ob_atomic_feedthrough (probe);
+  assert (paths, false); assert (! direct);
+  probe.inputs = {ob_input_signal([0 1], [1;100])};
+  r = ob_run (probe, 0:.5:1);
+  assert (cell2mat (r.values(:,3)), [-2;1;1], 1e-12);
+  probe.blocks(2).type = 'Limited Integrator'; probe.blocks(2).value = 2;
+  assert (ob_atomic_feedthrough (probe), false);
+  probe.blocks(2).value = struct ('initial',2,'reset','rising');
+  probe.blocks(4) = probe.blocks(1); probe.blocks(4).value = 2;
+  probe.edges = [4 1 2 2; 1 1 2 1; 2 1 3 1];
+  [paths, direct] = ob_atomic_feedthrough (probe);
+  assert (paths, logical ([0;1])); assert (direct);
+  for fire = [0 1]
+    probe.inputs{2} = ob_input_signal ([0 1], [0;fire]);
+    r = ob_run (probe, 0:.5:1);
+    assert (cell2mat (r.values(:,3)), [2;2.5;3-fire], 1e-12);
+  endfor
+
   % Ramp through a delay: exact for linear input, initial output before T.
   % At exactly start + T the output is already u(start) (right-continuous).
   model.blocks = [B('Time', [], 'Time') B('Transport Delay', [0.5 7], 'Delay') B('Scope', [], 'Scope')];
