@@ -468,7 +468,7 @@ function meta = library_block (source)
       kind = 'ZeroPole'; params = P('Zeros', '[1]', 'Poles', '[0 -1]', 'Gain', '[1]');
     case 'simulink/Discrete/Discrete FIR Filter'
       kind = 'DiscreteFir';
-      params = P('Coefficients', '[0.5 0.5]', 'InitialStates', '0', 'SampleTime', '-1', ...
+      params = P('CoefSource', 'Dialog parameters', 'Coefficients', '[0.5 0.5]', 'InitialStates', '0', 'SampleTime', '-1', ...
                  'FilterStructure', 'Direct form', 'InputProcessing', 'Elements as channels (sample based)');
     case {'simulink/Discrete/Discrete Transfer Fcn', 'built-in/DiscreteTransferFcn'}
       kind = 'DiscreteTransferFcn';
@@ -996,7 +996,7 @@ function [type, value, extra] = realize (meta, name)
         initial = num2cell (reshape (initial, n, []).', 1);
       endif
       [period, offset] = discrete_rate (E('SampleTime'));
-      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset);
+      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource);
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
@@ -2179,6 +2179,7 @@ function value = canonical_enum (kind, field, value)
                       'DataPortForDefault', {{'Last data port', 'Additional data port'}}, ...
                       'DiagnosticForDefault', {{'None', 'Warning', 'Error'}});
     case 'Signum', table = struct ('ZeroCross', {on_off});
+    case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
     case 'SecondOrderIntegrator'
       table = struct ('ICSourceX', {{'internal', 'external'}}, 'ICSourceDXDT', {{'internal', 'external'}}, ...

@@ -427,6 +427,15 @@ function test_ob_routing_builders (reference_file)
   compiled{end+1} = {'fir_history', channels, [0 2 0.125], struct()};
   checks += 2;
 
+  % Reweight the entire history at each hit, including the initial samples.
+  varying = ob_discrete_fir ([0 0 0], 0.5, {5, 7}, 0.25, 'Input port');
+  dynamic = routed_model ({'clock', 'gain:[1;2;-1]'}, varying, 1);
+  h = 0.25:0.5:1.75;
+  expected = h .* (h + 2 * [5 h(1:end-1)] - [7 5 h(1:end-2)]);
+  assert (run_trace (dynamic, 0:0.25:2), [0 repelem(expected, 2)]', 1e-12);
+  compiled{end+1} = {'fir_varying', dynamic, [0 2 0.125], struct()};
+  checks += 1;
+
   % ---------------------------------------------------------- C export and acceleration
   directory = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'routing-builders');
   if (! exist (directory, 'dir')), mkdir (directory); endif

@@ -54,7 +54,7 @@
 ##   ob_relay                    - Build a sampled hysteresis relay
 ##   ob_atomic_feedthrough       - Experimental structural feedthrough diagnostic
 ##   ob_first_order_filter       - Build a continuous or discrete filter
-##   ob_discrete_fir             - Filter samples with fixed tap weights
+##   ob_discrete_fir             - Filter samples with fixed or varying weights
 ##   ob_moving_average           - Average a sliding window of samples
 ##   ob_second_order_integrator  - Build a second-order integrator
 ##   ob_rate_transition          - Build Integrity/Deterministic transfer modes

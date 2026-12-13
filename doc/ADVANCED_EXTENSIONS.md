@@ -70,7 +70,16 @@ as a matrix input to filter each element independently across time.
 With an explicit period, the output holds between hits and starts at
 `sum(b)*x0` before a positive offset. With an inherited period (0 or -1),
 the delays use the model step and the current tap follows the input.
-Frame processing, variable weights and exponential averaging are unsupported.
+
+For time-varying weights, set `CoefSource` to `Input port` and connect
+a coefficient column to port 2. Set `Coefficients` to a vector of the
+desired length. Octave Blocks uses its length to construct the delay line,
+so the number of taps must be known before simulation. For example,
+`ob_discrete_fir([0 0 0], 0.5, 0, 0, 'Input port')` accepts three weights.
+At each hit, the new weights multiply the current and stored samples.
+Before the first hit the output is zero. The same weights apply to every
+channel. Frame processing, changing tap counts and exponential averaging
+are unsupported.
 
 Other gaps include Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
 element names).

@@ -1,14 +1,18 @@
-function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0)
-% OB_DISCRETE_FIR  Build a tapped delay line with fixed real coefficients.
-%   model = ob_discrete_fir (b, Ts, x0, offset)
+function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dialog parameters')
+% OB_DISCRETE_FIR  Build a tapped delay line with fixed or time-varying weights.
+%   model = ob_discrete_fir (b, Ts, x0, offset, source)
+%
+%   With source 'Input port', b declares the tap count. Port 2 supplies a
+%   column of weights at each hit. All taps use the current weights, even
+%   for samples captured earlier. Output is zero before the first hit.
 %
 %   At each hit, b(1) weights the current input and b(k+1) weights the
 %   input k samples ago.  Each missing sample is x0, a finite scalar or
 %   matrix matching the input shape.  Alternatively, supply a cell vector
 %   with one sample per delay, newest first.  Until the first hit, the
 %   current tap uses the newest supplied sample in this case.
-%   For positive Ts the output holds between hits and starts at sum(b)*x0
-%   before the first hit.  For Ts = 0 or -1 the delays inherit the model
+%   For positive Ts the output holds between hits. With fixed weights and
+%   uniform history it starts at sum(b)*x0. For Ts = 0 or -1 delays inherit the model
 %   step and the current tap has direct feedthrough.
 %
 %   Example:
@@ -19,6 +23,10 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0)
 %     m.edges = [1 1 2 1; 2 1 3 1];
 %     y = ob_scope_data (ob_run (m, 0:0.05:1), 3);
 
+  if (! ischar (source) || ! any (strcmpi (source, {'Dialog parameters', 'Input port'})))
+    error ('ob_discrete_fir: source must be Dialog parameters or Input port');
+  endif
+  external = strcmpi (source, 'Input port');
   validateattributes (b, {'numeric'}, {'vector', 'nonempty', 'real', 'finite'}, ...
                       'ob_discrete_fir', 'b');
   [Ts, offset] = ob_builder_rate ('ob_discrete_fir', Ts, offset);
@@ -46,6 +54,10 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0)
   B = @ob_builder_block;
   model = B ();
   [model, tap] = B (model, 'Inport', 1, 'u', 0.08, 0.8);
+  if (external)
+    [model, weights] = B (model, 'Inport', 2, 'Num', 0.04, 0.36);
+    held = zeros (size (held));
+  endif
   delays = zeros (1, numel (b) - 1);
   for k = 1:numel (b)
     x = 0.08 + 0.68 * (k - 1) / max (1, numel (b) - 1);
@@ -53,7 +65,14 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0)
       [model, tap] = B (model, 'Unit Delay', history{k-1}, sprintf ('Delay %d', k-1), x, 0.8, tap);
       delays(k-1) = tap;
     endif
-    [model, term] = B (model, 'Gain', b(k), sprintf ('Tap %d', k), x, 0.5, tap);
+    if (external)
+      selector = zeros (1, numel (b));
+      selector(k) = 1;
+      [model, weight] = B (model, 'Gain', selector, sprintf ('b%d', k), x, 0.65, weights);
+      [model, term] = B (model, 'Function', [], 'times', x, 0.5, [tap weight]);
+    else
+      [model, term] = B (model, 'Gain', b(k), sprintf ('Tap %d', k), x, 0.5, tap);
+    endif
     if (k == 1)
       total = term;
     else

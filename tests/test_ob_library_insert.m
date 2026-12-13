@@ -61,6 +61,11 @@ function test_ob_library_insert ()
     ob_simulink ('set_param', 'fir_test/F', 'Coefficients', '[1 2 3]', 'InitialStates', '[5 7]');
     result = ob_simulink ('sim', 'fir_test', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '0.5');
     assert (result.yout, [35; 27; 24]);
+    ob_simulink ('set_param', 'fir_test/F', 'CoefSource', 'Input port');
+    ob_simulink ('add_block', 'simulink/Sources/Constant', 'fir_test/B', 'Value', '[1;0;-1]');
+    ob_simulink ('add_line', 'fir_test', 'B/1', 'F/2');
+    result = ob_simulink ('sim', 'fir_test', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '0.5');
+    assert (result.yout, [-3; -1; 0]);
     for states = {'[5 6;7 8]', '[5 7 6 8]'}
       block = ob_simulink ('library_block', fir, 'F', 'Coefficients', '[1 2 3]', ...
                            'InitialStates', states{1});
