@@ -597,12 +597,13 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   revision = provenance.ob_external_revision;
   ax = state.axes;
   diagram = ob_model_at (state.model, state.path);
-  % One coherency check preserves externally changed model/settings/saved data.
-  % A pure selection can then reuse both dirty status and scene classification.
+  % A selection changes neither snapshot. The listener detects external
+  % guidata writes. Without that guarantee compare the snapshots directly.
   key = struct('current',ob_snapshot(state),'saved',state.saved);
   cached_selection = selection_only && isfield(state,'graphics') ...
       && all(isfield(state.graphics,{'draw_key','dirty'})) ...
-      && isequal(state.graphics.draw_key,key);
+      && ((provenance.ob_state_listener && ! provenance.ob_external_state) ...
+          || isequal(state.graphics.draw_key,key));
   if (cached_selection), dirty = state.graphics.dirty;
   else
     dirty = false;

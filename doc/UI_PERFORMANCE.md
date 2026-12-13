@@ -19,6 +19,27 @@ twice. A drag still records one Undo entry, and moving back to the saved
 position clears the dirty marker when the drag finishes. Graphics handles stay
 in editor state and are excluded from model files and Undo/Redo snapshots.
 
+## Selection callbacks (2026-12-13)
+
+Plain clicks reuse the cached dirty flag and scene when the figure's state
+listener confirms there were no external writes. With missing observation
+or an external edit, the editor compares both snapshots. It still checks the
+diagram path and graphics handles and flushes the selection highlight.
+
+Run `benchmark_ob_editor_ui([10 40], 30)` from `tests/benchmarks` with the
+package loaded in Qt. The benchmark discovers click targets before timing
+the selection, mouse-up and graphics flush. One Windows run per version
+with hidden figures gave these means over 30 clicks.
+
+| Blocks | Before (7cc1af3) | With listener check |
+| --- | ---: | ---: |
+| 10 | 34.4 ms | 9.2 ms |
+| 40 | 72.6 ms | 13.6 ms |
+
+Both versions used the revised benchmark. Earlier timings that included
+target discovery are not directly comparable. Visible window latency and
+operating system input handling can differ.
+
 ## Wire routing (2026-11-26)
 
 Wires are routed as horizontal and vertical segments by
