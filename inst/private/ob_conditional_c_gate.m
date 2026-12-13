@@ -21,6 +21,18 @@ function lines = ob_conditional_c_gate (u, part, guard = '')
   g = u.gating; p = u.prefix;
   mask = ob_conditional_reset_ports (u.options);
   switch (part)
+    case 'reset_edge'
+      % Inner clock hits execute the body but never sample the reset port.
+      switch (u.options.mode)
+        case 'reset_rising', edge = 'rising&&!m->last_rising';
+        case 'reset_falling', edge = 'falling&&!m->last_falling';
+        case 'reset_either', edge = '(rising&&!m->last_rising)||(falling&&!m->last_falling)';
+      endswitch
+      lines = {'    const int sign=(control>0.0)-(control<0.0);', ...
+               '    const int rising=(m->previous_sign<0&&sign>=0)||(m->previous_sign==0&&sign>0);', ...
+               '    const int falling=(m->previous_sign>0&&sign<=0)||(m->previous_sign==0&&sign<0);', ...
+               ['    reset=' edge ';'], ...
+               '    m->previous_sign=sign;m->last_rising=rising;m->last_falling=falling;'};
     case 'init'
       if (isempty (g)), return; endif
       for port = find (g.shared > 0)

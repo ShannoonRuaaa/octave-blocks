@@ -120,6 +120,18 @@ function cases = test_ob_advanced_simulink ()
       add(sprintf('advanced_clocked_%s_%d',mode{1},zc),model,[0 5 .5], ...
           struct('zero_crossings',zc),held_trace(1:11),1e-12);
     endfor
+    % The integrator runs twice per parent hit. A change on a child-only
+    % hit must wait for the parent's reset port sample at 2 or 4 seconds.
+    model.inputs = {ob_input_signal([0 1.5 3.5], [-1;1;-1])};
+    model.blocks(2).value.sample_times = [0 0; .5 0; 0 0];
+    t = (0:.5:5)';
+    expected = t;
+    if (! strcmp (mode{1}, 'reset_falling')), expected(t >= 2) = t(t >= 2) - 2; endif
+    if (! strcmp (mode{1}, 'reset_rising')), expected(t >= 4) = t(t >= 4) - 4; endif
+    for zc = [false true]
+      add(sprintf('advanced_inner_%s_%d',mode{1},zc),model,[0 5 .5], ...
+          struct('zero_crossings',zc),expected,1e-12);
+    endfor
   endfor
   nested=wrap_time_model(ob_state_space(-2,4,1,0));
   nested.blocks(1).type='Inport'; nested.blocks(1).value=1;

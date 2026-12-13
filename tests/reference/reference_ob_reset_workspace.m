@@ -1,4 +1,4 @@
-function traces = reference_ob_reset_workspace()
+function [traces, delays] = reference_ob_reset_workspace()
 % Reproduce reset_clocks in test_ob_external_inputs using MATLAB/Simulink.
 % Each page holds the workspace output and a separately reset delay.
   m = 'ob_reset_workspace_ref';
@@ -34,6 +34,24 @@ function traces = reference_ob_reset_workspace()
     result = sim(m);
     traces(:, :, k) = result.yout;
   end
+  % Compare coincident and between-hit resets on the same clock grid.
+  delete_line(s, 'C/1', 'D/1');
+  add_line(s, 'F/1', 'D/1');
+  set_param([s '/F'], 'SampleTime', '0.25');
+  delays = zeros(13, 2, 6);
+  k = 0;
+  for period = {'0.5', '[0.5 0.25]', '1'}
+    set_param([s '/D'], 'SampleTime', period{1});
+    for resetTime = {'0.75', '1'}
+      set_param([m '/T'], 'Time', resetTime{1});
+      result = sim(m);
+      k = k + 1;
+      delays(:, :, k) = result.yout;
+    end
+  end
+  delete_line(s, 'F/1', 'D/1');
+  add_line(s, 'C/1', 'D/1');
+  set_param([s '/D'], 'SampleTime', '-1');
   delete_line(s, 'F/1', 'Out1/1');
   delete_block([s '/F']);
   v = [s '/V'];

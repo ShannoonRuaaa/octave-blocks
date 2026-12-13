@@ -624,6 +624,35 @@ function checked = reset_clocks (accelerate)
   add_line ('rst/S', 'D/1', 'O/1');
   add_block ('simulink/Sinks/Out1', 'rst/z', 'Port', '2');
   add_line ('rst', 'S/2', 'z/1');
+  % A reset between hits changes the next delay output, not the held one.
+  delete_line ('rst/S', 'C/1', 'D/1');
+  add_line ('rst/S', 'F/1', 'D/1');
+  set_param ('rst/S/F', 'SampleTime', '0.25');
+  aligned = [-5 -5 2 2 -5 -5 4 4 2 2 8 8 4];
+  slow = [-5 -5 -5 -5 -5 -5 -5 -5 4 4 4 4 8];
+  cases = {'0.5', '0.75', aligned;
+           '0.5', '1', aligned;
+           '[0.5 0.25]', '0.75', [0 -5 -5 -5 -5 2 2 8 8 4 4 2 2];
+           '[0.5 0.25]', '1', [0 -5 -5 4 4 -5 -5 8 8 4 4 2 2];
+           '1', '0.75', slow;
+           '1', '1', slow};
+  for k = 1:rows (cases)
+    set_param ('rst/S/D', 'SampleTime', cases{k, 1});
+    set_param ('rst/T', 'Time', cases{k, 2});
+    expected = [2 4 8 2 4 8 2 4 8 2 4 8 2; cases{k, 3}]';
+    out = sim ('rst');
+    assert (out.yout, expected);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('rst', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout, expected);
+      checked += 1;
+    endif
+  endfor
+  set_param ('rst/S/D', 'SampleTime', '-1');
+  delete_line ('rst/S', 'F/1', 'D/1');
+  add_line ('rst/S', 'C/1', 'D/1');
   rates = {'0.5', '[0.5 0.25]', '-1'};
   traces = [2 2 4 4 8 8 2 2 4 4 8 8 2;
             0 2 2 4 4 8 8 2 2 4 4 8 8;

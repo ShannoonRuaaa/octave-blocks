@@ -60,11 +60,11 @@ function lines = ob_emit_c_conditional (root, times)
       if (! isempty(child{1})), emit_unit(child{1}); endif
     endfor
     p=u.prefix; t=[p 'model']; count=max(1,u.n);
-    % An enabled body with inner clocks publishes each Outport only when its
+    % A body with inner clocks publishes each Outport only when its
     % rate executes, and blocks driving an Outport share its buffer
     % (ob_conditional_gating).
     u.gating=[];
-    if(!u.root&&strcmp(u.options.mode,'enabled'))
+    if(!u.root&&(strcmp(u.options.mode,'enabled')||ob_is_resettable_mode(u.options.mode)))
       u.gating=ob_conditional_gating(u.types,u.flat.sample_times,u.edges,u.out_ids,u.flat);
       if(!any(u.gating.clocked)),u.gating=[];endif
     endif
@@ -432,13 +432,20 @@ function lines = ob_emit_c_conditional (root, times)
         '      case OB_INTERVAL_INHERITED:m->advance_interval=fmin(inherited_interval,elapsed);break;', ...
         '      case OB_INTERVAL_ELAPSED:m->advance_interval=elapsed;break;', ...
         '      default:return OB_BAD_ARGUMENT;}}', ...
-        '    m->last_sample=time;m->last_executed=0;active=control>0.0;');
-    if(strcmp(u.options.states,'reset')),add('    reset=active&&!m->was_enabled;');endif
-    add(sprintf('    if(!active&&m->was_enabled&&m->initialized){%ssuspend(m,time);',p));
-    lines=[lines ob_conditional_c_gate(u,'disable')];
-    add('    }','    if(active){');
-    lines=[lines ob_conditional_c_gate(u,'enable')];
-    add('    }','    m->was_enabled=active;','  }','  if(!active){');
+        '    m->last_sample=time;m->last_executed=0;');
+    if(ob_is_resettable_mode(u.options.mode))
+      lines=[lines ob_conditional_c_gate(u,'reset_edge')];
+      add('    active=1;');
+    else
+      add('    active=control>0.0;');
+      if(strcmp(u.options.states,'reset')),add('    reset=active&&!m->was_enabled;');endif
+      add(sprintf('    if(!active&&m->was_enabled&&m->initialized){%ssuspend(m,time);',p));
+      lines=[lines ob_conditional_c_gate(u,'disable')];
+      add('    }','    if(active){');
+      lines=[lines ob_conditional_c_gate(u,'enable')];
+      add('    }');
+    endif
+    add('    m->was_enabled=active;','  }','  if(!active){');
     % Reset ports also wait for an inner clock hit while disabled (major==0).
     lines=[lines ob_conditional_c_gate(u,'reset')];
     add('    return OB_OK;}','  int status;', ...

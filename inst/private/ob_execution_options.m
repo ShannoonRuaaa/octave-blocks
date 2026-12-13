@@ -79,7 +79,7 @@ function options = ob_execution_options (model, check_body = true)
     options.initial_control = double (options.initial_control);
   endif
   if (check_body && ! strcmp (options.mode, 'virtual'))
-    require_body (model, strcmp (options.mode, 'enabled'));
+    require_body (model, strcmp (options.mode, 'enabled'), ob_is_resettable_mode (options.mode));
     if (ob_is_resettable_mode(options.mode)), require_virtual_descendants (model); endif
   endif
 endfunction
@@ -94,12 +94,12 @@ function require_virtual_descendants (model)
   endfor
 endfunction
 
-function require_body (model, continuous)
+function require_body (model, continuous, resettable)
   if (! continuous && any (ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'})))
     error ('ob_execution_options: triggered bodies require discrete blocks; continuous Integrator is not supported');
   endif
   rates = ob_sample_times (model);
-  if (! continuous && any (rates(:) != 0))
+  if (! continuous && ! resettable && any (rates(:) != 0))
     error ('ob_execution_options: blocks inside a triggered body must inherit its execution clock');
   endif
   for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
@@ -109,6 +109,7 @@ function require_body (model, continuous)
     if (! continuous && strcmp (child_options.control, 'continuous'))
       error ('ob_execution_options: continuous controls cannot execute inside a triggered body');
     endif
-    require_body (child, continuous && any (strcmp (mode, {'virtual','enabled'})));
+    require_body (child, continuous && any (strcmp (mode, {'virtual','enabled'})), ...
+                  (resettable && strcmp (mode, 'virtual')) || (continuous && ob_is_resettable_mode (mode)));
   endfor
 endfunction

@@ -297,7 +297,28 @@ and reset behavior, matrix-compatible contexts, nested clock routing, mixed
 continuous/discrete bodies, Outport timing of clocked sources with per-port
 reset at the port's clock (`ob_gated_outputs_example`), checkpoints, and
 transactional failures.
-Current limitations include resettable variants,
+
+### Sampled resettable subsystems
+
+Use `reset_rising`, `reset_falling` or `reset_either` for a discrete body
+that runs while its reset input is low or high. The parent samples the
+reset port on its own hits. A faster inner clock can update state between
+those hits without sampling the reset port again.
+
+A Unit Delay with sample time `[0.5 0.25]` runs at 0.25, 0.75, 1.25 seconds
+and so on. If the parent detects a reset at 1 second, the direct Outport
+keeps the output from 0.75 seconds until the delay publishes its initial
+condition at 1.25 seconds. A reset at 0.75 seconds takes effect on that hit.
+Neither reset shifts the clock or rewinds a From Workspace source.
+
+The second output of [the MATLAB reference script](../tests/reference/reference_ob_reset_workspace.m)
+contains six Simulink traces for the Unit Delay cases in `test_ob_external_inputs`.
+`test_ob_advanced_simulink` checks a faster Discrete Integrator against
+calculated values with all three reset modes and zero crossings on and off.
+The standalone C suite compares the generated traces with Octave.
+
+Current limitations include continuous resettable bodies, conditional
+descendants within a resettable body,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
 treated as a direct dependency). Full sample-time propagation remains a gap.

@@ -26,7 +26,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
       % must reconcile this gate before deciding whether that clock can run.
       state = ob_conditional_control (model,state,inputs,time,events,false);
     endif
-    active = strcmp(options.mode,'enabled') && state.was_enabled;
+    active = (resettable && state.initialized) || (strcmp(options.mode,'enabled') && state.was_enabled);
     if (! active && descriptor.clocked && isfield (state, 'reset_due') && any (state.reset_due))
       % An inner clock hit while disabled: a reset port fed by it may be due.
       state = ob_conditional_disabled_reset (state, descriptor, time);
