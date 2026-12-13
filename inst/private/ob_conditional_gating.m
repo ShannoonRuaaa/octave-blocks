@@ -1,4 +1,4 @@
-function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, resettable = false)
+function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat)
   % When the numbered Outports of an enabled body with inner clocks take new
   % values, and which clocked blocks share an Outport's buffer.  Simulink
   % runs each Outport at the sample time it inherits from its source, so it
@@ -21,7 +21,7 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
   %                with their own period ("gates");
   %   port_blocks  per port, the gates reached backward from it through
   %                blocks without a period of their own (row vectors);
-  %   nested       per resettable Outport, the child cores, gate indices
+  %   nested       per Outport, the child core paths, gate indices
   %                and rates contributing to the same expression;
   %   port_every   per port, true when some path instead ends at a source
   %                that may change at every evaluation of the body (Inport,
@@ -99,8 +99,14 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
         break;
       endif
       blocks = subgate.port_blocks{port};
-      entry = struct ('core', core, 'blocks', blocks, 'rates', subgate.rates(blocks,:));
-      gating.nested{p} = [gating.nested{p} entry];
+      if (! isempty (blocks))
+        entry = struct ('core', core, 'blocks', blocks, 'rates', subgate.rates(blocks,:));
+        gating.nested{p} = [gating.nested{p} entry];
+      endif
+      for entry = subgate.nested{port}
+        entry.core = [core entry.core];
+        gating.nested{p} = [gating.nested{p} entry];
+      endfor
     endfor
   endfor
 
@@ -110,7 +116,7 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
     % algebraic loops finite).
     if (state(b) == 2), blocks = memo_blocks{b}; every = memo_every(b); return; endif
     if (state(b) == 1), blocks = zeros (1, 0); every = false; return; endif
-    if (clocked(b) || (resettable && strcmp (types{b}, 'Conditional Output')))
+    if (clocked(b) || strcmp (types{b}, 'Conditional Output'))
       blocks = b; every = false;
     elseif (fixed(b))
       blocks = zeros (1, 0); every = false;

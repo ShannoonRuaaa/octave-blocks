@@ -23,6 +23,7 @@ function state = ob_conditional_disabled_reset (state, descriptor, time)
     for port = find (mask & ! gating.port_every)
       now(port) = false;
       if (! state.reset_due(port)), continue; endif
+      now(port) = ob_conditional_buffers ('nested-hit', gating, port, origin, time);
       for g = gating.port_blocks{port}
         if (ob_conditional_buffers ('hit', rates(g, 1), rates(g, 2), origin, time))
           now(port) = true; break;

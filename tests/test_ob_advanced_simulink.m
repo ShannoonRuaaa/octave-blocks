@@ -187,6 +187,23 @@ function cases = test_ob_advanced_simulink ()
           timed.blocks(2).value.blocks(2).value.sample_times(2,2) = 1;
           add (sprintf('nested_shifted_%d_%d',k,zc), timed, [0 8 1], ...
                struct('zero_crossings',zc), shifted(ceil(k/2),:)', 0);
+          % reference_ob_reset_enabled('[2 1]', 'Enable', 'nested') and
+          % '2' give the same traces through a held, always-on wrapper.
+          deep = timed;
+          wrapper = timed.blocks(2).value;
+          wrapper.execution = struct ('mode','enabled','initial_outputs',{{-13}});
+          body = wrapper;
+          body.execution = outer.execution;
+          body.blocks(2).value = wrapper;
+          body.blocks(5) = body.blocks(1);
+          body.blocks(5).type = 'Constant'; body.blocks(5).value = 1;
+          body.edges = [1 1 2 1; 4 1 2 2; 5 1 2 3; 2 1 3 1];
+          deep.blocks(2).value = body;
+          add (sprintf('nested_deep_shifted_%d_%d',k,zc), deep, [0 8 1], ...
+               struct('zero_crossings',zc), shifted(ceil(k/2),:)', 0);
+          deep.blocks(2).value.blocks(2).value.blocks(2).value.sample_times(2,2) = 0;
+          add (sprintf('nested_deep_slow_%d_%d',k,zc), deep, [0 8 1], ...
+               struct('zero_crossings',zc), slow(k,:)', 0);
           % reference_ob_reset_enabled('[2 1]', 'Enable', 2) and '2'.
           % The parent Gain scales the child's sample, not the parent's IC.
           scaled = timed;
@@ -201,6 +218,15 @@ function cases = test_ob_advanced_simulink ()
           add (sprintf('nested_gain_slow_%d_%d',k,zc), scaled, [0 8 1], ...
                struct('zero_crossings',zc), 2 * slow(k,:)', 0);
           if (k == 3)
+            % Analytical check: disable the wrapper at t=2. Its output
+            % resets at the next descendant hit (t=3), then resumes at 5.
+            disabled = timed;
+            wrapper.execution.outputs = 'reset';
+            disabled.blocks(2).value = wrapper;
+            disabled.inputs{2} = ob_input_signal (0, 1);
+            disabled.inputs{3} = ob_input_signal ([0 2 5], [1;0;1]);
+            add (sprintf ('nested_wrapper_disable_%d',zc), disabled, [0 8 1], ...
+                 struct ('zero_crossings',zc), [-13 -5 -5 -13 -13 11 11 15 15]', 0);
             % Held state, reset output, parent reset at t=2 (between hits).
             [sums, expected] = nested_sums (timed);
             for j = 1:numel (sums)

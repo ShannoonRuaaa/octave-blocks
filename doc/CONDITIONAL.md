@@ -396,6 +396,25 @@ Run `reference_ob_reset_enabled('[2 1]', 'Enable', 2)` and
 `reference_ob_reset_enabled('2', 'Enable', 2)` to reproduce the single-Gain
 reference cases in Simulink R2026b.
 
+#### Clock inheritance through enabled wrappers
+
+An enabled wrapper can pass the clock of a nested Unit Delay up to a
+resettable parent. Each Outport holds its own initial value until the
+first tick. With a delay at `[2 1]`, a child initial output of −9, a
+wrapper initial output of −13 and a parent initial output of 0, the
+parent publishes 0 at startup and the delay's −5 at 1 second.
+
+An ancestor reset reaches enabled descendants through a held wrapper.
+Each descendant still applies its own state and output policies. If the
+wrapper itself disables between ticks and has reset outputs, it publishes
+its initial value at the next contributing tick.
+
+Use `reference_ob_reset_enabled('[2 1]', 'Enable', 'nested')` and
+`reference_ob_reset_enabled('2', 'Enable', 'nested')` to reproduce the
+16 Simulink R2026b traces with an always-enabled wrapper. The additional
+wrapper-disable test uses an analytical expectation. Octave and generated
+C use the same descendant clock paths for publication and disabled resets.
+
 #### Sums of clocked child outputs
 
 A Sum in a resettable parent can combine several enabled child outputs.
@@ -504,8 +523,8 @@ using a time tolerance of `1e-11 * max(1, abs(t))` seconds. Shorter pauses
 can be treated as a single crossing. Very short pauses and large time
 offsets have not been compared with Simulink.
 
-Current limitations include clock propagation across multiple nested
-conditional boundaries and feedback paths,
+Current limitations include clock propagation through feedback paths and
+unverified combinations of nested triggered and resettable bodies,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
 treated as a direct dependency). Full sample-time propagation remains a gap.

@@ -65,7 +65,7 @@ function lines = ob_emit_c_conditional (root, times)
     % (ob_conditional_gating).
     u.gating=[];
     if(!u.root&&(strcmp(u.options.mode,'enabled')||ob_is_resettable_mode(u.options.mode)))
-      u.gating=ob_conditional_gating(u.types,u.flat.sample_times,u.edges,u.out_ids,u.flat,ob_is_resettable_mode(u.options.mode));
+      u.gating=ob_conditional_gating(u.types,u.flat.sample_times,u.edges,u.out_ids,u.flat);
       if(!any(u.gating.clocked)&&all(cellfun(@isempty,u.gating.nested))),u.gating=[];endif
     endif
     add(sprintf('enum { %s=%d,%s=%d,%s=%d,%s=%d,%s=%d,%s=%d };', ...

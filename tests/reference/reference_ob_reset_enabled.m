@@ -3,6 +3,7 @@ function traces = reference_ob_reset_enabled(period, port, expression)
 % Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
 % A numeric third argument inserts a Gain. For an enabled child, a string
 % adds a Sum with 'constant', 'input' or a second child's sample time.
+% 'nested' inserts an always-enabled wrapper with its own initial output.
   if nargin == 0, period = '-1'; end
   if nargin < 2, port = 'Enable'; end
   switch port
@@ -18,10 +19,24 @@ function traces = reference_ob_reset_enabled(period, port, expression)
   set_param(m, 'Solver', 'ode4', 'FixedStep', '1', 'StopTime', '8', ...
             'SaveFormat', 'Array', 'SaveOutput', 'on', 'ReturnWorkspaceOutputs', 'on');
   s = [m '/S'];
-  e = [s '/E'];
+  nested = nargin >= 3 && strcmp(port, 'Enable') && strcmp(expression, 'nested');
   add_block('simulink/Ports & Subsystems/Resettable Subsystem', s);
   delete_line(s, 'In1/1', 'Out1/1');
   add_block('simulink/Sources/In1', [s '/Gate']);
+  if nested
+    wrapper = [s '/Wrapper'];
+    add_block('simulink/Ports & Subsystems/Enabled Subsystem', wrapper);
+    delete_line(wrapper, 'In1/1', 'Out1/1');
+    add_block('simulink/Sources/In1', [wrapper '/Gate']);
+    set_param([wrapper '/Out1'], 'InitialOutput','-13');
+    add_block('simulink/Sources/Constant', [s '/On'], 'Value','1');
+    add_line(s, 'On/1', 'Wrapper/Enable');
+    add_line(s, 'In1/1', 'Wrapper/1');
+    add_line(s, 'Gate/1', 'Wrapper/2');
+    add_line(s, 'Wrapper/1', 'Out1/1');
+    s = wrapper;
+  end
+  e = [s '/E'];
   add_block(['simulink/Ports & Subsystems/' kind ' Subsystem'], e);
   delete_line(e, 'In1/1', 'Out1/1');
   add_block('simulink/Discrete/Unit Delay', [e '/D'], 'InitialCondition', '-5', 'SampleTime', period);
@@ -35,7 +50,7 @@ function traces = reference_ob_reset_enabled(period, port, expression)
   else
     add_line(s, 'Gate/1', ['E/' port]);
   end
-  if nargin < 3
+  if nargin < 3 || nested
     add_line(s, 'E/1', 'Out1/1');
   elseif ischar(expression) && strcmp(port, 'Enable')
     add_block('simulink/Math Operations/Sum', [s '/Sum'], 'Inputs','++');
