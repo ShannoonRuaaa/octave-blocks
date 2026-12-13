@@ -984,12 +984,19 @@ function [type, value, extra] = realize (meta, name)
                'Discrete FIR Filter supports sample-based direct form only');
       endif
       initial = E('InitialStates');
+      taps = E('Coefficients');
       if (! isscalar (initial))
-        error ('ob_simulink:UnsupportedFeature', ...
-               'Discrete FIR Filter requires a scalar InitialStates value shared by all delays');
+        n = numel (taps) - 1;
+        if (n < 1 || isempty (initial) || ndims (initial) > 2 ...
+            || mod (numel (initial), n) != 0 || (! isvector (initial) && rows (initial) != n))
+          error ('ob_simulink:InvalidParameter', ...
+                 'Discrete FIR Filter needs one InitialStates row per delay and one column per channel');
+        endif
+        % Each native delay stores all channels as a column signal.
+        initial = num2cell (reshape (initial, n, []).', 1);
       endif
       [period, offset] = discrete_rate (E('SampleTime'));
-      type = 'Subsystem'; value = ob_discrete_fir (E('Coefficients'), period, initial, offset);
+      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset);
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);

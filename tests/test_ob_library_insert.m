@@ -47,8 +47,8 @@ function test_ob_library_insert ()
     assert (isequal (block.value, ob_moving_average (2, -1)));
     expect_id (@() ob_simulink ('library_block', fir, 'F', 'FilterStructure', 'Lattice MA'), ...
                'ob_simulink:UnsupportedFeature');
-    expect_id (@() ob_simulink ('library_block', fir, 'F', 'InitialStates', '[1 2]'), ...
-               'ob_simulink:UnsupportedFeature');
+    expect_id (@() ob_simulink ('library_block', fir, 'F', 'Coefficients', '[1 2 3]', ...
+                                'InitialStates', '[1 2 3]'), 'ob_simulink:InvalidParameter');
     ob_simulink ('new_system', 'fir_test');
     ob_simulink ('add_block', 'simulink/Sources/Constant', 'fir_test/U', 'Value', '4');
     ob_simulink ('add_block', fir, 'fir_test/F', 'SampleTime', '0.5');
@@ -58,6 +58,14 @@ function test_ob_library_insert ()
     ob_simulink ('set_param', 'fir_test/F', 'Coefficients', '[0.25 0.25 0.25 0.25]');
     result = ob_simulink ('sim', 'fir_test', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '0.25');
     assert (result.yout, [1;1;2;2;3;3;4;4;4]);
+    ob_simulink ('set_param', 'fir_test/F', 'Coefficients', '[1 2 3]', 'InitialStates', '[5 7]');
+    result = ob_simulink ('sim', 'fir_test', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '0.5');
+    assert (result.yout, [35; 27; 24]);
+    for states = {'[5 6;7 8]', '[5 7 6 8]'}
+      block = ob_simulink ('library_block', fir, 'F', 'Coefficients', '[1 2 3]', ...
+                           'InitialStates', states{1});
+      assert (isequal (block.value, ob_discrete_fir ([1 2 3], -1, {[5;6], [7;8]})));
+    endfor
     expect_id (@() ob_simulink ('library_block', 'simulink/Sources/In1'), 'ob_simulink:UnsupportedFeature');
     expect_id (@() ob_simulink ('library_block', 'simulink/Sources/No Such Block'), 'ob_simulink:UnsupportedBlock');
     expect_id (@() ob_simulink ('library_block', 'simulink/Math Operations/Gain', 'G', 'NoSuchParam', '1'), ...

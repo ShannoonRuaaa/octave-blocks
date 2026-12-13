@@ -418,6 +418,15 @@ function test_ob_routing_builders (reference_file)
   assert_error (@() ob_discrete_fir ([1 NaN]), 'ob_discrete_fir');
   checks += 9;
 
+  % Distinct histories for both channels, with a hold before the first hit.
+  history = ob_discrete_fir ([1 2 3], 0.5, {[5;6], [7;8]}, 0.25);
+  channels = routed_model ({'[4;1]'}, history, 1);
+  assert (run_trace (channels, 0:0.25:1.25), ...
+          [36 42; 35 37; 35 37; 27 21; 27 21; 24 6]);
+  assert_error (@() ob_discrete_fir ([1 2 3], 1, {1, [1;2]}), 'same shape');
+  compiled{end+1} = {'fir_history', channels, [0 2 0.125], struct()};
+  checks += 2;
+
   % ---------------------------------------------------------- C export and acceleration
   directory = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'routing-builders');
   if (! exist (directory, 'dir')), mkdir (directory); endif

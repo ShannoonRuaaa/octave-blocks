@@ -49,8 +49,14 @@ to them.
 In the editor select **Library...** and choose **simulink/Discrete/Discrete FIR Filter**.
 The default averages two samples. For a four-sample moving average set
 `Coefficients` to `[0.25 0.25 0.25 0.25]` and `SampleTime` to `0.5` for
-two updates per second. The library accepts one initial value shared by
-all delays. The [command API](SIMULINK_API.md) uses the same block path.
+two updates per second. The [command API](SIMULINK_API.md) uses the same block path.
+
+Set `InitialStates` to a scalar for uniform history or use one row per
+delay (newest first) and one column per channel of a column signal.
+For three coefficients and two channels, `[5 6; 7 8]` and the flattened
+vector `[5 7 6 8]` both start with previous input `[5; 6]` and older
+input `[7; 8]`. In the native builder use `{[5;6], [7;8]}` for this history.
+Before a positive offset the current tap repeats the newest history sample.
 
 Use `ob_discrete_fir(b, Ts, x0, offset)` as a Subsystem value. The first
 coefficient multiplies the current sample and later coefficients multiply
