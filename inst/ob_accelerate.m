@@ -32,13 +32,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   info.cache_hit      % true when an earlier build was reused
   %
   % Covered: flat models with solver rk4 or ode45 (ob_codegen's flat path,
-  % including Transport Delay and Limited Integrator), and rk4 models that
+  % including Transport Delay and Limited Integrator), and models that
   % need the typed recursive exporter (conditional subsystems, multiple-
-  % output Functions, zero_crossings=true). Typed models without events
-  % can also use adaptive ode45. Function blocks whose function
+  % output Functions, zero_crossings=true) with either solver.
+  % Function blocks whose function
   % has no C mapping (user .m functions) are evaluated by Octave through an
-  % ob_external_call hook in flat models.  Everything else (ode15s, ode45
-  % with events, ode45 integration with non-double tolerances, user
+  % ob_external_call hook in flat models. Everything else (ode15s,
+  % ode45 integration with non-double tolerances, user
   % Functions in typed models, algebraic loops, ...) fails before
   % anything is compiled, with error identifier
   % octave_blocks:accelerate_unsupported; a missing compiler gives
@@ -255,9 +255,11 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   end_unwind_protect
   events = false; guards = [];
   % Adaptive typed exports already count accepted steps in the solver.
-  if (strcmp (plan.exporter, 'typed') && ...
-      ! (strcmp (options.solver, 'ode45') && generated.continuous_state_count > 0))
-    [source, events] = instrument_typed (source);
+  if (strcmp (plan.exporter, 'typed'))
+    if (! (strcmp (options.solver, 'ode45') && generated.continuous_state_count > 0))
+      source = instrument_steps (source);
+    endif
+    [source, events] = instrument_events (source);
     if (events), guards = event_guards (model); endif
   endif
   gateway = ob_accelerate_gateway (! isempty (plan.ids), events);
@@ -296,11 +298,9 @@ function source = hide_export_symbols (source)
   source = [strjoin(prefix, char (10)) source strjoin(suffix, char (10))];
 endfunction
 
-function [source, events] = instrument_typed (source)
-  % Add what ob_run reports but the typed exporter (ob_emit_c_conditional,
-  % ob_emit_c_event_root; see the cross-track proposal in CODEGEN.md) does
-  % not keep: an integration step counter in the root context and, with
-  % zero crossings, a log of the event records.  Every place that must be
+function source = instrument_steps (source)
+  % Add the step counter for exports without an adaptive integrator.
+  % Adaptive models count distinct accepted times directly. Every place that must be
   % instrumented is matched exactly; a source of any other shape is
   % rejected (unsupported) rather than miscounted.
   %
@@ -310,20 +310,6 @@ function [source, events] = instrument_typed (source)
   % accepted event flow (each '*m=candidate;' commit in
   % ob_integrate_events).
   %
-  % Events: the C context counts each guard record once per guard and
-  % instant (event_count).  Every counting site is instrumented with
-  % ob_run's direction and passed to the gateway's ob_accel_event with a kind
-  % (1 continuous-control change, 2 plateau departure, 3 located crossing):
-  % the ob_event_record calls of the first two (through ob_accel_record,
-  % which logs only records that count) and the inline counter of the
-  % crossing loop, which already applies ob_run's origin_departures rule
-  % (time of the search origin, no second record after an arrival from the
-  % other side).  Directions: sign (after - before) of a continuous control,
-  % the outgoing regime of a departure, sign (after - before) of a crossing.
-  % Each search step (one pass of ob_integrate_events' loop) starts with
-  % ob_accel_search, so every record carries its step and
-  % ob_accelerate_events can order the records of one step as ob_run does.
-  % The C counters themselves are never changed.
   if (! isempty (strfind (source, 'integration_steps')) || ! isempty (strfind (source, 'ob_accel_')))
     unsupported ('the typed export already declares accelerator fields');
   endif
@@ -351,6 +337,23 @@ function [source, events] = instrument_typed (source)
   if (uses != numel (strfind (source, 'integration_steps+=')))
     unsupported ('the typed export integrates in a way the step counter does not recognize');
   endif
+endfunction
+
+function [source, events] = instrument_events (source)
+  % Events: the C context counts each guard record once per guard and
+  % instant (event_count).  Every counting site is instrumented with
+  % ob_run's direction and passed to the gateway's ob_accel_event with a kind
+  % (1 continuous-control change, 2 plateau departure, 3 located crossing):
+  % the ob_event_record calls of the first two (through ob_accel_record,
+  % which logs only records that count) and the inline counter of the
+  % crossing loop, which already applies ob_run's origin_departures rule
+  % (time of the search origin, no second record after an arrival from the
+  % other side).  Directions: sign (after - before) of a continuous control,
+  % the outgoing regime of a departure, sign (after - before) of a crossing.
+  % Each search step (one pass of ob_integrate_events' loop) starts with
+  % ob_accel_search, so every record carries its step and
+  % ob_accelerate_events can order the records of one step as ob_run does.
+  % The C counters themselves are never changed.
   events = ! isempty (strfind (source, 'static void ob_event_record('));
   if (! events), return; endif
   unknown = 'the typed export records events in a way the accelerator does not recognize';
@@ -484,10 +487,6 @@ function plan = require_subset (model, options)
           || ob_has_continuous_control (model) || options.zero_crossings;
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   if (typed)
-    if (! strcmp (options.solver, 'rk4') && (options.zero_crossings ...
-        || ob_has_continuous_control (model)))
-      unsupported ('solver %s cannot export zero crossings or continuous controls. Use rk4 for event handling.', options.solver);
-    endif
     plan.exporter = 'typed';
     return;
   endif

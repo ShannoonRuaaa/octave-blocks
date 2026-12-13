@@ -13,8 +13,8 @@ function test_ob_simulink_benchmarks (directory = '', time_octave = true, accele
   % run is timed once and its ratio to Simulink's median warm sim() time is
   % printed; ratios are not asserted because machine load is not controlled.
   %
-  % With accelerated (default true), every case that ob_accelerate supports
-  % (all but control_zc_ode45) also runs compiled, in a temporary cache: its
+  % With accelerated (default true), each benchmark also runs compiled
+  % in a temporary cache. Its
   % outputs must equal the interpreted run (scaled error <= 1e-12) and meet
   % the same Simulink tolerance or pending diagnosis, and a warm compiled
   % call is timed against Simulink's warm sim().  Without a working

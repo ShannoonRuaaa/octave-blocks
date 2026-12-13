@@ -364,7 +364,8 @@ After the speed work the interpreter is roughly 25–165 times slower than warm
 32–165 in the final gate of [VALIDATION.md](VALIDATION.md)). Warm accelerated
 calls (`ob_accelerate`) take 0.14–0.30 times Simulink's warm `sim()` time;
 the Mackey-Glass cases, whose production term is an `.m` Function called back
-into Octave, take about 2.2 times. `control_zc_ode45` is not accelerated.
+into Octave, take about 2.2 times. The recorded run predates compiled
+support for `control_zc_ode45`.
 The first accelerated call adds 0.15–0.3 s of export and 2–5 s of
 compilation. See [CODEGEN.md](CODEGEN.md#accelerated-simulation).
 

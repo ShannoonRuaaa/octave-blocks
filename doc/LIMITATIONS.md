@@ -24,13 +24,12 @@ requires a desktop Qt session.
 ## C export and acceleration
 
 `ob_codegen` supports real-double static-shape models: RK4 for flat and
-supported conditional/event models, and adaptive `ode45` for flat and
-sampled conditional models without events.
-It rejects `ode15s`, adaptive event models, algebraic loops,
+supported conditional/event models, and adaptive `ode45` for the same models.
+It rejects `ode15s`, algebraic loops,
 arbitrary user `.m` Functions and single-input MinMax reduction.
 
 The accelerator covers the same solver combinations
-and user `.m` callbacks on its flat path. Adaptive event handling, algebraic loops,
+and user `.m` callbacks on its flat path. Algebraic loops
 and Transport Delay/Limited Integrator inside conditional/event exports
 remain gaps. `accelerate='auto'` can fall back on unsupported/unavailable
 builds or exhausted delay capacity. C-mapped nonfinite results still fail;

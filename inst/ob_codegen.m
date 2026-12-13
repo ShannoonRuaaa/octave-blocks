@@ -16,7 +16,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   config   [start stop step] output grid for the standalone runner
   %            (default [0 10 0.1]).
   %   options  Optional solver settings struct, as for ob_run. Choose
-  %            rk4 (default) or ode45 for models without event handling.
+  %            rk4 (default) or ode45, both with optional zero crossings.
   %   build    Internal build options (see below).
   %
   % Outputs:

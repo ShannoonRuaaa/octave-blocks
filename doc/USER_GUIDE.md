@@ -204,9 +204,9 @@ editor) generates standalone C99 for supported fixed-size real-double
 models: matrices, state blocks, nested subsystems, selected builtin Function
 blocks, Conditional Subsystems as typed child contexts, and, with zero
 crossings enabled, located events of registered primitives and continuous
-controls. Choose `rk4` for event handling. Models without events can also
-use `ode45`, including continuous states inside sampled enabled and
-resettable subsystems. `ode15s` is interpreted only.
+controls. Choose `rk4` or `ode45` for [event handling](CODEGEN.md#event-enabled-c-export),
+including continuous states inside enabled and resettable subsystems.
+`ode15s` is interpreted only.
 
 The source has a reusable C API and an optional CSV runner. Compile it with
 the same strict flags the tests use:

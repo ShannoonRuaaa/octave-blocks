@@ -11,7 +11,6 @@ function lines = ob_emit_c_conditional (root, times)
     'typedef double (*ob_input_event)(double,double,void*);', ...
     'typedef struct {double origin;const unsigned char *due;const double *tick;} ob_clock_frame;'};
   clock_mode = !isempty(root.descendant_clocks);
-  if (adaptive), add ('enum { OB_STEP_FAILED = 7 };'); endif
   if(event_mode)
     lines{end} = ['typedef struct {double origin;const unsigned char *due;const double *tick;' ...
                   'const int *mode;int accepted,reconcile;} ob_clock_frame;'];
@@ -36,6 +35,7 @@ function lines = ob_emit_c_conditional (root, times)
     labels=cellfun(@(p)['"' strrep(strtrim(sprintf('%d ',p)),' ','/') '"'],{root.clock_inventory.path},'uniformoutput',false);
     add(['const char *const ob_clock_path[OB_CLOCK_COUNT]={' strjoin(labels,',') '};']);
   endif
+  if (adaptive), add ('enum { OB_STEP_FAILED = 7 };'); endif
   if (has_multiply(root))
     add('static void ob_cc_mul(double *o,const double *a,size_t ar,size_t ac,const double *b,size_t br,size_t bc) {', ...
       '  if(ar*ac==1) { for(size_t i=0;i<br*bc;++i)o[i]=a[0]*b[i]; }', ...
@@ -822,22 +822,7 @@ function lines = ob_emit_c_conditional (root, times)
   endfunction
 
   function emit_shared_ode45 (entries, count)
-    % Keep fixed slots for each state. Inactive slots stay zero in the
-    % solver vector and never overwrite the child's held context.
-    add ('static size_t ob_active_count(const ob_model *m){', ...
-         '  size_t n=0; (void)m;');
-    for e = entries
-      add (sprintf ('  if(%s)n+=%d;', e.guard, e.size));
-    endfor
-    add ('  return n;}', ...
-         'static void ob_unpack_active(ob_model *m,const double *y){');
-    offset = 0;
-    for e = entries
-      add (sprintf ('  if(%s)memcpy(m->%sstate+%d,y+%d,%d*sizeof(double));', ...
-                    e.guard, e.access, e.state, offset, e.size));
-      offset += e.size;
-    endfor
-    add ('}');
+    lines = [lines ob_c_active_states(entries)];
     ode = root.adaptive_options;
     ode.count = count; ode.points = 0; ode.delays = false;
     ode.entries = struct ('state', 0, 'size', count, 'limited', false);
@@ -849,12 +834,7 @@ function lines = ob_emit_c_conditional (root, times)
     add ('static int ob_integrate_shared(ob_model *m,double start,double end){', ...
          '  if(ob_active_count(m)){', ...
          '    double y[OB_ODE_COUNT]={0},steps; size_t points;');
-    offset = 0;
-    for e = entries
-      add (sprintf ('    if(%s)memcpy(y+%d,m->%sstate+%d,%d*sizeof(double));', ...
-                    e.guard, offset, e.access, e.state, e.size));
-      offset += e.size;
-    endfor
+    add ('    ob_pack_active(m,y);');
     add ('    int status=ob_ode45(m,start,end,y,NULL,NULL,0,&points,&steps);', ...
          '    if(status!=OB_OK)return status;', ...
          '    ob_unpack_active(m,y); m->integration_steps+=steps;', ...

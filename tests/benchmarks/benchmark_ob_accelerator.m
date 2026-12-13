@@ -14,8 +14,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
   % (reference_ob_simulink_benchmarks.m) when that file exists; the largest
   % absolute difference between the accelerated Scope outputs and
   % Simulink's is reported (test_ob_simulink_benchmarks asserts it per case
-  % or explains it).  All cases but control_zc_ode45 (zero crossings with
-  % ode45) are accelerated.
+  % or explains it). All benchmark cases support acceleration.
   root = fileparts (fileparts (mfilename ('fullpath')));
   % In the package tree this file is in tests/benchmarks/.
   [unused, folder] = fileparts (root);

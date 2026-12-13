@@ -16,7 +16,7 @@ function text = ob_accelerate_gateway (external = false, events = false)
   %           one-based guard index, time, direction, kind (1 control
   %           change, 2 plateau departure, 3 crossing) and the number of the
   %           search step that logged it; see ob_accelerate's
-  %           instrument_typed
+  %           instrument_events
   %   helper  handle to private/ob_accelerate_call, which evaluates a Function
   %           block's Octave function and returns its error message instead
   %           of throwing
@@ -89,7 +89,7 @@ function text = ob_accelerate_gateway (external = false, events = false)
   if (events)
     % Grows on the worker thread (malloc is thread-safe); read afterwards.
     % ob_accel_search numbers the zero-crossing search steps (one call at
-    % the start of each, see ob_accelerate's instrument_typed); every record
+    % the start of each, see ob_accelerate's instrument_events); every record
     % carries the number of the step that logged it.
     lines = [lines { ...
       'typedef struct { double *rows; size_t count, capacity; int failed; double search; } ob_accel_log;', ...

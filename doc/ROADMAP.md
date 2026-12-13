@@ -299,8 +299,8 @@ acceptance criterion and a size (S/M/L/XL).
   Acceptance: `doc/LIMITATIONS.md`
   states:
   - the platform matrix and the Octave-version policy for `ode45`
-  - the C export and accelerator subsets (accelerated `ode45` only for flat
-    models; MinMax element reduction not exported to C; nonfinite C-mapped
+  - the C export and accelerator subsets (adaptive `ode45` for flat,
+    conditional and event models, MinMax element reduction excluded, nonfinite C-mapped
     signals fail accelerated runs, while nonfinite user Function results fall
     back under `'auto'`)
   - each major unsupported Simulink feature with a workaround: buses,

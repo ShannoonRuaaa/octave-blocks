@@ -15,7 +15,7 @@ info = ob_codegen (ob_subsystem_example (), 'model.c', [0 10 0.1]);
 ```
 
 The export uses the whole root model, including nested subsystems, and requires
-`rk4` in simulation settings, or `ode45` for models without event handling (see
+`rk4` or `ode45` in simulation settings (see
 [Adaptive ode45 export](#adaptive-ode45-export)); `ode15s` is interpreted only.
 It produces one C99 source file with a callable
 model API. Define `OB_STANDALONE` when compiling to add a CSV runner using the
@@ -43,7 +43,7 @@ validation and source generation. The editor places export metadata in
 | Transport Delay | Bounded input history reproducing `ob_run` exactly: left/right samples, cubic Hermite interpolation, delayed jumps as solver boundaries (see [below](#transport-delay-and-limited-integrator)). |
 | Subsystem, Inport, Outport | Virtual boundaries are flattened; explicit ports, branches, hierarchy, and multiple subsystem outputs are retained in metadata. |
 | Conditional Subsystem | Sampled or explicitly continuous enabled/rising/falling/either and combined enabled_rising/enabled_falling/enabled_either control with typed nested contexts and lazy initialization (see [combined controls](COMBINED_CONTROLS.md)). Enabled bodies support held/reset state/output policies, continuous states and inherited or independent inner clocks. Continuous controls require `zero_crossings=true`. |
-| Registered zero crossings | With `zero_crossings=true`, localize Switch/Saturation/Dead Zone guards and declared continuous controls under RK4, including active enabled descendants. |
+| Registered zero crossings | With `zero_crossings=true`, localize Switch/Saturation/Dead Zone guards and declared continuous controls under RK4 or ode45, including active enabled descendants. |
 | Scope | Signals remain available as numeric channels in the API and CSV output. |
 | Selected builtin Function blocks | Elementwise unary math and supported binary operations below, with statically checked arity and broadcasting. |
 | Two-output Function calls | Actual builtin size, max, or min with one scalar/matrix input; dimensions or first-occurrence value/index pairs. |
@@ -81,7 +81,7 @@ Inactive children are not initialized or evaluated. Discrete-only children
 retain held output buffers between their hits; in event mode that includes
 the reconciliations between them (input and Step boundaries, located
 crossings, accepted control changes), as in the interpreter. Active enabled continuous bodies
-share all four RK4 stages with their parent: each child receives current stage
+share the solver stages with their parent. Each child receives current stage
 inputs and exposes instantaneous outputs. Nested active Integrator states use
 one shared derivative vector, with zero derivatives while an ancestor is
 disabled. Stage copies preserve activation and discrete sample histories.
@@ -220,11 +220,10 @@ Delete the cache directory to remove all builds.
 | Flat models: the blocks in the table above, including Transport Delay and Limited Integrator, root inputs, explicit clocks and virtual subsystems | flat `ob_codegen` | `rk4`, `ode45` |
 | Sampled conditional subsystems and multiple-output Functions without continuous states or events | typed `ob_codegen_conditional` | `rk4`, `ode45` (clock scheduling only) |
 | Continuous states in sampled conditional hierarchies without events | typed `ob_codegen_conditional` | `rk4`, `ode45` |
-| `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4` |
+| `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4`, `ode45` |
 | Function blocks whose function has no C mapping (user `.m` functions, shadowed builtins), in flat models only | flat, through `ob_external_call` | `rk4`, `ode45` |
 
-`ode15s`, `ode45` with events (including `control_zc_ode45`
-of the benchmark set), `ode45` integration with `reltol`, `abstol` or `maxstep` of a class
+`ode15s`, `ode45` integration with `reltol`, `abstol` or `maxstep` of a class
 other than double (`ob_run` then runs Octave's `ode45` in that class), user
 Functions anywhere in a typed model (inside or next to a conditional
 subsystem, with `zero_crossings=true`, or as a multiple-output Function),
@@ -356,9 +355,10 @@ compare them only roughly).
 | `conditional_rk4` | 1.53 s | 12.9 ms | 1.0 ms | 0.11 + 1.25 s | 129 ms | 31 ms |
 | `linear10_rk4` | 1.07 s | 13.8 ms | 1.4 ms | 0.07 + 1.25 s | 107 ms | 31 ms |
 
-Eight of the nine cases are accelerated (`control_zc_ode45` needs zero
-crossings with ode45) and match their interpreted runs (largest scaled error
-8.3e-13): 58-161 times faster. Apart from Mackey-Glass, warm calls took
+This benchmark predates adaptive event export. Eight of the nine cases
+ran compiled and matched their interpreted runs (largest scaled error
+8.3e-13), with speedups of 58–161 times. The table has no compiled timing
+for `control_zc_ode45`. Apart from Mackey-Glass, warm calls took
 6-14 ms, below Simulink's recorded warm Normal-mode `sim()` (97-129 ms) and
 its Fast Restart (26-43 ms); most of such a call is Octave-side work (export
 digest, result assembly; a Conditional Subsystem's per-sample core structs
@@ -385,7 +385,7 @@ check, and on any identifier missing from this table or from
 | Identifier | Raised when |
 | --- | --- |
 | `ob_codegen:Unsupported` | a block, Function or option is outside the C subset, including the one per-backend gap: MinMax with `Inputs` 1 (an element reduction) runs interpreted and accelerated but is not exported |
-| `ob_codegen:UnsupportedSolver` | `ode15s`, or an adaptive solver with conditional subsystems or events (that exporter needs rk4) |
+| `ob_codegen:UnsupportedSolver` | `ode15s` |
 | `ob_codegen:InvalidShape` | signal, state or parameter shapes do not fit (state input against its initial condition, Switch data and control, matrix products, broadcasts, Outport shapes) |
 | `ob_codegen:InvalidOption` | an `ob_codegen` build option or ode45 tolerance has the wrong type or value |
 | `ob_codegen:InvalidOutput` | the output path is missing, is not a `.c` file, or its folder does not exist |
@@ -654,7 +654,7 @@ options = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10);
 info = ob_codegen (ob_oscillator (), 'oscillator.c', [0 20 0.1], options);
 ```
 
-Flat models and sampled conditional hierarchies without event handling
+Flat models and supported conditional hierarchies, including event handling,
 export with an adaptive Dormand-Prince 5(4) integrator
 (`ob_c_ode45_lines.m`) that ports Octave's own `ode45` as `ob_run` calls it,
 so a compiled run follows the interpreted one step for step:
@@ -662,7 +662,9 @@ so a compiled run follows the interpreted one step for step:
 - **Segments.** Each scheduled interval (output times and clock hits) is
   split at Step times and input knots, and with Transport Delays also at
   delayed jumps and into pieces no longer than the shortest delay, exactly as
-  for RK4. Every segment is one `ode45` call over `[begin, end]` with
+  for RK4. Smooth segments use `[begin, end]`. The event search uses
+  elapsed time `[0, end - begin]` and restarts at located crossings.
+  Both use
   `MaxStep = min (maxstep, end - begin)`, `Refine = 1` and the model's
   `RelTol`/`AbsTol`; stages at or past the segment end are evaluated at the
   end with left limits (`adaptive_segment`/`adaptive_rhs`).
@@ -724,7 +726,7 @@ output file is replaced, as are `ode45` integrations whose `reltol`,
 takes its Dormand-Prince path, which the C port reproduces, only for double
 settings, and otherwise runs Octave's `ode45` in the settings' class.
 
-The C gate (`test_ob_codegen`, `verify_ob_codegen`) compiles ten ode45
+The C gate (`test_ob_codegen`, `verify_ob_codegen`) includes ten flat ode45
 models (oscillator with and without `MaxStep`, unaligned Step, root inputs,
 explicit clocks, a tenth-order system, `x' = -x(t - 1)`, a delayed Step and
 both Limited Integrator reset kinds) and compares them with `ob_run` at a
@@ -738,7 +740,7 @@ system (the other 199 compared models in the same gate: 0; final gate of
 2026-11-22, 222 compiled cases, 209 compared). The `api_ode45` harness checks
 `OB_STEP_FAILED` and rollback for a blow-up `x' = x^2`.
 
-## Event-enabled RK4 export
+## Event-enabled C export
 
 Pass the same event options used for Octave simulation:
 
@@ -753,14 +755,14 @@ conditional children. Its metadata reports `info.zero_crossings=true` and
 descendants may own inventory entries without contributing active guards.
 `typed_conditional` describes conditional children, not whether events are on.
 
-Trial RK4 stages freeze the incoming Switch/Saturation/Dead Zone regimes while
+Trial stages freeze the incoming Switch/Saturation/Dead Zone regimes while
 guards use raw source values. Located crossings settle outgoing modes before
 continuing. Accepted continuous gates dispatch lifecycle changes separately
 from clock hits; trials cannot commit child state or trigger history. Known
 Step/input boundaries and explicit clocks split integration. Coincident clocks
 execute once; primitive events do not consume unrelated inherited captures.
 
-`maxstep` bounds searched RK4 segments independently of requested output times.
+`maxstep` bounds search intervals independently of requested output times.
 The default `Inf` does not add a bound. Sign-based detection cannot guarantee
 all crossings or tangencies between samples; choose a bound appropriate to the
 control frequency and dynamics. Localization does not make a coarse nonlinear
@@ -785,9 +787,28 @@ state or replaying past events.
 
 A model declaring `execution.control='continuous'` requires
 `zero_crossings=true`; omitting or disabling it fails before file replacement.
-Event-enabled C export requires RK4. Disabling events on a model with
-sampled controls can change its trajectory. General events,
-adaptive solvers for event exports and the broader gaps in
+For adaptive event handling, use the same options for export and simulation.
+
+```octave
+[m, opts] = ob_continuous_control_example ();
+opts.solver = 'ode45';
+opts.maxstep = .3;
+ob_codegen (m, 'window.c', [0 1 1], opts);
+r = ob_accelerate (m, [0 1], opts);
+assert ([r.events.time], [.2 .7], 1e-9);
+assert (ob_scope_data (r, 6)(end), .5, 1e-9);
+```
+
+The adaptive search checks guards at accepted steps, even when both
+requested outputs have the same guard sign. It integrates in elapsed time
+and counts each distinct physical sample time once. On a crossing it
+replays the interval from the original state to refine the bracket.
+Trial steps do not contribute to the committed count. With no active
+integrators the runtime checks the end of each search interval and counts
+one flow segment, as Octave does. Set `maxstep` small enough to resolve
+short pulses that could fall between these checks.
+
+General events and the broader gaps in
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) remain unfinished.
 
 ## Independent sample clocks
