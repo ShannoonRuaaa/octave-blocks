@@ -306,6 +306,10 @@ function lines = ob_emit_c_conditional (root, times)
           bshape=u.shapes{b};add(sprintf('  ob_cc_mul(v+%d,%s,%d,%d,v+%d,%d,%d);',o,a,ashape(1),ashape(2),u.offsets(b),bshape(1),bshape(2)));
         case {'Sum','Function'}
           if(strcmp(block.type,'Sum')),expression='(INPUT_A+INPUT_B)';else expression=u.expressions{id};endif
+          if (isempty (expression))
+            lines = [lines ob_c_array_function(block.name, u.shapes{sources(1)}, u.offsets(sources(1)), o)];
+            continue;
+          endif
           expression=strrep(expression,'INPUT_A',element(u.offsets(sources(1)),u.shapes{sources(1)},u.shapes{id}));
           if(numel(sources)>1),expression=strrep(expression,'INPUT_B',element(u.offsets(sources(2)),u.shapes{sources(2)},u.shapes{id}));endif
           add(sprintf('  for(size_t i=0;i<%d;++i)v[%d+i]=%s;',n,o,expression));
@@ -348,14 +352,7 @@ function lines = ob_emit_c_conditional (root, times)
       add(sprintf('  v[%d]=%s;v[%d]=%s;',first,num(shape(1)),second,num(shape(2))));
       return;
     endif
-    if(shape(1)>1), width=shape(2); length=shape(1); stride=1; column_stride=shape(1);
-    else width=1; length=shape(2); stride=1; column_stride=0; endif
-    if(strcmp(name,'max')),comparison='>';else comparison='<';endif
-    add(sprintf('  for(size_t c=0;c<%d;++c){',width), ...
-      sprintf('    double best=v[%d+c*%d];size_t index=1;',input,column_stride), ...
-      sprintf('    for(size_t r=1;r<%d;++r){const double candidate=v[%d+c*%d+r*%d];',length,input,column_stride,stride), ...
-      sprintf('      if(candidate%sbest){best=candidate;index=r+1;}}',comparison), ...
-      sprintf('    v[%d+c]=best;v[%d+c]=(double)index;}',first,second));
+    lines = [lines ob_c_array_function(name, shape, input, first, second)];
   endfunction
 
   function expression=clock_test(ids)

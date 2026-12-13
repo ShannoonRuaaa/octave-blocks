@@ -27,8 +27,7 @@ requires a desktop Qt session.
 supported conditional/event models, and adaptive `ode45` for the same models.
 Flat and conditional `ode15s` models with continuous states require double-precision SUNDIALS
 development files. This path has been tested on Windows with SUNDIALS 7.
-The exporter rejects algebraic loops,
-arbitrary user `.m` Functions and single-input MinMax reduction.
+The exporter rejects algebraic loops and arbitrary user `.m` Functions.
 
 The accelerator covers the same solver combinations
 and user `.m` callbacks on its flat path. Algebraic loops

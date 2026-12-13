@@ -59,8 +59,7 @@ function test_ob_error_identifiers ()
     expect_id (@() sim ('ids', 'SimulationMode', 'external'), 'ob_simulink:UnsupportedSimulationMode');
     expect_id (@() load_system ('model.slx'), 'ob_simulink:UnsupportedFile');
     expect_id (@() new_system ('ids'), 'ob_simulink:NameInUse');
-    % The documented per-backend gap: a one-input MinMax (element
-    % reduction) runs interpreted but is not exported to C.
+    % Single-input MinMax must pass the same validation as other builtins.
     new_system ('mm');
     add_block ('simulink/Sources/Constant', 'mm/C', 'Value', '[3 1 2]');
     add_block ('simulink/Math Operations/MinMax', 'mm/M', 'Inputs', '1');
@@ -72,7 +71,7 @@ function test_ob_error_identifiers ()
   end_unwind_protect
   file = [tempname() '.c'];
   unwind_protect
-    expect_id (@() ob_codegen (reduction, file), 'ob_codegen:Unsupported');
+    ob_codegen (reduction, file);
     expect_id (@() ob_codegen (ob_zero_crossing_example (), file, [0 1 0.1], struct ('solver', 'ode15s', 'zero_crossings', true, 'maxstep', single (.1))), ...
                'ob_codegen:InvalidOption');
     unsupported = ob_example ();

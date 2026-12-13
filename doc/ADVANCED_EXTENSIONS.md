@@ -45,12 +45,12 @@ to them.
 | --- | --- | --- |
 | `ob_backlash(width, y0, Ts, offset)` | Backlash | Play of total `width` (scalar) centred on the output; `Ts > 0` clocks and holds the output. A vector signal needs a `y0` of its shape. With an inherited rate the state updates on the output grid. |
 | `ob_quantizer(q, Ts, offset)` | Quantizer | `q*round(u/q)` with a true division (half-way quotients round away from zero as in Simulink); `q` scalar or array; optional held sample time (the hold starts at `zeros(size(q))`). |
-| `ob_minmax(func, n)` | MinMax | Element-wise `min`/`max` of `n >= 2` inputs with scalar expansion. `n = 1` (Simulink's element reduction) is an error; the command API realizes it with Octave-only `vec`/`min` Functions. |
+| `ob_minmax(func, n)` | MinMax | Element-wise `min`/`max` of `n >= 2` inputs with scalar expansion. `n = 1` reduces every element to one minimum or maximum in Octave, C and MEX. |
 | `ob_saturation_dynamic()`, `ob_dead_zone_dynamic()` | Saturation Dynamic, Dead Zone Dynamic | Bounds as signals on ports `up`, `u`, `lo`, Simulink's priority when the bounds cross, scalar bounds expand; the dead zone never outputs −0. |
 | `ob_sign()` | Sign | +1/0/−1 levels shaped like the input, with zero-crossing guards. |
 | `ob_coulomb_viscous_friction(offset, gain)` | Coulomb & Viscous Friction | `gain.*u + offset.*sign(u)`, defaults `[1 3 2 0]` and 1, element-wise vectors. |
 | `ob_relational_operator(op)` | Relational Operator | `==`, `~=` (`!=`), `<`, `<=` (default), `>=`, `>`; double 0/1 output; no `isInf`/`isNaN`/`isFinite`; a difference that overflows stops the run. |
-| `ob_logical_operator(op, n)` | Logical Operator | `AND`, `OR`, `NAND`, `NOR`, `XOR`, `NXOR` over `n` inputs and `NOT`; nonzero is true; double 0/1 output; no zero-crossing guards, like Simulink's Logic block; no single-input reduction. |
+| `ob_logical_operator(op, n)` | Logical Operator | `AND`, `OR`, `NAND`, `NOR`, `XOR`, `NXOR` over `n` inputs and `NOT`; nonzero is true; double 0/1 output; no zero-crossing guards, like Simulink's Logic block; one vector reduces to a scalar except for elementwise `NOT`. Matrix reduction is an Octave Blocks extension. |
 | `ob_mux(n, widths)`, `ob_demux(n, width)` | Mux, Demux | Column vectors from `n` inputs of declared widths (a chain of two-input Sums), and Simulink's uneven split back; widths are not propagated, so non-scalar parts must be declared. |
 | `ob_multiport_switch(n, order, default)` | Multiport Switch | One- or zero-based data ports, control truncated toward zero, last or additional default port; `DiagnosticForDefault` `Error` is not modelled (always `None`); NaN controls are rejected. |
 | `ob_pulse_generator(amp, period, width, delay)` | Pulse Generator | Time-based pulse on simulation time with few-ulp edge tolerance; use `zero_crossings = true` for exact edges in downstream integrators. Sample-based pulses are mapped by the command API. |

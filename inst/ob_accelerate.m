@@ -499,10 +499,11 @@ function plan = require_subset (model, options)
     unsupported ('%s C export needs double reltol, abstol and maxstep', options.solver);
   endif
   % Function blocks without a C mapping (ob_c_function) call Octave.
+  counts = accumarray (flat.edges(:,3), 1, [numel(types) 1]);
   for id = find (strcmp (types, 'Function'))
     name = flat.blocks(id).name;
     try
-      ob_c_function (name);
+      ob_c_function (name, counts(id));
     catch
       if (! ischar (name) || ! isvarname (name))
         unsupported ('Function block %d has no valid function name', id);

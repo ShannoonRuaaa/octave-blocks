@@ -16,10 +16,8 @@ function model = ob_minmax (func = 'min', inputs = 2)
 %   of a - b (the plain difference would overflow to Inf, which a Switch
 %   control rejects).
 %
-%   Simulink's default Inputs = 1 (reduction over the elements of a single
-%   input) is not supported: the engine has no element-reduction primitive
-%   that exports to C, so INPUTS = 1 raises an error and the default here
-%   is 2.
+%   INPUTS = 1 reduces all elements of one signal to a scalar using vec
+%   followed by min or max. The builder retains its two-port default.
 %
 %   Built as a cascade of native Gain/Sum/Switch comparisons for full
 %   Octave, strict C99 ob_codegen and ob_accelerate parity; each Switch
@@ -27,7 +25,7 @@ function model = ob_minmax (func = 'min', inputs = 2)
 %
 %   Inputs (all optional):
 %     func    'min' (default) or 'max', case-insensitive
-%     inputs  number of input ports, an integer >= 2 (default 2)
+%     inputs  number of input ports, a positive integer (default 2)
 %
 %   Outputs:
 %     model  virtual subsystem model (fields blocks, edges and execution)
@@ -54,8 +52,13 @@ function model = ob_minmax (func = 'min', inputs = 2)
     error ('ob_minmax: func must be ''min'' or ''max''');
   endif
   validateattributes (inputs, {'numeric'}, {'scalar', 'real', 'finite', 'integer', 'positive'}, 'ob_minmax', 'inputs');
-  if (inputs < 2)
-    error ('ob_minmax: inputs = 1 (reduction over the elements of one input) is not supported; use 2 or more inputs');
+  if (inputs == 1)
+    model = ob_builder_block ();
+    model = ob_builder_block (model, 'Inport', 1, 'u', 0.1, 0.5);
+    model = ob_builder_block (model, 'Function', [], 'vec', 0.35, 0.5, 1);
+    model = ob_builder_block (model, 'Function', [], lower (func), 0.6, 0.5, 2);
+    model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, 3);
+    return;
   endif
   is_max = strcmpi (func, 'max');
   n = double (inputs);

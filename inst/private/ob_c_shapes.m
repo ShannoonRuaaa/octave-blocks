@@ -109,11 +109,11 @@ function [shapes, expressions] = propagate (model, order, paths, sources, learne
           shapes{id} = external.shapes{host};
           continue;
         endif
-        [expressions{id}, arity] = ob_c_function (block.name);
+        [expressions{id}, arity] = ob_c_function (block.name, numel (inputs));
         if (numel (inputs) != arity)
           error ('ob_codegen:Unsupported', "ob_codegen: block %s Function %s needs %d inputs for C export", location, block.name, arity);
         endif
-        if (arity == 1), shapes{id} = inputs{1};
+        if (arity == 1), shapes{id} = ob_c_unary_shape (block.name, inputs{1});
         else shapes{id} = broadcast_shape (inputs{1}, inputs{2}, location); endif
       case {"Scope", "Inport", "Outport"}
         shapes{id} = inputs{1};

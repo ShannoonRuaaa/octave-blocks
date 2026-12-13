@@ -272,9 +272,7 @@ acceptance criterion and a size (S/M/L/XL).
   [CODEGEN.md](CODEGEN.md#error-identifiers) until `doc/API.md` exists;
   enforced by `test_ob_error_identifiers` in the audit stage). Acceptance:
   errors for unsupported library paths, unsupported parameters and
-  backend-subset refusals carry identifiers listed in `doc/API.md`,
-  including the known per-backend gap (MinMax `Inputs` 1 runs in Octave and
-  the accelerator but is not exported by `ob_codegen`). A static test fails
+  backend-subset refusals carry identifiers listed in `doc/API.md`. A static test fails
   on unidentified errors in
   `inst/private/ob_require_runtime_support.m`, the `ob_codegen` subset checks,
   `inst/ob_accelerate.m` and the `add_block`/`set_param`/`sim` parameter
@@ -300,7 +298,7 @@ acceptance criterion and a size (S/M/L/XL).
   states:
   - the platform matrix and the Octave-version policy for `ode45`
   - the C export and accelerator subsets (adaptive `ode45` for flat,
-    conditional and event models, MinMax element reduction excluded, nonfinite C-mapped
+    conditional and event models, single-input MinMax and logical reductions, nonfinite C-mapped
     signals fail accelerated runs, while nonfinite user Function results fall
     back under `'auto'`)
   - each major unsupported Simulink feature with a workaround: buses,
@@ -464,7 +462,7 @@ tracks. All items below are additive in a 1.x release unless noted.
   Generator, Derivative, Digital Clock and sample-based Sine Wave. Some depend
   on solver step semantics.
 - Option gaps in existing blocks: Relational `isInf`/`isNaN`/`isFinite`,
-  Logical Operator `Inputs` 1, vector Backlash widths, Multiport Switch
+  vector Backlash widths, Multiport Switch
   `DiagnosticForDefault`/"Specify indices"/NaN controls, Integrator
   Second-Order options and its Limited variant, zero or per-element Transport
   Delay times, and signal-width inference. Most are rejected today, mostly

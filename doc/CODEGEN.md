@@ -59,8 +59,13 @@ Supported unary Function names: `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
 `sinh`, `cosh`, `tanh`, `exp`, `log`, `log10`, `sqrt`, `abs`, `floor`, `ceil`,
 `round`, `sign`, `uminus`.
 
+`vec` stacks columns in order. Unary `min`, `max` and `sum` reduce along
+the first nonsingleton dimension. A matrix gives one result per column.
+The single-input MinMax and Logical Operator builders place `vec` before
+the reduction to produce a scalar. `NOT` preserves the input shape.
+
 Supported binary names: `power`, `atan2`, `hypot`, `plus`, `times`, `minus`,
-`rdivide`. These are elementwise operations with scalar/row/column expansion.
+`rdivide`, `min`, `max`. These are elementwise operations with scalar/row/column expansion.
 For example, Function `times` is elementwise multiplication, while the Product
 block uses matrix multiplication. Only the actual Octave builtin is mapped;
 a user function shadowing that name is rejected.
@@ -383,7 +388,7 @@ check, and on any identifier missing from this table or from
 
 | Identifier | Raised when |
 | --- | --- |
-| `ob_codegen:Unsupported` | a block, Function or option is outside the C subset, including the one per-backend gap: MinMax with `Inputs` 1 (an element reduction) runs interpreted and accelerated but is not exported |
+| `ob_codegen:Unsupported` | a block, Function or option is outside the C subset |
 | `ob_codegen:InvalidShape` | signal, state or parameter shapes do not fit (state input against its initial condition, Switch data and control, matrix products, broadcasts, Outport shapes) |
 | `ob_codegen:InvalidOption` | an `ob_codegen` build option or adaptive solver tolerance has the wrong type or value |
 | `ob_codegen:InvalidOutput` | the output path is missing, is not a `.c` file, or its folder does not exist |

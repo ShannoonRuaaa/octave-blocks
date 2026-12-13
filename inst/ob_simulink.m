@@ -1080,12 +1080,7 @@ function [type, value, extra] = realize (meta, name)
         error ('ob_simulink:InvalidParameter', 'ob_simulink: MinMax Function must be min or max');
       endif
       type = 'Subsystem';
-      if (isequal (count, 1))
-        % Simulink's default: reduce the elements of one input (Octave only).
-        value = reduction_subsystem (lower (p.Function));
-      else
-        value = ob_minmax (p.Function, count);
-      endif
+      value = ob_minmax (p.Function, count);
     case 'SaturationDynamic', type = 'Subsystem'; value = ob_saturation_dynamic ();
     case 'DeadZoneDynamic', type = 'Subsystem'; value = ob_dead_zone_dynamic ();
     case 'Signum'
@@ -1180,17 +1175,6 @@ function sample_count (value, label)
   if (! isnumeric (value) || ! isscalar (value) || ! isreal (value) || ! isfinite (value) || value != fix (value))
     error ('ob_simulink:InvalidParameter', 'ob_simulink: sample-based Pulse Generator %s must be an integer number of samples', label);
   endif
-endfunction
-
-function model = reduction_subsystem (operation)
-  % MinMax with Inputs = 1: the minimum or maximum over every element of
-  % one input (Simulink's CollapseMode 'All dimensions').  The Function
-  % blocks 'vec' and 'min'/'max' run in Octave but are not exported by
-  % ob_codegen, which has no C reduction.
-  model = empty_model ();
-  model.blocks = [leaf('Inport', 1, 'u', 0.1, 0.5) leaf('Function', [], 'vec', 0.35, 0.5) ...
-                  leaf('Function', [], operation, 0.6, 0.5) leaf('Outport', 1, 'y', 0.9, 0.5)];
-  model.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
 endfunction
 
 function format = save_format (text)
@@ -1379,7 +1363,7 @@ endfunction
 function model = gain_subsystem (gain, multiplication)
   % Non-scalar Gain modes from native blocks: K.*u is a 'times' Function
   % of a Constant K (exportable to C), u*K a Product, and K*u(:) a Gain
-  % after a 'vec' Function (Octave only).
+  % after a 'vec' Function.
   model = empty_model ();
   switch (multiplication)
     case 'Element-wise(K.*u)'

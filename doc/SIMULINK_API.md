@@ -292,7 +292,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType` | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
 | `Discontinuities/Backlash` | Backlash | `BacklashWidth` (1), `InitialOutput` (0), `SampleTime` (−1; also T or [T offset]) | `ob_backlash` |
 | `Discontinuities/Quantizer` | Quantizer | `QuantizationInterval` (0.5), `SampleTime` (−1; also T or [T offset]) | `ob_quantizer` |
-| `Math Operations/MinMax` | MinMax | `Function` (`min`; also `max`), `Inputs` (1), `SampleTime` (−1) | `ob_minmax` for 2 or more inputs; `Inputs` 1 (Simulink's default) reduces every element of one input with `vec` and `min`/`max` Function blocks, which run in Octave but are not exported to C |
+| `Math Operations/MinMax` | MinMax | `Function` (`min`; also `max`), `Inputs` (1), `SampleTime` (−1) | `ob_minmax` compares ports elementwise for multiple inputs and reduces all elements for one input |
 | `Discontinuities/Saturation Dynamic`; `Discontinuities/Dead Zone Dynamic` | SubSystem, MaskType `Saturation Dynamic`; `Dead Zone Dynamic` | — (ports `up`, `u`, `lo`) | `ob_saturation_dynamic`; `ob_dead_zone_dynamic` |
 | `Math Operations/Sign` | Signum | `ZeroCross` (`on`), `SampleTime` (−1) | `ob_sign` (Switches with zero-crossing guards); `ZeroCross` `off` gives a guard-free Function `sign` |
 | `Discontinuities/Coulomb & Viscous Friction` | SubSystem, MaskType `Coulombic and Viscous Friction` | `offset` (`[1 3 2 0]`), `gain` (1) | `ob_coulomb_viscous_friction` |
@@ -482,7 +482,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   Blocks rejects non-finite signals, so the two forms always agree.
 - A Gain with `Multiplication` `Matrix(K*u)` multiplies the signal as
   stored: Octave Blocks vectors are rows, so use `Matrix(K*u) (u vector)`
-  for K*u(:). That mode uses a `vec` Function and cannot be exported to C.
+  for K*u(:). That mode uses a C-mapped `vec` Function.
 - Enable, Trigger and Reset blocks belong inside a subsystem: an Enable at
   the model root (an enabled referenced model in Simulink) is rejected.
 - When a port disappears (deleting a block or an Enable/Trigger/Reset
@@ -496,10 +496,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 - 0.3.0 blocks: Relational and Logical Operators output double 0/1 (Simulink
   outputs `boolean`; `OutDataTypeStr` and the other data-type parameters are
   not listed); Relational `isInf`, `isNaN` and `isFinite` are not available;
-  MinMax `Inputs` 1 (Simulink's default) runs in Octave, also in the
-  accelerator modes, but `ob_codegen` cannot export it (`unsupported
-  Function 'vec'`); Logical Operator `Inputs` 1 is rejected for every
-  operator except `NOT` (no single-input reduction); Backlash
+  single-input MinMax and Logical Operator reduce all elements to a scalar
+  in Octave, standalone C and MEX. `NOT` remains elementwise. For portability
+  use a vector for single-input logical reductions. Simulink R2026b rejected
+  the 2-by-3 matrix accepted by Octave Blocks. Backlash
   `BacklashWidth` is a scalar and a vector signal needs an `InitialOutput`
   of its shape; Backlash with an inherited rate updates on the output grid;
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept

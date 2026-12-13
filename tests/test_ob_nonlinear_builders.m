@@ -30,6 +30,19 @@ endfunction
 %% ------------------------------------------------------------- analytic
 
 function check_analytic ()
+  % Simulink R2026b, one column input with two true elements.
+  column = [-2; 0; 3];
+  operators = {'AND','OR','XOR','NOR','NAND','NXOR','NOT'};
+  answers = {0, 1, 0, 0, 1, 1, [0; 1; 0]};
+  for k = 1:numel (operators)
+    assert (evaluate (ob_logical_operator (operators{k}, 1), {column}), answers{k});
+  endfor
+  assert (evaluate (ob_minmax ('min', 1), {column}), -2);
+  assert (evaluate (ob_minmax ('max', 1), {column}), 3);
+  assert (evaluate (ob_minmax ('max', 1), {[2 -3; 9 4]}), 9);
+  assert (evaluate (ob_logical_operator ('AND', 1), {[-2 1 3]}), 1);
+  assert (evaluate (ob_logical_operator ('NXOR', 1), {[0 0 0]}), 1);
+  assert (evaluate (ob_logical_operator ('NOR', 1), {0}), 1);
   % Sign: element-wise, exact zero, matrix input.
   assert (evaluate (ob_sign (), {[-2 0 3; 1e-300 -1e-300 0]}), [-1 0 1; 1 -1 0]);
   assert (evaluate (ob_sign (), {-0.5}), -1);
@@ -167,7 +180,6 @@ function check_invalid ()
   assert_error (@() ob_quantizer (0.5, 0.1, 0.2), 'ob_quantizer: Ts must be');
   assert_error (@() ob_minmax (3), 'ob_minmax: func must be');
   assert_error (@() ob_minmax ('mean'), 'ob_minmax: func must be');
-  assert_error (@() ob_minmax ('max', 1), 'ob_minmax: inputs = 1');
   assert_error (@() ob_minmax ('max', 2.5), 'ob_minmax: inputs must be integer');
   assert_error (@() ob_minmax ('max', '3'), 'ob_minmax: inputs must be of class');
   assert_error (@() ob_saturation_dynamic (1), 'ob_saturation_dynamic: function called with too many inputs');
@@ -183,7 +195,6 @@ function check_invalid ()
   assert_error (@() ob_relational_operator ('isNaN'), 'ob_relational_operator: one-input operator');
   assert_error (@() ob_logical_operator (5), 'ob_logical_operator: op must be');
   assert_error (@() ob_logical_operator ('IMPLIES'), 'ob_logical_operator: op must be');
-  assert_error (@() ob_logical_operator ('AND', 1), 'ob_logical_operator: AND needs inputs >= 2');
   assert_error (@() ob_logical_operator ('NOT', 2), 'ob_logical_operator: NOT takes exactly 1 input');
   assert_error (@() ob_logical_operator ('OR', 0), 'ob_logical_operator: inputs must be positive');
   % Shape errors surface when the model runs: a scalar Backlash state or a
@@ -212,10 +223,9 @@ function check_defaults (defaults)
   assert (isequal (ob_relational_operator (), dut (defaults.relational_operator_common, struct (), 2)));
   assert (isequal (ob_logical_operator (), dut (defaults.logical_operator, struct (), 2)));
   assert (isequal (ob_logical_operator (), dut (defaults.logical_operator_common, struct (), 2)));
-  % Simulink's MinMax default is Inputs = 1 (element reduction), which is
-  % documented as unsupported; the builder keeps Function = 'min'.
+  % The command API defaults to a reduction. Keep the builder's two-port default.
   assert (defaults.minmax.parameters.Inputs, '1');
-  assert_error (@() dut (defaults.minmax, struct (), 1), 'ob_minmax: inputs = 1');
+  assert (isequal (ob_minmax ('min', 1), dut (defaults.minmax, struct (), 1)));
   assert (isequal (ob_minmax (), dut (defaults.minmax, struct ('Inputs', '2'), 2)));
 endfunction
 
@@ -300,9 +310,48 @@ function check_compiled (ref)
   if (! exist (root, 'dir')), mkdir (root); endif
   gcc = compiler ();
   cases = {'backlash', 'backlash_ts_offset', 'quantizer_half', 'quantizer_ts', 'minmax_expand', ...
-           'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec', 'logic_nxor3', 'logic_vec'};
+           'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec', 'logic_nxor3', 'logic_vec', ...
+           'reduce_min', 'reduce_xor'};
   guarded = {'backlash', 'minmax_expand', 'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec'};
   compiled = 0; accelerated = 0;
+  % Exercise all reductions in one translation unit, including matrix
+  % column reductions alongside all-element and parity reductions.
+  model.blocks = leaf ('Constant', [3 0 -4; 7 2 1], 'Matrix');
+  model.edges = zeros (0, 4);
+  subs = {ob_minmax('min',1), ob_minmax('max',1)};
+  for op = {'AND','OR','NAND','NOR','XOR','NXOR','NOT'}
+    subs{end+1} = ob_logical_operator (op{1}, 1);
+  endfor
+  for k = 1:numel (subs)
+    model.blocks(end+1) = leaf ('Subsystem', subs{k}, sprintf ('Reduction%d', k));
+  endfor
+  for name = {'min','max','sum','vec'}
+    model.blocks(end+1) = leaf ('Function', [], name{1});
+  endfor
+  for k = 2:numel (model.blocks), model.edges(end+1,:) = [1 1 k 1]; endfor
+  model.blocks(end+1) = leaf ('Constant', 2, 'Threshold');
+  threshold = numel (model.blocks);
+  for name = {'min','max'}
+    model.blocks(end+1) = leaf ('Function', [], name{1});
+    target = numel (model.blocks);
+    model.edges(end+1:end+2,:) = [1 1 target 1; threshold 1 target 2];
+  endfor
+  values = {-4, 7, 0, 1, 1, 0, 1, 0, [0 1 0; 0 0 0], [3 0 -4], [7 2 1], ...
+            [10 2 -3], [3;7;0;2;-4;1], 2, [2 0 -4;2 2 1], [3 2 2;7 2 2]};
+  for zc = [false true]
+    options = struct ('zero_crossings', zc);
+    expected = ob_run (model, [0 1], options);
+    fast = ob_accelerate (model, [0 1], options);
+    for k = 1:numel (values)
+      assert (expected.values{1,k+1}, values{k});
+      assert (fast.values{1,k+1}, values{k});
+    endfor
+    accelerated += 1;
+    if (! isempty (gcc))
+      compare_c (gcc, root, sprintf ('reduce_zc%d', zc), model, [0 1 1], options, expected);
+      compiled += 1;
+    endif
+  endfor
   for k = 1:numel (cases)
     c = ref.cases.(cases{k});
     sub = dut (ref.defaults.(block_kind (c.block)), c.parameters, numel (c.sources));

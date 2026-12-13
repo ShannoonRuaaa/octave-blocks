@@ -306,6 +306,10 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         endif
         if (strcmp (block.type, 'Sum')), expression = '(INPUT_A + INPUT_B)';
         else expression = expressions{id}; endif
+        if (isempty (expression))
+          lines = [lines ob_c_array_function(block.name, shapes{sources(1)}, offsets(sources(1)), o)];
+          continue;
+        endif
         add (sprintf ('  for (size_t i = 0; i < %d; ++i) {', count));
         a = input_expression (offsets(sources(1)), shapes{sources(1)}, shapes{id});
         expression = strrep (expression, 'INPUT_A', a);

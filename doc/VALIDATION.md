@@ -27,6 +27,20 @@ names the oldest version listed here.
 `SystemRequirements`); without it `ob_run` raises
 `ob_run:ode15sUnavailable`. The editor is verified on Windows only.
 
+## Single-input reductions — 2026-12-13
+
+The nonlinear builder reference producer records eight time-varying
+single-input cases for MinMax and the six logical reductions. The 101 samples
+per case agreed with Simulink 26.2 to a maximum scaled error of 3.5e-15.
+The 44 earlier cases and library defaults were unchanged on regeneration.
+
+The single-input reduction checks in `test_ob_nonlinear_builders`
+use a separate Simulink R2026b comparison. For `[-2; 0; 3]`, MinMax gave
+−2 and 3. AND, OR, XOR, NOR, NAND and NXOR gave 0, 1, 0, 0, 1 and 1.
+NOT gave `[0; 1; 0]`. For `[3 0 -4; 7 2 1]`, MinMax gave −4 and 7 and
+NOT gave `[0 1 0; 0 0 0]`. Matrix reductions for the other logical
+operators are tested against explicit Octave Blocks expectations only.
+
 ## Independent PR review on this computer — 2026-11-30
 
 Reviewed PR #24 (`integration/v1-candidate`), including the histories of

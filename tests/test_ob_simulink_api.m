@@ -478,13 +478,17 @@ function run_command_cases ()
   normal = sim ('pp', 'SimulationMode', 'normal');
   assert (normal.SimulationMetadata.ModelInfo.SimulationMode, 'normal');
   assert (! normal.SimulationMetadata.Accelerated);
-  ode15s = sim ('pp', 'Solver', 'ode15s');      % outside the accelerator's subset
+  % This sampled hierarchy has no continuous states and needs no IDA libraries.
+  ode15s = sim ('pp', 'Solver', 'ode15s');
   assert (ode15s.SimulationMetadata.ModelInfo.SimulationMode, 'accelerator');
-  assert (! ode15s.SimulationMetadata.Accelerated);
-  note = ode15s.SimulationMetadata.ExecutionInfo.WarningDiagnostics(1).Diagnostic.message;
-  assert (! isempty (strfind (note, 'ran in normal (interpreted) mode')));
+  if (! ode15s.SimulationMetadata.Accelerated)
+    note = ode15s.SimulationMetadata.ExecutionInfo.WarningDiagnostics(1).Diagnostic.message;
+    assert (! isempty (strfind (note, 'ran in normal (interpreted) mode')));
+  endif
   assert (ode15s.yout, normal.yout, 1e-12);
   if (! isempty (file_in_path (getenv ('PATH'), 'gcc.exe')) || ! isempty (file_in_path (getenv ('PATH'), 'gcc')))
+    assert (ode15s.SimulationMetadata.Accelerated);
+    assert (isempty (ode15s.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
     fast = sim ('pp', 'SimulationMode', 'rapid-accelerator');
     assert (fast.SimulationMetadata.Accelerated);
     assert (isempty (fast.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
@@ -996,14 +1000,17 @@ function run_command_cases ()
   model = ob_simulink ('get_model', 'nb');
   assert (any (strcmp ({model.blocks.type}, 'Function') & strcmp ({model.blocks.name}, 'sign')));
   assert (sim ('nb').yout(:, 1), sign (s));
-  % MinMax Inputs = 1 reduces every element of one input (Octave-only
-  % Function blocks; documented as not exportable to C).
+  % MinMax Inputs = 1 reduces every element of one input.
   add_block ('simulink/Sources/Constant', 'nb/V', 'Value', '[3 -1; 7 2]');
   add_block ('simulink/Math Operations/MinMax', 'nb/Min');
   assert ({get_param('nb/Min', 'Inputs'), get_param('nb/Min', 'Function')}, {'1', 'min'});   % Simulink's defaults
   add_block ('simulink/Sinks/Out1', 'nb/y7');
   add_line ('nb', 'V/1', 'Min/1'); add_line ('nb', 'Min/1', 'y7/1');
   assert (sim ('nb').yout(:, 7), -ones (13, 1));
+  add_block ('simulink/Logic and Bit Operations/Logical Operator', 'nb/Parity', 'Inputs', '1', 'Operator', 'XOR');
+  add_block ('simulink/Sinks/Out1', 'nb/y8');
+  add_line ('nb', 'V/1', 'Parity/1'); add_line ('nb', 'Parity/1', 'y8/1');
+  assert (sim ('nb').yout(:, 8), zeros (13, 1));
   % Invalid settings: the builders' messages, systems left unchanged.
   assert_error (@() set_param ('nb/Q', 'QuantizationInterval', '-1'), 'ob_quantizer');
   assert (get_param ('nb/Q', 'QuantizationInterval'), '0.5');
