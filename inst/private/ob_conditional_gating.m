@@ -71,9 +71,19 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat, 
     endwhile
     if (clocked(b) && gating.buffer_port(b) == 0)
       gating.shared(p) = b; gating.buffer_port(b) = p;
-    elseif (resettable && strcmp (types{b}, 'Conditional Output'))
-      % A direct copy of a clocked enabled output publishes at the
-      % child's rate. Until its first hit the parent holds its own IC.
+    endif
+    if (! resettable), continue; endif
+    % Gains inherit a single source clock but own their output buffer.
+    % Trace them only for timing, after the direct sharing check above.
+    % Bound the walk even for an algebraic feedback cycle.
+    for depth = 1:n
+      if (! isscalar (sources{b}) || ! any (strcmp (types{b}, {'Gain','Outport','Inport'})))
+        break;
+      endif
+      b = sources{b};
+    endfor
+    if (strcmp (types{b}, 'Conditional Output'))
+      % Until the child's first hit the parent holds its own IC.
       core = sources{b}; port = flat.blocks(b).value;
       if (isempty (children{core}))
         body = flat.blocks(core).value;

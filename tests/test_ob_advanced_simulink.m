@@ -187,6 +187,19 @@ function cases = test_ob_advanced_simulink ()
           timed.blocks(2).value.blocks(2).value.sample_times(2,2) = 1;
           add (sprintf('nested_shifted_%d_%d',k,zc), timed, [0 8 1], ...
                struct('zero_crossings',zc), shifted(ceil(k/2),:)', 0);
+          % reference_ob_reset_enabled('[2 1]', 'Enable', 2) and '2'.
+          % The parent Gain scales the child's sample, not the parent's IC.
+          scaled = timed;
+          body = scaled.blocks(2).value;
+          body.blocks(5) = body.blocks(1);
+          body.blocks(5).type = 'Gain'; body.blocks(5).value = 2;
+          body.edges = [1 1 2 1; 4 1 2 2; 2 1 5 1; 5 1 3 1];
+          scaled.blocks(2).value = body;
+          add (sprintf('nested_gain_shifted_%d_%d',k,zc), scaled, [0 8 1], ...
+               struct('zero_crossings',zc), 2 * shifted(ceil(k/2),:)', 0);
+          scaled.blocks(2).value.blocks(2).value.sample_times(2,2) = 0;
+          add (sprintf('nested_gain_slow_%d_%d',k,zc), scaled, [0 8 1], ...
+               struct('zero_crossings',zc), 2 * slow(k,:)', 0);
         endfor
       endfor
     endfor

@@ -387,6 +387,15 @@ returns eight Simulink traces covering the two state policies, two output
 policies and resets while enabled or disabled. `test_ob_advanced_simulink`
 checks the same scenarios with zero-crossing detection on and off.
 
+The parent also inherits the child's output clock through a chain of Gain
+blocks. For example, with a Gain of 2 and period/offset `[2 1]`, the
+parent initially publishes 0 even though the child's initial output is
+−9. At 1 second the delay produces −5 and the parent publishes −10.
+The Gain propagates the clock without sharing the delay's output buffer.
+Run `reference_ob_reset_enabled('[2 1]', 'Enable', 2)` and
+`reference_ob_reset_enabled('2', 'Enable', 2)` to reproduce the single-Gain
+reference cases in Simulink R2026b.
+
 #### Triggered and resettable children
 
 A sampled resettable parent can contain a triggered or resettable child.
@@ -470,8 +479,9 @@ using a time tolerance of `1e-11 * max(1, abs(t))` seconds. Shorter pauses
 can be treated as a single crossing. Very short pauses and large time
 offsets have not been compared with Simulink.
 
-Current limitations include clock propagation through intermediate
-expressions between a child Outport and its parent's Outport,
+Current limitations include clock propagation through expressions other
+than Gain and plain port copies between a child Outport and its resettable
+parent's Outport,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
 treated as a direct dependency). Full sample-time propagation remains a gap.

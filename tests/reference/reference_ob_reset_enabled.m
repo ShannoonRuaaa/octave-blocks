@@ -1,4 +1,4 @@
-function traces = reference_ob_reset_enabled(period, port)
+function traces = reference_ob_reset_enabled(period, port, gain)
 % Reproduce nested reset cases in test_ob_advanced_simulink.
 % Use 'Enable' (default), 'Trigger', 'Reset' or 'Combined' for the child.
   if nargin == 0, period = '-1'; end
@@ -33,7 +33,13 @@ function traces = reference_ob_reset_enabled(period, port)
   else
     add_line(s, 'Gate/1', ['E/' port]);
   end
-  add_line(s, 'E/1', 'Out1/1');
+  if nargin < 3
+    add_line(s, 'E/1', 'Out1/1');
+  else
+    add_block('simulink/Math Operations/Gain', [s '/Scale'], 'Gain', num2str(gain));
+    add_line(s, 'E/1', 'Scale/1');
+    add_line(s, 'Scale/1', 'Out1/1');
+  end
   add_block('simulink/Sources/From Workspace', [m '/U'], ...
             'VariableName', '[(0:8)'' (10:18)'']', 'SampleTime', '1', 'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
   add_block('simulink/Sources/From Workspace', [m '/G'], ...
