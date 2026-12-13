@@ -18,10 +18,16 @@ function diagram = ob_renumber_ports (diagram, id, old)
       diagram.blocks(ports(k)).simulink.Params.Port = num2str (after(k));
     endif
   endfor
-  if (strcmp (type, 'Inport') && isfield (diagram, 'port_shapes'))
-    shapes = diagram.port_shapes;
-    shapes(end+1:numel(ports)) = {[]};
-    diagram.port_shapes(after) = shapes(before);
+  if (strcmp (type, 'Inport'))
+    % A partially configured model can omit trailing datasets and shapes.
+    % Move both with the block, including empty slots in the shifted range.
+    for field = {'port_shapes', 'inputs'}
+      key = field{1};
+      if (! isfield (diagram, key) || isempty (diagram.(key))), continue; endif
+      entries = diagram.(key);
+      entries(end+1:numel(ports)) = {[]};
+      diagram.(key)(after) = entries(before);
+    endfor
   endif
   if (strcmp (type, 'Outport') && isfield (diagram, 'execution') ...
       && isfield (diagram.execution, 'initial_outputs'))

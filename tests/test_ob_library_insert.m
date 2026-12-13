@@ -94,11 +94,38 @@ function test_ob_library_insert ()
     unwind_protect
       ob_save_model (file, model, [0 1 0.1]);
       ob_simulink ('load_system', file);
+      ob_simulink ('set_param', 'saved_data/Second', 'Port', '1');
+      moved = ob_simulink ('get_model', 'saved_data');
+      assert (moved.inputs, model.inputs([2 1]));
+      assert (moved.port_shapes, model.port_shapes([2 1]));
+      ob_simulink ('set_param', 'saved_data/Second', 'Port', '2');
+      restored = ob_simulink ('get_model', 'saved_data');
+      assert (restored.inputs, model.inputs);
       ob_simulink ('delete_block', 'saved_data/First');
       remaining = ob_simulink ('get_model', 'saved_data');
       assert (remaining.port_shapes, {[2 1]});
       assert (remaining.inputs, model.inputs(2));
       assert (remaining.blocks(1).value, 1);
+
+      % Equal shapes would mask a data swap. Check the actual block traces.
+      ob_simulink ('close_system', 'saved_data', 0);
+      model.port_shapes = {[1 1], [1 1]};
+      model.inputs = {ob_input_signal(0, 7), ob_input_signal(0, 13)};
+      ob_save_model (file, model, [0 1 0.1]);
+      ob_simulink ('load_system', file);
+      ob_simulink ('set_param', 'saved_data/First', 'Port', '2');
+      moved = ob_simulink ('get_model', 'saved_data');
+      result = ob_run (moved, [0 1]);
+      assert (ob_scope_data (result, 1), [7;7]);
+      assert (ob_scope_data (result, 2), [13;13]);
+
+      ob_simulink ('close_system', 'saved_data', 0);
+      model.inputs = model.inputs(1);
+      ob_save_model (file, model, [0 1 0.1]);
+      ob_simulink ('load_system', file);
+      ob_simulink ('set_param', 'saved_data/First', 'Port', '2');
+      moved = ob_simulink ('get_model', 'saved_data');
+      assert (moved.inputs, {[], model.inputs{1}});
     unwind_protect_cleanup
       if (exist (file, 'file')), unlink (file); endif
       rmdir (fileparts (file));

@@ -89,8 +89,11 @@ sampled input feeding an Integrator and Scope.
 
 Models may be saved before input data is configured. Simulation and C export
 require a valid dataset for every root port. Extra datasets, malformed samples,
-or input data attached to a nested subsystem are rejected. After changing root
-port numbers or counts, update the input configuration to match.
+or input data attached to a nested subsystem are rejected. Renumbering a root
+Inport in the editor or with `set_param` moves its saved dataset and shape
+with the block. Deleting it removes its dataset. Configure newly added ports
+before running. A separate `ExternalInput` table still supplies columns in
+port-number order, so reorder that table yourself if needed.
 
 ```octave
 model = ob_input_example ();

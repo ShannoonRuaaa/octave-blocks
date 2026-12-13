@@ -354,8 +354,8 @@ follow it; dropping it routes the whole diagram again. Routes are not saved.
 
 Save, Load, New, Settings, and Run apply to the whole model. Run includes scopes
 inside subsystems. Edits inside a subsystem are saved in the root model and are
-covered by undo/redo; undo/redo returns to the root view. After changing or
-deleting interface port numbers, update affected wires in the parent diagram.
+covered by undo/redo. Undo/redo returns to the root view. After renumbering
+ports, check the parent connections since wires stay on numbered sockets.
 Measured editor responsiveness is in [UI_PERFORMANCE.md](UI_PERFORMANCE.md).
 
 ### Models and blocks
@@ -427,8 +427,9 @@ move a port within its numbered list. The other ports shift to make room.
 Parent wires stay on their numbered sockets, so moving a port can change
 which signal reaches it. Shape declarations and output policies move with
 the blocks. **Delete** removes the port's parent connections and shifts
-later sockets and their wires down together. At the root, deleting an
-input also removes its dataset. **Undo** restores the previous diagram.
+later sockets and their wires down together. At the root, saved datasets
+move with their input blocks and are removed when those blocks are deleted.
+**Undo** restores the previous diagram.
 
 Ports may carry scalar or matrix signals. **Nested Demo** loads an
 oscillator with both states inside subsystems.
