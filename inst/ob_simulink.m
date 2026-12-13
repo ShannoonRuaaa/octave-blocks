@@ -1679,7 +1679,7 @@ function model = external_inputs (model, params, config, name)
   if (! isempty (inputs)), model.inputs = inputs; endif
 endfunction
 
-function [model, signals] = bind_workspace_sources (model, config, name, enabled, triggered, resolve_rate = [], prefix = [])
+function [model, signals, deferred] = bind_workspace_sources (model, config, name, enabled, triggered, resettable = false, resolve_rate = [], prefix = [])
   % The runtime owns input tables at the root. Append private data ports
   % in the executable copy, preserving public port numbers and block IDs.
   sources = from_workspace_ids (model);
@@ -1689,6 +1689,7 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
   public = sum (strcmp ({model.blocks.type}, 'Inport')) ...
            - sum (strcmp ({model.blocks(sources).type}, 'Inport'));
   signals = {};
+  deferred = {};
   for local = sources
     block = model.blocks(local);
     meta = block_meta (block);
@@ -1710,19 +1711,15 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
       continue;
     endif
     signals{end+1} = signal;
+    deferred{end+1} = [];
     model.blocks(local).type = 'Inport';
     model.blocks(local).value = public + numel (signals);
-    if (rate(1) > 0)
-      % Sample on the native clock, including hits between requested outputs.
-      % Only the executable copy gets the hold, preserving saved block IDs.
-      id = numel (model.blocks) + 1;
-      [x, y] = default_position (id - 1);
-      sampler = leaf ('Rate Transition', zeros (signal.shape), [block.name ' sample'], x, y);
-      model.blocks = ob_store_meta_block (model.blocks, id, sampler);
-      model.edges = ob_edges (model);
-      model.edges(model.edges(:, 1) == local, 1) = id;
-      model.edges(end+1, :) = [local 1 id 1];
-      model.sample_times(id, :) = rate;
+    if (resettable && rate(1) > 0)
+      % A reset clears local delay state, but From Workspace keeps its
+      % position and held value. Sample outside the reset boundary.
+      deferred{end} = rate;
+    elseif (rate(1) > 0)
+      model = workspace_sampler (model, local, signal, rate);
     endif
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
@@ -1734,10 +1731,11 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
     gate = enabled || strcmp (mode, 'enabled');
     event = triggered || ob_is_combined_mode (mode) || any (strcmp (mode, {'rising', 'falling', 'either'}));
     if (strcmp (mode, 'virtual'))
-      [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], ...
-                                                gate, event, resolve_rate, [prefix id]);
+      [child, tables, clocks] = bind_workspace_sources (parent.value, config, [name '/' parent.name], ...
+                                                       gate, event, resettable, resolve_rate, [prefix id]);
     else
-      [child, tables] = bind_workspace_sources (parent.value, config, [name '/' parent.name], gate, event);
+      [child, tables, clocks] = bind_workspace_sources (parent.value, config, [name '/' parent.name], ...
+                                                       gate, event, ob_is_resettable_mode (mode));
     endif
     model.blocks(id).value = child;
     if (isempty (tables)), continue; endif
@@ -1747,6 +1745,7 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
     model.edges(controls, 4) += numel (tables);
     for k = 1:numel (tables)
       signals{end+1} = tables{k};
+      deferred{end+1} = clocks{k};
       index = numel (model.blocks) + 1;
       [x, y] = default_position (index - 1);
       label = sprintf ('%s workspace %d', parent.name, k);
@@ -1754,8 +1753,25 @@ function [model, signals] = bind_workspace_sources (model, config, name, enabled
       model.blocks = ob_store_meta_block (model.blocks, index, source);
       model.edges(end+1, :) = [index 1 id count+k];
       if (isfield (model, 'sample_times')), model.sample_times(index, :) = [0 0]; endif
+      if (! resettable && ! isempty (clocks{k}))
+        model = workspace_sampler (model, index, tables{k}, clocks{k});
+        deferred{end} = [];
+      endif
     endfor
   endfor
+endfunction
+
+function model = workspace_sampler (model, source, signal, rate)
+  % Sample on the native clock, including hits between requested outputs.
+  % Only the executable copy gets the hold, preserving saved block IDs.
+  id = numel (model.blocks) + 1;
+  [x, y] = default_position (id - 1);
+  sampler = leaf ('Rate Transition', zeros (signal.shape), [model.blocks(source).name ' sample'], x, y);
+  model.blocks = ob_store_meta_block (model.blocks, id, sampler);
+  model.edges = ob_edges (model);
+  model.edges(model.edges(:, 1) == source, 1) = id;
+  model.edges(end+1, :) = [source 1 id 1];
+  model.sample_times(id, :) = rate;
 endfunction
 
 function resolve_rate = workspace_clock_resolver (diagram, step)

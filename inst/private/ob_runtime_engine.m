@@ -505,7 +505,7 @@ function runtime = execute_clocked_child (runtime, time, signals, interval, majo
     error ('ob_runtime: clocked child needs monotone time and a positive major interval');
   endif
   candidate = runtime.model; candidate.inputs = signals;
-  runtime.model.inputs = ob_model_inputs(candidate,true);
+  runtime.model.inputs = ob_model_inputs (candidate, true, 'External Input');
   runtime.embedded = true;
   if (major && interval > 0)
     captured = runtime.current;
@@ -534,7 +534,7 @@ function runtime = execute_child (runtime, time, signals, interval, continuous =
   endif
   candidate = runtime.model;
   candidate.inputs = signals;
-  runtime.model.inputs = ob_model_inputs (candidate, true);
+  runtime.model.inputs = ob_model_inputs (candidate, true, 'External Input');
   captured = runtime.current;
   if (continuous && isfield (runtime, 'major_current')), captured = runtime.major_current; endif
   for id = reshape (find (runtime.inherited & runtime.delayed), 1, [])
@@ -552,7 +552,7 @@ function runtime = execute_gate_child (runtime, time, signals, events)
     error ('ob_runtime: accepted gate time must be monotone');
   endif
   candidate = runtime.model; candidate.inputs = signals;
-  runtime.model.inputs = ob_model_inputs (candidate,true);
+  runtime.model.inputs = ob_model_inputs (candidate, true, 'External Input');
   runtime = process_hits (runtime,time,false,[],events);
 endfunction
 

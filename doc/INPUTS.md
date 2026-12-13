@@ -216,7 +216,7 @@ with Simulink's fixed-step `ode4` solver at a step size of 0.25 seconds.
 
 ## From Workspace inside a subsystem
 
-Use the same block path inside a virtual, enabled or triggered subsystem. The command
+Use the same block path inside a virtual, enabled, triggered or resettable subsystem. The command
 API keeps its public Inports and control connections unchanged. For example,
 this diagram adds a workspace signal to a constant supplied by the parent.
 
@@ -246,8 +246,18 @@ hit is at 1 second. The timed source then reads the value at 1 second and
 the untimed source reads its first row. Both behaviors were checked against
 Simulink R2026b with a constant added to the source.
 
+In a sampled resettable subsystem a reset restores a Unit Delay's initial
+condition while workspace playback continues. For example, an untimed
+sequence of 2, 4, 8 with sample time `[0.5 0.25]` reads 4 at 0.75 seconds.
+A reset at 1 second leaves 4 on the output until 8 arrives at 1.25 seconds.
+The same hold applies to timestamped data inside a virtual child. Run
+[`reference_ob_reset_workspace`](../tests/reference/reference_ob_reset_workspace.m)
+in MATLAB with Simulink to reproduce the traces in `test_ob_external_inputs`.
+
 `get_model` returns the executable graph. It routes nested tables through
-private data ports and keeps the sampler in the source's own diagram.
+private data ports and places the sampler outside a resettable subsystem
+to preserve the held value. Other state blocks in a resettable body must
+still inherit the execution clock.
 An untimed sequence inside an enabled or triggered body uses one Unit Delay
 per row so the sequence advances only on active hits. This increases generated
 code size for long sequences.

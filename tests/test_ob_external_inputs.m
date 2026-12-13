@@ -399,6 +399,7 @@ function test_ob_external_inputs ()
     checked += nested_sources (accelerate);
     checked += inherited_sources (accelerate);
     checked += virtual_clocks (accelerate);
+    checked += reset_clocks (accelerate);
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
     evalin ('base', 'clear ext_data ext_struct fw_data ext_frames ext_sequence');
@@ -597,6 +598,64 @@ function checked = inherited_sources (accelerate)
   for invalid = {'0', '0.25'}
     set_param ('triggered/S/F', 'SampleTime', invalid{1});
     expect_id (@() sim ('triggered'), 'ob_simulink:InvalidParameter', 'must inherit SampleTime');
+  endfor
+endfunction
+
+function checked = reset_clocks (accelerate)
+  % Simulink R2026b. A rising reset at 1 s clears the delay to -5
+  % without rewinding the sequence or clearing its between-hit value.
+  checked = 0;
+  new_system ('rst');
+  set_param ('rst', 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '3');
+  add_block ('simulink/Ports & Subsystems/Resettable Subsystem', 'rst/S');
+  delete_line ('rst/S', 'In1/1', 'Out1/1');
+  delete_block ('rst/S/In1');
+  add_block ('simulink/Sources/From Workspace', 'rst/S/F', 'VariableName', 'ext_sequence', ...
+             'Interpolate', 'off', 'OutputAfterFinalValue', 'Cyclic repetition');
+  add_line ('rst/S', 'F/1', 'Out1/1');
+  add_block ('simulink/Sources/Step', 'rst/T', 'Time', '1');
+  add_line ('rst', 'T/1', 'S/Reset');
+  add_block ('simulink/Sinks/Out1', 'rst/y');
+  add_line ('rst', 'S/1', 'y/1');
+  add_block ('simulink/Discrete/Unit Delay', 'rst/S/D', 'InitialCondition', '-5');
+  add_block ('simulink/Sources/Constant', 'rst/S/C', 'Value', '10');
+  add_block ('simulink/Sinks/Out1', 'rst/S/O', 'Port', '2');
+  add_line ('rst/S', 'C/1', 'D/1');
+  add_line ('rst/S', 'D/1', 'O/1');
+  add_block ('simulink/Sinks/Out1', 'rst/z', 'Port', '2');
+  add_line ('rst', 'S/2', 'z/1');
+  rates = {'0.5', '[0.5 0.25]', '-1'};
+  traces = [2 2 4 4 8 8 2 2 4 4 8 8 2;
+            0 2 2 4 4 8 8 2 2 4 4 8 8;
+            2 4 8 2 4 8 2 4 8 2 4 8 2];
+  % Repeat the offset case through a virtual boundary with timestamped
+  % data. Sampling at 0.75 must hold 4 through the reset at 1 s.
+  traces(end+1, :) = [0 2 2 4 4 8 8 16 16 16 16 16 16];
+  for k = 1:rows (traces)
+    if (k <= numel (rates))
+      set_param ('rst/S/F', 'SampleTime', rates{k});
+    else
+      delete_line ('rst/S', 'F/1', 'Out1/1');
+      delete_block ('rst/S/F');
+      add_block ('simulink/Ports & Subsystems/Subsystem', 'rst/S/V');
+      delete_line ('rst/S/V', 'In1/1', 'Out1/1');
+      delete_block ('rst/S/V/In1');
+      add_block ('simulink/Sources/From Workspace', 'rst/S/V/F', ...
+                 'VariableName', '[0 2; 0.5 4; 1 8; 1.5 16]', 'SampleTime', '[0.5 0.25]', ...
+                 'Interpolate', 'off', 'OutputAfterFinalValue', 'Holding final value');
+      add_line ('rst/S/V', 'F/1', 'Out1/1');
+      add_line ('rst/S', 'V/1', 'Out1/1');
+    endif
+    expected = [traces(k, :); -5 10 10 10 -5 10 10 10 10 10 10 10 10]';
+    out = sim ('rst');
+    assert (out.yout, expected);
+    checked += 1;
+    if (accelerate)
+      fast = sim ('rst', 'SimulationMode', 'accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (fast.yout, expected);
+      checked += 1;
+    endif
   endfor
 endfunction
 
