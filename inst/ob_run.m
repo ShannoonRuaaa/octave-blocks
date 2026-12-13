@@ -114,12 +114,7 @@ function result = ob_run (model, t, options = struct ())
   result.sample_hits = runtime.sample_hits;
   result.sample_times = runtime.rates;
   result.events = runtime.events;
-  result.values = cell (numel (t), numel (model.blocks));
-  for item = runtime.signal_map
-    if (numel (item.path) == 1 && ! isempty (item.outputs))
-      result.values(:, item.path) = values(:, item.outputs(1));
-    endif
-  endfor
+  result.values = ob_root_values (values, runtime.signal_map, numel (model.blocks));
   result.accelerated = false;
   result.accelerate_fallback = fallback;
 endfunction

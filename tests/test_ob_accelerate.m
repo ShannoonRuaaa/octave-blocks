@@ -35,6 +35,7 @@ function test_ob_accelerate ()
       assert(strcmp(getenv('TMPDIR'),before_tmp));
     unwind_protect_cleanup
       setenv('OB_ACCELERATOR_CACHE',cache);
+      if (any (strcmp (strsplit (path (), pathsep ()), spaced))), rmpath (spaced); endif
     end_unwind_protect
     cases += 1;
 
@@ -479,6 +480,10 @@ function cases = sample_models ()
   matrix.blocks(1).type = 'Constant'; matrix.blocks(1).value = [1 2; 3 4];
   matrix.blocks(2).type = 'Integrator'; matrix.blocks(2).value = zeros (2);
   add ('matrix_integrator', matrix, 0:0.25:2);
+  rectangular = matrix;
+  rectangular.blocks(1).value = reshape (1:12, 3, 4);
+  rectangular.blocks(2).value = zeros (3, 4);
+  add ('rectangular_integrator', rectangular, 0:0.25:2);
   step.blocks = [B('Step', [0.35 0 1], 'Step') B('Transport Delay', [0.2 -1], 'Delay') ...
                  B('Integrator', 0, 'Integrator') B('Scope', [], 'Scope')];
   step.edges = [1 2; 2 3; 3 4];

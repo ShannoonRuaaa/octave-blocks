@@ -169,12 +169,19 @@ result has the same fields, field order and value shapes as an interpreted
 run: `t`, root `values`, `flat_values`, `integration_steps`, `sample_hits`
 and `events`, plus the static fields (`order`, `signal_map`, `block_paths`,
 `compiled_model`, `inputs`, `sample_times`) taken from an initialized
-interpreted context. `test_ob_accelerate` (72 cases) checks every field and
-value against the interpreted run for eight of the nine benchmark cases
-(Mackey-Glass on shortened grids) and 46 further models (14 flat rk4, 9
-ode45, 17 typed, 5 with user Functions, and a delay feedback model that needs
-a capacity retry); the worst scaled error is 2.0e-16 (two ode45 models whose
-state is a 2-by-2 matrix; see the arithmetic note below) and 0 everywhere else.
+interpreted context. `test_ob_accelerate` compares fields and values against
+interpreted runs, including rectangular matrix states, nested subsystems,
+user Functions and a delay feedback model that needs a capacity retry.
+See the [validation history](VALIDATION.md) for dated results.
+
+**Result memory.** The MEX gateway writes one column per sample. Assembly
+reshapes each block's slice directly, avoiding an extra transpose of the
+entire numeric history. For a model with 480 numeric components and 20,000
+samples this removes a 76.8 MB temporary array of doubles. Both execution
+paths share the cell storage for `values` and `flat_values` when the root
+outputs map one-to-one in compiled order. Octave copies on write, so editing
+one view leaves the other unchanged. For a subsystem, `values` exposes the
+first output and leaves a cell empty when the block has no output.
 
 **Sample hits.** `sample_hits` is rebuilt from the root clock schedule
 (`private/ob_accelerate_hits.m`), which is the same in both runs: explicit

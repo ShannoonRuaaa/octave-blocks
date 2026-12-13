@@ -528,7 +528,8 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   count = numel (t);
   blocks = runtime.model.blocks;
   n = numel (blocks);
-  data = values';
+  % The gateway stores each sample in a column, with each matrix in
+  % column-major order. Reshape the block slice directly.
   flat_values = cell (count, n);
   cores = false (1, n);
   for id = 1:n
@@ -538,9 +539,9 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
     if (any (strcmp (blocks(id).type, {'Conditional Subsystem', 'Multiple Function'})))
       cores(id) = true;
     elseif (width == 1)
-      flat_values(:, id) = num2cell (data(:, columns));
+      flat_values(:, id) = num2cell (values(columns, :).');
     else
-      stacked = reshape (data(:, columns)', [shape count]);
+      stacked = reshape (values(columns, :), [shape count]);
       flat_values(:, id) = reshape (num2cell (stacked, [1 2]), count, 1);
     endif
   endfor
@@ -576,12 +577,7 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   result.sample_times = runtime.rates;
   result.events = runtime.events;
   if (! isempty (records)), result.events = [result.events records]; endif
-  result.values = cell (count, numel (model.blocks));
-  for item = runtime.signal_map
-    if (numel (item.path) == 1 && ! isempty (item.outputs))
-      result.values(:, item.path) = flat_values(:, item.outputs(1));
-    endif
-  endfor
+  result.values = ob_root_values (flat_values, runtime.signal_map, numel (model.blocks));
   % The same fields as an ob_run result (see ob_run).
   result.accelerated = true;
   result.accelerate_fallback = [];
