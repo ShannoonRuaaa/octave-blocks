@@ -422,10 +422,16 @@ zero crossings in **Settings** to locate gate events between output requests;
 see [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md).
 See [CONDITIONAL.md](CONDITIONAL.md) for state/output policies, sample clocks,
 matrix shapes, and current restrictions.
-**Inport** and **Outport** add numbered interface blocks; use **Edit** to change
-their port numbers. Port numbers of each kind must be unique and consecutive
-from 1 before a model can be saved or run. Ports may carry scalar or matrix
-signals. **Nested Demo** loads an oscillator with both states inside subsystems.
+**Inport** and **Outport** add numbered interface blocks. Use **Edit** to
+move a port within its numbered list. The other ports shift to make room.
+Parent wires stay on their numbered sockets, so moving a port can change
+which signal reaches it. Shape declarations and output policies move with
+the blocks. **Delete** removes the port's parent connections and shifts
+later sockets and their wires down together. At the root, deleting an
+input also removes its dataset. **Undo** restores the previous diagram.
+
+Ports may carry scalar or matrix signals. **Nested Demo** loads an
+oscillator with both states inside subsystems.
 
 A Subsystem block stores its child model in `block.value`; Inport and Outport
 blocks store their port number there:

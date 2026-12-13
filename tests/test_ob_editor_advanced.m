@@ -190,6 +190,36 @@ function test_ob_editor_advanced ()
     assert (numel (OB_TEST_ERRORS) == errors, 'Library... reported: %s', strjoin (OB_TEST_ERRORS, '; '));
     ob_validate_model (state.model);
     ob_simulink ('bdclose', 'all');
+
+    % Move an input, then delete the middle port. Parent wiring and shape
+    % constraints must change together, including across Undo.
+    delete (fig);
+    child.blocks = [B('Inport', 1, 'a') B('Inport', 2, 'b') B('Inport', 3, 'c')];
+    child.edges = zeros (0, 4);
+    child.port_shapes = {[2 1], [3 1]};
+    parent.blocks = [B('Constant', 1, 'u') B('Constant', [1;2], 'v') ...
+                     B('Constant', [1;2;3], 'w') B('Subsystem', child, 'Sub')];
+    parent.edges = [1 1 4 1; 2 1 4 2; 3 1 4 3];
+    fig = octave_blocks (parent); drawnow ();
+    click_block (fig, 4);
+    feval (get (fig, 'windowbuttonupfcn'), fig, []);
+    press_button (fig, 'Enter');
+    click_block (fig, 3);
+    feval (get (fig, 'windowbuttonupfcn'), fig, []);
+    OB_TEST_ANSWERS = {{'1'}};
+    press_button (fig, 'Edit');
+    moved = guidata (fig).model;
+    assert ([moved.blocks(4).value.blocks.value], [2 3 1]);
+    assert (moved.blocks(4).value.port_shapes, {[], [2 1], [3 1]});
+    click_block (fig, 1);
+    feval (get (fig, 'windowbuttonupfcn'), fig, []);
+    press_button (fig, 'Delete');
+    changed = guidata (fig).model;
+    assert (changed.edges, [1 1 4 1; 3 1 4 2]);
+    assert (changed.blocks(4).value.port_shapes, {[], [3 1]});
+    ob_validate_model (changed, true);
+    press_button (fig, 'Undo');
+    assert (guidata (fig).model, moved);
   unwind_protect_cleanup
     if (! isempty (fig) && isgraphics (fig)), delete (fig); endif
     set (0, 'defaultfigurevisible', previous);

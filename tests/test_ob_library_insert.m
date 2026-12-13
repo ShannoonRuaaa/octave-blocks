@@ -81,6 +81,28 @@ function test_ob_library_insert ()
     expect_id (@() ob_simulink ('library_block', 'simulink/Math Operations/Gain', 'G', 'NoSuchParam', '1'), ...
                'ob_simulink:UnknownParameter');
     expect_id (@() ob_simulink ('library_block', 42), 'ob_simulink:Usage');
+    % Deleting a root Inport shifts the surviving signal and its dimensions
+    % together, including after loading a native diagram from disk.
+    ob_simulink ('new_system', 'port_data');
+    ob_simulink ('add_block', 'simulink/Sources/In1', 'port_data/First');
+    ob_simulink ('add_block', 'simulink/Sources/In1', 'port_data/Second');
+    model = ob_simulink ('get_model', 'port_data');
+    model.port_shapes = {[1 1], [2 1]};
+    model.inputs = {ob_input_signal(0, 1), ob_input_signal(0, [2 3], [2 1])};
+    file = fullfile (tempname (), 'saved_data.mat');
+    mkdir (fileparts (file));
+    unwind_protect
+      ob_save_model (file, model, [0 1 0.1]);
+      ob_simulink ('load_system', file);
+      ob_simulink ('delete_block', 'saved_data/First');
+      remaining = ob_simulink ('get_model', 'saved_data');
+      assert (remaining.port_shapes, {[2 1]});
+      assert (remaining.inputs, model.inputs(2));
+      assert (remaining.blocks(1).value, 1);
+    unwind_protect_cleanup
+      if (exist (file, 'file')), unlink (file); endif
+      rmdir (fileparts (file));
+    end_unwind_protect
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
   end_unwind_protect

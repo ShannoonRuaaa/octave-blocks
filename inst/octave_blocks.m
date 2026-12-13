@@ -357,6 +357,9 @@ function ob_action (src, action, data)
           candidate_value = evalin ("base", answer{1});
           ob_validate_control_parameter (block.type, candidate_value);
           diagram.blocks(id).value = candidate_value;
+          if (any (strcmp (block.type, {'Inport', 'Outport'})))
+            diagram = ob_renumber_ports (diagram, id, current_value);
+          endif
         catch err
           errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
@@ -426,31 +429,17 @@ function ob_action (src, action, data)
       id = state.selected;
       if (id < 1), return; endif
       deleted = diagram.blocks(id);
-      if (strcmp (deleted.type, 'Outport') && isfield (diagram, 'execution') ...
-          && isfield (diagram.execution, 'initial_outputs') && iscell (diagram.execution.initial_outputs) ...
-          && deleted.value == numel (diagram.execution.initial_outputs))
-        % The per-port OutputWhenDisabled list shrinks with it.
-        if (isfield (diagram.execution, 'outputs') && iscell (diagram.execution.outputs) ...
-            && numel (diagram.execution.outputs) == numel (diagram.execution.initial_outputs))
-          diagram.execution.outputs(end) = [];
-        endif
-        diagram.execution.initial_outputs(end) = [];
-      endif
-      if (isempty (state.path) && strcmp (deleted.type, "Inport") ...
-          && isfield (diagram, "inputs") && iscell (diagram.inputs) ...
-          && isnumeric (deleted.value) && isscalar (deleted.value) ...
-          && isreal (deleted.value) && isfinite (deleted.value) ...
-          && deleted.value >= 1 && deleted.value == fix (deleted.value) ...
-          && deleted.value <= numel (diagram.inputs))
-        % Datasets belong to port numbers. Never shift another port's data.
-        diagram.inputs{deleted.value} = [];
-        while (! isempty (diagram.inputs) && isempty (diagram.inputs{end}))
-          diagram.inputs(end) = [];
-        endwhile
-      endif
       edges = ob_edges (diagram);
       rates = ob_sample_times (diagram);
       diagram.blocks(id) = [];
+      if (any (strcmp (deleted.type, {'Inport', 'Outport'})))
+        diagram = ob_remove_port (diagram, deleted);
+        if (! isempty (state.path))
+          kind = 'input';
+          if (strcmp (deleted.type, 'Outport')), kind = 'output'; endif
+          state.model = ob_drop_parent_ports (state.model, state.path, kind, deleted.value, deleted.value);
+        endif
+      endif
       if (isfield (diagram, "sample_times"))
         rates(id, :) = []; diagram.sample_times = rates;
       endif

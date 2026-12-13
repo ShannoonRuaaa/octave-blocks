@@ -1,5 +1,15 @@
 function test_ob_simulink_api ()
   test_path_cleanup = ob_test_setup ();
+  % Close all systems before the outer scope restores the Octave path,
+  % including when a command assertion throws.
+  unwind_protect
+    run_command_cases ();
+  unwind_protect_cleanup
+    ob_simulink ('bdclose', 'all');
+  end_unwind_protect
+endfunction
+
+function run_command_cases ()
   % Simulink-style command API: construction, parameters, hierarchy,
   % simulation outputs, persistence, and explicit unsupported cases.
   % test_ob_simulink_api_reference compares the same API with recorded
@@ -7,7 +17,6 @@ function test_ob_simulink_api ()
   here = fileparts (mfilename ('fullpath'));
   addpath (fullfile (fileparts (here), 'inst', 'simulink'));
   bdclose ('all');
-  cleanup = onCleanup (@() ob_simulink ('bdclose', 'all'));
   cases = 0;
 
   % Sources, an integrator and a root Outport.

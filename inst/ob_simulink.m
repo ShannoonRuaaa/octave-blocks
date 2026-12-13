@@ -1998,7 +1998,7 @@ function systems = delete_block (systems, path)
     diagram.simulink_ports = ports;
     diagram = set_mode (diagram, control_mode (ports), ports);
     model = ob_set_model_at (model, levels, diagram);
-    systems(index).model = drop_parent_ports (model, levels, 'input', port, port);
+    systems(index).model = ob_drop_parent_ports (model, levels, 'input', port, port);
     return;
   endif
   block = diagram.blocks(id);
@@ -2009,52 +2009,17 @@ function systems = delete_block (systems, path)
   diagram.edges = edges;
   if (isfield (diagram, 'sample_times')), diagram.sample_times(id, :) = []; endif
   if (any (strcmp (block.type, {'Inport', 'Outport'})))
-    % Renumber the remaining ports and the parent's wires, as Simulink does.
     number = block.value;
-    for k = find (strcmp ({diagram.blocks.type}, block.type))
-      if (diagram.blocks(k).value > number)
-        diagram.blocks(k).value -= 1;
-        meta = block_meta (diagram.blocks(k));
-        if (! isempty (meta))
-          diagram.blocks(k).simulink.Params.Port = num2str (diagram.blocks(k).value);
-        endif
-      endif
-    endfor
-    if (strcmp (block.type, 'Outport') && isfield (diagram, 'execution') ...
-        && isfield (diagram.execution, 'initial_outputs'))
-      diagram.execution.initial_outputs(number) = [];
-      if (isfield (diagram.execution, 'outputs') && iscell (diagram.execution.outputs) ...
-          && number <= numel (diagram.execution.outputs))
-        diagram.execution.outputs(number) = [];
-      endif
-    endif
+    diagram = ob_remove_port (diagram, block);
     model = ob_set_model_at (model, levels, diagram);
     if (! isempty (levels))
       kind = 'input'; if (strcmp (block.type, 'Outport')), kind = 'output'; endif
-      model = drop_parent_ports (model, levels, kind, number, number);
+      model = ob_drop_parent_ports (model, levels, kind, number, number);
     endif
   else
     model = ob_set_model_at (model, levels, diagram);
   endif
   systems(index).model = model;
-endfunction
-
-function model = drop_parent_ports (model, levels, kind, first, last)
-  % Remove parent wires on ports FIRST..LAST of the subsystem at LEVELS and
-  % shift higher-numbered ports down.
-  parent = ob_model_at (model, levels(1:end-1));
-  id = levels(end);
-  edges = ob_edges (parent);
-  removed = last - first + 1;
-  if (removed <= 0), return; endif
-  if (strcmp (kind, 'input')), block_col = 3; port_col = 4; else block_col = 1; port_col = 2; endif
-  mine = edges(:, block_col) == id;
-  edges(mine & edges(:, port_col) >= first & edges(:, port_col) <= last, :) = [];
-  mine = edges(:, block_col) == id;
-  shift = mine & edges(:, port_col) > last;
-  edges(shift, port_col) -= removed;
-  parent.edges = edges;
-  model = ob_set_model_at (model, levels(1:end-1), parent);
 endfunction
 
 function [index, levels, id] = resolve_port_or_block (systems, path)
@@ -2268,43 +2233,11 @@ function systems = set_param (systems, path, varargin)
   diagram.blocks = ob_store_meta_block (diagram.blocks, id, block);
   diagram = realize_block (diagram, id);       % errors leave the system unchanged
   if (any (strcmp (block.type, {'Inport', 'Outport'})) && ! isequal (previous.blocks(id).value, diagram.blocks(id).value))
-    diagram = renumber_ports (diagram, id, previous.blocks(id).value);
+    diagram = ob_renumber_ports (diagram, id, previous.blocks(id).value);
     ob_validate_model (realize_model (diagram, false));
   endif
   systems(index).model = ob_set_model_at (model, levels, diagram);
   systems(index).dirty = true;
-endfunction
-
-function diagram = renumber_ports (diagram, id, old)
-  % Moving one In1/Out1 to another number shifts the ports in between by
-  % one, as Simulink does.  The parent's lines stay on their port numbers.
-  type = diagram.blocks(id).type; new = diagram.blocks(id).value;
-  ports = find (strcmp ({diagram.blocks.type}, type));
-  if (! isnumeric (new) || ! isscalar (new) || new != fix (new) || new < 1 || new > numel (ports))
-    error ('ob_simulink:InvalidParameter', 'set_param: %s Port must be an integer from 1 to %d', type, numel (ports));
-  endif
-  before = [diagram.blocks(ports).value]; before(ports == id) = old;
-  after = before;
-  if (old < new), shift = before > old & before <= new; after(shift) -= 1;
-  else shift = before >= new & before < old; after(shift) += 1; endif
-  after(ports == id) = new;
-  for k = find (after != before)
-    diagram.blocks(ports(k)).value = after(k);
-    if (! isempty (block_meta (diagram.blocks(ports(k)))))
-      diagram.blocks(ports(k)).simulink.Params.Port = num2str (after(k));
-    endif
-  endfor
-  if (strcmp (type, 'Outport') && isfield (diagram, 'execution') ...
-      && isfield (diagram.execution, 'initial_outputs'))
-    % Initial outputs belong to the Outport blocks, so they move with them.
-    initial = diagram.execution.initial_outputs;
-    diagram.execution.initial_outputs(after) = initial(before);
-    if (isfield (diagram.execution, 'outputs') && iscell (diagram.execution.outputs) ...
-        && numel (diagram.execution.outputs) == numel (initial))
-      policies = diagram.execution.outputs;
-      diagram.execution.outputs(after) = policies(before);
-    endif
-  endif
 endfunction
 
 function value = get_param (systems, path, name)
