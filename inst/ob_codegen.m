@@ -46,6 +46,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 ob_external_call (ob_accelerate's MEX gateway calls the
   %                 Octave function); the output shape is fixed and the
   %                 source does not compile without that host function
+  %   event_inventory true adds info.event_inventory, the typed exporter's
+  %                 event guard inventory (default false)
   %
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
@@ -66,14 +68,21 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   if (options.zero_crossings || ob_has_continuous_control(model))
     reject_typed (model, options);
-    info = ob_codegen_conditional (model, file, config, options); return;
+    [info, guards] = ob_codegen_conditional (model, file, config, options);
+    if (build.event_inventory), info.event_inventory = guards; endif
+    return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
   [order, edges, stateful] = ob_execution_order (flat);
   types = {flat.blocks.type};
   if (any (ismember (types, {'Conditional Subsystem', 'Multiple Function'})))
     reject_typed (model, options);
-    info = ob_codegen_conditional (model, file, config, options); return;
+    % Reuse this compile; nothing above has changed model or its results.
+    compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths}, ...
+                       'order', {order}, 'edges', {edges}, 'stateful', {stateful});
+    [info, guards] = ob_codegen_conditional (model, file, config, options, compiled);
+    if (build.event_inventory), info.event_inventory = guards; endif
+    return;
   endif
   if (adaptive && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                      && isa (options.maxstep, 'double')))
@@ -582,7 +591,7 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', []);
+                     'external_shapes', [], 'event_inventory', false);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
