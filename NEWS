@@ -33,8 +33,9 @@ can check the affected blocks and solvers.
     and ode23tb). Interpreted runs, C export and the accelerator change
     alike; C export refuses such a hold in a zero-crossing model with
     continuous subsystem controls (ob_codegen:Unsupported), where the
-    interpreter also refreshes it at every solver stop. For a Clock into a 0.25 s transfer into an Integrator, with
-    outputs every 0.05 s, the state at t = 1 is now 0.475 under ode4
+    interpreter also refreshes it at every solver stop. For a Clock into
+    a 0.25 s transfer into an Integrator, with outputs every 0.05 s, the
+    state at t = 1 is now 0.475 under ode4
     (0.375 in 1.0.0) and 0.483 under ode45 with a 0.04 s maximum step,
     as recorded in Simulink. ob_rate_transition marks the transfers it
     builds with the new field unprotected_transfer, so a model struct
