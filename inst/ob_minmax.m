@@ -4,7 +4,7 @@ function model = ob_minmax (func = 'min', inputs = 2)
 %
 %   MODEL = OB_MINMAX([FUNC[, INPUTS]]) outputs the element-wise minimum
 %   (FUNC = 'min', Simulink's default) or maximum (FUNC = 'max') of its
-%   INPUTS >= 2 input ports.  Scalar inputs expand against vector or matrix
+%   INPUTS input ports.  Scalar inputs expand against vector or matrix
 %   inputs, as in Simulink; non-scalar inputs must have the same size.  Do
 %   not mix a row with a column vector: the engine broadcasts them into a
 %   matrix of all element pairs, where Simulink's 1-D vectors pair element
@@ -21,7 +21,8 @@ function model = ob_minmax (func = 'min', inputs = 2)
 %
 %   Built as a cascade of native Gain/Sum/Switch comparisons for full
 %   Octave, strict C99 ob_codegen and ob_accelerate parity; each Switch
-%   registers a zero-crossing guard (Simulink's ZeroCross = on).
+%   registers a zero-crossing guard (Simulink's ZeroCross = on). INPUTS = 1
+%   uses vec and min or max Functions and registers no guards.
 %
 %   Inputs (all optional):
 %     func    'min' (default) or 'max', case-insensitive
@@ -30,7 +31,8 @@ function model = ob_minmax (func = 'min', inputs = 2)
 %   Outputs:
 %     model  virtual subsystem model (fields blocks, edges and execution)
 %            for the value of a Subsystem block: Inports 1..INPUTS are
-%            u1, u2, ..., Outport 1 is y.
+%            u1, u2, ... (a single Inport u when INPUTS = 1), Outport 1
+%            is y.
 %
 %   Example:
 %     % max(sin(t), cos(t), 0)

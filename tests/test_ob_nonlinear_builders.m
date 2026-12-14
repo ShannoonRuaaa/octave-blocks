@@ -93,10 +93,18 @@ function check_analytic ()
   assert (evaluate (ob_backlash (0, 0), {1.25}), 1.25);
   for period = [0 0.25]
     assert (evaluate (ob_backlash ([0 1 2], 0, period), {[2 -2 0.2]}), [2 -1.5 0]);
+    % A column width serves a column signal (an ob_mux output).
+    assert (evaluate (ob_backlash ([0; 1; 2], 0, period), {[2; -2; 0.2]}), [2; -1.5; 0]);
     assert (evaluate (ob_backlash ([0; 1; 2], 0, period), {2}), [2; 1.5; 1]);
     assert (evaluate (ob_backlash ([1 2], [1 -1], period), {0}), [0.5 -1]);
   endfor
   assert (evaluate (ob_backlash (0, 0, 0.25), {realmax}), realmax);
+  % Scalar width, nonzero initial output, positive offset: the held output
+  % is 0 before the first hit at 0.1 s, which then plays from y0 = 2
+  % (2 - (2 - 0.5) = 0.5) and holds until the next hit at 0.35 s.
+  blocks = [leaf('Constant', 0, 'u') leaf('Subsystem', ob_backlash (1, 2, 0.25, 0.1), 'B') leaf('Scope', [], 'y')];
+  r = ob_run (struct ('blocks', blocks, 'edges', [1 1 2 1; 2 1 3 1]), 0:0.05:0.2);
+  assert (ob_scope_data (r, 3)(:)', [0 0 0.5 0.5 0.5]);
 
   % MinMax: ties, scalar expansion, n = 4.
   assert (evaluate (ob_minmax ('max', 3), {1, [0 2 3], 2.5}), [2.5 2.5 3]);
@@ -210,6 +218,9 @@ function check_invalid ()
   % scalar held Quantizer interval with a vector signal (documented; the
   % expanded parameters work), and non-broadcastable MinMax inputs.
   assert_error (@() evaluate (ob_backlash (), {[1 2]}), 'match its state shape');
+  % A vector width fixes the orientation: a row width with a column signal
+  % broadcasts to 3x3 and stops at the internal Unit Delay.
+  assert_error (@() evaluate (ob_backlash ([0 1 2]), {[2; -2; 0.2]}), 'match its state shape');
   assert_error (@() evaluate (ob_quantizer (0.5, 0.25), {[1 2]}), 'match its state shape');
   assert (evaluate (ob_backlash (1, [0 0]), {[1 2]}), [0.5 1.5]);
   assert (evaluate (ob_quantizer ([0.5 0.5], 0.25), {[1.2 2]}), [1 2]);
@@ -312,6 +323,24 @@ function check_zero_crossings ()
   sampled = ob_run (harness (ob_backlash (widths, 0.3, 0.25, 0.1), source, false), 0:0.1:2, zc);
   assert (! isempty (inherited.events));
   assert (isempty (sampled.events));
+  % The inherited vector width (dynamic Dead Zone) equals, channel by
+  % channel, a scalar width (native Dead Zone) on the same input, with zero
+  % crossings on, while each channel crosses both band edges and reverses.
+  assert (! any (strcmp ({ob_backlash(widths).blocks.type}, 'Dead Zone')));
+  t_play = 0:0.1:6;
+  m = harness (ob_backlash (widths), source, false);
+  dynamic = ob_run (m, t_play, zc);
+  y = ob_scope_data (dynamic, numel (m.blocks));
+  scalar_events = 0;
+  for k = 1:numel (widths)
+    assert (any (strcmp ({ob_backlash(widths(k)).blocks.type}, 'Dead Zone')));
+    m = harness (ob_backlash (widths(k)), S(source.amplitude(k), 0), false);
+    scalar_run = ob_run (m, t_play, zc);
+    assert (isequal (y(:, k), ob_scope_data (scalar_run, numel (m.blocks))), ...
+            sprintf ('Backlash channel %d: dynamic and static Dead Zone differ', k));
+    scalar_events += numel (scalar_run.events);
+  endfor
+  assert (! isempty (dynamic.events) && scalar_events > 0);
   r = ob_run (harness (ob_logical_operator ('XOR', 2), [R(0.6, 0), R(0.6, pi/2)], false), t, zc);
   assert (numel (r.events), 0);
 endfunction
