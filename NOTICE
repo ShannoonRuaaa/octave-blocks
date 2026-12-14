@@ -4,4 +4,7 @@ Copyright (c) 2026 Shannon Ruan
 Combined distribution: GPL-3.0-or-later; see COPYING and LICENSE.
 Original MIT grants: retained in LICENSES/MIT.txt.
 Adapted solver copyright: (C) 2006-2026 The Octave Project Developers.
+SUNDIALS IDA (BSD-3-Clause, GPL-compatible) is not bundled; programs built
+from continuous ode15s C exports, and continuous ode15s accelerator builds,
+link a separately installed copy.
 Component provenance and generated-code notices: doc/LICENSING.md.

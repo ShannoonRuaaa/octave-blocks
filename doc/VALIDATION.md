@@ -12,7 +12,9 @@ conditional states, multiple outputs and registered events. It compares
 standalone CSV output, accelerated traces, step counts and event records.
 A host callback test checks recovery after a nonfinite input. These tests
 require IDA and its development headers. The stiff suite skips when Octave
-lacks IDA or the POSIX compiler cannot find the headers.
+lacks IDA or the POSIX compiler cannot find the headers, and prints a
+`SKIPPED:` line; with `OB_REQUIRE_IDA=1` (set by `tests/Run-Tests.ps1`) it
+fails instead.
 
 `DESCRIPTION` `Depends`
 names the oldest version listed here.
@@ -22,6 +24,15 @@ names the oldest version listed here.
 | 11.3.0 | Windows 11, GNU Octave installer (MinGW gcc 15.2.0, SUNDIALS) | passes | all 21 (entries below) |
 | 11.3.0 | WSL 2 Ubuntu 26.04.1, source build with SUNDIALS IDA, gcc 15.2.0 | passes, worst 8.3e-13 (C and accelerated) | all 20 non-editor (2026-11-24 entry) |
 | 11.1.0 | WSL 2 Ubuntu 26.04.1, Ubuntu's `octave` package (no SUNDIALS IDA), gcc 15.2.0 | passes, worst 8.3e-13 (C and accelerated) | 13 of 20; the other 7 stop only at `ode15s` cases |
+
+These rows record runs up to 2026-11-30 (`76e2c22` and earlier, when the
+Windows gate had 21 to 23 stages and the Linux runner 20 to 21). They
+predate the feature commits that the 1.0.0 line adds to `main`, including
+the stiff `ode15s` C and accelerator agreement suite, so none of these runs
+covers them. The 1.0.0 gate on the release commit is recorded in
+`tests/validation/v1.0.0/` of the tagged commit, with the current stage
+counts (23 on Windows, 21 non-editor on Linux) and, per platform, whether
+that suite ran or was skipped; this table is updated after the release.
 
 `ode15s` needs an Octave built with SUNDIALS IDA (`DESCRIPTION`
 `SystemRequirements`); without it `ob_run` raises
@@ -321,7 +332,7 @@ were run directly in `octave-cli` and bash (no full `Run-Tests.ps1` run).
 ## Advanced package integration — 2026-11-22
 
 All twenty required stages are covered by successful runs on the integrated
-Octave package. Portable [evidence](../tests/validation/pr4/README.md) includes
+Octave package. Portable [evidence](https://github.com/ShannoonRuaaa/octave-blocks/blob/main/tests/validation/pr4/README.md) includes
 machine-readable results, final source hashes, both runs' manifests and logs.
 
 The initial full run on `84c458e` passed seventeen stages. Three failed at
@@ -461,7 +472,7 @@ machine and are superseded by the 2026-11-30 remeasurement in
 medians, environment and raw samples in
 [tests/benchmarks/accelerator-20261130/](../tests/benchmarks/accelerator-20261130/)).
 The interpreter speed-up history is kept in
-[archive/RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md).
+[archive/RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md).
 
 ## Live Simulink parity — 2026-11-21
 
@@ -549,7 +560,7 @@ superseded before adopting the validated standard-library lookup adapter.
 Final Qt artifacts: `<TEMP>/octave-blocks-editor-eee29f3da33f4bac98b7d562b7c98bc8`.
 Expected throwing-listener errors and ill-posed algebraic test warnings occur
 inside intentional failure tests; the registered recovery assertions passed.
-See [BUILTIN_REVIEW.md](archive/BUILTIN_REVIEW.md) for accurate recommendations, installed
+See [BUILTIN_REVIEW.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/BUILTIN_REVIEW.md) for accurate recommendations, installed
 library availability, conditional backend proposals and measured scope.
 
 ## PR #2 audit verification — 2026-11-16
@@ -582,7 +593,7 @@ exit 0 and unchanged sources; `source-hashes.json` records SHA256 fingerprints.
 Each C stage prints its artifact directory. Final Qt artifacts:
 `<TEMP>/octave-blocks-editor-75bdfe052e824215af2a7ec6dbffef44`.
 This fresh run supersedes the earlier staged verification for the updated code.
-See [PR2_AUDIT.md](archive/PR2_AUDIT.md) for disputed findings, measurements and limits.
+See [PR2_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PR2_AUDIT.md) for disputed findings, measurements and limits.
 
 ## Event-enabled C milestone — 2026-11-14
 
@@ -647,7 +658,7 @@ The local full-gate/BIST logs are in
 `.validation-artifacts/performance-audit-20261113/`. C artifacts:
 `<TEMP>/octave-blocks-codegen-a7307632e8f0436e9225ce7e064e689e`; Qt log:
 `<TEMP>/octave-blocks-editor-fc58d1bebb2f48548702f9e0439b0918/editor.log`.
-See [OPTIMIZATION_AUDIT.md](archive/OPTIMIZATION_AUDIT.md) for measured results and
+See [OPTIMIZATION_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/OPTIMIZATION_AUDIT.md) for measured results and
 [benchmarks/README.md](../tests/benchmarks/README.md) for reproducible timing comparisons.
 
 The isolated publication branch `development/optimized-release`, based on `2ae43f3`
@@ -665,8 +676,10 @@ The documented, implemented feature set passed the complete application gate on
 Windows with GNU Octave 11.3.0, GCC 15.2.0, and PowerShell 7.6.9. The supplemental
 checks and live editor checks below also passed. This validates the exercised
 cases; it does not establish full Simulink compatibility or every possible model.
+The subsections below belong to this historical entry. The current gate is
+`tests/Run-Tests.ps1`, described in [RELEASING.md](RELEASING.md).
 
-## Results
+### Results
 
 | Check | Result |
 | --- | --- |
@@ -684,7 +697,7 @@ C compilation used `-std=c99 -O2 -Wall -Wextra -Werror`. The event-math
 harnesses test an unintegrated helper, separately from the 167 supported-export
 cases. They do not prove event-enabled model export.
 
-## Feature coverage
+### Feature coverage
 
 Each suite below passed in this run.
 
@@ -723,7 +736,7 @@ displayed solver, tolerance, maximum-step and zero-crossing fields. Running the
 default Time → Gain(2) → Scope model displayed the expected ramp from 0 at time 0
 to 20 at time 10.
 
-## Reproduce
+### Reproduce
 
 Run the complete gate from the repository folder with PowerShell 7:
 
@@ -751,7 +764,7 @@ The helper writes standalone checks for the generated event-math operations.
 `validation-out/` is ignored by Git. All commands must succeed; emitting source
 alone is not a passing compiler or runtime test.
 
-## Evidence retained locally
+### Evidence retained locally
 
 The scripts retained these artifact directories under the test machine's
 temporary directory. They are not included in the repository:
@@ -760,7 +773,11 @@ temporary directory. They are not included in the repository:
 - `<TEMP>/octave-blocks-editor-df4bdf7403cf45a89115e1c67a7a58de`: Qt editor log.
 - `<TEMP>/octave-blocks-supplemental-46bf057316f940e4944604eaabc82f5f`: fresh event-math C/executables and supplemental Octave log.
 
-## Known limits and experimental work
+### Known limits at that time (superseded)
+
+This list records 2026-11-11 and is out of date; event-enabled, adaptive
+and `ode15s` C export have since been added. Current limits are in
+[LIMITATIONS.md](LIMITATIONS.md).
 
 - Event-enabled and continuous-control C model export remain unsupported and
   explicitly rejected before replacing an existing output file.
@@ -786,4 +803,4 @@ temporary directory. They are not included in the repository:
 
 See [CODEGEN.md](CODEGEN.md), [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md),
 [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md) and
-[ADVANCED_PLAN.md](archive/ADVANCED_PLAN.md) for precise contracts and remaining work.
+[ADVANCED_PLAN.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/ADVANCED_PLAN.md) for precise contracts and remaining work.

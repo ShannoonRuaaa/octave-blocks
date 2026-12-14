@@ -19,6 +19,27 @@ function model = ob_discrete_fir (b, Ts = 0.1, x0 = 0, offset = 0, source = 'Dia
 %   uniform history it starts at sum(b)*x0. For Ts = 0 or -1 delays inherit the model
 %   step and the current tap has direct feedthrough.
 %
+%   Inputs (b is required):
+%     b           real finite coefficient vector; b(1) weights the current
+%                 sample.  With source 'Input port' only numel (b) is used
+%     Ts          sample period: Ts > 0 samples and holds the output, 0 or
+%                 -1 inherits the model step (default 0.1)
+%     x0          initial history: a finite scalar or a matrix of the
+%                 input shape (for frames, one value per channel), or a
+%                 cell vector of numel (b) - 1 such samples, newest first
+%                 (default 0)
+%     offset      sample-time offset, 0 <= offset < Ts; must be 0 when the
+%                 rate is inherited (default 0)
+%     source      'Dialog parameters' (default) or 'Input port'
+%     frame_size  [] for sample-based input (default) or [samples channels]
+%
+%   Outputs:
+%     model  virtual subsystem model (fields blocks, edges, execution and,
+%            for Ts > 0, sample_times; port_shapes for frames or an
+%            input port) for the value of a Subsystem block: Inport 1 is
+%            the input u, Inport 2 (source 'Input port') the weight
+%            column, Outport 1 the output y.
+%
 %   Example:
 %     difference = ob_discrete_fir ([1 -1], 0.05);
 %     m.blocks = struct ('type', {'Time', 'Subsystem', 'Scope'}, ...

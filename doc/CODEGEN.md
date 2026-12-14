@@ -1,8 +1,10 @@
 # Standalone C generation
 
-Adaptive ode45 exports include GPL-3.0-or-later solver code and retain upstream
-attribution. See [licensing and provenance](LICENSING.md) before distributing
-generated source or compiled output.
+Adaptive ode45 and continuous ode15s exports include GPL-3.0-or-later solver
+support code and retain upstream attribution; ode15s exports also link a
+separately installed SUNDIALS IDA library (BSD-3-Clause). See [licensing
+and provenance](LICENSING.md) before distributing generated source or
+compiled output.
 
 Event-runtime architecture and focused regression commands are described in
 [EVENT_CODEGEN_DEVELOPMENT.md](EVENT_CODEGEN_DEVELOPMENT.md). Current verification
@@ -402,6 +404,7 @@ check, and on any identifier missing from this table or from
 | `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
+| `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 
 ## C API
 

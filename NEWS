@@ -1,11 +1,10 @@
 Octave Blocks 1.0.0
 
- ** Standardize editor button and dialog titles and clarify the message
-    shown when conditional subsystems produce no Scope samples.
-
 The first stable release. doc/API.md marks the 1.x public API stable; the
 model file format, result fields and identified errors are covered by the
-versioning rules in doc/RELEASING.md.
+versioning rules in doc/RELEASING.md. Within 1.x, the default results of a
+supported model change only for a bug fix named in this file with the
+affected blocks or solvers.
 
 Since 0.3.0: stability contracts (versioned model files with
 fixtures from earlier releases, an API inventory with help text, identified
@@ -25,15 +24,202 @@ modeling utilities and examples, and make the editor's help reachable.
 Package layout checks now enforce unique function names, matching catalogs
 and available help.
 
+Since the 0.9.0 release candidate, 1.0.0 also ships the development line
+that followed it, as a maintainer exception to the 0.9.0 code freeze:
+sampled FIR and moving-average filters, From Workspace sampling and sources
+inside subsystems, resettable subsystems with continuous states and
+conditional children, ode45 and ode15s C export and acceleration for
+conditional and event models (ode15s also for flat models), single-input
+MinMax and Logical Operator reductions and per-channel Backlash widths.
+Models saved by 0.9.0 and earlier still load. Eight changes alter the
+results of models that 0.9.0 could run; they are the first entries below,
+marked "Changed results (bug fix)", so that 0.9.0 users can check the
+affected blocks.
+
+ ** Changed results (bug fix): in an enabled subsystem with inner clocks,
+    an Outport whose expression combines a clocked block (Unit Delay,
+    Discrete Integrator or Rate Transition with its own period) with a
+    Constant, or with a data port fed by a Constant, now updates only at
+    that block's hits, as in Simulink. 0.9.0 also updated it at every
+    body evaluation, so an activation between two clock ticks published
+    the expression of the block's initial condition instead of holding
+    the Outport's value (its InitialOutput before the first hit).
+    Interpreted runs, C export and the accelerator change alike.
+
+ ** Changed results (bug fix): an Outport of an enabled subsystem fed by
+    a nested enabled subsystem whose output comes from a clocked Unit
+    Delay or Discrete Integrator now follows that inner clock and holds
+    its own InitialOutput until the first inner hit. 0.9.0 updated it at
+    every evaluation of the outer body. Interpreted runs, C export and
+    the accelerator change alike. The Simulink 26.2 references in
+    doc/CONDITIONAL.md cover such a wrapper inside a resettable parent.
+
+ ** Changed results (bug fix): Enabled and Triggered subsystems with
+    continuous controls treat Enable and Trigger reaching zero at the
+    same instant as Simulink does. When both rise from negative values
+    to exactly zero, the trigger can fire once, when Enable becomes
+    positive; with a falling Trigger and rising Enable, a departure after
+    a shared zero plateau longer than 1e-11*max(1,|t|) seconds is a new
+    edge. Interpreted runs, C export and the accelerator change alike.
+
+ ** Changed results (bug fix): a sampled Backlash (ob_backlash, or the
+    command API's Backlash with SampleTime [T offset]) with a positive
+    offset now outputs 0 before its first sample hit, as recorded in
+    Simulink 26.2, instead of InitialOutput. InitialOutput remains the
+    play state used at the first hit, so blocks without an offset or
+    with InitialOutput 0 are unchanged. Command-API models re-evaluate
+    their parameters at sim and get the new behaviour. A Backlash
+    inserted with the editor's Library... button before 1.0.0 keeps the
+    subsystem it was built with, and so the old held value, until it is
+    deleted and inserted again (builder parameters cannot be re-edited in
+    the editor). A sampled Backlash
+    whose |u - y_prev| - width/2 exceeds realmax/2 no longer stops the
+    run with a non-finite discrete-input error.
+
+ ** Changed results (bug fix): sim reads signals(k).dimensions in
+    ExternalInput and From Workspace structures, which 0.9.0 ignored. A
+    scalar dimensions must equal the number of data columns, and [M N],
+    including [M 1], requires an M-by-N-by-T values array with time last,
+    as in Simulink; 0.9.0 read one row per time. Sparse values are
+    rejected. Invalid values or dimensions raise
+    ob_simulink:InvalidParameter instead of ob_simulink:UnsupportedFeature.
+
+ ** Changed results (bug fix): delete_block and set_param Port renumber
+    Inports and now move each root input dataset (model.inputs) and
+    declared port shape with its block; 0.9.0 left datasets at their old
+    numbers, so after the edit they could feed a different port.
+
+ ** Changed results (bug fix): accelerate = 'auto' and sim's accelerator
+    modes compile the models that C export now supports (see below),
+    where 0.9.0 interpreted them and recorded an accelerate_fallback.
+    Given a C compiler and, for continuous ode15s models, SUNDIALS IDA
+    headers and libraries, they return accelerated = true, and their
+    numerical outputs match interpreted runs within the tolerances in
+    doc/CODEGEN.md. Without SUNDIALS, 'auto' still falls back with
+    octave_blocks:accelerate_unavailable, and accelerate = true raises it.
+
+ ** Changed results (bug fix): when sim is given explicit output times
+    that reach outside StartTime/StopTime, ExternalInput and From
+    Workspace tables extrapolate over the interval actually simulated;
+    0.9.0 extrapolated them only over StartTime to StopTime.
+
+ ** New experimental builders ob_discrete_fir (direct-form FIR with
+    fixed or input-port weights, per-channel initial history and frame
+    input) and ob_moving_average (equal-weight sliding window) hold
+    their outputs between hits. add_block and the editor's Library...
+    button map simulink/Discrete/Discrete FIR Filter (CoefSource,
+    Coefficients, InitialStates, SampleTime, InputProcessing and the
+    Octave Blocks extension FrameSize) to ob_discrete_fir;
+    ob_moving_average has no library path. Both run interpreted, in C
+    export and in the accelerator, and are checked against Octave's
+    filter but not yet against Simulink traces. Exponential averaging,
+    automatic frame sizes and changing tap counts are not supported.
+
+ ** A model or native subsystem may declare model.port_shapes, a cell
+    vector of [rows cols] per Inport number ([] leaves a port
+    unconstrained). Simulation, C export and the editor's input dialog
+    reject a signal of another shape with octave_blocks:PortShape, naming
+    the port.
+
+ ** From Workspace accepts Interpolate 'off', a discrete SampleTime T or
+    [T offset], an inherited SampleTime -1 (required inside triggered
+    subsystems; elsewhere the clock is inferred from downstream
+    consumers, also across virtual subsystem ports), and
+    OutputAfterFinalValue 'Setting to zero' or, for untimed structures
+    (time = []) with a discrete clock and Interpolate 'off', 'Cyclic
+    repetition'; Extrapolation still requires interpolation. From
+    Workspace blocks may sit inside virtual, enabled, triggered and
+    resettable subsystems, where 0.9.0 raised
+    ob_simulink:UnsupportedFeature; a subsystem reset does not rewind
+    their playback.
+
+ ** ExternalInput and From Workspace structures accept matrix samples
+    (signals.dimensions = [M N] and an M-by-N-by-T values array) and
+    repeated timestamps, which encode jumps. ob_input_signal accepts
+    nondecreasing times, a fifth argument zero_after (zero after the last
+    sample) and a repeat_step field for cyclic zoh tables, and
+    ob_input_value honours both. Repeat grids may differ from
+    t(1) + k*repeat_step by rounding (0:0.1:0.3 with 0.1), and C export
+    and the accelerator start event searches at a zero_after input's
+    last sample from the zero that flows out of it. The editor's root
+    input dialog adds "After last sample: hold, zero or repeat T".
+
+ ** Resettable subsystems accept continuous Integrators, inner clocks
+    with their own periods, and enabled, triggered, combined or
+    resettable children, interpreted and in C export. A continuous Reset
+    port (execution.control = 'continuous' with zero crossings) resets
+    between output times, and continuous child controls may change
+    between the parent's samples. Parent Outports, Gains and Sums follow
+    the clocks of clocked child outputs. 0.9.0 required a sampled reset
+    and only virtual descendants.
+
+ ** C export and the accelerator run ode45 for models with conditional
+    subsystems, multiple-output Functions, zero crossings or continuous
+    controls, locating zero crossings at accepted steps, and ode15s for
+    these and for flat models. Continuous ode15s exports link
+    double-precision SUNDIALS IDA (tested with SUNDIALS 7 on Windows);
+    ob_codegen returns the linker flags in the new info.link_flags field
+    and the accelerator adds them. Generated ode15s code allocates solver
+    storage on the heap; RK4 and ode45 exports still do not. ob_codegen
+    no longer raises ob_codegen:UnsupportedSolver.
+
+ ** Single-input MinMax and Logical Operator blocks (Inputs = 1) reduce
+    all elements of their input to a scalar and now export to C;
+    ob_minmax (func, 1) and ob_logical_operator (op, 1) build them, and
+    the command API accepts Logical Operator Inputs = 1. NOT stays
+    elementwise. Reducing a matrix with a Logical Operator is an Octave
+    Blocks extension (Simulink R2026b rejects it). C export maps the
+    Function blocks vec, unary min, max and sum, and binary min and
+    max, so the Gain mode Matrix(K*u) (u vector) now exports too.
+
+ ** ob_backlash and the command API's Backlash accept a vector of
+    per-channel widths (BacklashWidth). A scalar InitialOutput expands to
+    the width's shape, and a nonscalar InitialOutput must have the same
+    shape. A nonscalar width or InitialOutput fixes the signal's
+    orientation: use a column width such as [0;0.5;1] for a Mux output.
+    Vector widths run in Octave, strict C99 export and ob_accelerate and
+    are checked against three Simulink 26.2 traces.
+
+ ** Port edits in the editor follow Simulink. Deleting an Inport or
+    Outport, or giving it a new number, renumbers the other ports of its
+    diagram and moves their shapes, output policies and, at the root,
+    saved input datasets with them; 0.9.0 left the other ports' numbers
+    unchanged. Deleting a port also shifts the parent's wires on later
+    ports, and Undo restores the diagram. After renumbering, check the
+    parent's connections, since wires stay on numbered sockets.
+
+ ** ob_atomic_feedthrough (experimental) reports only the body's own
+    numbered ports, treats positive Transport Delays as breaking data
+    paths, and no longer counts a Limited Integrator's derivative input
+    as direct feedthrough (its reset input still is).
+
+ ** Faster editor and runs: selecting a block reuses verified snapshots
+    (9.2 ms instead of 34.4 ms per click with 10 blocks, 13.6 ms instead
+    of 72.6 ms with 40; doc/UI_PERFORMANCE.md), position-only drags skip
+    sample-time revalidation, conditional subsystems prepare child inputs
+    once per solver stage, and accelerated runs assemble results without
+    transposing the whole history.
+
+ ** Help: ob_backlash states the orientation rule for nonscalar widths,
+    ob_minmax documents INPUTS = 1 (one Inport, no zero-crossing guards),
+    and ob_input_value describes the hold before the first sample,
+    zero_after and repeat_step.
+
+ ** Release tooling: tools/Package-Release.ps1 refuses a -Version that
+    differs from DESCRIPTION at the packaged revision, and release archives
+    omit tests/validation. tests/Run-Tests.ps1 sets OB_REQUIRE_IDA=1, so a
+    missing SUNDIALS IDA fails the ode15s checks instead of skipping them,
+    and tests/run-tests-linux.sh refuses to run with OB_SKIP_ACCELERATOR
+    set.
+
  ** The command API maps Simulink's Zero-Order Hold (a Rate Transition hold
     at an explicit rate), Memory (an inherited-rate Unit Delay, in discrete
     models) and Delay (a chain of DelayLength Unit Delays).
 
  ** sim accepts LoadExternalInput and ExternalInput ([t u] matrices or
     structures with time) for root In1 ports, and add_block accepts From
-    Workspace; both feed linearly interpolated ob_input_signal tables.
-    Explicit sim output times set their extrapolation interval, including
-    times outside the model's StartTime/StopTime settings.
+    Workspace; both feed ob_input_signal tables, linearly interpolated by
+    default.
 
  ** DelayLength rejects non-finite values before constructing a delay chain.
 
@@ -41,8 +227,7 @@ and available help.
     its dialog parameters, built by the new ob_simulink ('library_block')
     command; ob_simulink ('library_paths') lists the paths.
 
- ** The help of every proposed stable function (doc/API.md candidates)
-    gives a usage line, its inputs, outputs and a runnable example, and
+ ** The help of every stable function in doc/API.md gives a usage line, its inputs, outputs and a runnable example, and
     ob_run documents every option and result field; test_ob_help_text
     enforces it.
 
@@ -85,9 +270,13 @@ and available help.
  ** Interpreted ode45 runs use the same Dormand-Prince algorithm as exported
     and accelerated C on every Octave version (it was limited to Octave
     11.3.0). test_ob_ode45_agreement checks interpreted, C and accelerated
-    ode45 against each other; it passes on Octave 11.3.0 (Windows, Linux)
-    and 11.1.0 (Linux). DESCRIPTION now depends on Octave >= 11.1.0;
-    ode15s needs an Octave built with SUNDIALS IDA.
+    ode45 against each other; it passed on Octave 11.3.0 (Windows, Linux)
+    and 11.1.0 (Linux) in the 0.9.0 release-candidate testing. DESCRIPTION
+    now depends on Octave >= 11.1.0; ode15s needs an Octave built with
+    SUNDIALS IDA.
+
+ ** Standardize editor button and dialog titles and clarify the message
+    shown when conditional subsystems produce no Scope samples.
 
 
 Octave Blocks 0.3.0

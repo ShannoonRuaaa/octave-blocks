@@ -43,7 +43,7 @@ to them.
 
 | API | Simulink block | Supported behavior and limits |
 | --- | --- | --- |
-| `ob_backlash(width, y0, Ts, offset)` | Backlash | Scalar or per-channel `width` sets the deadband. A vector width expands scalar `y0`. With scalar width, supply `y0` matching the signal shape. A sampled output holds zero until its first hit. With an inherited rate the state updates on the output grid. |
+| `ob_backlash(width, y0, Ts, offset)` | Backlash | Scalar or per-channel `width` sets the deadband. A vector width expands scalar `y0`. With scalar width, supply `y0` matching the signal shape. A nonscalar width or `y0` fixes the orientation: use a column width such as `[0; 0.5; 1]` for a column (`ob_mux`) signal; a row width with a column input stops the run at the internal Unit Delay. A sampled output holds zero until its first hit. With an inherited rate the state updates on the output grid. |
 | `ob_quantizer(q, Ts, offset)` | Quantizer | `q*round(u/q)` with a true division (half-way quotients round away from zero as in Simulink); `q` scalar or array; optional held sample time (the hold starts at `zeros(size(q))`). |
 | `ob_minmax(func, n)` | MinMax | Element-wise `min`/`max` of `n >= 2` inputs with scalar expansion. `n = 1` reduces every element to one minimum or maximum in Octave, C and MEX. |
 | `ob_saturation_dynamic()`, `ob_dead_zone_dynamic()` | Saturation Dynamic, Dead Zone Dynamic | Bounds as signals on ports `up`, `u`, `lo`, Simulink's priority when the bounds cross, scalar bounds expand; the dead zone never outputs −0. |
@@ -68,6 +68,8 @@ two updates per second. The [command API](SIMULINK_API.md) uses the same block p
 
 Set `InitialStates` to a scalar for uniform history or use one row per
 delay (newest first) and one column per channel of a column signal.
+Per-channel history requires a column input: a row or 1-D vector such as
+Constant `[4 1]` stops with a Unit Delay shape error, so use `[4;1]`.
 For three coefficients and two channels, `[5 6; 7 8]` and the flattened
 vector `[5 7 6 8]` both start with previous input `[5; 6]` and older
 input `[7; 8]`. In the native builder use `{[5;6], [7;8]}` for this history.
@@ -87,9 +89,11 @@ With an explicit period, the output holds between hits and starts at
 the delays use the model step and the current tap follows the input.
 
 For time-varying weights, set `CoefSource` to `Input port` and connect
-a coefficient column to port 2. Set `Coefficients` to a vector of the
-desired length. Octave Blocks uses its length to construct the delay line,
-so the number of taps must be known before simulation. For example,
+a coefficient column to port 2. A row or 1-D coefficient vector, such as a
+Constant with `Value` `[1 0 -1]`, is rejected with a port-shape error; use
+`[1;0;-1]`. Set `Coefficients` to a vector of the desired length. Octave
+Blocks uses its length to construct the delay line, so the number of taps
+must be known before simulation. For example,
 `ob_discrete_fir([0 0 0], 0.5, 0, 0, 'Input port')` accepts three weights.
 At each hit, the new weights multiply the current and stored samples.
 Before the first hit the output is zero. The same weights apply to every
@@ -106,7 +110,8 @@ because the generated subsystem stores dense convolution matrices.
 
 Frame and coefficient ports check the declared dimensions during simulation
 and C export. A scalar cannot stand in for a three-weight column or a
-multirow frame. A mismatch reports the port number and both dimensions.
+multirow frame. A mismatch raises `octave_blocks:PortShape` and reports the
+port number and both dimensions.
 Native subsystems can opt in by setting `model.port_shapes` to a cell vector
 indexed by Inport number. For example, `{[], [3 1]}` leaves port 1
 unconstrained and requires a 3-by-1 column on port 2. Omitted trailing
@@ -360,7 +365,7 @@ MATLAB session running part of the time):
 equivalent Simulink models. Medians of 7 warm `sim()` runs take 0.10–0.14 s,
 and 0.026–0.046 s with Fast Restart (`simulink-benchmark-reference.json`).
 After the speed work the interpreter is roughly 25–165 times slower than warm
-`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) run D,
+`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md) run D,
 32–165 in the final gate of [VALIDATION.md](VALIDATION.md)). Warm accelerated
 calls (`ob_accelerate`) take 0.14–0.30 times Simulink's warm `sim()` time;
 the Mackey-Glass cases, whose production term is an `.m` Function called back

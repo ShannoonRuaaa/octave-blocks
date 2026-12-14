@@ -25,8 +25,9 @@ function gating = ob_conditional_gating (types, rates, edges, out_blocks, flat)
   %                and rates contributing to the same expression;
   %   port_every   per port, true when some path instead ends at a source
   %                that may change at every evaluation of the body (Inport,
-  %                Time, Integrator, inherited state, nested
-  %                conditional output, ...); such a port follows the body's
+  %                Time, Integrator, inherited state, a nested
+  %                conditional output that follows its own body, ...), or
+  %                no gate at all; such a port follows the body's
   %                own execution rate;
   %   shared       per port, the gate that drives it directly (through
   %                Outport/Inport copies only), or 0.  A gate driving

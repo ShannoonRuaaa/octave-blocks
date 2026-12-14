@@ -1,8 +1,7 @@
 # Model file format
 
-**Development schema; not fully tested. Verification on another machine is
-pending.** Octave Blocks saves MATLAB v7 binary MAT files with
-`ob_save_model` or the command API's `save_system`.
+Octave Blocks saves MATLAB v7 binary MAT files with `ob_save_model` or the
+command API's `save_system`.
 
 ## Top-level variables
 
@@ -15,8 +14,9 @@ pending.** Octave Blocks saves MATLAB v7 binary MAT files with
 
 Options include `solver` (`rk4`, `ode45`, `ode15s`), `reltol`, `abstol`,
 `maxstep`, `zero_crossings` and `accelerate` (`false`, `true`, `'auto'`).
-The schema marker is independent of the package version; these changes do
-not increment the current 0.3.0 release metadata or establish a 1.0 release.
+The schema marker is independent of the package version. 1.0.0 writes
+marker 1, and a model saved by any 1.x release loads in every later 1.x
+release ([RELEASING.md](RELEASING.md#version-numbers)).
 
 ## Loading and legacy normalization
 
@@ -33,12 +33,13 @@ with `ob_load_model:UnsupportedFormatVersion` before the model is inspected.
 
 Models saved by every earlier release load and reproduce their outputs:
 `tests/fixtures/models/` holds editor, conditional, multirate and `ode45`
-models saved by `v0.2.0-preview.1`, `v0.2.1-preview.1` and `v0.3.0` (plus a
-command-API model saved with `save_system` by 0.3.0), each with the Scope
-traces its release computed, and `test_ob_model_fixtures` compares them on
-every gate run (1e-12 relative for rk4 and discrete models, 10·RelTol for
-adaptive ones). The 0.9.0 release candidate adds its set, re-saved by 1.0.0
-as the reference for 1.x.
+models saved by `v0.2.0-preview.1`, `v0.2.1-preview.1`, `v0.3.0` and the
+0.9.0 release candidate (plus a command-API model saved with `save_system`
+by 0.3.0 and 0.9.0), each with the Scope traces its release computed, and
+`test_ob_model_fixtures` compares them on every gate run (1e-12 relative
+for rk4 and discrete models, 10·RelTol for adaptive ones). The 1.0.0 set,
+the reference for 1.x, is saved with the release
+([fixtures](../tests/fixtures/models/README.md)).
 
 ## Save replacement and limits
 

@@ -240,14 +240,17 @@ data. Checked by `test_ob_external_inputs`.
 ## Library blocks
 
 `add_block` accepts exactly the Simulink R2026b library paths below, plus
-`built-in/<BlockType>` for every BlockType listed. Runs of whitespace,
-including the newlines inside Simulink library names, compare as one space.
+`built-in/<BlockType>` for every BlockType listed except DiscreteFir. Runs
+of whitespace, including the newlines inside Simulink library names, compare
+as one space.
 Any other path errors like Simulink ("There is no block named ..."); a few
 known Simulink blocks that cannot be realized (Signal Builder, Bus Creator,
 Integrator, Second-Order Limited, ...) report that they are
 not supported instead. `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
-defaults are Simulink's (checked by `test_ob_simulink_api_reference`).
+defaults are Simulink's (checked by `test_ob_simulink_api_reference`; the
+Discrete FIR Filter path, added after 0.9.0, is not yet in that recorded
+reference).
 Parameter names are case-insensitive. The enumerated parameters of the
 0.3.0 blocks (MinMax `Function`, Logical and Relational `Operator`, Pulse
 Generator `PulseType`/`TimeSource`, Multiport Switch `DataPortOrder`,
@@ -279,7 +282,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
 | `Discrete/Discrete Transfer Fcn`, `Discrete State-Space` | DiscreteTransferFcn, DiscreteStateSpace | as above plus `SampleTime` (−1) | `ob_discrete_transfer_function`, `ob_discrete_state_space` |
-| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing (explicit `FrameSize` for frames) | `ob_discrete_fir` |
+| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, the Octave-only `FrameSize` ([]; required for frames) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form, not yet recorded in `simulink-api-reference.json`) |
 | `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits | `ob_pid_controller` |
 | `Lookup Tables/1-D Lookup Table` | Lookup_n-D | `BreakpointsForDimension1`, `Table`, `InterpMethod` (`Linear point-slope` or `Linear Lagrange`), `ExtrapMethod` (`Linear` default, or `Clip`) | `ob_lookup_table_1d` |
 | `Lookup Tables/Lookup Table` (legacy) | Lookup | `InputValues`, `Table`, `LookUpMeth` (`Interpolation-Extrapolation` or `Interpolation-Use End Values`) | `ob_lookup_table_1d` |
@@ -502,6 +505,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   the 2-by-3 matrix accepted by Octave Blocks. Backlash accepts scalar or
   vector `BacklashWidth`. A scalar `InitialOutput` expands to a vector width.
   For a vector input with scalar width, supply a matching vector `InitialOutput`.
+  The width's orientation must match the input: Mux outputs are columns, so
+  write `[0;0.5;1]` for them. A row width with a column input stops the run
+  with a Unit Delay shape error, which `sim` reports as
+  `ob_simulink:RoutingWidth` in a model with a Mux.
   Inherited Backlash updates on the output grid. A sampled block outputs
   zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
