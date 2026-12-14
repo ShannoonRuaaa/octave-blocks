@@ -117,6 +117,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     begin = boundaries(segment); finish = boundaries(segment + 1);
     h = finish - begin;
     initial = [];
+    shared = [];
     if (segment == 1), initial = initial0; endif
     if (segment > 1 && ! isempty (delays))
       % An interior boundary is not an accepted hit, so only its left limit
@@ -147,11 +148,17 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
       endif
-    % (The condition below also assigns packed, the scalar double state row.)
-    elseif (flat && ! isempty (program) && ! isempty (packed = scalar_row (states(flat_ids))))
+    % The condition below is scalar_row (states(flat_ids)) inlined, with the
+    % same tests in the same short-circuit order (flat_ids is nonempty here,
+    % since the isempty (ids) branch comes first).  It also assigns values,
+    % the integrator states, and packed, their scalar double state row.
+    elseif (flat && ! isempty (program) && all (cellfun ('isclass', (values = states(flat_ids)), 'double')) ...
+            && all (cellfun ('prodofsize', values) == 1) && ! issparse (packed = [values{:}]) && isreal (packed))
       accepted += 1;
-      states = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
-                           initial, begin, finish, h);
+      % shared is the step's endpoint evaluation, at finish with left_limit
+      % true; the left-limit record below reuses its Transport Delay outputs.
+      [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                     initial, begin, finish, h);
     elseif (flat)
       accepted += 1;
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
@@ -205,7 +212,15 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     if (! isempty (delays))
       % Record the left limit at the segment end; an accepted hit at this
       % time records the right limit, which preserves input discontinuities.
-      evaluated = evaluate (model, edges, order, program, plan, finish, states, true);
+      % After a packed step, states differs from the endpoint's stage only
+      % at the integrator ids (scalar doubles, never Transport Delay
+      % histories), and the time and left limit are the same, so the
+      % endpoint's delay outputs are the values ob_delay_output would return.
+      if (isempty (shared))
+        evaluated = evaluate (model, edges, order, program, plan, finish, states, true);
+      else
+        evaluated = ob_program_eval (program, plan.parameters, model, finish, states, true, [], shared);
+      endif
       states = record_delays (model, delays, states, evaluated, finish, 'left', plan);
     endif
   endfor
@@ -251,13 +266,17 @@ function row = scalar_row (values)
   endif
 endfunction
 
-function states = packed_rk4 (model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
+function [states, endpoint] = packed_rk4 (model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
   % The flat RK4 branch for scalar double states and a prepared program,
   % in one call: the same stage times, stage states and arithmetic, with the
   % evaluations made through ob_program_eval and flat_derivatives' fast
   % check inlined.  A stage whose derivatives are not all finite real full
   % double scalars takes flat_derivatives and flat_stage themselves, which
   % report the same first error or continue with the cell arithmetic.
+  % ENDPOINT is the last stage's evaluation (at FINISH, left limit true).
+  % The k3 evaluation reuses k2's Transport Delay outputs: the same time
+  % expression and left limit, and its stage differs from k2's only at the
+  % integrator ids, so every delay history is the same.
   if (isempty (initial))
     initial = ob_program_eval (program, parameters, model, begin, states, false, []);
   endif
@@ -286,7 +305,7 @@ function states = packed_rk4 (model, program, parameters, states, ids, routes, p
   else
     stage = states; stage(ids) = num2cell (packed + h / 2 * v2);
   endif
-  middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, []);
+  middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, [], middle);
   k3 = middle(routes);
   v3 = [];
   if (all (cellfun ('isclass', k3, 'double')) && all (cellfun ('prodofsize', k3) == 1))
