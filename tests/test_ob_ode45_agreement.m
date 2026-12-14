@@ -18,7 +18,7 @@ function test_ob_ode45_agreement (solver = 'ode45')
     elseif (! ispc ())
       % Distribution builds may have the runtime library without development headers.
       cc = strtrim (mkoctfile ('-p', 'CC'));
-      command = sprintf ('"%s" -E -x c -include ida/ida.h - </dev/null >/dev/null 2>&1', cc);
+      command = sprintf ('"%s" %s -E -x c -include ida/ida.h - </dev/null >/dev/null 2>&1', cc, host_flags ().cflags);
       if (system (command) != 0), reason = 'the SUNDIALS IDA headers are unavailable'; endif
     endif
     if (! isempty (reason))
@@ -179,14 +179,35 @@ function list = cases ()
 endfunction
 
 function compile_model (compiler, source, binary, libraries, mode)
-  build = @(flags) sprintf ('"%s" -std=c99 -O2 -Wall -Wextra -Werror %s "%s" %s -lm -o "%s"', ...
-                            compiler, mode, source, strjoin (flags), binary);
+  host = host_flags ();
+  build = @(flags) sprintf ('"%s" -std=c99 -O2 -Wall -Wextra -Werror %s %s "%s" %s %s -lm -o "%s"', ...
+                            compiler, host.cflags, mode, source, strjoin (flags), host.libs, binary);
   flags = libraries;
   [status, output] = system (build (flags));
   if (status && any (strcmp (flags, '-lsundials_core')))
     [status, output] = system (build (flags(! strcmp (flags, '-lsundials_core'))));
   endif
   assert (status == 0, '%s: C compilation failed:\n%s', source, output);
+endfunction
+
+% Host flags for standalone SUNDIALS builds (doc/CODEGEN.md, "Stiff ode15s
+% export"). Ubuntu's SUNDIALS is built with MPI: its headers include
+% <mpi.h> and the objects need the MPI library, so add the flags of the MPI
+% compiler wrapper. The accelerator links into Octave, which already has them.
+function host = host_flags ()
+  host = struct ('cflags', '', 'libs', '');
+  if (ispc ()), return; endif
+  host.cflags = strtrim (mkoctfile ('-p', 'CPPFLAGS'));
+  cc = strtrim (mkoctfile ('-p', 'CC'));
+  [~, defines] = system (sprintf ('"%s" %s -dM -E -x c -include sundials/sundials_config.h - </dev/null 2>/dev/null', cc, host.cflags));
+  if (isempty (regexp (defines, '#define SUNDIALS_MPI_ENABLED 1', 'once'))), return; endif
+  [status, cflags] = system ('mpicc --showme:compile 2>/dev/null');
+  [status_libs, libs] = system ('mpicc --showme:link 2>/dev/null');
+  if (status || status_libs)
+    error ('test_ob_ode45_agreement: SUNDIALS is built with MPI, but mpicc --showme cannot give its flags');
+  endif
+  host.cflags = strtrim ([host.cflags ' ' strtrim(cflags)]);
+  host.libs = strtrim (libs);
 endfunction
 
 function check_retry (folder, compiler, options)

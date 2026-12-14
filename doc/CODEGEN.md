@@ -665,8 +665,13 @@ disp (strjoin (info.link_flags))
 
 The generated file starts with a standalone build command. For a host build,
 place the flags from `info.link_flags` after the source or object files.
-The MEX accelerator adds them automatically. The tested configuration uses
-SUNDIALS 7 on Windows. For version 6 omit `-lsundials_core` (untested).
+The MEX accelerator adds them automatically. Ubuntu's SUNDIALS is built
+with MPI: its headers include `<mpi.h>` and its libraries need the MPI
+library, so a standalone build there compiles with `mpicc` or adds the
+flags `mpicc --showme:compile` and `mpicc --showme:link` print (the link
+flags after `info.link_flags`). The tested configurations use SUNDIALS 7
+with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
+`-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
 
 IDA solves the explicit model equations as a residual `y' - f(t,y)` with
