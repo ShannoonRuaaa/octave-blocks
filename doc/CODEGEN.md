@@ -874,3 +874,12 @@ progress, or a tick counter would lose integer precision. Sample periods are
 compiled constants. This is deterministic, single-thread numerical scheduling;
 multitasking data-integrity buffers, hardware scheduling, and the full Simulink
 Rate Transition latency policies are not yet generated.
+
+An unprotected continuous Rate Transition refreshes its direct continuous
+consumers at major steps ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
+The C step loop bounds each scheduled interval at `maxstep` from its start,
+as `ob_run` does; splits at Step times, input knots and Switch, Saturation or
+Dead Zone crossings do not move that bound. With continuous subsystem controls
+and `zero_crossings`, `ob_run` also refreshes the hold wherever a control stops
+the solver; C export refuses such a model with `ob_codegen:Unsupported`, and
+`ob_accelerate` reports it as unsupported.

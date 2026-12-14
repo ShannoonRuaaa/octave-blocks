@@ -1,6 +1,16 @@
 function [clocks, arithmetic] = ob_signal_clocks (model, edges)
   % Resolve stateless paths within one diagram. A constant has no clock
   % constraint (Inf). NaN denotes missing, ambiguous or cyclic inputs.
+  %
+  % Only Clock (Time), Integrator and Limited Integrator outputs, and From
+  % Workspace sources with SampleTime 0 (root Inports carrying WorkspaceRate
+  % metadata), count as continuous ([0 0]). Step, Sine Wave and Ramp
+  % (realized as subsystems), other root Inports and Function blocks stay
+  % unresolved (NaN),
+  % and so does every arithmetic block with such an input. ob_compile_model
+  % then keeps the 1.0 output-rate hold for that block; classifying more
+  % sources as continuous would change results without recorded Simulink
+  % traces (doc/MULTIRATE.md).
   n = numel (model.blocks);
   types = {model.blocks.type};
   clocks = NaN (n, 2);
@@ -11,7 +21,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges)
     block = model.blocks(id);
     if (explicit(id, 1) > 0)
       clocks(id,:) = explicit(id,:);
-    elseif (any (strcmp (block.type, {'Time', 'Integrator'})))
+    elseif (any (strcmp (block.type, {'Time', 'Integrator', 'Limited Integrator'})))
       clocks(id,:) = [0 0];
     elseif (strcmp (block.type, 'Constant'))
       clocks(id,:) = [Inf 0];
@@ -60,6 +70,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges)
       elseif (all (all (inputs == inputs(1,:))))
         clocks(id,:) = inputs(1,:);
       else
+        % Different discrete clocks: unresolved, so the output-rate hold.
         continue;
       endif
       tail += 1;

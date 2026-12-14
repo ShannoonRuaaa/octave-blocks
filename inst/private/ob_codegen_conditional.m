@@ -16,6 +16,13 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
   unit.link_flags = ob_c_solver_libraries (options.solver, unit.continuous_count > 0);
   [unit, clocks] = ob_c_clock_inventory (unit);
   unit.clock_inventory = clocks;
+  if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
+    % The interpreter refreshes such a hold at every stop of a continuous
+    % control (Step times, input knots, guard crossings); the C event loop
+    % reconciles there without a refresh.
+    error ('ob_codegen:Unsupported', ['ob_codegen: an unprotected Rate Transition hold refreshed at major steps ' ...
+           'is not exported with continuous subsystem controls; run the model interpreted']);
+  endif
   if (options.zero_crossings)
     [unit, guards] = ob_c_event_inventory (unit);
     unit = event_flow_units (unit);

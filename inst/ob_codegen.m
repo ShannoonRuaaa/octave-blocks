@@ -427,13 +427,23 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     add (sprintf ('  work.pending_valid[%d] = 1;', id-1));
     add (sprintf ('  for (size_t i = 0; i < %d; ++i) if (!isfinite(work.pending[%d+i])) return OB_NONFINITE;', sizes(id), state_offsets(id)));
   endfor
-  add ('  double start = work.time;', '  while (start < next_time) {', '    double end = next_time;');
+  % The major-step bound of an unprotected transfer counts from the last
+  % processed boundary, so Step and input-knot splits do not re-base it.
+  major_lines = ob_c_major_step (flat, options, 'ob_time_close', 'major_start');
+  major_update = {};
+  add ('  double start = work.time;');
+  if (! isempty (major_lines))
+    add ('  double major_start = start;');
+    major_update = {'      major_start = end;'};
+  endif
+  delay_update = strrep (major_update, '      ', '    ');
+  add ('  while (start < next_time) {', '    double end = next_time;');
   for id = explicit
     add (sprintf ('    const double tick%d = ob_tick_time(&work, %d);', id, id-1), ...
          sprintf ('    if (!isfinite(tick%d) || tick%d <= start) return OB_BAD_ARGUMENT;', id, id), ...
          sprintf ('    if (tick%d < end && !ob_time_close(tick%d, next_time, work.start_time)) end = tick%d;', id, id, id));
   endfor
-  lines = [lines ob_c_major_step(flat, options, 'ob_time_close')];
+  lines = [lines major_lines];
   if (! isempty (delays))
     % ob_runtime_integrate fixes all boundaries of a scheduled interval at its
     % start, from the delay histories recorded so far; ob_delay_interval
@@ -443,7 +453,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '    if (status != OB_OK) return status;', ...
          '    const int output = end == next_time;', ...
          '    status = ob_process_hits(&work, end, output, output);', ...
-         '    if (status != OB_OK) return status;', ...
+         '    if (status != OB_OK) return status;', delay_update{:}, ...
          '    start = end;', '  }');
   else
     add ('    const double scheduled_end = end;');
@@ -476,7 +486,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '    const int output = end == next_time;', ...
          '    if (end == scheduled_end) {', ...
          '      status = ob_process_hits(&work, end, output, output);', ...
-         '      if (status != OB_OK) return status;', '    } else { work.time = end; }', ...
+         '      if (status != OB_OK) return status;', major_update{:}, '    } else { work.time = end; }', ...
          '    start = end;', '  }');
   endif
   if (isempty (delays))

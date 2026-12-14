@@ -2,7 +2,7 @@
 
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
-[![Release: 1.0.0](https://img.shields.io/badge/release-1.0.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+[![Release: 1.1.0](https://img.shields.io/badge/release-1.1.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.1.0)
 [![GNU Octave](https://img.shields.io/badge/GNU%20Octave-11.3.0-0790c0)](https://octave.org/)
 [![License: GPL--3.0--or--later](https://img.shields.io/badge/license-GPL--3.0--or--later-2b8a65)](LICENSE)
 
@@ -12,10 +12,10 @@ functions and inspect scalar, vector or matrix signals in a Scope.
 Models use Octave Blocks' own `.mat` format. Simulink `.slx` and `.mdl`
 files cannot be opened.
 
-**Download Octave Blocks 1.0.0**
-· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.zip)
-· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.tar.gz)
-· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+**Download Octave Blocks 1.1.0**
+· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/octave-blocks-1.1.0.zip)
+· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/octave-blocks-1.1.0.tar.gz)
+· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.1.0)
 
 With GNU Octave 11.1 or newer and Qt installed, extract the ZIP, open
 Octave in the folder containing `ob_setup.m` and run the following.
@@ -67,12 +67,12 @@ See the [user guide](doc/USER_GUIDE.md) for input data and subsystem editing.
 
 ## Install as an Octave package
 
-Download the [1.0.0 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.tar.gz)
+Download the [1.1.0 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/octave-blocks-1.1.0.tar.gz)
 and run these commands in Octave from the download folder. Install once
 and repeat the load command in each new session.
 
 ```octave
-pkg install octave-blocks-1.0.0.tar.gz
+pkg install octave-blocks-1.1.0.tar.gz
 pkg load octave-blocks;
 octave_blocks();
 ```
@@ -101,7 +101,7 @@ deliberately take precedence over same-named functions on the path.
 
 ## What you can build
 
-| Capability | Available in 1.0.0 |
+| Capability | Available in 1.1.0 |
 | --- | --- |
 | Visual modeling | Selection and dragging, numbered ports, nested diagrams, undo/redo and persistence |
 | Simulation | RK4, Octave `ode45` and `ode15s`, explicit periods and offsets |

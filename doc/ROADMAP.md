@@ -1,11 +1,18 @@
-# Road to 1.0
+# Roadmap
 
-Status: **release in preparation**, reviewed 2026-12-14. The tag before
-1.0.0 is `v0.9.0`, the
+Status: **1.0.0 released; 1.1.0 in release preparation**, reviewed
+2026-12-14. 1.0.0 is tagged `v1.0.0` on the commit after its gate; the
+gate of the release commit `c29f11e` is recorded in
+`tests/validation/v1.0.0/`. The tag before it is `v0.9.0`, the
 [0.9.0 release candidate](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v0.9.0)
 (earlier tags are `v0.3.0`, `v0.2.1-preview.1` and `v0.2.0-preview.1`).
-`DESCRIPTION` and [NEWS](../NEWS) say 1.0.0, which is tagged on the commit
-after its gate ([RELEASING.md](RELEASING.md)).
+`DESCRIPTION` and [NEWS](../NEWS) now say 1.1.0, the first minor release
+of the 1.x line ([1.1.0](#110) below). It follows the same steps
+([RELEASING.md](RELEASING.md)): its gate is recorded in
+`tests/validation/v1.1.0/` of the commit tagged `v1.1.0`.
+
+The sections up to "Intermediate releases" record how 1.0 was reached and
+what it promises; the promises hold for every 1.x release.
 
 **Exception to the 0.9.0 code freeze.** The plan below accepted only bug and
 documentation fixes after 0.9.0. By maintainer decision, 1.0.0 is instead
@@ -71,15 +78,15 @@ semantics; later semantics ship in 1.x minor releases. Every remaining gap
 stays in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md), the detailed
 ledger, and on one user-facing limitations page.
 
-**Current evidence.** The last complete gate (23 Windows stages and 21
-Linux stages, 2026-11-30) ran on `76e2c22`. It is recorded in
-`tests/validation/v1.0.0/`, but that commit is no longer the release
-source. The only later entries in [VALIDATION.md](VALIDATION.md), dated
-2026-12-13, add Simulink traces for per-channel Backlash and single-input
-reductions; they are not a gate. Open release criteria: one uninterrupted
-gate on the 1.0.0 release commit, the 1.0.0 fixture re-save with the
-coverage the 0.9.0 set lacks, and passing CI runs for the commits `v0.9.0`
-and `v1.0.0` point at, linked from VALIDATION.md.
+**Current evidence.** The 1.0.0 gate ran on 2026-12-14 on the release
+commit `c29f11e` from fresh clones: all 23 Windows stages and the 21
+non-editor Linux stages passed, with `OB_REQUIRE_IDA=1`, and the package
+smoke test passed on Windows and Linux. It is recorded in
+`tests/validation/v1.0.0/`, which replaces the earlier 2026-11-30 record
+of `76e2c22`. The 1.0.0 fixture set, saved from `43e2b33`, is in
+`tests/fixtures/models/1.0.0/`. The remaining open criterion is passing CI
+runs for the commits `v0.9.0` and `v1.0.0` point at, linked from
+[VALIDATION.md](VALIDATION.md); they need the tags to be pushed.
 
 ## Release criteria
 
@@ -99,7 +106,8 @@ size (S/M/L/XL).
   scripts are committed under `tests/reference`. The reference suites assert
   the documented differences instead of claiming parity
   ([COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md)).
-- [ ] One uninterrupted all-pass gate on the release candidate commit.
+- [x] One uninterrupted all-pass gate on the release candidate commit
+  (`tests/validation/v1.0.0/`, release commit `c29f11e`).
   Acceptance:
   - `Run-Tests.ps1` also records the compiler version (`gcc --version`) and
     the `OB_SKIP_ACCELERATOR` value, refuses to run when that variable is set,
@@ -122,10 +130,11 @@ size (S/M/L/XL).
   the manifest, refuses to run while that variable is set, hashes
   `tests/reference/*.json`, and every release-criterion test except the
   smoke test runs in a stage (`Test-Launcher.ps1` as the `launcher` stage).
-  Open: the gate itself, on the 1.0.0 release commit of the post-freeze
-  line. `tests/validation/v1.0.0/` currently holds the 2026-11-30 gate of
-  `76e2c22`, which is no longer the release source; the R+1 commit replaces
-  its contents with the new manifest.
+  The gate ran on the 1.0.0 release commit `c29f11e` of the post-freeze
+  line on 2026-12-14: 23 Windows stages in one uninterrupted run with a
+  `Complete` manifest and 21 non-editor Linux stages, all exit 0. The
+  tagged commit's `tests/validation/v1.0.0/` holds the manifests, which
+  replaced the 2026-11-30 gate of `76e2c22`.
 - [x] Performance claims (remeasured 2026-11-30 in
   [CODEGEN.md](CODEGEN.md#accelerated-simulation) with
   `tests/benchmarks/accelerator-20261130/`; RUNTIME_PERFORMANCE.md is archived
@@ -251,7 +260,8 @@ size (S/M/L/XL).
   the current diagram intact, and saving writes a temporary file and renames
   it ([RELEASE_PLAN.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RELEASE_PLAN.md);
   `inst/ob_save_model.m`).
-- [ ] Versioned model files. Acceptance:
+- [x] Versioned model files ([fixtures](../tests/fixtures/models/README.md),
+  1.0.0 set saved from `43e2b33`). Acceptance:
   - `ob_save_model` writes `format_version`. `ob_load_model` migrates files
     without the field and rejects newer ones with an identified error.
   - Fixtures under `tests/fixtures/models/`: editor models saved by
@@ -275,10 +285,14 @@ size (S/M/L/XL).
   `v0.2.0-preview.1`, `v0.2.1-preview.1` and 0.3.0 with their outputs,
   reproduced exactly by `test_ob_model_fixtures` (release-contract stage).
   The 0.9.0 set (`tests/fixtures/models/0.9.0`, saved from `7c9c534`)
-  repeats the 0.3.0 models only. Open: the 1.0.0 set as the 1.x
-  reference, with the coverage required above (the 1.0 targets, a
-  discrete-only model, an `ode15s` model and a solver substitution), which
-  the 0.9.0 set lacks.
+  repeats the 0.3.0 models only. The 1.0.0 set, the 1.x reference, is in
+  `tests/fixtures/models/1.0.0/`: saved on 2026-12-14 from the release
+  preparation commit `43e2b33`, it adds the coverage the 0.9.0 set lacks
+  (the 1.0 targets, a discrete-only model, an `ode15s` model and a solver
+  substitution), and the 1.0.0 gate reproduced all 38 fixtures from the
+  five sets. 1.1.0 saves a further set with the content it adds (grouped
+  Multiport Switch indices, an automatic Rate Transition input rate and an
+  unprotected transfer).
 - [x] Frozen public API. Acceptance:
   - `doc/API.md` marks every function in `inst/`, `inst/simulink/` and
     `inst/examples/` as stable or experimental.
@@ -415,9 +429,11 @@ size (S/M/L/XL).
   RELEASING.md states both policies, and v0.2.0-preview.1, v0.2.1-preview.1
   and 0.3.0 (published 2026-11-30) each carry their archives and
   `SHA256SUMS.txt`; the 0.9.0 candidate's README linked its archives. The
-  README install instructions name `octave-blocks-1.0.0.tar.gz` at
-  `https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/`;
-  the links work once v1.0.0 is published with its archives.
+  1.0.0 archives were built from its release commit with their
+  `SHA256SUMS.txt` (`tests/validation/v1.0.0/`). The README install
+  instructions now name `octave-blocks-1.1.0.tar.gz` at
+  `https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/`;
+  the links work once v1.1.0 is published with its archives.
 
   **S**
 
@@ -512,6 +528,37 @@ orders it before 1.0.0. Full gates run on the desktop test machine only.
    `tests/validation` is `export-ignore`, so they have the same files as the
    tag's archive. Then merge the line into `main` without squashing or
    rebasing ([RELEASING.md](RELEASING.md)).
+   Done: the gate of `c29f11e` passed on 2026-12-14 and the evidence
+   commit is tagged `v1.0.0`.
+
+## 1.1.0
+
+1.1.0 is the current release line, prepared on `development/1.1.0` from
+`v1.0.0` and released by the same steps as 1.0.0, with its own fixture set
+and a gate recorded in `tests/validation/v1.1.0/`. It adds, within the
+1.x rules:
+
+- grouped Multiport Switch indices: `ob_multiport_switch`'s `indices`
+  argument and `keys` output, and the command API's `DataPortOrder`
+  `Specify indices` with `DataPortIndices` (default `{1,2,3}`, also given
+  to Multiport Switches saved by 1.0.0), matched against Simulink R2026b
+  ([SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink));
+- `OctaveInputSampleTime` `auto` for the command API's Rate Transition,
+  inferred from direct clocks and through Gain, Sum and Product, with
+  identified failures ([MULTIRATE.md](MULTIRATE.md#rate-transition));
+- the opt-in model parameter `OctaveMultiportDiagnostics`, which makes
+  `sim` apply Multiport Switch `DiagnosticForDefault` and raise or warn with
+  `ob_simulink:MultiportDefault`; the default `off` keeps 1.0.0's silent
+  routing;
+- identifiers for every error of `ob_multiport_switch`,
+  `ob_rate_transition` and the model compiler
+  (`octave_blocks:UnprotectedTransfer`);
+- three bug fixes that change results and are named in [NEWS](../NEWS):
+  unprotected continuous Rate Transitions refresh their direct continuous
+  consumers at major steps, `sim`'s automatic `MaxStep` is bounded for
+  models with such consumers, and `FixedStep` `auto` counts the output rate
+  of a deterministic slow-to-fast Rate Transition. All three follow
+  Simulink; the first is checked against recorded Simulink R2026b traces.
 
 ## After 1.0
 
@@ -536,10 +583,16 @@ unless noted.
   Multiport Switch
   execution-time diagnostics, enumerated indices and NaN controls, Integrator
   Second-Order options and its Limited variant, zero or per-element Transport
-  Delay times, and signal-width inference. Most are rejected with identified errors. Multiport
-  Switch `DiagnosticForDefault` Warning/Error is checked by `sim` after
-  execution on recorded samples in root and virtual diagrams. Signal
-  widths are declared and `sim` reports a mismatch.
+  Delay times, and signal-width inference. Most are rejected with
+  identified errors. Multiport Switch `DiagnosticForDefault`
+  Warning/Error is checked by `sim` after execution on recorded samples in
+  root and virtual diagrams only when the model parameter
+  `OctaveMultiportDiagnostics` is `on`. Signal widths are declared and
+  `sim` reports a mismatch.
+- **2.0:** turn `OctaveMultiportDiagnostics` on by default, so that `sim`
+  enforces Multiport Switch `DiagnosticForDefault` (library default
+  `Error`) as Simulink does. It stops models that route to the default
+  port today, so it waits for a major release; 1.x keeps `off`.
 - Fixed-step `ode1`/`ode2`/`ode3` with a matching `FixedStepAuto`. They need
   implementing in the interpreter, C and the accelerator; 1.0 keeps rejecting
   them and warns when `FixedStepAuto` runs RK4.
@@ -551,6 +604,14 @@ unless noted.
   Gain, Sum and Product. Extend propagation across subsystem ports and
   additional blocks. Investigate inherited output rates, discrete-to-continuous
   transfers and accepted adaptive steps within scheduled intervals.
+  Unprotected transfers refresh only direct consumers in the same diagram,
+  and only Clock, Integrator, Limited Integrator and From Workspace with
+  `SampleTime` 0 count as continuous sources; resolving consumers across
+  virtual subsystem ports or
+  classifying Step, Sine Wave, Ramp, root Inport and Function sources as
+  continuous would change results, so each needs recorded Simulink traces
+  and a NEWS bug-fix entry. Any other change of default ships as an opt-in
+  ([RELEASING.md](RELEASING.md#stable-results)).
 - Limited Integrator limits and ExternalReset located at events instead of at
   samples, and Transport Delay and Limited Integrator inside conditional
   bodies or zero-crossing runs (rejected today by

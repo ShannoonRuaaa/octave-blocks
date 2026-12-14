@@ -2,9 +2,11 @@
 
 The inventory below covers every installed function. **Stable** functions
 are the 1.x public API. **Experimental** functions and example topologies
-may change in any release. The 1.0 release gate is recorded in
-`tests/validation/v1.0.0/` of the tagged commit; earlier dated evidence is
-in [VALIDATION.md](VALIDATION.md).
+may change in any release. Each release gate is recorded in
+`tests/validation/v<version>/` of its tagged commit: the 1.0.0 gate in
+`tests/validation/v1.0.0/` of `v1.0.0`, and the 1.1.0 gate in
+`tests/validation/v1.1.0/` of `v1.1.0`. Earlier dated evidence is in
+[VALIDATION.md](VALIDATION.md).
 
 Within 1.x, stable functions keep their documented signatures, options and
 result fields, and their default numerical results change only for
@@ -36,6 +38,10 @@ A model may also carry `port_shapes`, an optional cell vector indexed by
 Inport number. A nonempty `[rows cols]` entry declares the shape that port
 accepts; a root dataset or an incoming signal of another shape raises
 `octave_blocks:PortShape` ([details](ADVANCED_EXTENSIONS.md)).
+Since 1.1.0 the child model that `ob_rate_transition` returns for an
+unprotected transfer (continuous input, integrity off) carries
+`unprotected_transfer = true`; models built by 1.0.0 lack it and keep the
+output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 
 ### `ob_run` result
 
@@ -195,6 +201,29 @@ release.
 | `set_param` | stable | `inst/simulink/` |
 | `sim` | stable | `inst/simulink/` |
 
+## Additions in 1.1.0
+
+Stable functions gained optional arguments, outputs and parameters only,
+so 1.0 calls keep working ([NEWS](../NEWS) lists every change):
+
+- `[model, keys] = ob_multiport_switch (n, order, default, indices)`:
+  `indices` (default `{}`) gives one integer group per data port with
+  `order` `'Specify indices'`; `keys` lists the control values that select
+  a data port.
+- The command API's Multiport Switch has the dialog parameter
+  `DataPortIndices` (default `{1,2,3}`) and accepts `DataPortOrder`
+  `Specify indices`; its Rate Transition accepts `OctaveInputSampleTime`
+  `auto`; the new model parameter `OctaveMultiportDiagnostics` (default
+  `off`) opts in to Multiport Switch `DiagnosticForDefault` checks by `sim`
+  ([SIMULINK_API.md](SIMULINK_API.md#model-configuration)).
+- The `compiled_model` of an `ob_run` result gains `major_holds`, the
+  private hold blocks of unprotected Rate Transitions
+  ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
+- New identifiers: `ob_simulink:MultiportDefault`, the
+  `ob_multiport_switch:` and `ob_rate_transition:` identifiers and
+  `octave_blocks:UnprotectedTransfer` (tables below and in
+  [SIMULINK_API.md](SIMULINK_API.md#error-identifiers)).
+
 ## Saved models
 
 [MODEL_FORMAT.md](MODEL_FORMAT.md) defines the version marker and legacy
@@ -225,8 +254,21 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
 | `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
+| `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen` or `ob_accelerate` compiles an unprotected Rate Transition subsystem that feeds an Integrator or continuous arithmetic but whose block list or wiring differs from what `ob_rate_transition` built, or whose internal hold has no positive output clock (1.1.0). |
+| `ob_multiport_switch:InvalidIndices` | `ob_multiport_switch` `indices` are invalid for `'Specify indices'`, or given with a contiguous order (1.1.0). |
+| `ob_multiport_switch:InvalidOrder` | `ob_multiport_switch` `data_port_order` is not an accepted value (1.1.0). |
+| `ob_multiport_switch:InvalidDefault` | `ob_multiport_switch` `default_port` is not an accepted value (1.1.0). |
+| `ob_rate_transition:Usage` | `ob_rate_transition` is called without both rates (1.1.0). |
+| `ob_rate_transition:InvalidRate` | An `ob_rate_transition` rate is malformed, inherited or a continuous output rate, or the rates have no common base period (1.1.0). |
+| `ob_rate_transition:Deterministic` | A deterministic `ob_rate_transition` has offsets or periods that are not integer multiples (1.1.0). |
+| `ob_rate_transition:InvalidSize` | `ob_rate_transition` `signal_size` is invalid or disagrees with `initial_condition` (1.1.0). |
+| `ob_rate_transition:InvalidFlag` | `ob_rate_transition` `deterministic` or `integrity` is not a logical scalar (1.1.0). |
 
 This list is not an exhaustive error contract. Some operations still raise
-unidentified errors. `sim` warns with `ob_simulink:SolverSubstituted` when
-it runs a model with continuous states on a substitute solver
-([limitations](LIMITATIONS.md)).
+unidentified errors, and `validateattributes` checks in the builders keep
+Octave's own identifiers. `sim` warns with `ob_simulink:SolverSubstituted`
+when it runs a model with continuous states on a substitute solver
+([limitations](LIMITATIONS.md)), and, with the model parameter
+`OctaveMultiportDiagnostics` `on`, with `ob_simulink:MultiportDefault` when
+a Multiport Switch whose `DiagnosticForDefault` is `Warning` selects its
+default port.

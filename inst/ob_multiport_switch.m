@@ -1,15 +1,31 @@
 function [model, keys] = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-based contiguous', default_port = 'Last data port', indices = {})
 % OB_MULTIPORT_SWITCH  Build a Simulink-style Multiport Switch subsystem.
-%   model = ob_multiport_switch (n_data_ports, data_port_order, default_port, indices)
+%   [model, keys] = ob_multiport_switch (n_data_ports, data_port_order,
+%                                        default_port, indices)
 %
-%   MODEL = OB_MULTIPORT_SWITCH([N[, ORDER[, DEFAULT[, INDICES]]]]) routes one of N >= 2
-%   data inputs to the output.  Inport 1 is the scalar control, Inports
-%   2..N+1 are the data inputs and, when DEFAULT is 'Additional data port',
-%   Inport N+2 is the default data input.
+%   [MODEL, KEYS] = OB_MULTIPORT_SWITCH([N[, ORDER[, DEFAULT[, INDICES]]]])
+%   routes one of N >= 2 data inputs to the output.  Inport 1 is the
+%   control, Inports 2..N+1 are the data inputs and, when DEFAULT is
+%   'Additional data port', Inport N+2 is the default data input.
 %
-%   For 'Specify indices', supply one group of integers per data port:
+%   With ORDER = 'Specify indices', INDICES gives one group of integers per
+%   data port (Simulink's DataPortIndices):
 %     ob_multiport_switch (3, 'Specify indices', 'additional', {[-3 2], 0, [-1 4]})
-%   Both -3 and 2 select the first port. Unlisted values use the default.
+%   A control whose truncation toward zero is in group k selects data port
+%   k: here -3 and 2 select the first port, 0 the second, -1 and 4 the
+%   third.  Rules:
+%     - N must equal the number of groups (at least two).  INDICES is a
+%       cell vector of groups, or a numeric vector with one index per port.
+%     - Each group is a nonempty vector of finite real integers with
+%       magnitude below flintmax; negative values and 0 are allowed.
+%     - An index may appear only once across all groups: duplicates within
+%       a group and overlaps between groups are rejected.
+%     - A truncated control that is in no group selects the default port
+%       (the last data port, or Inport N+2 with 'Additional data port').
+%   INDICES is used only with 'Specify indices'; passing nonempty INDICES
+%   with a contiguous ORDER is an error.  Errors in the index groups carry
+%   the identifier ob_multiport_switch:InvalidIndices; a non-integer N keeps
+%   the identifier of Octave's validateattributes.
 %
 %   Contiguous ORDER is 'One-based contiguous' (default) or 'Zero-based contiguous'
 %   (also 'one-based'/'zero-based', or a logical scalar that is true for
@@ -32,27 +48,33 @@ function [model, keys] = ob_multiport_switch (n_data_ports = 3, data_port_order 
 %   Differences from Simulink: DiagnosticForDefault = 'Error' (the library
 %   default) stops a Simulink simulation when the control leaves the data
 %   port range; this subsystem always behaves as 'None' and routes the
-%   default port. The sim command checks its own policy on recorded samples
-%   for root and virtual diagrams.
+%   default port. With the model parameter OctaveMultiportDiagnostics set
+%   to 'on', the sim command applies DiagnosticForDefault to recorded
+%   samples for root and virtual diagrams (doc/SIMULINK_API.md).
 %   A NaN control is rejected by ob_run (Switch inputs must be
 %   finite).  Inputs = 1 (Index Vector mode) is not
 %   supported.
 %
 %   Inputs (all optional):
 %     n_data_ports     number of data inputs N, an integer >= 2 (default 3)
-%     data_port_order  ORDER: 'One-based contiguous' (default) or
+%     data_port_order  ORDER: 'One-based contiguous' (default),
 %                      'Zero-based contiguous' or 'Specify indices'
 %     default_port     DEFAULT: 'Last data port' (default) or 'Additional
 %                      data port' (also 'last' or 'additional')
-%     indices          numeric vector or cell vector of disjoint integer groups
+%     indices          INDICES for 'Specify indices': a cell vector of N
+%                      disjoint integer groups, or a numeric vector of N
+%                      distinct integers (default {}, none)
 %
 %   Outputs:
 %     model  virtual subsystem model (fields blocks, edges and execution)
 %            for the value of a Subsystem block: Inport 1 is the control,
 %            Inports 2..N+1 the data inputs, Inport N+2 the default input
 %            (with 'Additional data port'), Outport 1 is y.
-%
-%     keys   optional vector of valid truncated controls for diagnostics
+%     keys   row vector of the truncated control values that select a data
+%            port rather than the default port: base + (0:N-1) for a
+%            contiguous ORDER (base 1 or 0), or the groups of INDICES
+%            concatenated in port order.  sim uses it for its
+%            DiagnosticForDefault check.
 %
 %   Example:
 %     % Control t selects 10, 20 or 30 (one-based; 30 outside 1 <= t < 4)
@@ -70,15 +92,24 @@ function [model, keys] = ob_multiport_switch (n_data_ports = 3, data_port_order 
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/multiportswitch.html
 
+  indexed = ischar (data_port_order) && strcmpi (strtrim (data_port_order), 'Specify indices');
+  if (indexed && isnumeric (n_data_ports) && isscalar (n_data_ports) && n_data_ports < 2)
+    % The command API passes one data port per DataPortIndices group.
+    error ('ob_multiport_switch:InvalidIndices', ...
+           'ob_multiport_switch: Specify indices needs at least two data ports, one index group each');
+  endif
   validateattributes (n_data_ports, {'numeric'}, {'scalar', 'real', 'finite', 'integer', '>=', 2}, ...
                       'ob_multiport_switch', 'n_data_ports');
   n = double (n_data_ports);
-  indexed = ischar (data_port_order) && strcmpi (strtrim (data_port_order), 'Specify indices');
   if (indexed)
     [keys, ports] = port_indices (indices, n);
     base = 1;
   else
     base = port_base (data_port_order);
+    if (! isempty (indices))
+      error ('ob_multiport_switch:InvalidIndices', ...
+             'ob_multiport_switch: indices apply only to data_port_order ''Specify indices''');
+    endif
     if (nargout > 1), keys = base + (0:n-1); endif
   endif
   additional = default_mode (default_port);
@@ -126,21 +157,27 @@ endfunction
 function [keys, ports] = port_indices (indices, n)
   if (isnumeric (indices) && isvector (indices)), indices = num2cell (indices); endif
   if (! iscell (indices) || ! isvector (indices) || numel (indices) != n)
-    error ('ob_multiport_switch: Specify indices requires one group per data port');
+    error ('ob_multiport_switch:InvalidIndices', ...
+           'ob_multiport_switch: Specify indices requires one group per data port');
   endif
   groups = cell (1, n);
   for k = 1:n
     group = indices{k};
-    validateattributes (group, {'numeric'}, {'nonempty','vector','real','finite','integer'}, ...
-                        'ob_multiport_switch', 'indices');
+    if (! isnumeric (group) || isempty (group) || ! isvector (group) || ! isreal (group) ...
+        || ! all (isfinite (group)) || any (group != fix (group)))
+      error ('ob_multiport_switch:InvalidIndices', ...
+             'ob_multiport_switch: indices group %d must be a nonempty vector of finite real integers', k);
+    endif
     groups{k} = full (double (group(:)'));
     if (any (abs (groups{k}) >= flintmax))
-      error ('ob_multiport_switch: index magnitude must be less than flintmax');
+      error ('ob_multiport_switch:InvalidIndices', ...
+             'ob_multiport_switch: index magnitude must be less than flintmax');
     endif
   endfor
   keys = [groups{:}];
   if (numel (unique (keys)) != numel (keys))
-    error ('ob_multiport_switch: indices must be unique across all groups');
+    error ('ob_multiport_switch:InvalidIndices', ...
+           'ob_multiport_switch: indices must be unique across all groups');
   endif
   ports = repelem (1:n, cellfun (@numel, groups));
 endfunction
@@ -185,24 +222,28 @@ function base = port_base (order)
     return;
   endif
   if (! ischar (order) || ! isrow (order))
-    error ('ob_multiport_switch: data_port_order must be ''One-based contiguous'', ''Zero-based contiguous'' or a logical scalar');
+    error ('ob_multiport_switch:InvalidOrder', ['ob_multiport_switch: data_port_order must be ' ...
+           '''One-based contiguous'', ''Zero-based contiguous'', ''Specify indices'' or a logical scalar']);
   endif
   switch (lower (strtrim (order)))
     case {'one-based contiguous', 'one-based'}, base = 1;
     case {'zero-based contiguous', 'zero-based'}, base = 0;
     otherwise
-      error ('ob_multiport_switch: data_port_order must be ''One-based contiguous'' or ''Zero-based contiguous''');
+      error ('ob_multiport_switch:InvalidOrder', ['ob_multiport_switch: data_port_order must be ' ...
+             '''One-based contiguous'', ''Zero-based contiguous'' or ''Specify indices''']);
   endswitch
 endfunction
 
 function additional = default_mode (port)
   if (! ischar (port) || ! isrow (port))
-    error ('ob_multiport_switch: default_port must be ''Last data port'' or ''Additional data port''');
+    error ('ob_multiport_switch:InvalidDefault', ...
+           'ob_multiport_switch: default_port must be ''Last data port'' or ''Additional data port''');
   endif
   switch (lower (strtrim (port)))
     case {'last data port', 'last'}, additional = false;
     case {'additional data port', 'additional'}, additional = true;
     otherwise
-      error ('ob_multiport_switch: default_port must be ''Last data port'' or ''Additional data port''');
+      error ('ob_multiport_switch:InvalidDefault', ...
+             'ob_multiport_switch: default_port must be ''Last data port'' or ''Additional data port''');
   endswitch
 endfunction

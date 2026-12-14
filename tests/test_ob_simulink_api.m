@@ -58,6 +58,12 @@ function run_command_cases ()
   set_param ('rtmode', 'StopTime', '3', 'Solver', 'ode4', 'FixedStep', '0.25');
   want = [5 5 5 0 0 0 0.75 0.75 0.75 1.5 1.5 1.5 2.25];
   assert (sim ('rtmode').yout(:)', want);
+  % FixedStep 'auto' (no continuous states) is the fundamental step: the
+  % explicit-rate deterministic transfer's 0.25 output rate counts with
+  % the slow 0.75, so tout has 13 samples over 3 s (1.0.0 took 0.75 and 5).
+  out = sim ('rtmode', 'FixedStep', 'auto');
+  assert (out.tout', 0:0.25:3, 1e-12);
+  assert (out.yout(:)', want);
   set_param ('rtmode/Transfer', 'OctaveInputSampleTime', '-1');
   assert (sim ('rtmode').yout(:)', [0 0 0 .75 .75 .75 1.5 1.5 1.5 2.25 2.25 2.25 3]);
   set_param ('rtmode/Transfer', 'OctaveInputSampleTime', 'auto');
@@ -135,6 +141,87 @@ function run_command_cases ()
   assert (out.yout(21, :), [1 .324785], 1e-10);
   close_system ('dualrate', 0);
   cases += 3;
+
+  % The automatic MaxStep bound applies only where compilation gives an
+  % unprotected transfer a major-step hold. An integrity-off continuous
+  % transfer that feeds only an Outport keeps the unbounded step of 1.0.0,
+  % even beside an unrelated Integrator.
+  new_system ('hb');
+  add_block ('simulink/Sources/Clock', 'hb/Clock');
+  add_block ('simulink/Signal Attributes/Rate Transition', 'hb/Hold', ...
+             'OctaveInputSampleTime', '0', 'OutPortSampleTime', '0.25', 'Integrity', 'off');
+  add_block ('simulink/Continuous/Integrator', 'hb/I');
+  add_block ('simulink/Sinks/Out1', 'hb/Held');
+  add_block ('simulink/Sinks/Out1', 'hb/Ramp');
+  add_line ('hb', 'Clock/1', 'Hold/1');
+  add_line ('hb', 'Hold/1', 'Held/1');
+  add_line ('hb', 'Clock/1', 'I/1');
+  add_line ('hb', 'I/1', 'Ramp/1');
+  set_param ('hb', 'StopTime', '2', 'Solver', 'ode45', 'FixedStep', '0.05');
+  [~, ~, options] = ob_simulink ('get_model', 'hb');
+  assert (options.maxstep, Inf);
+  out = sim ('hb');
+  assert (out.yout(21, :), [1 0.5], 1e-10);
+  % An Integrator fed by the transfer gets the hold and the 2 / 50 bound.
+  add_block ('simulink/Continuous/Integrator', 'hb/J');
+  add_block ('simulink/Sinks/Out1', 'hb/Integrated');
+  add_line ('hb', 'Hold/1', 'J/1');
+  add_line ('hb', 'J/1', 'Integrated/1');
+  [~, ~, options] = ob_simulink ('get_model', 'hb');
+  assert (options.maxstep, 2 / 50);
+  % save_system keeps MaxStep 'auto' rather than the computed bound, so the
+  % bound still follows StopTime after load_system and results are unchanged.
+  folder = tempname (); mkdir (folder);
+  save_system ('hb', fullfile (folder, 'hb_saved.mat'));
+  reference = sim ('hb');
+  load_system (fullfile (folder, 'hb_saved.mat'));
+  assert (get_param ('hb_saved', 'MaxStep'), 'auto');
+  [~, ~, options] = ob_simulink ('get_model', 'hb_saved');
+  assert (options.maxstep, 2 / 50);
+  loaded = sim ('hb_saved');
+  assert (loaded.tout, reference.tout);
+  assert (loaded.yout, reference.yout);
+  set_param ('hb_saved', 'StopTime', '4');
+  [~, ~, options] = ob_simulink ('get_model', 'hb_saved');
+  assert (options.maxstep, 4 / 50);
+  bdclose ('hb_saved'); close_system ('hb', 0);
+  confirm_recursive_rmdir (false, 'local'); rmdir (folder, 's');
+  cases += 2;
+
+  % Clock inference for OctaveInputSampleTime 'auto' needs a complete graph
+  % only to simulate. A model still being wired (a Sum with one input)
+  % renumbers its ports, saves, closes with a file name and reloads.
+  new_system ('wip');
+  add_block ('simulink/Sources/Clock', 'wip/Clock');
+  add_block ('simulink/Math Operations/Sum', 'wip/Add');
+  add_block ('simulink/Signal Attributes/Rate Transition', 'wip/Hold', ...
+             'OctaveInputSampleTime', 'auto', 'OutPortSampleTime', '0.25');
+  add_block ('simulink/Sinks/Out1', 'wip/Held');
+  add_block ('simulink/Sinks/Out1', 'wip/Time');
+  add_line ('wip', 'Clock/1', 'Add/1');
+  add_line ('wip', 'Add/1', 'Hold/1');
+  add_line ('wip', 'Hold/1', 'Held/1');
+  add_line ('wip', 'Clock/1', 'Time/1');
+  set_param ('wip', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '0.25');
+  assert_error (@() sim ('wip'), 'cannot infer the input rate');
+  set_param ('wip/Time', 'Port', '1');
+  assert (get_param ('wip/Held', 'Port'), '2');
+  folder = tempname (); mkdir (folder);
+  save_system ('wip', fullfile (folder, 'wip_saved.mat'));
+  set_param ('wip', 'Dirty', 'on');
+  close_system ('wip', fullfile (folder, 'wip_closed.mat'));    % save, then close
+  assert (! bdIsLoaded ('wip'));
+  load_system (fullfile (folder, 'wip_saved.mat'));
+  assert (get_param ('wip_saved/Hold', 'OctaveInputSampleTime'), 'auto');
+  load_system (fullfile (folder, 'wip_closed.mat'));
+  assert (get_param ('wip_closed/Hold', 'OctaveInputSampleTime'), 'auto');
+  assert (get_param ('wip_closed/Time', 'Port'), '1');
+  add_line ('wip_closed', 'Clock/1', 'Add/2');      % the complete Sum has a clock
+  out = sim ('wip_closed');
+  assert (out.yout, [(0:0.25:1)' (0:0.5:2)'], 1e-12);
+  bdclose ('wip_saved'); bdclose ('wip_closed');
+  confirm_recursive_rmdir (false, 'local'); rmdir (folder, 's');
+  cases += 1;
 
   % Signed sums, element-wise products, gains and a To Workspace log.
   new_system ('ops');
@@ -1129,8 +1216,6 @@ function run_command_cases ()
   assert (get_param ('rb/MS', 'Ports'), [4 1 0 0 0 0 0 0 0 0]);
   assert (get_param ('rb/Demux', 'Ports'), [1 2 0 0 0 0 0 0 0 0]);
   set_param ('rb', 'StopTime', '4', 'Solver', 'ode4', 'FixedStep', '0.25');
-  assert_error (@() sim ('rb'), '''rb/MS'' selected its default port at time 2');
-  set_param ('rb/MS', 'DiagnosticForDefault', 'None');
   out = sim ('rb', 'SaveFormat', 'StructureWithTime');
   t = out.tout; v = @(k) out.yout.signals(k).values;
   % Sample-based: 0.5 s samples, on for sample 1 of every 4 after a delay of 1.
@@ -1147,7 +1232,9 @@ function run_command_cases ()
   grouped = sim ('rb', 'SaveFormat', 'StructureWithTime');
   assert (grouped.yout.signals(2).values, 3 - 2 * ismember (fix (t), [0 3]) - (fix (t) == 2));
   set_param ('rb/MS', 'DiagnosticForDefault', 'Warning');
+  set_param ('rb', 'OctaveMultiportDiagnostics', 'on');        % opt-in checks
   warned = sim ('rb', 'SaveFormat', 'StructureWithTime');
+  set_param ('rb', 'OctaveMultiportDiagnostics', 'off');
   assert (warned.yout, grouped.yout);
   info = warned.SimulationMetadata.ExecutionInfo.WarningDiagnostics;
   assert (numel (info), 1);
@@ -1183,13 +1270,124 @@ function run_command_cases ()
     add_block ('simulink/Sources/Constant', sprintf ('vectorMS/Sub/D%d', k), 'Value', '[10;20]');
     add_line ('vectorMS/Sub', sprintf ('D%d/1', k), sprintf ('MS/%d', k+1));
   endfor
-  set_param ('vectorMS', 'StopTime', '1', 'FixedStep', '0.5', 'Solver', 'ode4');
+  set_param ('vectorMS', 'StopTime', '1', 'FixedStep', '0.5', 'Solver', 'ode4', ...
+             'OctaveMultiportDiagnostics', 'on');
   ok = sim ('vectorMS');
   assert (isempty (ok.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
   set_param ('vectorMS/U', 'Value', '[-0.5;2]');
-  assert_error (@() sim ('vectorMS', 'SimulationMode', 'accelerator'), ...
-                '''vectorMS/Sub/MS'' selected its default port at time 0 (control 2, element 2)');
+  assert_error_id (@() sim ('vectorMS', 'SimulationMode', 'accelerator'), 'ob_simulink:MultiportDefault', ...
+                   '''vectorMS/Sub/MS'' selected its default port at time 0 (control 2, element 2)');
+  % Without the opt-in the default port is routed silently, as in 1.0.0.
+  set_param ('vectorMS', 'OctaveMultiportDiagnostics', 'off');
+  quiet = sim ('vectorMS');
+  assert (isempty (quiet.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
   close_system ('vectorMS', 0);
+  cases += 1;
+
+  % OctaveMultiportDiagnostics ('off' by default) opts in to Multiport
+  % Switch DiagnosticForDefault. 1.x keeps the library default 'Error'
+  % stored but, like 1.0.0, routes a default-port selection silently
+  % unless the model parameter (or a sim option) turns the checks on.
+  new_system ('msdiag');
+  add_block ('simulink/Sources/Clock', 'msdiag/t');
+  add_block ('simulink/Signal Routing/Multiport Switch', 'msdiag/MS', 'Inputs', '2');
+  for k = 1:2
+    add_block ('simulink/Sources/Constant', sprintf ('msdiag/D%d', k), 'Value', num2str (k));
+    add_line ('msdiag', sprintf ('D%d/1', k), sprintf ('MS/%d', k+1));
+  endfor
+  add_block ('simulink/Sinks/Out1', 'msdiag/y');
+  add_line ('msdiag', 't/1', 'MS/1'); add_line ('msdiag', 'MS/1', 'y/1');
+  set_param ('msdiag', 'StopTime', '3', 'Solver', 'ode4', 'FixedStep', '0.5');
+  % One-based ports 1..2: controls 0 and 3 select the default (last) port.
+  routed = [2; 2; 1; 1; 2; 2; 2];
+  first = 'Multiport Switch ''msdiag/MS'' selected its default port at time 0 (control 0, element 1)';
+  assert (get_param ('msdiag', 'OctaveMultiportDiagnostics'), 'off');
+  assert (get_param ('msdiag/MS', 'DiagnosticForDefault'), 'Error');
+  out = sim ('msdiag');                               % 'off': silent
+  assert (out.yout, routed);
+  assert (isempty (out.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
+  assert_error_id (@() sim ('msdiag', 'OctaveMultiportDiagnostics', 'on'), 'ob_simulink:MultiportDefault', first);
+  assert (get_param ('msdiag', 'OctaveMultiportDiagnostics'), 'off');   % a sim option is not stored
+  set_param ('msdiag', 'OctaveMultiportDiagnostics', 'ON');
+  assert (get_param ('msdiag', 'OctaveMultiportDiagnostics'), 'on');
+  assert_error_id (@() sim ('msdiag'), 'ob_simulink:MultiportDefault', first);          % Error
+  set_param ('msdiag/MS', 'DiagnosticForDefault', 'Warning');
+  state = warning ('query', 'ob_simulink:MultiportDefault');
+  warning ('error', 'ob_simulink:MultiportDefault');
+  unwind_protect
+    assert_error_id (@() sim ('msdiag'), 'ob_simulink:MultiportDefault', first);        % the warning's identifier
+  unwind_protect_cleanup
+    warning (state.state, 'ob_simulink:MultiportDefault');
+  end_unwind_protect
+  quiet = warning ('off', 'ob_simulink:MultiportDefault');
+  warned = sim ('msdiag');                                                               % Warning
+  warning (quiet);
+  assert (warned.yout, routed);
+  info = warned.SimulationMetadata.ExecutionInfo.WarningDiagnostics;
+  assert (numel (info), 1);
+  assert (info.Diagnostic.message, first);
+  set_param ('msdiag/MS', 'DiagnosticForDefault', 'None');
+  out = sim ('msdiag');                                                                  % None
+  assert (out.yout, routed);
+  assert (isempty (out.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
+  assert_error_id (@() set_param ('msdiag', 'OctaveMultiportDiagnostics', 'sometimes'), ...
+                   'ob_simulink:InvalidParameter', 'OctaveMultiportDiagnostics must be on or off');
+  assert_error_id (@() sim ('msdiag', 'OctaveMultiportDiagnostics', 1), ...
+                   'ob_simulink:InvalidParameter', 'OctaveMultiportDiagnostics must be on or off');
+  assert (get_param ('msdiag', 'OctaveMultiportDiagnostics'), 'on');
+  % save_system keeps the setting; models saved without it (all 1.0.0
+  % files) load with 'off'.
+  set_param ('msdiag/MS', 'DiagnosticForDefault', 'Error');
+  folder = tempname (); mkdir (folder);
+  save_system ('msdiag', fullfile (folder, 'msdiag_on.mat'));
+  set_param ('msdiag', 'OctaveMultiportDiagnostics', 'off');
+  save_system ('msdiag', fullfile (folder, 'msdiag_off.mat'));
+  load_system (fullfile (folder, 'msdiag_on.mat'));
+  assert (get_param ('msdiag_on', 'OctaveMultiportDiagnostics'), 'on');
+  assert_error_id (@() sim ('msdiag_on'), 'ob_simulink:MultiportDefault', 'msdiag_on/MS');
+  load_system (fullfile (folder, 'msdiag_off.mat'));
+  assert (get_param ('msdiag_off', 'OctaveMultiportDiagnostics'), 'off');
+  assert (sim ('msdiag_off').yout, routed);
+  bdclose ('msdiag_on'); bdclose ('msdiag_off'); close_system ('msdiag', 0);
+  confirm_recursive_rmdir (false, 'local'); rmdir (folder, 's');
+  cases += 2;
+
+  % Multiport Switches saved by 1.0.0 have no DataPortIndices. Loading
+  % gives them the library default {1,2,3}, so get_param, set_param and
+  % 'Specify indices' work on them.
+  new_system ('ms10');
+  add_block ('simulink/Sources/Clock', 'ms10/t');
+  add_block ('simulink/Signal Routing/Multiport Switch', 'ms10/MS', 'DataPortOrder', 'Zero-based contiguous', ...
+             'Inputs', '2', 'DataPortForDefault', 'Additional data port');
+  for k = 1:3
+    add_block ('simulink/Sources/Constant', sprintf ('ms10/D%d', k), 'Value', num2str (k));
+    add_line ('ms10', sprintf ('D%d/1', k), sprintf ('MS/%d', k+1));
+  endfor
+  add_block ('simulink/Sinks/Out1', 'ms10/y');
+  add_line ('ms10', 't/1', 'MS/1'); add_line ('ms10', 'MS/1', 'y/1');
+  set_param ('ms10', 'StopTime', '4', 'Solver', 'ode4', 'FixedStep', '0.25');
+  [model, config, options] = ob_simulink ('get_model', 'ms10');
+  id = find (strcmp ({model.blocks.name}, 'MS'));
+  meta = model.blocks(id).simulink;
+  meta.Params = rmfield (meta.Params, 'DataPortIndices');
+  if (isfield (meta, 'SwitchKeys')), meta = rmfield (meta, 'SwitchKeys'); endif
+  model.blocks(id).simulink = meta;
+  folder = tempname (); mkdir (folder);
+  ob_save_model (fullfile (folder, 'ms_saved_1_0.mat'), model, config, options);
+  load_system (fullfile (folder, 'ms_saved_1_0.mat'));
+  assert (get_param ('ms_saved_1_0/MS', 'DataPortIndices'), '{1,2,3}');
+  assert (fieldnames (get_param ('ms_saved_1_0/MS', 'DialogParameters')), ...
+          fieldnames (get_param ('ms10/MS', 'DialogParameters')));
+  assert (get_param ('ms_saved_1_0', 'OctaveMultiportDiagnostics'), 'off');
+  out = sim ('ms_saved_1_0');
+  t = out.tout;
+  assert (out.yout, 1 + (fix (t) >= 1) + (fix (t) >= 2));
+  set_param ('ms_saved_1_0/MS', 'DataPortOrder', 'Specify indices', 'DataPortIndices', '{[0 3], 2}');
+  assert (get_param ('ms_saved_1_0/MS', 'DataPortIndices'), '{[0 3], 2}');
+  out = sim ('ms_saved_1_0');
+  assert (out.yout, 3 - 2 * ismember (fix (t), [0 3]) - (fix (t) == 2));
+  bdclose ('ms_saved_1_0'); close_system ('ms10', 0);
+  confirm_recursive_rmdir (false, 'local'); rmdir (folder, 's');
   cases += 1;
   % A sample-based pulse keeps its rate: FixedStep 'auto' takes it, and an
   % inherited Unit Delay downstream delays by one pulse sample.
@@ -1334,4 +1532,18 @@ function assert_error (callback, fragment)
     return;
   end_try_catch
   error ('expected an error containing "%s"', fragment);
+endfunction
+
+function assert_error_id (callback, identifier, fragment)
+  % assert_error that also checks the error identifier.
+  try
+    callback ();
+  catch err
+    if (! strcmp (err.identifier, identifier) || isempty (strfind (err.message, fragment)))
+      error ('expected %s error containing "%s"; got %s "%s"', identifier, fragment, ...
+             err.identifier, err.message);
+    endif
+    return;
+  end_try_catch
+  error ('expected a %s error containing "%s"', identifier, fragment);
 endfunction

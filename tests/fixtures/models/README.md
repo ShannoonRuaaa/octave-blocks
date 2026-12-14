@@ -72,3 +72,48 @@ make_fixtures.m lists the case names.
 - Where Octave lacks SUNDIALS IDA, `test_ob_model_fixtures` prints a
   `SKIPPED` line for `ode15s` fixtures. It fails instead when
   `OB_REQUIRE_IDA` is set, as `tests/Run-Tests.ps1` does.
+
+## The 1.1.0 set (to be saved)
+
+1.1.0 saves a further set, so that later 1.x releases also reproduce the
+model content that 1.1.0 adds. It is not in the repository yet. Like the
+1.0.0 set, it is saved on the desktop test machine with GNU Octave 11.3.0
+for Windows, whose SUNDIALS IDA the `ode15s` case needs, in a fresh clone
+of the commit just before the release commit R. The fixtures therefore
+come from the code that is released, and R changes only
+`tests/fixtures/models/` (doc/RELEASING.md). From a folder without
+`ob_setup.m`:
+
+```octave
+addpath ('/path/to/clone'); ob_setup ();
+addpath ('/path/to/clone/inst/private');
+addpath ('/path/to/clone/tests/fixtures/models');
+make_fixtures ('/path/to/clone/tests/fixtures/models/1.1.0', '1.1.0', true, true);
+```
+
+The set holds the 16 cases of the 1.0.0 set and three cases that
+make_fixtures.m adds for any release of 1.1.0 or later, all written by
+`save_system`:
+
+- `command_api_multiport_indices`: a ramp from −3 drives a Multiport
+  Switch with `DataPortOrder` `Specify indices`, `DataPortIndices`
+  `{[-3 2],0,[-1 4]}` and `DiagnosticForDefault` `None` (ode4, 0.25 s
+  steps, 8 s).
+- `command_api_auto_rate`: Clock → Gain 2 → Sum with a Constant 1 → Rate
+  Transition with `OctaveInputSampleTime` `auto`, a 0.25 s output and
+  initial condition 5, so the saved file holds the inferred transfer
+  (ode4, 0.05 s steps, 2 s).
+- `command_api_unprotected_rate`: Clock → Rate Transition with
+  `OctaveInputSampleTime` 0, a 0.25 s output and `Integrity` off →
+  Integrator, the unprotected transfer whose Integrator reads major-step
+  values (ode4, 0.05 s steps, 2 s).
+
+- The new cases have not run yet. If one fails, fix or drop it in
+  make_fixtures.m in a new preparation commit and save the set again from
+  that commit.
+- Sets of releases before 1.1.0 are produced exactly as before; the
+  three cases depend only on the release name passed to make_fixtures.m.
+
+In the same commit as the folder, add the `1.1.0` row to the table and
+rewrite this section in the past tense (saved from commit ..., Octave
+11.3.0, Windows).

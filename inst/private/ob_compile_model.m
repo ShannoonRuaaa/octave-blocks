@@ -115,8 +115,14 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
   endfor
   edges = ob_edges (model);
   if (any (unprotected))
+    % Direct consumers: the data input (port 1) of an Integrator or Limited
+    % Integrator, and arithmetic whose clock resolves to continuous. An
+    % arithmetic block with an unresolved (NaN) input clock, for example a
+    % Step, Sine Wave or Function input, keeps the 1.0 output-rate hold
+    % (see ob_signal_clocks). A Limited Integrator reset port keeps it too.
     [clocks, arithmetic] = ob_signal_clocks (model, edges);
-    major_consumer = strcmp ({model.blocks.type}, 'Integrator') | (arithmetic & clocks(:,1)' == 0);
+    integrators = ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'});
+    major_consumer = integrators | (arithmetic & clocks(:,1)' == 0);
     buffers = zeros (1, numel (model.blocks));
   endif
   for k = 1:rows (edges)
@@ -126,13 +132,14 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
     % output to sinks and inherited discrete math. Continuous consumers
     % share one major-step input, including sums with a continuous input.
     id = edge(1);
-    if (unprotected(id) && major_consumer(edge(3)))
+    if (unprotected(id) && major_consumer(edge(3)) && (! integrators(edge(3)) || edge(4) == 1))
       if (! buffers(id))
         child = model.blocks(id).value;
         if (! isequal ({child.blocks.type}, {'Inport', 'Rate Transition', 'Outport'}) ...
             || ! isequal (ob_edges (child), [1 1 2 1; 2 1 3 1]) ...
             || flat.sample_times(inputs{id}(1) + 1, 1) <= 0)
-          error ('ob_compile_model: unprotected Rate Transition requires the original builder wiring and a positive output clock');
+          error ('octave_blocks:UnprotectedTransfer', ['ob_compile_model: unprotected Rate Transition ' ...
+                 'requires the original builder wiring and a positive output clock']);
         endif
         hold_id = numel (flat.blocks) + 1;
         flat.blocks(hold_id) = flat.blocks(inputs{id}(1) + 1);

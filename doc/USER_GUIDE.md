@@ -45,12 +45,12 @@ compiler: Octave's `mkoctfile` and its compiler.
    editor, the accelerator and C compilation work without other tools.
 2. Start the Octave GUI once and finish its "Welcome to GNU Octave" wizard
    (see [Troubleshooting](#troubleshooting)).
-3. Download `octave-blocks-1.0.0.tar.gz` from the
-   [1.0.0 release](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+3. Download `octave-blocks-1.1.0.tar.gz` from the
+   [1.1.0 release](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.1.0)
    and install it in Octave:
 
    ```octave
-   pkg install '/path/to/octave-blocks-1.0.0.tar.gz';
+   pkg install '/path/to/octave-blocks-1.1.0.tar.gz';
    pkg load octave-blocks;
    octave_blocks ();
    ```
@@ -79,7 +79,7 @@ octave_blocks ();` does the same.
 2. Install and load the package as on Windows:
 
    ```octave
-   pkg install /path/to/octave-blocks-1.0.0.tar.gz
+   pkg install /path/to/octave-blocks-1.1.0.tar.gz
    pkg load octave-blocks
    ```
 

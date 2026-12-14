@@ -1,6 +1,6 @@
 # Limitations and workarounds
 
-This page lists the user-facing limits of Octave Blocks 1.0.0. Detailed
+This page lists the user-facing limits of Octave Blocks 1.1.0. Detailed
 feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md);
 dated evidence is in [VALIDATION.md](VALIDATION.md).
 
@@ -12,8 +12,11 @@ dated evidence is in [VALIDATION.md](VALIDATION.md).
 | Linux x86_64 | In the same runs, verified with Octave 11.3.0 (every non-editor stage, smoke test, CI in the pinned official image) and 11.1.0 (smoke test, ode45 agreement and the stages without `ode15s`). The editor is not verified on Linux. |
 | macOS | macOS: unverified. No platform claim is made. |
 
-The 1.0.0 gate is recorded with the release, in `tests/validation/v1.0.0/`
-of the tagged commit ([VALIDATION.md](VALIDATION.md#tested-octave-versions)).
+Each release gate is recorded with the release in the tagged commit: the
+1.0.0 gate (Windows and Linux with Octave 11.3.0, the smoke test also with
+11.1.0 on Linux) in `tests/validation/v1.0.0/`, and the 1.1.0 gate in
+`tests/validation/v1.1.0/`
+([VALIDATION.md](VALIDATION.md#tested-octave-versions)).
 
 The package depends on GNU Octave 11.1.0 or newer, the oldest version in
 [VALIDATION.md](VALIDATION.md#tested-octave-versions). With double settings,
@@ -58,7 +61,8 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
 | Buses and broader signal types | Full bus/type support is absent; use explicit numeric signals and Mux/Demux where appropriate. Relational/logical builders produce double 0/1. |
 | Fixed-step `ode1`/`ode2`/`ode3` | Rejected. Use `ode4` (RK4) or supported adaptive solvers. |
 | Other solver names | `ode23`/`ode113` map to `ode45`, `ode23s`/`ode23t`/`ode23tb` to `ode15s`, and `FixedStepAuto` to RK4; with continuous states `sim` raises `ob_simulink:SolverSubstituted` naming the solver that ran. Choose a supported solver to avoid the substitution. |
-| Rate Transition modes | `OctaveInputSampleTime = 'auto'` follows Gain, Sum and Product within one diagram. Conflicting discrete clocks, user subsystem boundaries and solver-internal steps remain outside this inference. |
+| Rate Transition modes | The command API's Rate Transition is a native sample-and-hold by default (`OctaveInputSampleTime` −1), because sample times are not propagated. Transfer modes need a positive `OutPortSampleTime` and an explicit input rate, or `OctaveInputSampleTime = 'auto'`, which follows Gain, Sum and Product within one diagram; conflicting discrete clocks, constant-only paths, Step, Sine Wave, Ramp, root Inport and Function sources and user subsystem boundaries need an explicit rate. `ob_rate_transition` always needs both rates. With integrity off and a continuous input, only direct Integrators, Limited Integrator data ports and continuous Gain/Sum/Product in the same diagram see major-step values, refreshed at outputs, sample hits and `maxstep` boundaries but not at solver-internal steps; other consumers see the output-rate hold. `sim` bounds the automatic `MaxStep` for such models; set `options.maxstep` for `ob_run`, `ob_codegen` and `ob_accelerate` ([MULTIRATE.md](MULTIRATE.md#rate-transition)). C export refuses such a hold in a model with continuous subsystem controls and `zero_crossings`. |
+| Multiport Switch default-port diagnostics | Off by default: `sim` routes a control outside the data ports to the default port silently, although `DiagnosticForDefault` stores Simulink's default `Error`. Set the model parameter `OctaveMultiportDiagnostics` to `on` to apply it to recorded samples of root and virtual-subsystem switches ([SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink)). Checks never stop a run early, and do not cover conditional bodies, direct builders or standalone C. |
 | Function-call and broader subsystem families | Not implemented; sampled/continuous enable, trigger and supported reset modes cover only their documented cases. |
 | Fcn expressions and the MATLAB Function block | An Fcn `Expr` must be a function name or `name(u)`, and MATLAB Fcn names a function; general expressions and MATLAB Function block code are unsupported. Write the expression as an `.m` function on the Octave path (C export maps only supported builtins). |
 | Zero-Order Hold and Memory | A Zero-Order Hold needs an explicit `SampleTime` (Simulink's inherited default is refused by `sim`); Memory runs only in models without continuous states. Use a Rate Transition or Unit Delay with an explicit period otherwise. |
@@ -69,7 +73,7 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
 | Nonfinite signals | The interpreter passes NaN and Inf to Scopes; C export and the accelerator stop on a nonfinite C-mapped signal (`octave_blocks:accelerate_runtime`, also under `'auto'`). Guard the signal (for example with Saturation) or run interpreted. |
 | Options rejected on existing blocks | `set_param` edits only blocks created by `add_block` (edit loaded editor models in the editor), and a subsystem's execution mode changes only by adding Enable, Trigger or Reset blocks. |
 | Dataset-like results in MAT files | Function handles must be removed and rebuilt with `ob_simulink('dataset', s)`, or use Octave binary/text serialization. |
-| Historical model compatibility | Models saved by 0.2.0-preview.1, 0.2.1-preview.1, 0.3.0 and 0.9.0 load and reproduce their outputs (`tests/fixtures/models`); the 1.0.0 set saved with the release is the 1.x reference ([fixtures](../tests/fixtures/models/README.md)). |
+| Historical model compatibility | Models saved by 0.2.0-preview.1, 0.2.1-preview.1, 0.3.0 and 0.9.0 load and reproduce their outputs (`tests/fixtures/models`); the 1.0.0 set, saved from the 1.0.0 release preparation, is the 1.x reference, and 1.1.0 adds a set with grouped Multiport Switch indices and automatic and unprotected Rate Transitions ([fixtures](../tests/fixtures/models/README.md)). Models that use `DataPortOrder` `Specify indices` or `OctaveInputSampleTime` `auto` need 1.1.0 or later. |
 
 ## Editor
 

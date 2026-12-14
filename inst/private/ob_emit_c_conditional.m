@@ -657,11 +657,13 @@ function lines = ob_emit_c_conditional (root, times)
       else add(sprintf('  for(size_t i=0;i<%d;++i)work.pending[%d+i]=work.state[%d+i]+dt*work.value[%d+i];',n,o,o,u.offsets(source)));endif
       add(sprintf('  for(size_t i=0;i<%d;++i)if(!isfinite(work.pending[%d+i]))return OB_NONFINITE;',n,o),sprintf('  work.pending_valid[%d]=1;',id-1));
     endfor
+    major='';if(adaptive),major=ob_c_major_step(u.flat,root.adaptive_options,'ob_clock_close','major_start');endif
+    mupd='';if(!isempty(major)),add('  double major_start=work.time;');mupd='major_start=end;';endif
     add('  double start=work.time;while(start<next_time){double end=next_time;', ...
         '    for(size_t i=0;i<OB_CLOCK_COUNT;++i){double hit=ob_clock_time(&work,i);', ...
         '      if(!isfinite(hit)||hit<=start)return OB_BAD_ARGUMENT;', ...
         '      if(hit<end&&!ob_clock_close(hit,next_time,work.start_time))end=hit;}');
-    if (adaptive), lines = [lines ob_c_major_step(u.flat, root.adaptive_options, 'ob_clock_close')]; endif
+    lines = [lines major];
     add('    const double scheduled_end=end;');
     if(u.has_continuous)
       emit_tree_boundaries(u,'work.','1');
@@ -671,7 +673,7 @@ function lines = ob_emit_c_conditional (root, times)
       add('    status=ob_eval(&work,end,work.state,work.value,1,NULL,NULL,&work,0.0,0,NULL);if(status!=OB_OK)return status;');
     endif
     add('    if(!isfinite(end)||end<=start)return OB_BAD_ARGUMENT;', ...
-        '    if(end==scheduled_end){const int output=end==next_time;status=ob_process_hits(&work,end,output,output);if(status!=OB_OK)return status;}', ...
+        ['    if(end==scheduled_end){const int output=end==next_time;status=ob_process_hits(&work,end,output,output);if(status!=OB_OK)return status;' mupd '}'], ...
         '    else {work.time=end;}start=end;', ...
         '  }*model=work;return OB_OK;}');
   endfunction
@@ -750,12 +752,14 @@ function lines = ob_emit_c_conditional (root, times)
       else add(sprintf('  for(size_t i=0;i<%d;++i)work.pending[%d+i]=work.state[%d+i]+dt*work.value[%d+i];',n,o,o,u.offsets(source)));endif
       add(sprintf('  work.pending_valid[%d]=1;',id-1),sprintf('  for(size_t i=0;i<%d;++i)if(!isfinite(work.pending[%d+i]))return OB_NONFINITE;',n,o));
     endfor
+    major='';if(adaptive),major=ob_c_major_step(u.flat,root.adaptive_options,'ob_time_close','major_start');endif
+    mupd='';if(!isempty(major)),add('  double major_start=work.time;');mupd='major_start=end;';endif
     add('  double start=work.time;while(start<next_time){double end=next_time;');
     for id=explicit
       add(sprintf('    double tick%d=ob_tick_time(&work,%d);if(!isfinite(tick%d)||tick%d<=start)return OB_BAD_ARGUMENT;',id,id-1,id,id), ...
         sprintf('    if(tick%d<end&&!ob_time_close(tick%d,next_time,work.start_time))end=tick%d;',id,id,id));
     endfor
-    if (adaptive), lines = [lines ob_c_major_step(u.flat, root.adaptive_options, 'ob_time_close')]; endif
+    lines = [lines major];
     add('    const double scheduled_end=end;');
     if(u.has_continuous)
       if(u.has_continuous_children),emit_tree_boundaries(u,'work.','1');
@@ -769,7 +773,7 @@ function lines = ob_emit_c_conditional (root, times)
       else add('    status=ob_integrate(&work,start,end,work.state);if(status!=OB_OK)return status;');endif
     endif
     add('    if(!isfinite(end)||end<=start){return OB_BAD_ARGUMENT;} const int output=end==next_time;', ...
-      '    if(end==scheduled_end){status=ob_process_hits(&work,end,output,output);if(status!=OB_OK)return status;}', ...
+      ['    if(end==scheduled_end){status=ob_process_hits(&work,end,output,output);if(status!=OB_OK)return status;' mupd '}'], ...
       '    else {work.time=end;} start=end;', '  }*model=work;return OB_OK;}');
   endfunction
 
