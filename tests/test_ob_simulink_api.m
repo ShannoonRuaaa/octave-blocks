@@ -84,8 +84,26 @@ function run_command_cases ()
   add_block ('simulink/Math Operations/Gain', 'rtmode/Gain');
   add_line ('rtmode', 'Clock/1', 'Gain/1');
   add_line ('rtmode', 'Gain/1', 'Transfer/1');
+  assert (sim ('rtmode').yout(:)', 0:.25:3);
+  % Wire backwards from the transfer through a sum and a gain. A constant
+  % imposes no clock. Changing to an incompatible discrete rate is ambiguous.
+  delete_line ('rtmode', 'Gain/1', 'Transfer/1');
+  delete_line ('rtmode', 'Clock/1', 'Gain/1');
+  set_param ('rtmode/Gain', 'Gain', '2');
+  add_block ('simulink/Math Operations/Sum', 'rtmode/Add');
+  add_block ('simulink/Sources/Constant', 'rtmode/Bias', 'Value', '1');
+  add_line ('rtmode', 'Add/1', 'Transfer/1');
+  add_line ('rtmode', 'Gain/1', 'Add/1');
+  add_line ('rtmode', 'Bias/1', 'Add/2');
+  add_line ('rtmode', 'Delay/1', 'Gain/1');
+  assert (sim ('rtmode').yout(:)', [5 5 5 15 15 15 1 1 1 2.5 2.5 2.5 4]);
+  delete_line ('rtmode', 'Bias/1', 'Add/2');
+  add_line ('rtmode', 'Producer/1', 'Add/2');
+  assert (sim ('rtmode').yout(:)', [5 5 5 14 14 14 .75 .75 .75 3 3 3 5.25]);
+  set_param ('rtmode/Producer', 'OutPortSampleTime', '0.5');
   assert_error (@() sim ('rtmode'), 'cannot infer the input rate');
-  cases += 9;
+  close_system ('rtmode', 0);
+  cases += 12;
 
   % A single continuous source drives both the logged staircase and the
   % derivative. The adaptive automatic bound is 2 / 50 seconds.
@@ -107,8 +125,16 @@ function run_command_cases ()
   set_param ('dualrate/Hold', 'Integrity', 'on');
   out = sim ('dualrate');
   assert (out.yout(21, :), [1 .375], 1e-10);
+  set_param ('dualrate/Hold', 'Integrity', 'off');
+  delete_line ('dualrate', 'Hold/1', 'I/1');
+  add_block ('simulink/Math Operations/Product', 'dualrate/Multiply');
+  add_line ('dualrate', 'Hold/1', 'Multiply/1');
+  add_line ('dualrate', 'Clock/1', 'Multiply/2');
+  add_line ('dualrate', 'Multiply/1', 'I/1');
+  out = sim ('dualrate', 'SimulationMode', 'accelerator');
+  assert (out.yout(21, :), [1 .324785], 1e-10);
   close_system ('dualrate', 0);
-  cases += 2;
+  cases += 3;
 
   % Signed sums, element-wise products, gains and a To Workspace log.
   new_system ('ops');

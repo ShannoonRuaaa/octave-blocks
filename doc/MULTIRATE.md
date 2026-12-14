@@ -119,19 +119,36 @@ contain the Unit Delay's initial output. Changing the producer period
 recomputes the transfer on the next run. The command API reads the
 direct source's declared clock, including a preceding Rate Transition or
 a sampled From Workspace block. Clock and continuous Integrator outputs
-supply a continuous rate. For an unknown source such as a Gain with an
-inherited rate, supply the input rate explicitly. Inference does not
-trace through algebraic blocks or across subsystem boundaries.
+supply a continuous rate. Inference follows Gain, Sum and Product in
+the same diagram, even if you add the downstream blocks first. Constants
+impose no timing constraint. Matching discrete periods and offsets pass
+through unchanged. A continuous input makes the arithmetic continuous.
+For incompatible discrete clocks, constant-only paths, unresolved
+feedback or a user subsystem boundary, specify the input rate explicitly.
 
-With continuous input and integrity off, the compiler gives direct
-Integrator consumers a shared hold that samples at output times,
-scheduled clock hits and finite adaptive `maxstep` boundaries. The public
-output keeps its declared clock for scopes, Outports and discrete
-consumers. A private update does not advance an inherited Unit Delay.
-This works in the interpreter, C export and accelerator. Placing a Gain
-or a subsystem boundary between the transfer and Integrator keeps the
-ordinary sampled path. Solver-internal adaptive steps do not independently
+With continuous input and integrity off, the compiler shares a hold
+among direct Integrators and arithmetic blocks with a continuous input.
+It samples at output times, scheduled clock hits and finite adaptive
+`maxstep` boundaries. The public output keeps its declared clock for
+scopes, Outports and discrete consumers. A private update does not advance
+an inherited Unit Delay. Solver-internal adaptive steps do not independently
 refresh the hold.
+
+The immediate consumer determines which value a branch receives. These
+examples use a Clock driving an unprotected 0.25 s transfer, a zero
+initial state, and 0.05 s output spacing. The table gives the Integrator
+output at one second in the recorded Simulink R2026b runs.
+
+| Path from transfer to Integrator | ode4 | ode45 with 0.04 s maximum step |
+| --- | ---: | ---: |
+| Gain of 2 | 0.75 | 0.75 |
+| Add constant 1 | 1.375 | 1.375 |
+| Add Clock | 0.975 | 0.983 |
+| Multiply by Clock | 0.320625 | 0.324785 |
+| Gain of 2, then add Clock | 1.25 | 1.25 |
+
+In the last row, the Gain consumes the sampled output. Adding the Clock
+later leaves that first branch sampled.
 
 For this transfer, `sim` uses the simulation span divided by 50 as the
 automatic adaptive bound, following the [Simulink duration rule](https://www.mathworks.com/help/simulink/gui/maxstepsize.html).

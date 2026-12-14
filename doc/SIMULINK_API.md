@@ -529,7 +529,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   scenario `followup`); write `[1;2]` and declare `Inputs` `[2 1]`; `Integrator, Second-Order` covers only its default options, and
   `Integrator, Second-Order Limited` is not supported. Rate Transition uses
   the native hold by default. Set a positive `OutPortSampleTime` and use
-  `OctaveInputSampleTime` = `auto` for a directly clocked source or give
+  `OctaveInputSampleTime` = `auto` for a declared clock or a clock inferred
+  through Gain, Sum or Product in the same diagram. Alternatively, give
   the input rate explicitly to use the Integrity/Deterministic modes
   described in [MULTIRATE.md](MULTIRATE.md#rate-transition).
 

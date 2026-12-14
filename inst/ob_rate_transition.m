@@ -32,10 +32,11 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   the start value of the two delaying slow-to-fast modes; without
 %   INTEGRITY such hits output 0.  Before the first OUT_RATE hit (OUT_RATE
 %   offset > 0) the output is 0, as Simulink logs it.  OUT_RATE = 0
-%   (discrete to continuous) and -1 (inherited) are rejected because Octave
-%   Blocks does not propagate sample times: state both rates explicitly.
-%   With continuous input and INTEGRITY off, direct Integrator consumers
-%   sample at scheduled hits, output times and adaptive MaxStep boundaries.
+%   (discrete to continuous) and -1 (inherited) are rejected. Supply both
+%   rates to this builder. The command API can infer the input rate.
+%   With continuous input and INTEGRITY off, direct Integrators and sums
+%   or products with a continuous input sample at scheduled hits, output
+%   times and adaptive MaxStep boundaries.
 %   Other consumers see the output-rate hold (doc/MULTIRATE.md).
 %   The integrity-only slow-to-fast mode
 %   samples at the common base period of both rates, which must exist.

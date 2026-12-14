@@ -1622,12 +1622,12 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_model (model, strict = true, root = true)
+function model = realize_model (model, strict = true, root = true, resolve_clocks = true)
   % Re-evaluate every Simulink parameter (workspace variables may change).
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
-      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false);
+      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false, resolve_clocks);
     elseif (! isempty (meta))
       model = realize_block (model, id);
     endif
@@ -1641,7 +1641,7 @@ function model = realize_model (model, strict = true, root = true)
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
-  model = infer_transfer_rates (model);
+  if (resolve_clocks), model = infer_transfer_rates (model); endif
   model = conditional_outputs (model, strict);
 endfunction
 
@@ -1649,6 +1649,7 @@ function model = infer_transfer_rates (model)
   targets = find (strcmp ({model.blocks.type}, 'Rate Transition'));
   if (isempty (targets)), return; endif
   edges = ob_edges (model);
+  clocks = [];
   % Snapshot before replacing any blocks. Chained transfers consume the
   % producer's declared output clock, independent of block creation order.
   rates = zeros (numel (model.blocks), 2);
@@ -1660,16 +1661,11 @@ function model = infer_transfer_rates (model)
     if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
     source = edges(edges(:, 3) == id, 1);
     if (isempty (source)), continue; endif
-    input = rates(source, :);
-    upstream = block_meta (model.blocks(source));
-    if (isfield (upstream, 'TransferRate'))
-      input = upstream.TransferRate;
-    elseif (isfield (upstream, 'WorkspaceRate'))
-      input = upstream.WorkspaceRate;
-    endif
+    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges); endif
+    input = clocks(source, :);
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');
-    if (input(1) <= 0 && ! any (strcmp (model.blocks(source).type, {'Time', 'Integrator'})))
+    if (! isfinite (input(1)))
       error ('ob_simulink:InvalidParameter', ...
              'ob_simulink: cannot infer the input rate of %s from %s; set OctaveInputSampleTime explicitly', ...
              model.blocks(id).name, model.blocks(source).name);
@@ -2341,7 +2337,8 @@ function systems = edit_line (systems, adding, varargin)
   [source, source_port] = endpoint (diagram, varargin{2}, 'output');
   [target, target_port] = endpoint (diagram, varargin{3}, 'input');
   if (adding)
-    diagram = ob_connect (realize_model (diagram), source, target, source_port, target_port);
+    % Clock inference needs a complete graph. Wiring can start at a sink.
+    diagram = ob_connect (realize_model (diagram, true, true, false), source, target, source_port, target_port);
     edges = diagram.edges;
     diagram = ob_model_at (model, levels); diagram.edges = edges;
   else

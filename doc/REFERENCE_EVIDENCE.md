@@ -75,13 +75,18 @@ because its timings need a quiet machine.
 | [reference_ob_conditional_outputs.m](../tests/reference/reference_ob_conditional_outputs.m) | [simulink-conditional-outputs-reference.json](../tests/reference/simulink-conditional-outputs-reference.json) (7 traces, 27 parameter probes) | `test_ob_simulink_extended`, `test_ob_simulink_api_reference` |
 | [reference_ob_simulink_continuous.m](../tests/reference/reference_ob_simulink_continuous.m) | [simulink-continuous-reference.json](../tests/reference/simulink-continuous-reference.json) (50 cases, ode45/ode15s) | `test_ob_simulink_extended` |
 | [reference_ob_simulink_multioutput.m](../tests/reference/reference_ob_simulink_multioutput.m) | [simulink-multioutput-reference.json](../tests/reference/simulink-multioutput-reference.json) (11 cases) | `test_ob_simulink_extended` |
-| [reference_ob_simulink_inner_clocks.m](../tests/reference/reference_ob_simulink_inner_clocks.m) | [simulink-inner-clocks-reference.json](../tests/reference/simulink-inner-clocks-reference.json) (10 cases) | `test_ob_simulink_extended` |
+| [reference_ob_simulink_inner_clocks.m](../tests/reference/reference_ob_simulink_inner_clocks.m) | [simulink-inner-clocks-reference.json](../tests/reference/simulink-inner-clocks-reference.json) (20 cases) | `test_ob_simulink_extended` |
 | [reference_ob_simulink_delay_integrator.m](../tests/reference/reference_ob_simulink_delay_integrator.m) | [simulink-delay-integrator-reference.json](../tests/reference/simulink-delay-integrator-reference.json) (51 traces, plus dde23) | `test_ob_simulink_delay_integrator` |
 | [reference_ob_simulink_api.m](../tests/reference/reference_ob_simulink_api.m) | [simulink-api-reference.json](../tests/reference/simulink-api-reference.json) | `test_ob_simulink_api_reference` |
 | [reference_ob_dde.m](../tests/reference/reference_ob_dde.m) | [matlab-dde-reference.json](../tests/reference/matlab-dde-reference.json) (MATLAB `dde23`) | `test_ob_delay_matlab` |
 | [reference_ob_simulink_benchmarks.m](../tests/reference/reference_ob_simulink_benchmarks.m) | [simulink-benchmark-reference.json](../tests/reference/simulink-benchmark-reference.json) (the nine shared benchmark cases: outputs and timings) | `test_ob_simulink_benchmarks` |
 
-The comparisons and their results (final gate, 2026-11-22):
+The inner-clock producer was rerun on 2026-12-14 with ten more cases
+covering arithmetic downstream of unprotected transfers. The original
+ten recordings were unchanged apart from timings. For the current
+results, see [Validation](VALIDATION.md).
+
+The following results describe the 2026-11-22 gate.
 
 - **Conditional files:** `test_ob_simulink_conditional` matches all 304 cases
   with no documented differences: discrete traces exactly, ode45 within

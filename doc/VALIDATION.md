@@ -1,6 +1,16 @@
 # Validation report
 
-## Rate Transition checks on 2026-12-14
+## Arithmetic and Rate Transition checks on 2026-12-14
+
+The MATLAB R2026b producer generated ten additional Simulink traces for
+Gain, Sum with a constant, Sum with a Clock, Product with a Clock and
+Gain followed by Sum with a Clock. Each ran under ode4 and ode45. The
+Octave replay compared all 41 output times for each of the three signals
+in every case. The largest absolute error was 6.67e-15 or less.
+[Multirate behavior](MULTIRATE.md#rate-transition) lists the values at
+one second. The API suite passed 90 cases and 199 reference checks.
+
+## Earlier Rate Transition checks on 2026-12-14
 
 On Windows with Octave 11.3, `test_ob_simulink_extended` matched all 78
 recorded Simulink R2026b cases within the existing tolerances. The six

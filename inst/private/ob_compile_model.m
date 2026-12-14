@@ -114,15 +114,19 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
     signal_map(end + 1) = struct ("path", path, "outputs", outputs{id});
   endfor
   edges = ob_edges (model);
-  buffers = zeros (1, numel (model.blocks));
+  if (any (unprotected))
+    [clocks, arithmetic] = ob_signal_clocks (model, edges);
+    major_consumer = strcmp ({model.blocks.type}, 'Integrator') | (arithmetic & clocks(:,1)' == 0);
+    buffers = zeros (1, numel (model.blocks));
+  endif
   for k = 1:rows (edges)
     edge = edges(k, :);
     source = outputs{edge(1)}(edge(2));
     % Unprotected continuous-to-discrete transfers expose the sampled
-    % output to sinks, but a direct Integrator sees each major-step input.
-    % Share one internal hold across all derivative consumers.
+    % output to sinks and inherited discrete math. Continuous consumers
+    % share one major-step input, including sums with a continuous input.
     id = edge(1);
-    if (unprotected(id) && strcmp (model.blocks(edge(3)).type, 'Integrator'))
+    if (unprotected(id) && major_consumer(edge(3)))
       if (! buffers(id))
         child = model.blocks(id).value;
         if (! isequal ({child.blocks.type}, {'Inport', 'Rate Transition', 'Outport'}) ...

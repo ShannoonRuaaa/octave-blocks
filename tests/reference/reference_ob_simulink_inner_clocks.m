@@ -72,6 +72,16 @@ function scenarios = scenario_table ()
     scenarios{end+1} = scenario (['root_rate_transition_' transfer{1} '_ode45'], 'root_transition', ...
         'Clock -> Rate Transition (0.25 s) -> Integrator', p, c, {'held', 'integral'});
   end
+  for path = {'gain', 'sum_constant', 'sum_clock', 'product_clock', 'gain_then_sum'}
+    p = struct ('period', 0.25, 'initial', 0, 'transfer', 'hold', 'path', path{1});
+    for solver = {'ode4', 'ode45'}
+      config = c;
+      if strcmp (solver{1}, 'ode4'), config = fixed ('ode4', 0.05, 2); end
+      scenarios{end+1} = scenario (['indirect_' path{1} '_' solver{1}], 'indirect_transition', ...
+          'Unprotected Rate Transition through arithmetic to Integrator', p, config, ...
+          {'held', 'arithmetic', 'integral'});
+    end
+  end
 end
 
 function s = scenario (id, model, description, parameters, config, columns)
@@ -186,6 +196,34 @@ function build_model (m, s)
       end
       add_line (m, 'Time/1', 'Child/1'); add_line (m, 'Enable/1', 'Child/Enable');
       for k = 1:5, add_outport (m, k, sprintf ('Child/%d', k)); end
+    case 'indirect_transition'
+      add_block ('simulink/Sources/Clock', [m '/Time']);
+      add_transition (m, 'Hold', p.transfer, p.period, p.initial);
+      add_block ('simulink/Continuous/Integrator', [m '/State'], 'InitialCondition', '0');
+      add_line (m, 'Time/1', 'Hold/1');
+      if strcmp (p.path, 'gain')
+        add_block ('simulink/Math Operations/Gain', [m '/Math'], 'Gain', '2');
+      else
+        if strcmp (p.path, 'product_clock')
+          add_block ('simulink/Math Operations/Product', [m '/Math'], 'Inputs', '2');
+        else
+          add_block ('simulink/Math Operations/Sum', [m '/Math'], 'Inputs', '++');
+        end
+        if ~strcmp (p.path, 'sum_constant')
+          add_line (m, 'Time/1', 'Math/2');
+        else
+          add_block ('simulink/Sources/Constant', [m '/Bias'], 'Value', '1');
+          add_line (m, 'Bias/1', 'Math/2');
+        end
+      end
+      if strcmp (p.path, 'gain_then_sum')
+        add_block ('simulink/Math Operations/Gain', [m '/Scale'], 'Gain', '2');
+        add_line (m, 'Hold/1', 'Scale/1'); add_line (m, 'Scale/1', 'Math/1');
+      else
+        add_line (m, 'Hold/1', 'Math/1');
+      end
+      add_line (m, 'Math/1', 'State/1');
+      add_outport (m, 1, 'Hold/1'); add_outport (m, 2, 'Math/1'); add_outport (m, 3, 'State/1');
     case 'root_transition'
       add_block ('simulink/Sources/Clock', [m '/Time']);
       add_transition (m, 'Hold', p.transfer, p.period, p.initial);

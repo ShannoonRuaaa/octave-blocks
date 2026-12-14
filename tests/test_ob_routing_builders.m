@@ -336,6 +336,20 @@ function test_ob_routing_builders (reference_file)
   adaptive.zero_crossings = true;
   compiled{end+1} = {'rate_events', split, [0 1 .05], adaptive};
   checks += 2;
+  % The same transfer feeds a sampled Gain and a continuous Product.
+  % Wire the clock through an upstream Gain to exercise transitive inference.
+  mixed = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  mixed = ob_builder_block (mixed, 'Gain', 2, 'sampled', .5, .3, 2);
+  mixed = ob_builder_block (mixed, 'Gain', 2, 'continuous', .3, .1, 1);
+  mixed = ob_builder_block (mixed, 'Product', [], 'product', .5, .1, [2 5]);
+  mixed = ob_builder_block (mixed, 'Integrator', 0, 'integral', .7, .1, 6);
+  mixed = ob_builder_block (mixed, 'Scope', [], 'sampled output', .9, .3, 4);
+  mixed = ob_builder_block (mixed, 'Scope', [], 'integrated output', .9, .1, 7);
+  r = ob_run (mixed, t, adaptive);
+  assert (ob_scope_data (r, 8), 2 * ob_scope_data (r, 3), 1e-12);
+  assert (r.values{end,7}, 2 * .324785, 1e-10);
+  compiled{end+1} = {'rate_mixed_math', mixed, [0 1 .05], adaptive};
+  checks += 1;
   compiled{end+1} = {'rate_det', rate_model(C.rt_vector_s2f_det.parameters), [0 2 0.25], struct()};
   compiled{end+1} = {'rate_integrity', rate_model(C.rt_offset_nondet.parameters), [0 2 0.05], struct()};
   compiled{end+1} = {'rate_hold', integrate_output(rate_model(C.rt_c2d_nondet.parameters)), [0 3 0.1], struct()};

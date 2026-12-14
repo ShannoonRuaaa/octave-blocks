@@ -426,7 +426,7 @@ function out = inner_clock_case (id, c)
       % Harness artifact: before the first [0.25 0.0625] hit Simulink logs
       % the root Outport's own initial value (0), not the subsystem's.
       out.skip = false (size (out.y)); out.skip(1, 5) = true;
-    case 'root_transition'
+    case {'root_transition', 'indirect_transition'}
       if (strcmp (c.solver, 'ode4'))
         options = struct ('solver', 'rk4');
       else
@@ -434,7 +434,12 @@ function out = inner_clock_case (id, c)
         out.tol = 1e-8;
       endif
       if (strcmp (c.solver, 'ode45')), options.maxstep = (c.stop_time - c.start_time) / 50; endif
-      out.y = scopes (ob_run (root_transition (p, p.period), times, options), 4:5);
+      if (strcmp (c.model, 'root_transition'))
+        out.y = scopes (ob_run (root_transition (p, p.period), times, options), 4:5);
+      else
+        model = indirect_transition (p);
+        out.y = scopes (ob_run (model, times, options), find (strcmp ({model.blocks.type}, 'Scope')));
+      endif
     otherwise
       error ('unknown inner-clock reference model %s', c.model);
   endswitch
@@ -463,6 +468,32 @@ function model = delay_rates (p, deterministic)
                       [1 1 3 1; 2 1 3 2; 3 1 4 1; 3 2 5 1; 3 3 6 1; 3 4 7 1; 3 5 8 1]);
   model.inputs = {ob_input_signal(p.enable.times(:), p.enable.values(:))};
   model.sample_times = zeros (8, 2); model.sample_times(3, :) = [p.enable_sample 0];
+endfunction
+
+function model = indirect_transition (p)
+  transfer = ob_rate_transition (0, p.period, p.initial, false, false);
+  blocks = {'Time', []; 'Subsystem', transfer; 'Gain', 2; 'Integrator', 0; ...
+            'Scope', []; 'Scope', []; 'Scope', []};
+  edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 2 1 5 1; 3 1 6 1; 4 1 7 1];
+  if (! strcmp (p.path, 'gain'))
+    blocks(3,:) = {'Sum', []};
+    if (strcmp (p.path, 'sum_constant'))
+      blocks(8,:) = {'Constant', 1};
+      edges(end+1,:) = [8 1 3 2];
+    elseif (any (strcmp (p.path, {'sum_clock', 'product_clock', 'gain_then_sum'})))
+      edges(end+1,:) = [1 1 3 2];
+      if (strcmp (p.path, 'product_clock'))
+        blocks(3,:) = {'Product', []};
+      elseif (strcmp (p.path, 'gain_then_sum'))
+        blocks(8,:) = {'Gain', 2};
+        edges(2,3) = 8;
+        edges(end+1,:) = [8 1 3 1];
+      endif
+    else
+      error ('unknown indirect transfer path %s', p.path);
+    endif
+  endif
+  model = make_model (blocks, edges);
 endfunction
 
 function model = root_transition (p, period)

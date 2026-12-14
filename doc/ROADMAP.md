@@ -477,12 +477,10 @@ tracks. All items below are additive in a 1.x release unless noted.
   propagation and algebraic-block rate propagation. This is a scheduling
   redesign; discrete source sample times are rejected today
   ([SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink)).
-- Rate Transition now supports opt-in direct producer inference with
-  `OctaveInputSampleTime` set to `auto`. Remaining work includes rate
-  propagation through algebraic blocks and subsystem ports, inherited
-  output rates and discrete-to-continuous transfers. Extend the
-  [unprotected Integrator path](MULTIRATE.md) through algebraic blocks
-  and investigate accepted adaptive steps within scheduled intervals.
+- [Rate Transition](MULTIRATE.md) supports opt-in clock inference through
+  Gain, Sum and Product. Extend propagation across subsystem ports and
+  additional blocks. Investigate inherited output rates, discrete-to-continuous
+  transfers and accepted adaptive steps within scheduled intervals.
 - Limited Integrator limits and ExternalReset located at events instead of at
   samples, and Transport Delay and Limited Integrator inside conditional
   bodies or zero-crossing runs (rejected today by
