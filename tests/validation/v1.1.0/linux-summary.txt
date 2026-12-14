@@ -1,0 +1,22 @@
+accelerator exit=0 seconds=76
+api exit=0 seconds=44
+audit exit=0 seconds=56
+builders exit=0 seconds=109
+c-codegen exit=0 seconds=71
+c-combined exit=0 seconds=194
+c-edges exit=0 seconds=4
+c-event exit=0 seconds=56
+c-hierarchy exit=0 seconds=11
+c-input exit=0 seconds=1
+conditional exit=0 seconds=107
+embedded exit=0 seconds=1
+engine exit=0 seconds=12
+events exit=0 seconds=112
+package exit=0 seconds=4
+performance exit=0 seconds=12
+reference-benchmarks exit=0 seconds=22
+reference-conditional exit=0 seconds=44
+reference-extended exit=0 seconds=92
+release-contract exit=0 seconds=8
+systems exit=0 seconds=66
+21 of 21 stages passed (the editor and launcher stages are Windows-only)
