@@ -24,10 +24,19 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     boundaries = [boundaries enabled_boundaries(model, states, start_time, end_time)];
   endif
   if (!isempty(model.inputs))
-    % Gather every input signal's knot vector in one vectorized pass rather
-    % than a scalar-append loop over ports.
-    all_knots = cellfun (@(sig) sig.t(sig.t > start_time & sig.t < end_time)', ...
-                         model.inputs, 'UniformOutput', false);
+    % Gather every input signal's interior knots, in port order, by binary
+    % search.  The time tables are nondecreasing (ob_input_signal and
+    % ob_model_inputs normalize them; ob_conditional_inputs uses a scalar t),
+    % and lookup returns the last index with t(i) <= y, so t(lo:hi) is
+    % exactly the run with start_time < t < end_time.
+    all_knots = cell (1, numel (model.inputs));
+    for port = 1:numel (model.inputs)
+      t = model.inputs{port}.t;
+      lo = lookup (t, start_time) + 1;      % first index with t > start_time
+      hi = lookup (t, end_time);            % last index with t <= end_time
+      while (hi >= lo && t(hi) == end_time), hi -= 1; endwhile
+      all_knots{port} = t(lo:hi)';
+    endfor
     boundaries = [boundaries all_knots{:}];
     % On this private copy, start the outgoing flow at the right limit.
     % Accepted outputs and clock hits still read the exact final sample.
@@ -92,8 +101,14 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
       accepted += count;
       if (! isempty (delays))
         % Accepted interior solver points refine the delayed signal history.
+        % Flat scalar double states unpack directly, as adaptive_rhs does.
+        direct = flat && ! isempty (scalar_row (states(flat_ids)));
         for point = 2:numel (times)-1
-          sample = clamp_states (unpack_states (solution(point, :)', states, ids), ids, limits);
+          if (direct)
+            sample = states; sample(flat_ids) = num2cell (solution(point, :));
+          else
+            sample = clamp_states (unpack_states (solution(point, :)', states, ids), ids, limits);
+          endif
           evaluated = evaluate (model, edges, order, program, plan, times(point), sample, false);
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
