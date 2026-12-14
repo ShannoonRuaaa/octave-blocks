@@ -1,13 +1,19 @@
-function [value, fresh] = ob_runtime_engine (action, varargin)
-  % FRESH is set only by 'owned-step' (ob_run's own loop); see advance.
+function [value, fresh, memo] = ob_runtime_engine (action, varargin)
+  % FRESH and MEMO are set only by 'owned-step' (ob_run's own loop); see
+  % advance.
   fresh = false;
+  memo = [];
   switch (action)
     case 'step'
       validate_context (varargin{1});
       value = advance (varargin{:});
     case 'owned-step'
-      validate_context (varargin{1});
-      [value, fresh] = advance (varargin{:});
+      % A memo comes only from advance, together with the context it
+      % returned, which validate_context accepts (see advance).
+      if (numel (varargin) < 4 || isempty (varargin{4}))
+        validate_context (varargin{1});
+      endif
+      [value, fresh, memo] = advance (varargin{:});
     case 'init'
       value = initialize (varargin{:});
     case 'outputs'
@@ -137,12 +143,56 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
   if (embedded), runtime.major_current = runtime.current; endif
 endfunction
 
-function [runtime, fresh] = advance (runtime, next_time, initial_ok = false)
+function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = false, memo = [])
   % INITIAL_OK (ob_run's loop only) states that runtime.current is unchanged
   % from a previous call that returned FRESH = true: the program evaluation
   % at runtime.time with runtime.states, also unchanged, and no record after
   % it.  The public 'step' never passes it.
+  % MEMO (ob_run's loop only) is [] or the memo a previous call returned
+  % together with this very runtime: the step invariants of the single-hit
+  % (lite) branch below.  That branch writes only runtime.states,
+  % integration_steps, current, the delay histories and time; runtime.model,
+  % edges, order, options, next_hits, embedded and nested_clocks are left
+  % untouched, so the plan, the lite_step decision and the integration
+  % invariants (ob_runtime_integrate's PREP) still hold.  A delay history's
+  % shape, once set, is never cleared (ob_transport_delay's shape_input sets
+  % it only when it is empty), so lite_step stays true; validate_context
+  % cannot fail on a runtime this function has just returned, and the
+  % event_memory and events fields below already exist.
   fresh = false;
+  if (! isempty (memo))
+    valid = isnumeric (next_time) && isreal (next_time) && isscalar (next_time) && isfinite (next_time);
+    if (valid), next_time = double (next_time); endif
+    if (! valid || next_time <= runtime.time ...
+        || ! isfinite (next_time - runtime.time))
+      error ('ob_runtime_step: next_time must be finite and greater than the current time');
+    endif
+    plan = memo.plan;
+    % The lite branch below, with the memoised plan, reuse guard and
+    % integration invariants.
+    initial = [];
+    if (initial_ok && memo.reuse), initial = runtime.current; endif
+    [runtime.states, accepted] = ob_runtime_integrate (runtime.model, runtime.edges, ...
+        runtime.order, memo.prep.ids, runtime.states, runtime.time, next_time, ...
+        runtime.options, runtime.event_memory, plan, initial, memo.prep);
+    runtime.integration_steps += accepted;
+    if (isfield (plan, 'program'))
+      % ob_runtime_eval's own program path, without its call overhead.
+      runtime.current = ob_program_eval (plan.program, plan.parameters, runtime.model, ...
+                                         next_time, runtime.states, false, []);
+      fresh = isempty (plan.delay_blocks);
+    else
+      [runtime.current, runtime.states] = ob_runtime_eval (runtime.model, runtime.edges, ...
+          runtime.order, next_time, runtime.states);
+    endif
+    for id = plan.delay_blocks
+      source = plan.sources{id};
+      runtime.states{id} = ob_transport_delay ('record', plan.parameters{id}, runtime.states{id}, ...
+                                               next_time, runtime.current{source}, 'right', id);
+    endfor
+    runtime.time = next_time;
+    return;
+  endif
   if (! isfield (runtime, 'event_memory')), runtime.event_memory = struct (); endif
   if (! isfield (runtime, 'events'))
     runtime.events = struct ('time', {}, 'path', {}, 'type', {}, 'channel', {}, ...
@@ -174,14 +224,26 @@ function [runtime, fresh] = advance (runtime, next_time, initial_ok = false)
     % runtime.time), states, left_limit and flow.  Reuse it only without
     % External Inputs (whose integration copy of the model can differ),
     % delays, Function blocks (user call counts) and delay outputs.
+    % ismember is an m-file (with validsetargs.m) and this guard runs on
+    % every step; on ops, a real double row of integer codes, the builtin
+    % comparisons give the same mask.
+    % (isfield keeps the public step, which used to skip the guard, from
+    % reading a field that a hand-edited context could lack.)
+    reuse = isfield (runtime.model, 'inputs') && isempty (runtime.model.inputs) ...
+            && isempty (plan.delay_blocks) ...
+            && isfield (plan, 'program') ...
+            && ! any (plan.program.ops == 1 | plan.program.ops == 11 ...
+                      | plan.program.ops == 13 | plan.program.ops == 20);
     initial = [];
-    if (initial_ok && isempty (runtime.model.inputs) && isempty (plan.delay_blocks) ...
-        && isfield (plan, 'program') && ! any (ismember (plan.program.ops, [1 11 13 20])))
+    if (initial_ok && reuse)
       initial = runtime.current;
     endif
-    [runtime.states, accepted] = ob_runtime_integrate (runtime.model, runtime.edges, ...
+    [runtime.states, accepted, ~, ~, ~, ~, prep] = ob_runtime_integrate (runtime.model, runtime.edges, ...
         runtime.order, num2cell (plan.integrator_blocks), runtime.states, runtime.time, ...
         next_time, runtime.options, runtime.event_memory, plan, initial);
+    if (! isempty (prep))
+      memo = struct ('plan', {plan}, 'reuse', reuse, 'prep', {prep});
+    endif
     runtime.integration_steps += accepted;
     if (isfield (plan, 'program'))
       % ob_runtime_eval's own program path, without its call overhead.

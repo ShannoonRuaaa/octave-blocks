@@ -1,7 +1,17 @@
-function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime_integrate (model, edges, order, ids, states, start_time, end_time, options, memory = struct (), plan = 'lookup', initial0 = [])
+function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = ob_runtime_integrate (model, edges, order, ids, states, start_time, end_time, options, memory = struct (), plan = 'lookup', initial0 = [], prep = [])
   % INITIAL0, when given, is the evaluation at start_time with these states
   % (plan program, left_limit false, no flow); fixed-step RK4 uses it as the
   % first segment's first stage instead of evaluating it again.
+  % PREP_OUT (7th output) holds the values below that depend only on the
+  % plan, model, edges, order and ids (delays, ids, routes, limits, flat,
+  % flat_ids, program), or [] after an early return.  A later call with the
+  % same plan (10th input), model, edges, order and ids, without zero
+  % crossings, may pass it back as PREP to skip recomputing them (ob_run's
+  % single-hit steps; see ob_runtime_engine advance).  The routes read no
+  % state there: such a plan has no conditional bodies, so every ids entry
+  % is a top-level integrator.  Everything that reads states or the time
+  % span still runs on every call, in the same order.
+  prep_out = [];
   accepted = 0;
   if (nargout > 2)
     % Callers taking only states and steps skip building the event outputs.
@@ -10,18 +20,25 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     events = struct ('time', {}, 'path', {}, 'type', {}, 'channel', {}, ...
                     'side', {}, 'direction', {}, 'boundary', {});
   endif
-  event_mode = isfield (options, 'zero_crossings') && options.zero_crossings;
-  % A prepared plan (ob_prepare_runtime_model) supplies trusted index lists;
-  % older caches use the validated category lookups.  Callers that already
-  % looked it up pass it in place of 'lookup'.
-  if (ischar (plan)), plan = runtime_plan (model); endif
-  if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
-  else delays = plan.delay_blocks; endif
-  if (isempty (ids) && ! event_mode && isempty (delays))
-    states = refresh_endpoint (model, edges, order, states, end_time, plan);
-    return;
+  if (isstruct (prep))
+    % The caller's PREP from an earlier call with this plan, model, edges,
+    % order and ids and without zero crossings: no early return then.
+    event_mode = false;
+    delays = prep.delays; ids = prep.ids;
+  else
+    event_mode = isfield (options, 'zero_crossings') && options.zero_crossings;
+    % A prepared plan (ob_prepare_runtime_model) supplies trusted index lists;
+    % older caches use the validated category lookups.  Callers that already
+    % looked it up pass it in place of 'lookup'.
+    if (ischar (plan)), plan = runtime_plan (model); endif
+    if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
+    else delays = plan.delay_blocks; endif
+    if (isempty (ids) && ! event_mode && isempty (delays))
+      states = refresh_endpoint (model, edges, order, states, end_time, plan);
+      return;
+    endif
+    if (! iscell (ids)), ids = num2cell (reshape (ids, 1, [])); endif
   endif
-  if (! iscell (ids)), ids = num2cell (reshape (ids, 1, [])); endif
   boundaries = [start_time end_time];
   if (isempty (plan) || ! isempty (plan.boundary_blocks))
     boundaries = [boundaries enabled_boundaries(model, states, start_time, end_time)];
@@ -73,16 +90,29 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
   if (! isempty (delays))
     boundaries = delay_boundaries (model, states, delays, boundaries, plan);
   endif
-  % The active graph is fixed throughout these smooth segments. Resolve each
-  % derivative's source once, before solver stages change only numeric states.
-  [routes, limits] = derivative_routes (model, edges, ids, states, plan);
-  % Flat integrators without limits take a lighter path: same arithmetic in
-  % the same order, with scalar double states packed into vectors (element-
-  % wise IEEE operations give identical bits) and fewer interpreted calls.
-  flat = all (cellfun ('numel', ids) == 1) && all (cellfun ('isempty', limits));
-  if (flat), flat_ids = [ids{:}]; endif
-  % Solver stages evaluate through the plan's program when it has one.
-  program = runtime_program (plan, order);
+  if (isstruct (prep))
+    routes = prep.routes; limits = prep.limits;
+    flat = prep.flat; flat_ids = prep.flat_ids;
+    program = prep.program;
+  else
+    % The active graph is fixed throughout these smooth segments. Resolve each
+    % derivative's source once, before solver stages change only numeric states.
+    [routes, limits] = derivative_routes (model, edges, ids, states, plan);
+    % Flat integrators without limits take a lighter path: same arithmetic in
+    % the same order, with scalar double states packed into vectors (element-
+    % wise IEEE operations give identical bits) and fewer interpreted calls.
+    flat = all (cellfun ('numel', ids) == 1) && all (cellfun ('isempty', limits));
+    if (flat), flat_ids = [ids{:}]; endif
+    % Solver stages evaluate through the plan's program when it has one.
+    program = runtime_program (plan, order);
+    if (nargout >= 7)
+      prep_ids = zeros (1, 0);
+      if (flat), prep_ids = flat_ids; endif
+      prep_out = struct ('delays', {delays}, 'ids', {ids}, 'routes', {routes}, ...
+                         'limits', {limits}, 'flat', flat, 'flat_ids', {prep_ids}, ...
+                         'program', {program});
+    endif
+  endif
   for segment = 1:numel (boundaries)-1
     begin = boundaries(segment); finish = boundaries(segment + 1);
     h = finish - begin;
