@@ -103,11 +103,26 @@ or non-integer rate ratios raises Simulink's errors; discrete-to-continuous
 and inherited (−1) output rates are rejected. 29 recorded Simulink 26.2 cases
 agree (`tests/test_ob_routing_builders.m`). The native Rate Transition block
 keeps the sample-and-hold behaviour described above. The command API uses
-that native mapping by default. Set `OctaveInputSampleTime` to an explicit
-input rate, `OutPortSampleTime` to an explicit output rate, and `Integrity`
-and `Deterministic` to `on` or `off` to select these builder modes through
-`Signal Attributes/Rate Transition`. `OctaveInputSampleTime` is an Octave
-Blocks extension because automatic upstream rate inference is not available.
+that native mapping by default (`OctaveInputSampleTime = -1`).
+
+For transfer modes, set a positive `OutPortSampleTime` and supply an input
+rate or choose `'auto'` in the Octave-specific `OctaveInputSampleTime` field.
+For example, with a Unit Delay sampled every 0.75 s driving Transfer, use
+
+```octave
+set_param ('demo/Transfer', 'OctaveInputSampleTime', 'auto', ...
+           'OutPortSampleTime', '0.25', 'InitialCondition', '5');
+```
+
+With both flags on, the first three samples are 5. The next three
+contain the Unit Delay's initial output. Changing the producer period
+recomputes the transfer on the next run. The command API reads the
+direct source's declared clock, including a preceding Rate Transition or
+a sampled From Workspace block. Clock and continuous Integrator outputs
+supply a continuous rate. For an unknown source such as a Gain with an
+inherited rate, supply the input rate explicitly. Inference does not
+trace through algebraic blocks or across subsystem boundaries.
+
 With integrity off, a continuous consumer still sees the output-rate hold;
 Simulink's unprotected signal can change at every major solver step.
 
@@ -154,17 +169,15 @@ semantics. It does not yet implement asynchronous tasks, thread scheduling,
 real-time deadlines, or Simulink's complete set of Rate
 Transition block data-integrity and transfer-delay modes. Simulink 26.2
 recordings (`simulink-inner-clocks-reference.json`, compared by
-`test_ob_simulink_extended`) show the two differences that follow:
+`test_ob_simulink_extended`) cover the following transfer modes:
 
 - **Deterministic transfer** (Simulink's default: Integrity and
   Deterministic on). A slow-to-fast Rate Transition outputs the *previous*
   slow sample, updated only at slow hits: its initial condition at the
-  first slow hit, then each slow value one slow period late. The Octave
-  Blocks Rate Transition passes the current value. A slow Unit Delay
-  (initial condition = the transition's) followed by a Rate Transition at
-  the slow period reproduces Simulink exactly, including the Outport that
-  shares the transition's buffer showing its initial output before the
-  first slow hit. Fast-to-slow transfers agree.
+  first slow hit, then each slow value one slow period late. The
+  `ob_rate_transition` builder matches the enabled-body recording,
+  including the Outport's initial output before the first slow hit.
+  The native hold passes the current sample.
 - **Integrity and Deterministic off.** The logged Rate Transition output is
   the same 0.25 s staircase in both products, but a continuous Integrator
   downstream sees the input updated at every major solver step: each ode4

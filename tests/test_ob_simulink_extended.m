@@ -182,12 +182,6 @@ function table = pending_table ()
   % delays_rate_transition_hold) and the Outport buffers shared by clocked
   % blocks (gating_*) now agree and are asserted.
   table = struct ('id', {}, 'category', {}, 'diagnosis', {});
-  table(end+1) = struct ('id', 'delays_rate_transition_deterministic', 'category', 'documented-difference', ...
-                         'diagnosis', ['the default Rate Transition (Integrity and Deterministic on) makes ' ...
-                                       'the slow-to-fast output the previous slow sample, updated only at ' ...
-                                       'slow hits and one slow period late from its initial condition; ' ...
-                                       'Octave Blocks'' Rate Transition is a plain sample-and-hold ' ...
-                                       '(MULTIRATE.md); a slow Unit Delay and a slow hold reproduce Simulink']);
   hold = ['Rate Transition with Integrity and Deterministic off: the value seen by the continuous ' ...
           'Integrator is updated at every major solver step (each ode4 step adds h*t_n: 0.475 at t = 1), ' ...
           'while the logged Outport is sampled at the declared 0.25 s; Octave Blocks holds both at ' ...
@@ -435,18 +429,11 @@ function out = inner_clock_case (id, c)
       endif
       out.y = scopes (ob_run (model, times), 4:5);
     case 'delay_rates'
-      model = delay_rates (p, false);
+      model = delay_rates (p, strcmp (p.transfer, 'deterministic'));
       out.y = scopes (ob_run (model, times), 4:8);
       % Harness artifact: before the first [0.25 0.0625] hit Simulink logs
       % the root Outport's own initial value (0), not the subsystem's.
       out.skip = false (size (out.y)); out.skip(1, 5) = true;
-      if (strcmp (p.transfer, 'deterministic'))
-        % Deterministic slow-to-fast transfer outputs the previous slow
-        % sample and updates only at slow hits (before the first one the
-        % Outport sharing its buffer shows -9): a slow Unit Delay (IC = the
-        % transition's) and a slow hold reproduce it.
-        out.alternate = scopes (ob_run (delay_rates (p, true), times), 4:8);
-      endif
     case 'root_transition'
       if (strcmp (c.solver, 'ode4'))
         options = struct ('solver', 'rk4');
@@ -477,9 +464,8 @@ endfunction
 
 function model = delay_rates (p, deterministic)
   % Unit Delays at the fast, slow and offset clocks with fast-to-slow and
-  % slow-to-fast Rate Transitions; DETERMINISTIC inserts a slow Unit Delay
-  % before the slow-to-fast transition and runs that transition at the slow
-  % rate.
+  % slow-to-fast Rate Transitions. Use the production transfer builder
+  % for deterministic buffering inside the enabled body.
   child = make_model ({'Inport', 1; 'Unit Delay', p.delay_initials(1); 'Unit Delay', p.delay_initials(2); ...
                        'Unit Delay', p.delay_initials(3); 'Rate Transition', p.transition_initials(1); ...
                        'Rate Transition', p.transition_initials(2); 'Outport', 1; 'Outport', 2; ...
@@ -489,11 +475,9 @@ function model = delay_rates (p, deterministic)
   child.sample_times = zeros (11, 2);
   child.sample_times(2:6, :) = [p.fast 0; p.slow 0; row(p.offset_clock); p.slow 0; p.fast 0];
   if (deterministic)
-    child.blocks(12) = block ('Unit Delay', p.transition_initials(2), 'Previous slow sample');
-    child.edges(child.edges(:, 3) == 6, 1) = 12;
-    child.edges(end+1, :) = [3 1 12 1];
-    child.sample_times(12, :) = [p.slow 0];
-    child.sample_times(6, :) = [p.slow 0];
+    child.blocks(6).type = 'Subsystem';
+    child.blocks(6).value = ob_rate_transition (p.slow, p.fast, p.transition_initials(2));
+    child.sample_times(6, :) = [0 0];
   endif
   child.execution = struct ('mode', 'enabled', 'initial_outputs', {repmat({p.initial_output}, 1, 5)});
   model = make_model ({'Time', []; 'Inport', 1; 'Subsystem', child; 'Scope', []; 'Scope', []; ...

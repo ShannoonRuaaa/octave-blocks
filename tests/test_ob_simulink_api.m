@@ -43,7 +43,7 @@ function run_command_cases ()
   cases += 2;
 
   % Explicit input/output rates activate the Rate Transition transfer modes
-  % through the command API; the inherited-rate default remains a hold.
+  % through the command API. A directly connected producer also supplies its rate.
   new_system ('rtmode');
   add_block ('simulink/Sources/Clock', 'rtmode/Clock');
   add_block ('simulink/Signal Attributes/Rate Transition', 'rtmode/Producer', ...
@@ -58,11 +58,34 @@ function run_command_cases ()
   set_param ('rtmode', 'StopTime', '3', 'Solver', 'ode4', 'FixedStep', '0.25');
   want = [5 5 5 0 0 0 0.75 0.75 0.75 1.5 1.5 1.5 2.25];
   assert (sim ('rtmode').yout(:)', want);
+  set_param ('rtmode/Transfer', 'OctaveInputSampleTime', '-1');
+  assert (sim ('rtmode').yout(:)', [0 0 0 .75 .75 .75 1.5 1.5 1.5 2.25 2.25 2.25 3]);
+  set_param ('rtmode/Transfer', 'OctaveInputSampleTime', 'auto');
+  assert (sim ('rtmode', 'FixedStep', 'auto').yout(:)', want);
+  assert (get_param ('rtmode/Transfer', 'OctaveInputSampleTime'), 'auto');
+  set_param ('rtmode/Producer', 'OutPortSampleTime', '0.5');
+  assert (sim ('rtmode').yout(:)', [5 5 0 0 .5 .5 1 1 1.5 1.5 2 2 2.5]);
+  set_param ('rtmode/Producer', 'OutPortSampleTime', '0.75');
   set_param ('rtmode/Transfer', 'Integrity', 'off');
   assert (sim ('rtmode').yout(:)', [0 0 0 0.75 0.75 0.75 1.5 1.5 1.5 2.25 2.25 2.25 3]);
   set_param ('rtmode/Transfer', 'Deterministic', 'off');
   assert (sim ('rtmode').yout(:)', [0 0 0 0.75 0.75 0.75 1.5 1.5 1.5 2.25 2.25 2.25 3]);
-  cases += 3;
+  set_param ('rtmode/Producer', 'OctaveInputSampleTime', 'auto');
+  assert (sim ('rtmode').yout(:)', [0 0 0 .75 .75 .75 1.5 1.5 1.5 2.25 2.25 2.25 3]);
+  % Infer from a Unit Delay created after the consumer, including its IC.
+  delete_line ('rtmode', 'Producer/1', 'Transfer/1');
+  add_block ('simulink/Discrete/Unit Delay', 'rtmode/Delay', 'SampleTime', '0.75', 'InitialCondition', '7');
+  add_line ('rtmode', 'Clock/1', 'Delay/1');
+  add_line ('rtmode', 'Delay/1', 'Transfer/1');
+  set_param ('rtmode/Transfer', 'Integrity', 'on', 'Deterministic', 'on');
+  assert (sim ('rtmode', 'SimulationMode', 'accelerator').yout(:)', [5 5 5 7 7 7 0 0 0 .75 .75 .75 1.5]);
+  assert_error (@() set_param ('rtmode/Transfer', 'OutPortSampleTime', '-1'), 'positive OutPortSampleTime');
+  delete_line ('rtmode', 'Delay/1', 'Transfer/1');
+  add_block ('simulink/Math Operations/Gain', 'rtmode/Gain');
+  add_line ('rtmode', 'Clock/1', 'Gain/1');
+  add_line ('rtmode', 'Gain/1', 'Transfer/1');
+  assert_error (@() sim ('rtmode'), 'cannot infer the input rate');
+  cases += 9;
 
   % Signed sums, element-wise products, gains and a To Workspace log.
   new_system ('ops');

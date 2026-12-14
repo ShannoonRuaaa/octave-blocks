@@ -56,8 +56,8 @@ all 304 cases match, including Simulink's default `compatibility` trigger
 state. Further producers record continuous controls and crossings under
 ode45/ode15s, multiple outputs, inner clocks, Outport timing
 (`reference_ob_conditional_outputs.m`: 7 traces and 27 parameter probes) and
-the shared benchmarks; `test_ob_simulink_extended` agrees in 75 of 78 cases,
-the other 3 being Rate Transition transfer modes. See
+the shared benchmarks; `test_ob_simulink_extended` agrees in 76 of 78 cases,
+with two remaining integrity-off Rate Transition differences under ode4 and ode45. See
 [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-references).
 
 A fresh REA 6.8.0 [bounded inspection summary](REFERENCE_EVIDENCE.md#rea-installation-inspection)

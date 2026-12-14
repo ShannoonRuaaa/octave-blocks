@@ -935,17 +935,24 @@ function [type, value, extra] = realize (meta, name)
       if (! any (strcmp (p.Integrity, {'on', 'off'})) || ! any (strcmp (p.Deterministic, {'on', 'off'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Rate Transition Integrity and Deterministic must be on or off');
       endif
-      input_rate = E('OctaveInputSampleTime');
+      infer = ischar (p.OctaveInputSampleTime) && strcmpi (strtrim (p.OctaveInputSampleTime), 'auto');
+      input_rate = -1;
+      if (! infer), input_rate = E('OctaveInputSampleTime'); endif
       if (isequal (input_rate, -1))
-        % The legacy inherited-rate block remains a plain sampled hold.
+        % Resolve direct input clocks once all producers have been realized.
         type = 'Rate Transition'; value = E('InitialCondition');
         extra.rate = sample_rate (E('OutPortSampleTime'));
-        if (! strcmp (p.Integrity, 'on') || ! strcmp (p.Deterministic, 'on'))
+        extra.transfer_rate = extra.rate;
+        if (infer && extra.rate(1) <= 0)
+          error ('ob_simulink:InvalidParameter', 'ob_simulink: automatic input rate needs a positive OutPortSampleTime');
+        elseif (! infer && (! strcmp (p.Integrity, 'on') || ! strcmp (p.Deterministic, 'on')))
           error ('ob_simulink:InvalidParameter', 'ob_simulink: Rate Transition modes need OctaveInputSampleTime');
         endif
       else
         type = 'Subsystem';
-        value = ob_rate_transition (input_rate, E('OutPortSampleTime'), E('InitialCondition'), ...
+        output_rate = E('OutPortSampleTime');
+        extra.transfer_rate = sample_rate (output_rate);
+        value = ob_rate_transition (input_rate, output_rate, E('InitialCondition'), ...
                                     strcmp (p.Deterministic, 'on'), strcmp (p.Integrity, 'on'));
       endif
     case {'Scope', 'Display', 'Terminator'}, type = 'Scope'; value = [];
@@ -1578,6 +1585,7 @@ function diagram = realize_block (diagram, id)
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
   if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
+  if (isfield (extra, 'transfer_rate')), block.simulink.TransferRate = extra.transfer_rate; endif
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   old_inputs = []; old_outputs = [];
   try
@@ -1633,7 +1641,44 @@ function model = realize_model (model, strict = true, root = true)
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
+  model = infer_transfer_rates (model);
   model = conditional_outputs (model, strict);
+endfunction
+
+function model = infer_transfer_rates (model)
+  targets = find (strcmp ({model.blocks.type}, 'Rate Transition'));
+  if (isempty (targets)), return; endif
+  edges = ob_edges (model);
+  % Snapshot before replacing any blocks. Chained transfers consume the
+  % producer's declared output clock, independent of block creation order.
+  rates = zeros (numel (model.blocks), 2);
+  if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rates = model.sample_times; endif
+  for id = targets
+    meta = block_meta (model.blocks(id));
+    if (isempty (meta) || ! strcmp (meta_kind (meta), 'RateTransition')), continue; endif
+    setting = meta.Params.OctaveInputSampleTime;
+    if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
+    source = edges(edges(:, 3) == id, 1);
+    if (isempty (source)), continue; endif
+    input = rates(source, :);
+    upstream = block_meta (model.blocks(source));
+    if (isfield (upstream, 'TransferRate'))
+      input = upstream.TransferRate;
+    elseif (isfield (upstream, 'WorkspaceRate'))
+      input = upstream.WorkspaceRate;
+    endif
+    integrity = strcmp (meta.Params.Integrity, 'on');
+    deterministic = strcmp (meta.Params.Deterministic, 'on');
+    if (input(1) <= 0 && ! any (strcmp (model.blocks(source).type, {'Time', 'Integrator'})))
+      error ('ob_simulink:InvalidParameter', ...
+             'ob_simulink: cannot infer the input rate of %s from %s; set OctaveInputSampleTime explicitly', ...
+             model.blocks(id).name, model.blocks(source).name);
+    endif
+    transfer = ob_rate_transition (input, rates(id, :), model.blocks(id).value, deterministic, integrity);
+    model.blocks(id).type = 'Subsystem';
+    model.blocks(id).value = transfer;
+    model.sample_times(id, :) = [0 0];
+  endfor
 endfunction
 
 function ids = from_workspace_ids (model)
@@ -2742,6 +2787,10 @@ function values = discrete_times (model)
     % Octave-only OctaveSampleTime is not a model rate.
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && strcmp (meta_kind (meta), 'RateLimiter')), continue; endif
+    if (isfield (meta, 'TransferRate'))
+      % A deterministic slow-to-fast builder contains only a slow delay.
+      values = [values meta.TransferRate(meta.TransferRate > 0)];
+    endif
     values = [values discrete_times(model.blocks(id).value)];
   endfor
 endfunction

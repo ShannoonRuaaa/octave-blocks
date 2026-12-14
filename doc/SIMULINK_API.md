@@ -274,7 +274,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
 | `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
 | `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2), `InitialCondition` (0.0), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
-| `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension) | Native hold by default; with explicit input/output rates, `ob_rate_transition` modes |
+| `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension) | Native hold by default. Use `OctaveInputSampleTime` = `auto` or a numeric input rate with an explicit output rate for `ob_rate_transition` modes |
 | `Discontinuities/Saturation`, `Commonly Used Blocks/Saturation`; `Discontinuities/Dead Zone` | Saturate; DeadZone | `UpperLimit`/`LowerLimit`; `LowerValue`/`UpperValue` | Native blocks |
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
@@ -457,8 +457,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `SampleTime` (only 0 and −1 are accepted), Sine `SineType`,
   Transport Delay buffer/Padé options, block `ZeroCross` settings, Rate
   Transition `Integrity` or `Deterministic` `off` with an inherited input
-  rate (those modes need explicit `OctaveInputSampleTime` and
-  `OutPortSampleTime`; sample times are not propagated), the PID anti-windup, filter and
+  rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
+  and a positive `OutPortSampleTime`), the PID anti-windup, filter and
   integrator options, Discrete-Time Integrator methods, limits and reset,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
@@ -528,8 +528,9 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `ob_simulink:MuxWidth` where Simulink outputs `[1 2 3]` (recorded,
   scenario `followup`); write `[1;2]` and declare `Inputs` `[2 1]`; `Integrator, Second-Order` covers only its default options, and
   `Integrator, Second-Order Limited` is not supported. Rate Transition uses
-  the native hold by default. Set its `OctaveInputSampleTime` and
-  `OutPortSampleTime` explicitly to use the Integrity/Deterministic modes
+  the native hold by default. Set a positive `OutPortSampleTime` and use
+  `OctaveInputSampleTime` = `auto` for a directly clocked source or give
+  the input rate explicitly to use the Integrity/Deterministic modes
   described in [MULTIRATE.md](MULTIRATE.md#rate-transition).
 
 **Solvers and numerics**

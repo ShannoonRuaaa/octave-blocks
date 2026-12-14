@@ -477,10 +477,12 @@ tracks. All items below are additive in a 1.x release unless noted.
   propagation and algebraic-block rate propagation. This is a scheduling
   redesign; discrete source sample times are rejected today
   ([SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink)).
-- Rate Transition Integrity/Deterministic parity for inherited and
-  discrete-to-continuous rates, and the unprobed buffer cases. These remain
-  asserted documented differences ([VALIDATION.md](VALIDATION.md)). Any
-  change of default ships as an opt-in.
+- Rate Transition now supports opt-in direct producer inference with
+  `OctaveInputSampleTime` set to `auto`. Remaining work includes rate
+  propagation through algebraic blocks and subsystem ports, inherited
+  output rates and discrete-to-continuous transfers. Two recorded
+  integrity-off cases still differ for continuous consumers under ode4
+  and ode45 ([MULTIRATE.md](MULTIRATE.md)).
 - Limited Integrator limits and ExternalReset located at events instead of at
   samples, and Transport Delay and Limited Integrator inside conditional
   bodies or zero-crossing runs (rejected today by
