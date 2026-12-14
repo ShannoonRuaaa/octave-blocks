@@ -155,6 +155,19 @@ can check the affected blocks and solvers.
     rates, and sim batches its signal lookups and avoids repeated
     display-name scans when it builds simulation logs.
 
+ ** Faster runs and exports, with bit-identical results: input-table
+    knots are found by binary search, Dormand-Prince keeps a doubling
+    output buffer, External Input values and conditional child events
+    are computed only when used, model validation checks ports with
+    vectorized counts, and typed C export reuses the root compile and
+    event inventory.
+
+ ** ob_accelerate remembers up to 64 exports per session and now forgets
+    the least recently used one. It used to drop an arbitrary one, often
+    the build it had just made, so a session with more than 64
+    accelerated models exported again more often than needed. Results
+    do not change.
+
 Octave Blocks 1.0.0
 
 The first stable release. doc/API.md marks the 1.x public API stable; the

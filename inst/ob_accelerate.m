@@ -90,8 +90,10 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % depends on (model data, solver options, output times, cache folder).
   % A hit skips regeneration and interpreted initialization; the compiled
   % file is still looked up in the cache.
-  persistent memo
-  if (isempty (memo)), memo = containers.Map (); endif
+  % recent lists the remembered fingerprints from least to most recently
+  % used, so that a full memo forgets the build used longest ago.
+  persistent memo recent
+  if (isempty (memo)), memo = containers.Map (); recent = {}; endif
   cache = cache_directory ();
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', '', 'external_functions', {{}}, ...
@@ -106,6 +108,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   if (isKey (memo, fingerprint))
     entry = memo(fingerprint);
     if (! exist (entry.binary, 'file')), entry = []; else known = true; endif
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   if (isempty (entry))
     plan = require_subset (model, options);
@@ -153,6 +156,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       % initialization (a function whose shape changes during the run fails
       % the same way again and is then unsupported).
       remove (memo, fingerprint);
+      recent(strcmp (recent, fingerprint)) = [];
       clock = tic ();
       entry = generate (model, options, t, cache, entry.capacity_scale, ...
                         require_subset (model, options), []);
@@ -197,8 +201,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
     % Remember this (possibly enlarged) build for repeated calls.
     entry.text = '';
-    if (memo.Count >= 64 && ! isKey (memo, fingerprint)), remove (memo, keys (memo){1}); endif
+    if (memo.Count >= 64 && ! isKey (memo, fingerprint))
+      if (isempty (recent)), recent = keys (memo); endif
+      remove (memo, recent{1});
+      recent(1) = [];
+    endif
     memo(fingerprint) = entry;
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   records = [];
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
