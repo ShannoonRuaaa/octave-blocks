@@ -177,24 +177,46 @@ runs.
 With `LoadExternalInput` `'on'`, `sim` evaluates `ExternalInput` in the base
 workspace when it starts. It may be a `[t u1 u2 ...]` matrix (times in the
 first column, then one column per root In1 port in port order) or a
-structure with `time` and `signals(k).values` (one entry per In1 port, one
-row per time; a matrix entry makes that port a column vector). Each From
+structure with `time` and `signals(k).values` (one entry per In1 port).
+Scalar and vector signals use one row per time, with an optional scalar
+`dimensions` specifying the width. Matrix signals use `dimensions = [M N]`
+and an M-by-N-by-T array with time last, following the
+[Simulink input structure layout](https://www.mathworks.com/help/simulink/ug/load-data-to-root-level-input-ports-1.html).
+For a single time point, supply one M-by-N matrix. Each From
 Workspace block evaluates its `VariableName` in the same forms; all data
-columns of a `[t u]` matrix form one column-vector signal. Its root Inport
-is numbered after the In1 ports.
+columns of a `[t u]` matrix form one column-vector signal. Root input tables
+are numbered after the In1 ports. [Nested workspace sources](INPUTS.md#from-workspace-inside-a-subsystem)
+use private execution ports, leaving the subsystem's public wiring unchanged.
 
-Both become root-input tables `ob_input_signal (t, u, [n 1], 'linear')`
+By default both become root-input tables `ob_input_signal (t, u, shape, 'linear')`
 ([INPUTS.md](INPUTS.md)): between samples the value is interpolated
 linearly, as with Simulink's Interpolate data. Before the first sample and
 after the last, Simulink extrapolates linearly from the two nearest samples;
 `sim` adds one knot at the start and stop times on that line, so a
 single-sample table stays constant. From Workspace with
 `OutputAfterFinalValue` `'Holding final value'` holds the last sample
-instead. `get_model` returns the model with these tables, so `ob_run`,
+instead. `'Setting to zero'` preserves the final sample at its timestamp
+and supplies zeros afterward. With `Interpolate` set to `'off'`, select
+`'Holding final value'` or `'Setting to zero'`.
+The source then supplies zeros before its first sample and holds each value
+until the next data point. A positive scalar `SampleTime` samples either
+table on its own clock and holds the result between hits. A row vector
+`[T offset]` delays the first hit by `offset`, with `0 <= offset < T`.
+The source outputs zero until then. Both the period and offset contribute
+to automatic fixed-step selection in discrete models. See the
+[sampling example](INPUTS.md#from-workspace-sampling).
+`get_model` returns the model with these tables and any required Rate Transition blocks, so `ob_run`,
 `ob_codegen` and the accelerator use the same data.
 
-Times must be strictly increasing (Simulink's repeated times for a step are
-rejected), and `Dataset`, `timeseries` and structures without time are
+Input times must be nondecreasing. [Repeated timestamps](INPUTS.md#jumps-at-repeated-timestamps)
+encode jumps for both From Workspace and `ExternalInput`.
+From Workspace also accepts [untimed sequences](INPUTS.md#repeating-a-sequence-without-timestamps)
+with `time = []`, a discrete clock and interpolation off.
+Only these sequences support `'Cyclic repetition'`.
+`SampleTime` set to `'-1'` [inherits the trigger or a common downstream clock](INPUTS.md#inherited-sample-time-and-triggers)
+across virtual subsystem ports.
+Triggered subsystems require this setting.
+`Dataset`, `timeseries` and untimed structures for root `ExternalInput` are
 rejected with `ob_simulink:UnsupportedFeature`; a wrong number of data
 columns or an expression that cannot be evaluated raises
 `ob_simulink:InvalidParameter`. `save_system` does not keep
@@ -218,14 +240,17 @@ data. Checked by `test_ob_external_inputs`.
 ## Library blocks
 
 `add_block` accepts exactly the Simulink R2026b library paths below, plus
-`built-in/<BlockType>` for every BlockType listed. Runs of whitespace,
-including the newlines inside Simulink library names, compare as one space.
+`built-in/<BlockType>` for every BlockType listed except DiscreteFir. Runs
+of whitespace, including the newlines inside Simulink library names, compare
+as one space.
 Any other path errors like Simulink ("There is no block named ..."); a few
 known Simulink blocks that cannot be realized (Signal Builder, Bus Creator,
 Integrator, Second-Order Limited, ...) report that they are
 not supported instead. `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
-defaults are Simulink's (checked by `test_ob_simulink_api_reference`).
+defaults are Simulink's (checked by `test_ob_simulink_api_reference`; the
+Discrete FIR Filter path, added after 0.9.0, is not yet in that recorded
+reference).
 Parameter names are case-insensitive. The enumerated parameters of the
 0.3.0 blocks (MinMax `Function`, Logical and Relational `Operator`, Pulse
 Generator `PulseType`/`TimeSource`, Multiport Switch `DataPortOrder`,
@@ -257,6 +282,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
 | `Discrete/Discrete Transfer Fcn`, `Discrete State-Space` | DiscreteTransferFcn, DiscreteStateSpace | as above plus `SampleTime` (−1) | `ob_discrete_transfer_function`, `ob_discrete_state_space` |
+| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, the Octave-only `FrameSize` ([]; required for frames) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form, not yet recorded in `simulink-api-reference.json`) |
 | `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits | `ob_pid_controller` |
 | `Lookup Tables/1-D Lookup Table` | Lookup_n-D | `BreakpointsForDimension1`, `Table`, `InterpMethod` (`Linear point-slope` or `Linear Lagrange`), `ExtrapMethod` (`Linear` default, or `Clip`) | `ob_lookup_table_1d` |
 | `Lookup Tables/Lookup Table` (legacy) | Lookup | `InputValues`, `Table`, `LookUpMeth` (`Interpolation-Extrapolation` or `Interpolation-Use End Values`) | `ob_lookup_table_1d` |
@@ -264,12 +290,12 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discontinuities/Relay` | Relay | switch points, outputs, `SampleTime` (−1) | Sampled `ob_relay` |
 | `Sinks/Scope`, `Commonly Used Blocks/Scope`; `Sinks/Display`; `Sinks/Terminator`, `Commonly Used Blocks/Terminator`; `Sinks/To Workspace` | Scope; Display; Terminator; ToWorkspace | `VariableName`, `SaveFormat` (To Workspace) | Scope; Scope and To Workspace are logged by `sim` |
 | `Sources/In1`, `Ports & Subsystems/In1`, `Commonly Used Blocks/In1`; `Sinks/Out1`, `Ports & Subsystems/Out1`, `Commonly Used Blocks/Out1` | Inport; Outport | `Port` (automatic when omitted); Outport `OutputWhenDisabled` (`held`; also `reset`) and `InitialOutput` (`[]`, meaning 0) | Inport, Outport; inside a conditional subsystem the Outport parameters set its `execution.outputs` (per port) and `initial_outputs` |
-| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (0 only), `Interpolate` (`on` only), `OutputAfterFinalValue` (`Extrapolation`; also `Holding final value`) | a root Inport numbered after the In1 ports, fed with a `'linear'` `ob_input_signal` of the variable at `sim`; root diagram only (`ob_simulink:UnsupportedFeature` in a subsystem) |
+| `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (-1, 0, positive scalar or `[T offset]`), `Interpolate` (`on` or `off`), `OutputAfterFinalValue` (`Extrapolation`, `Holding final value`, `Setting to zero` or `Cyclic repetition`) | Root, virtual, enabled, triggered and resettable diagrams. Extrapolation requires interpolation. Cyclic repetition requires untimed data. |
 | `Ports & Subsystems/Subsystem`, `Commonly Used Blocks/Subsystem`, `Enabled Subsystem`, `Triggered Subsystem`, `Enabled and Triggered Subsystem`, `Resettable Subsystem` | SubSystem | — | Editable subsystem with In1 → Out1 and its control block; `built-in/SubSystem` starts empty, like Simulink |
 | `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType` | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
 | `Discontinuities/Backlash` | Backlash | `BacklashWidth` (1), `InitialOutput` (0), `SampleTime` (−1; also T or [T offset]) | `ob_backlash` |
 | `Discontinuities/Quantizer` | Quantizer | `QuantizationInterval` (0.5), `SampleTime` (−1; also T or [T offset]) | `ob_quantizer` |
-| `Math Operations/MinMax` | MinMax | `Function` (`min`; also `max`), `Inputs` (1), `SampleTime` (−1) | `ob_minmax` for 2 or more inputs; `Inputs` 1 (Simulink's default) reduces every element of one input with `vec` and `min`/`max` Function blocks, which run in Octave but are not exported to C |
+| `Math Operations/MinMax` | MinMax | `Function` (`min`; also `max`), `Inputs` (1), `SampleTime` (−1) | `ob_minmax` compares ports elementwise for multiple inputs and reduces all elements for one input |
 | `Discontinuities/Saturation Dynamic`; `Discontinuities/Dead Zone Dynamic` | SubSystem, MaskType `Saturation Dynamic`; `Dead Zone Dynamic` | — (ports `up`, `u`, `lo`) | `ob_saturation_dynamic`; `ob_dead_zone_dynamic` |
 | `Math Operations/Sign` | Signum | `ZeroCross` (`on`), `SampleTime` (−1) | `ob_sign` (Switches with zero-crossing guards); `ZeroCross` `off` gives a guard-free Function `sign` |
 | `Discontinuities/Coulomb & Viscous Friction` | SubSystem, MaskType `Coulombic and Viscous Friction` | `offset` (`[1 3 2 0]`), `gain` (1) | `ob_coulomb_viscous_friction` |
@@ -459,7 +485,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   Blocks rejects non-finite signals, so the two forms always agree.
 - A Gain with `Multiplication` `Matrix(K*u)` multiplies the signal as
   stored: Octave Blocks vectors are rows, so use `Matrix(K*u) (u vector)`
-  for K*u(:). That mode uses a `vec` Function and cannot be exported to C.
+  for K*u(:). That mode uses a C-mapped `vec` Function.
 - Enable, Trigger and Reset blocks belong inside a subsystem: an Enable at
   the model root (an enabled referenced model in Simulink) is rejected.
 - When a port disappears (deleting a block or an Enable/Trigger/Reset
@@ -473,12 +499,18 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 - 0.3.0 blocks: Relational and Logical Operators output double 0/1 (Simulink
   outputs `boolean`; `OutDataTypeStr` and the other data-type parameters are
   not listed); Relational `isInf`, `isNaN` and `isFinite` are not available;
-  MinMax `Inputs` 1 (Simulink's default) runs in Octave, also in the
-  accelerator modes, but `ob_codegen` cannot export it (`unsupported
-  Function 'vec'`); Logical Operator `Inputs` 1 is rejected for every
-  operator except `NOT` (no single-input reduction); Backlash
-  `BacklashWidth` is a scalar and a vector signal needs an `InitialOutput`
-  of its shape; Backlash with an inherited rate updates on the output grid;
+  single-input MinMax and Logical Operator reduce all elements to a scalar
+  in Octave, standalone C and MEX. `NOT` remains elementwise. For portability
+  use a vector for single-input logical reductions. Simulink R2026b rejected
+  the 2-by-3 matrix accepted by Octave Blocks. Backlash accepts scalar or
+  vector `BacklashWidth`. A scalar `InitialOutput` expands to a vector width.
+  For a vector input with scalar width, supply a matching vector `InitialOutput`.
+  The width's orientation must match the input: Mux outputs are columns, so
+  write `[0;0.5;1]` for them. A row width with a column input stops the run
+  with a Unit Delay shape error, which `sim` reports as
+  `ob_simulink:RoutingWidth` in a model with a Mux.
+  Inherited Backlash updates on the output grid. A sampled block outputs
+  zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
   `DiagnosticForDefault` `Error`/`Warning` behave as `None` (Simulink stops

@@ -29,6 +29,25 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     all_knots = cellfun (@(sig) sig.t(sig.t > start_time & sig.t < end_time)', ...
                          model.inputs, 'UniformOutput', false);
     boundaries = [boundaries all_knots{:}];
+    % On this private copy, start the outgoing flow at the right limit.
+    % Accepted outputs and clock hits still read the exact final sample.
+    for port = 1:numel (model.inputs)
+      if (isfield (model.inputs{port}, 'repeat_step'))
+        signal = model.inputs{port};
+        step = signal.repeat_step;
+        first = signal.t(1);
+        lo = max (numel (signal.t), floor ((start_time - first) / step));
+        hi = ceil ((end_time - first) / step);
+        if (! isfinite (hi) || hi > flintmax () - 1 || hi - lo > 1e6)
+          error ('ob_run: repeating input exceeds clock precision or 1e6 segments per integration interval');
+        endif
+        knots = first + (lo:hi) * step;
+        boundaries = [boundaries knots(knots > start_time & knots < end_time)];
+      endif
+      if (isfield (model.inputs{port}, 'zero_after') && model.inputs{port}.t(end) <= end_time)
+        model.inputs{port}.flow_read = true;
+      endif
+    endfor
   endif
   % unique () of an already increasing pair is the pair itself.
   if (numel (boundaries) != 2 || ! (boundaries(1) < boundaries(2)))
@@ -608,7 +627,7 @@ function boundaries = enabled_boundaries (model, states, begin, finish)
       state = states{id};
       descriptor = ob_runtime_execution (model,id);
       options = descriptor.options;
-      if (strcmp (options.mode, 'enabled') && state.initialized && state.was_enabled)
+      if (state.initialized && state.was_enabled && (strcmp (options.mode, 'enabled') || ob_is_resettable_mode (options.mode)))
         boundaries = [boundaries enabled_boundaries(state.child.model, state.child.states, begin, finish)];
       endif
     endif

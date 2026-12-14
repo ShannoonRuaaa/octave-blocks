@@ -357,6 +357,9 @@ function ob_action (src, action, data)
           candidate_value = evalin ("base", answer{1});
           ob_validate_control_parameter (block.type, candidate_value);
           diagram.blocks(id).value = candidate_value;
+          if (any (strcmp (block.type, {'Inport', 'Outport'})))
+            diagram = ob_renumber_ports (diagram, id, current_value);
+          endif
         catch err
           errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
@@ -426,31 +429,17 @@ function ob_action (src, action, data)
       id = state.selected;
       if (id < 1), return; endif
       deleted = diagram.blocks(id);
-      if (strcmp (deleted.type, 'Outport') && isfield (diagram, 'execution') ...
-          && isfield (diagram.execution, 'initial_outputs') && iscell (diagram.execution.initial_outputs) ...
-          && deleted.value == numel (diagram.execution.initial_outputs))
-        % The per-port OutputWhenDisabled list shrinks with it.
-        if (isfield (diagram.execution, 'outputs') && iscell (diagram.execution.outputs) ...
-            && numel (diagram.execution.outputs) == numel (diagram.execution.initial_outputs))
-          diagram.execution.outputs(end) = [];
-        endif
-        diagram.execution.initial_outputs(end) = [];
-      endif
-      if (isempty (state.path) && strcmp (deleted.type, "Inport") ...
-          && isfield (diagram, "inputs") && iscell (diagram.inputs) ...
-          && isnumeric (deleted.value) && isscalar (deleted.value) ...
-          && isreal (deleted.value) && isfinite (deleted.value) ...
-          && deleted.value >= 1 && deleted.value == fix (deleted.value) ...
-          && deleted.value <= numel (diagram.inputs))
-        % Datasets belong to port numbers. Never shift another port's data.
-        diagram.inputs{deleted.value} = [];
-        while (! isempty (diagram.inputs) && isempty (diagram.inputs{end}))
-          diagram.inputs(end) = [];
-        endwhile
-      endif
       edges = ob_edges (diagram);
       rates = ob_sample_times (diagram);
       diagram.blocks(id) = [];
+      if (any (strcmp (deleted.type, {'Inport', 'Outport'})))
+        diagram = ob_remove_port (diagram, deleted);
+        if (! isempty (state.path))
+          kind = 'input';
+          if (strcmp (deleted.type, 'Outport')), kind = 'output'; endif
+          state.model = ob_drop_parent_ports (state.model, state.path, kind, deleted.value, deleted.value);
+        endif
+      endif
       if (isfield (diagram, "sample_times"))
         rates(id, :) = []; diagram.sample_times = rates;
       endif
@@ -606,14 +595,15 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   state = guidata (fig);
   provenance = get(fig,'__appdata__');
   revision = provenance.ob_external_revision;
+  trusted_state = provenance.ob_state_listener && ! provenance.ob_external_state;
   ax = state.axes;
   diagram = ob_model_at (state.model, state.path);
-  % One coherency check preserves externally changed model/settings/saved data.
-  % A pure selection can then reuse both dirty status and scene classification.
+  % A selection changes neither snapshot. The listener detects external
+  % guidata writes. Without that guarantee compare the snapshots directly.
   key = struct('current',ob_snapshot(state),'saved',state.saved);
   cached_selection = selection_only && isfield(state,'graphics') ...
       && all(isfield(state.graphics,{'draw_key','dirty'})) ...
-      && isequal(state.graphics.draw_key,key);
+      && (trusted_state || isequal(state.graphics.draw_key,key));
   if (cached_selection), dirty = state.graphics.dirty;
   else
     dirty = false;
@@ -633,7 +623,13 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
   set (fig, "name", title_text);
-  set (state.status, "string", ob_status_text (state, diagram));
+  % Position is absent from the status text. Avoid revalidating the
+  % diagram's sample times on every motion of a sampled block.
+  if (! (geometry_only && trusted_state && ! isempty (motion) ...
+         && isfield (state, 'graphics') && isfield (state.graphics, 'selected') ...
+         && state.graphics.selected == state.selected))
+    set (state.status, "string", ob_status_text (state, diagram));
+  endif
   if (isfield(state,'graphics'))
     cache = state.graphics;
     valid = all(isfield(cache,{'incident','path','blocks','handles','diagram','selected', ...
@@ -953,6 +949,7 @@ function [signals, accepted] = ob_edit_root_inputs (model)
   staged = cell (1, numel (ids));
   for port = 1:numel (ids)
     times = "[0; 1]"; values = "[0; 0]"; shape = "[1 1]"; method = "zoh";
+    after = "hold";
     if (isfield (model, "inputs") && iscell (model.inputs) ...
         && port <= numel (model.inputs) && ! isempty (model.inputs{port}))
       current = model.inputs{port};
@@ -961,19 +958,34 @@ function [signals, accepted] = ob_edit_root_inputs (model)
         if (isfield (current, "values") && isnumeric (current.values)), values = mat2str (current.values, 17); endif
         if (isfield (current, "shape") && isnumeric (current.shape)), shape = mat2str (current.shape, 17); endif
         if (isfield (current, "method") && ischar (current.method)), method = current.method; endif
+        if (isfield (current, "zero_after") && current.zero_after), after = "zero"; endif
+        if (isfield (current, "repeat_step")), after = sprintf ("repeat %.17g", current.repeat_step); endif
       endif
     endif
-    defaults = {times, values, shape, method};
+    defaults = {times, values, shape, method, after};
     title_text = sprintf ("Root input %d", port);
     answer = inputdlg ({"Times (Octave expression)", "Sample rows (one row per time)", ...
-                       "Signal shape [rows cols]", "Interpolation: zoh or linear"}, ...
+                       "Signal shape [rows cols]", "Interpolation: zoh or linear", ...
+                       "After last sample: hold, zero or repeat T"}, ...
                        title_text, 1, defaults);
     if (isempty (answer)), return; endif
     try
       sample_times = evalin ("base", answer{1});
       sample_rows = evalin ("base", answer{2});
       sample_shape = evalin ("base", answer{3});
-      staged{port} = ob_input_signal (sample_times, sample_rows, sample_shape, strtrim(answer{4}));
+      after = lower (strtrim (answer{5}));
+      if (! any (strcmp (after, {"hold", "zero"})) && ! strncmp (after, "repeat ", 7))
+        error ("After last sample must be hold or zero, or repeat T with a sample interval T");
+      endif
+      staged{port} = ob_input_signal (sample_times, sample_rows, sample_shape, strtrim(answer{4}), strcmp (after, "zero"));
+      if (strncmp (after, "repeat ", 7))
+        staged{port}.repeat_step = str2double (after(8:end));
+        staged{port} = ob_input_signal (staged{port});
+      endif
+      if (isfield (model, "port_shapes") && port <= numel (model.port_shapes) ...
+          && ! isempty (model.port_shapes{port}))
+        ob_check_port_shape (port, model.port_shapes{port}, staged{port}.shape);
+      endif
     catch err
       errordlg (err.message, sprintf("Invalid root input %d", port));
       return;

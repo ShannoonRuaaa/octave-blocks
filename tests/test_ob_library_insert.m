@@ -41,11 +41,95 @@ function test_ob_library_insert ()
     assert (strcmp (params.Inputs, '+-') && strcmp (block.type, 'Subsystem'));
     [block, unused, rate] = ob_simulink ('library_block', 'simulink/Discrete/Zero-Order Hold', 'Z', 'SampleTime', '0.25');
     assert (isequal (rate, [0.25 0]));
+    fir = 'simulink/Discrete/Discrete FIR Filter';
+    [block, params] = ob_simulink ('library_block', fir, 'Smooth');
+    assert (strcmp (params.Coefficients, '[0.5 0.5]'));
+    assert (isequal (block.value, ob_moving_average (2, -1)));
+    framed = 'Columns as channels (frame based)';
+    expect_id (@() ob_simulink ('library_block', fir, 'F', 'InputProcessing', framed), ...
+               'ob_simulink:InvalidParameter');
+    block = ob_simulink ('library_block', fir, 'F', 'InputProcessing', framed, 'FrameSize', '[3 2]');
+    assert (isequal (block.value, ob_discrete_fir ([0.5 0.5], -1, 0, 0, 'Dialog parameters', [3 2])));
+    expect_id (@() ob_simulink ('library_block', fir, 'F', 'FilterStructure', 'Lattice MA'), ...
+               'ob_simulink:UnsupportedFeature');
+    expect_id (@() ob_simulink ('library_block', fir, 'F', 'Coefficients', '[1 2 3]', ...
+                                'InitialStates', '[1 2 3]'), 'ob_simulink:InvalidParameter');
+    ob_simulink ('new_system', 'fir_test');
+    ob_simulink ('add_block', 'simulink/Sources/Constant', 'fir_test/U', 'Value', '4');
+    ob_simulink ('add_block', fir, 'fir_test/F', 'SampleTime', '0.5');
+    ob_simulink ('add_block', 'simulink/Sinks/Out1', 'fir_test/Y');
+    ob_simulink ('add_line', 'fir_test', 'U/1', 'F/1');
+    ob_simulink ('add_line', 'fir_test', 'F/1', 'Y/1');
+    ob_simulink ('set_param', 'fir_test/F', 'Coefficients', '[0.25 0.25 0.25 0.25]');
+    result = ob_simulink ('sim', 'fir_test', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '0.25');
+    assert (result.yout, [1;1;2;2;3;3;4;4;4]);
+    ob_simulink ('set_param', 'fir_test/F', 'Coefficients', '[1 2 3]', 'InitialStates', '[5 7]');
+    result = ob_simulink ('sim', 'fir_test', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '0.5');
+    assert (result.yout, [35; 27; 24]);
+    ob_simulink ('set_param', 'fir_test/F', 'CoefSource', 'Input port');
+    ob_simulink ('add_block', 'simulink/Sources/Constant', 'fir_test/B', 'Value', '[1;0;-1]');
+    ob_simulink ('add_line', 'fir_test', 'B/1', 'F/2');
+    result = ob_simulink ('sim', 'fir_test', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '0.5');
+    assert (result.yout, [-3; -1; 0]);
+    for states = {'[5 6;7 8]', '[5 7 6 8]'}
+      block = ob_simulink ('library_block', fir, 'F', 'Coefficients', '[1 2 3]', ...
+                           'InitialStates', states{1});
+      assert (isequal (block.value, ob_discrete_fir ([1 2 3], -1, {[5;6], [7;8]})));
+    endfor
     expect_id (@() ob_simulink ('library_block', 'simulink/Sources/In1'), 'ob_simulink:UnsupportedFeature');
     expect_id (@() ob_simulink ('library_block', 'simulink/Sources/No Such Block'), 'ob_simulink:UnsupportedBlock');
     expect_id (@() ob_simulink ('library_block', 'simulink/Math Operations/Gain', 'G', 'NoSuchParam', '1'), ...
                'ob_simulink:UnknownParameter');
     expect_id (@() ob_simulink ('library_block', 42), 'ob_simulink:Usage');
+    % Deleting a root Inport shifts the surviving signal and its dimensions
+    % together, including after loading a native diagram from disk.
+    ob_simulink ('new_system', 'port_data');
+    ob_simulink ('add_block', 'simulink/Sources/In1', 'port_data/First');
+    ob_simulink ('add_block', 'simulink/Sources/In1', 'port_data/Second');
+    model = ob_simulink ('get_model', 'port_data');
+    model.port_shapes = {[1 1], [2 1]};
+    model.inputs = {ob_input_signal(0, 1), ob_input_signal(0, [2 3], [2 1])};
+    file = fullfile (tempname (), 'saved_data.mat');
+    mkdir (fileparts (file));
+    unwind_protect
+      ob_save_model (file, model, [0 1 0.1]);
+      ob_simulink ('load_system', file);
+      ob_simulink ('set_param', 'saved_data/Second', 'Port', '1');
+      moved = ob_simulink ('get_model', 'saved_data');
+      assert (moved.inputs, model.inputs([2 1]));
+      assert (moved.port_shapes, model.port_shapes([2 1]));
+      ob_simulink ('set_param', 'saved_data/Second', 'Port', '2');
+      restored = ob_simulink ('get_model', 'saved_data');
+      assert (restored.inputs, model.inputs);
+      ob_simulink ('delete_block', 'saved_data/First');
+      remaining = ob_simulink ('get_model', 'saved_data');
+      assert (remaining.port_shapes, {[2 1]});
+      assert (remaining.inputs, model.inputs(2));
+      assert (remaining.blocks(1).value, 1);
+
+      % Equal shapes would mask a data swap. Check the actual block traces.
+      ob_simulink ('close_system', 'saved_data', 0);
+      model.port_shapes = {[1 1], [1 1]};
+      model.inputs = {ob_input_signal(0, 7), ob_input_signal(0, 13)};
+      ob_save_model (file, model, [0 1 0.1]);
+      ob_simulink ('load_system', file);
+      ob_simulink ('set_param', 'saved_data/First', 'Port', '2');
+      moved = ob_simulink ('get_model', 'saved_data');
+      result = ob_run (moved, [0 1]);
+      assert (ob_scope_data (result, 1), [7;7]);
+      assert (ob_scope_data (result, 2), [13;13]);
+
+      ob_simulink ('close_system', 'saved_data', 0);
+      model.inputs = model.inputs(1);
+      ob_save_model (file, model, [0 1 0.1]);
+      ob_simulink ('load_system', file);
+      ob_simulink ('set_param', 'saved_data/First', 'Port', '2');
+      moved = ob_simulink ('get_model', 'saved_data');
+      assert (moved.inputs, {[], model.inputs{1}});
+    unwind_protect_cleanup
+      if (exist (file, 'file')), unlink (file); endif
+      rmdir (fileparts (file));
+    end_unwind_protect
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
   end_unwind_protect

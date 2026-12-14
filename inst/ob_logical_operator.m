@@ -10,17 +10,17 @@ function model = ob_logical_operator (op = 'AND', inputs = 2)
 %     'XOR'                        an odd number of inputs true
 %     'NXOR'                       an even number of inputs true
 %     'NOT'                        the single input false (INPUTS = 1)
-%   INPUTS defaults to 2 (Simulink's default), or 1 for 'NOT', and must be
-%   at least 2 for the other operators.  Scalar inputs expand against
+%   INPUTS defaults to 2 (Simulink's default), or 1 for 'NOT'.
+%   With multiple inputs, scalar inputs expand against
 %   vector or matrix inputs, as in Simulink; the output has the common
 %   shape.  Non-scalar inputs must have the same size: a row mixed with a
 %   column vector broadcasts into a matrix of all element pairs in the
 %   engine, where Simulink's 1-D vectors pair element by element.  OP is
 %   case-insensitive.  Sample time is inherited.
 %
-%   Limits: the output is double 0/1 rather than Simulink's default boolean;
-%   Simulink's single-input reduction (INPUTS = 1 with an operator other
-%   than NOT, applied across the elements of one vector) is not supported.
+%   Outputs are double 0/1. With INPUTS = 1 the operator reduces all
+%   elements to a scalar except NOT, which preserves the input shape.
+%   Use vectors for Simulink compatibility. Matrix reduction is an extension.
 %
 %   Each input becomes b = |sign(u)| (exactly 0 or 1).  AND multiplies the
 %   b's, OR takes sign(b1 + b2 + ...), XOR chains |acc - b|, and the
@@ -33,7 +33,7 @@ function model = ob_logical_operator (op = 'AND', inputs = 2)
 %   Inputs (all optional):
 %     op      'AND' (default), 'OR', 'NAND', 'NOR', 'XOR', 'NXOR' or 'NOT',
 %             case-insensitive
-%     inputs  number of input signals, an integer >= 2 (default 2), or 1
+%     inputs  number of input signals, a positive integer (default 2), or 1
 %             for 'NOT' (its default)
 %
 %   Outputs:
@@ -66,8 +66,6 @@ function model = ob_logical_operator (op = 'AND', inputs = 2)
   n = double (inputs);
   if (strcmp (op, 'NOT') && n != 1)
     error ('ob_logical_operator: NOT takes exactly 1 input');
-  elseif (! strcmp (op, 'NOT') && n < 2)
-    error ('ob_logical_operator: %s needs inputs >= 2 (single-input reduction over elements is not supported)', op);
   endif
 
   B = @ob_builder_block;
@@ -80,23 +78,40 @@ function model = ob_logical_operator (op = 'AND', inputs = 2)
     [model, truth(k)] = B (model, 'Function', [], 'abs', 0.26, yk, s);
   endfor
   acc = truth(1);
-  switch (op)
-    case {'AND', 'NAND'}
-      for k = 2:n
-        [model, acc] = B (model, 'Function', [], 'times', 0.30 + 0.4 * k / n, 0.50, [acc truth(k)]);
-      endfor
-    case {'OR', 'NOR'}
-      for k = 2:n
-        [model, acc] = B (model, 'Sum', [], sprintf ('Count%d', k), 0.30 + 0.35 * k / n, 0.50, [acc truth(k)]);
-      endfor
-      [model, acc] = B (model, 'Function', [], 'sign', 0.70, 0.50, acc);
-    case {'XOR', 'NXOR'}
-      for k = 2:n
-        x = 0.30 + 0.4 * k / n;
-        [model, step] = B (model, 'Function', [], 'minus', x, 0.50, [acc truth(k)]);
-        [model, acc] = B (model, 'Function', [], 'abs', x + 0.04, 0.50, step);
-      endfor
-  endswitch
+  if (n == 1 && ! strcmp (op, 'NOT'))
+    [model, column] = B (model, 'Function', [], 'vec', 0.34, 0.5, acc);
+    switch (op)
+      case {'AND', 'NAND'}, reduction = 'min';
+      case {'OR', 'NOR'}, reduction = 'max';
+      otherwise, reduction = 'sum';
+    endswitch
+    [model, acc] = B (model, 'Function', [], reduction, 0.45, 0.5, column);
+    if (strcmp (reduction, 'sum'))
+      % Count modulo two, exact for integer counts representable in double.
+      [model, half] = B (model, 'Gain', 0.5, 'Half', 0.51, 0.3, acc);
+      [model, pairs] = B (model, 'Function', [], 'floor', 0.57, 0.3, half);
+      [model, even] = B (model, 'Gain', 2, 'Paired', 0.63, 0.3, pairs);
+      [model, acc] = B (model, 'Function', [], 'minus', 0.69, 0.5, [acc even]);
+    endif
+  else
+    switch (op)
+      case {'AND', 'NAND'}
+        for k = 2:n
+          [model, acc] = B (model, 'Function', [], 'times', 0.30 + 0.4 * k / n, 0.50, [acc truth(k)]);
+        endfor
+      case {'OR', 'NOR'}
+        for k = 2:n
+          [model, acc] = B (model, 'Sum', [], sprintf ('Count%d', k), 0.30 + 0.35 * k / n, 0.50, [acc truth(k)]);
+        endfor
+        [model, acc] = B (model, 'Function', [], 'sign', 0.70, 0.50, acc);
+      case {'XOR', 'NXOR'}
+        for k = 2:n
+          x = 0.30 + 0.4 * k / n;
+          [model, step] = B (model, 'Function', [], 'minus', x, 0.50, [acc truth(k)]);
+          [model, acc] = B (model, 'Function', [], 'abs', x + 0.04, 0.50, step);
+        endfor
+    endswitch
+  endif
   if (any (strcmp (op, {'NAND', 'NOR', 'NXOR', 'NOT'})))
     [model, c1] = B (model, 'Constant', 1, '1', 0.74, 0.85);
     [model, neg] = B (model, 'Gain', -1, 'Negate', 0.76, 0.50, acc);

@@ -103,6 +103,10 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       % Scope, Inport, Outport
       if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
       current{id} = current{sources};
+      if (numel (blocks(id).value) == 3 && strcmp (blocks(id).type, 'Inport'))
+        spec = blocks(id).value;
+        ob_check_port_shape (spec(1), spec(2:3), size (current{id}));
+      endif
     elseif (code == 8 || code == 9 || code == 10)
       % Saturation, Dead Zone, Switch
       mode = [];
@@ -234,13 +238,17 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       elseif (accepted && strcmp(execution.control,'continuous'))
         if (strcmp(execution.mode,'enabled'))
           states{id} = ob_conditional_control (block.value,states{id},inputs,time,child_events);
+        elseif (ob_is_resettable_mode (execution.mode))
+          % An accepted crossing can reset state without creating a sample.
+          states{id} = ob_conditional_eval (block.value,states{id},inputs,time,[],false,child_events);
         else
           states{id} = ob_conditional_eval (block.value,states{id},inputs,time,[],true,child_events);
         endif
-      elseif (accepted && strcmp(execution.mode,'enabled') && descriptor.continuous_controls)
+      elseif (accepted && descriptor.continuous_controls && ...
+              (strcmp(execution.mode,'enabled') || ob_is_resettable_mode (execution.mode)))
         states{id} = ob_conditional_gate_flow (block.value,states{id},inputs,time,child_events);
       endif
-      if (strcmp (execution.mode, 'enabled') && descriptor.needs_flow)
+      if (descriptor.needs_flow && (strcmp (execution.mode, 'enabled') || ob_is_resettable_mode (execution.mode)))
         states{id} = ob_conditional_flow (block.value, states{id}, inputs, time, left_limit, child_flow, descriptor);
       endif
       current{id} = states{id};

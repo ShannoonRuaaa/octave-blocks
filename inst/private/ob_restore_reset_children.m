@@ -1,4 +1,4 @@
-function runtime = ob_restore_reset_children (runtime, previous)
+function runtime = ob_restore_reset_children (runtime, previous, parent_reset)
   % An ancestor reset rebuilt this runtime from fresh conditional states.
   % Enabled and combined descendants keep their whole context: their own
   % enable policy applies at the next accepted activation, and a combined
@@ -14,10 +14,12 @@ function runtime = ob_restore_reset_children (runtime, previous)
   history = {'previous_sign','control_sign','last_rising','last_falling','trigger_seen'};
   for id = ids
     old = previous.states{id};
-    options = ob_runtime_execution(runtime.model,id).options;
+    descriptor = ob_runtime_execution (runtime.model, id);
+    options = descriptor.options;
     enabled = strcmp(options.mode,'enabled') || ob_is_combined_mode(options.mode);
     seen = isfield(old,'trigger_seen') && old.trigger_seen;
     if (enabled && (old.initialized || isfield(old,'reset_seed') || seen))
+      if (parent_reset), old = reset_enabled (old, options); endif
       runtime.states{id} = old;
       continue;
     elseif (old.initialized)
@@ -31,6 +33,26 @@ function runtime = ob_restore_reset_children (runtime, previous)
       for field = history(isfield(old,history))
         runtime.states{id}.(field{1}) = old.(field{1});
       endfor
+    endif
+  endfor
+endfunction
+
+function state = reset_enabled (state, options)
+  % A held intermediate body keeps its context, but the Reset port still
+  % reaches each enabled descendant before a coincident execution.
+  if (strcmp (options.states, 'reset')), state.reset_pending = true; endif
+  mask = ob_conditional_reset_ports (options);
+  initial = options.initial_outputs;
+  if (isfield (state, 'initial_outputs')), initial = state.initial_outputs; endif
+  state.outputs(mask) = initial(mask);
+  if (! state.initialized), return; endif
+  for id = reshape (find (strcmp (state.child.types, 'Conditional Subsystem')), 1, [])
+    child = state.child.states{id};
+    descriptor = ob_runtime_execution (state.child.model, id);
+    mode = descriptor.options.mode;
+    if (strcmp (mode, 'enabled') || ob_is_combined_mode (mode))
+      child = reset_enabled (child, descriptor.options);
+      state.child.states{id} = state.child.current{id} = child;
     endif
   endfor
 endfunction

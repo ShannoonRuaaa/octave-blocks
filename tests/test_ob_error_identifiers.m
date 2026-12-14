@@ -8,7 +8,8 @@ function test_ob_error_identifiers ()
   files = {'inst/ob_simulink.m', 'inst/ob_codegen.m', 'inst/ob_accelerate.m', ...
            'inst/private/ob_require_runtime_support.m', 'inst/private/ob_c_shapes.m', ...
            'inst/private/ob_c_function.m', 'inst/private/ob_c_conditional_unit.m', ...
-           'inst/private/ob_codegen_conditional.m', 'inst/private/ob_conditional_c_gate.m'};
+           'inst/private/ob_codegen_conditional.m', 'inst/private/ob_conditional_c_gate.m', ...
+           'inst/private/ob_check_port_shape.m'};
   docs = [fileread(fullfile (root, 'doc', 'SIMULINK_API.md')) fileread(fullfile (root, 'doc', 'CODEGEN.md'))];
   failures = {}; identifiers = {}; calls = 0;
   for f = 1:numel (files)
@@ -59,8 +60,7 @@ function test_ob_error_identifiers ()
     expect_id (@() sim ('ids', 'SimulationMode', 'external'), 'ob_simulink:UnsupportedSimulationMode');
     expect_id (@() load_system ('model.slx'), 'ob_simulink:UnsupportedFile');
     expect_id (@() new_system ('ids'), 'ob_simulink:NameInUse');
-    % The documented per-backend gap: a one-input MinMax (element
-    % reduction) runs interpreted but is not exported to C.
+    % Single-input MinMax must pass the same validation as other builtins.
     new_system ('mm');
     add_block ('simulink/Sources/Constant', 'mm/C', 'Value', '[3 1 2]');
     add_block ('simulink/Math Operations/MinMax', 'mm/M', 'Inputs', '1');
@@ -72,9 +72,9 @@ function test_ob_error_identifiers ()
   end_unwind_protect
   file = [tempname() '.c'];
   unwind_protect
-    expect_id (@() ob_codegen (reduction, file), 'ob_codegen:Unsupported');
-    expect_id (@() ob_codegen (ob_oscillator (), file, [0 1 0.1], struct ('solver', 'ode15s')), ...
-               'ob_codegen:UnsupportedSolver');
+    ob_codegen (reduction, file);
+    expect_id (@() ob_codegen (ob_zero_crossing_example (), file, [0 1 0.1], struct ('solver', 'ode15s', 'zero_crossings', true, 'maxstep', single (.1))), ...
+               'ob_codegen:InvalidOption');
     unsupported = ob_example ();
     unsupported.blocks(2).type = 'Function'; unsupported.blocks(2).name = 'ob_demo_function';
     unsupported.blocks(2).value = [];

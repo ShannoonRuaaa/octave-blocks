@@ -1,5 +1,22 @@
 function test_ob_subsystems ()
   test_path_cleanup = ob_test_setup ();
+  % Flattened virtual ports must not add rows or columns to the root
+  % feedthrough matrix, even with repeated port numbers at three levels.
+  leaf = ob_subsystem_template ();
+  leaf.blocks(4) = leaf.blocks(3); leaf.blocks(4).value = 2;
+  leaf.blocks(2).type = 'Unit Delay'; leaf.blocks(2).value = 0;
+  leaf.edges = [1 1 2 1; 2 1 3 1; 1 1 4 1];
+  middle = leaf;
+  middle.blocks(2).type = 'Subsystem'; middle.blocks(2).value = leaf;
+  middle.edges = [1 1 2 1; 2 2 3 1; 2 1 4 1];
+  top = middle; top.blocks(2).value = middle;
+  [paths, direct] = ob_atomic_feedthrough (top);
+  assert (paths, logical ([0 1])); assert (direct);
+  middle.execution = struct ('mode','enabled');
+  top.blocks(2).value = middle;
+  top.blocks(5) = top.blocks(1); top.blocks(5).value = 2;
+  top.edges(end+1,:) = [5 1 2 2];
+  assert (ob_atomic_feedthrough (top), logical ([0 1; 1 1]));
   model = ob_subsystem_example ();
   for solver = {"rk4", "ode45", "ode15s"}
     result = ob_run (model, 0:0.1:1, struct ("solver", solver{1}));

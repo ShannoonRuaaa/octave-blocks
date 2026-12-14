@@ -19,6 +19,34 @@ twice. A drag still records one Undo entry, and moving back to the saved
 position clears the dirty marker when the drag finishes. Graphics handles stay
 in editor state and are excluded from model files and Undo/Redo snapshots.
 
+## Selection callbacks (2026-12-13)
+
+Plain clicks reuse the cached dirty flag and scene when the figure's state
+listener confirms there were no external writes. With missing observation
+or an external edit, the editor compares both snapshots. It still checks the
+diagram path and graphics handles and flushes the selection highlight.
+
+Run `benchmark_ob_editor_ui([10 40], 30)` from `tests/benchmarks` with the
+package loaded in Qt. The benchmark discovers click targets before timing
+the selection, mouse-up and graphics flush. One Windows run per version
+with hidden figures gave these means over 30 clicks.
+
+| Blocks | Before (7cc1af3) | With listener check |
+| --- | ---: | ---: |
+| 10 | 34.4 ms | 9.2 ms |
+| 40 | 72.6 ms | 13.6 ms |
+
+Both versions used the revised benchmark. Earlier timings that included
+target discovery are not directly comparable. Visible window latency and
+operating system input handling can differ.
+
+The status line shows block parameters and sample rates, which stay fixed
+during a position-only drag. On a trusted move of the same block the editor
+keeps that text. An external edit forces a refresh. The Qt regression in
+`test_ob_editor_graphics` checks that moving a Unit Delay skips
+`ob_sample_times` and that an external period and offset change appears
+on the next motion.
+
 ## Wire routing (2026-11-26)
 
 Wires are routed as horizontal and vertical segments by
@@ -103,7 +131,7 @@ Every sample, including early stalls, was retained. A bounded small-scene
 diagnostic confirms extra callback work; no universal speedup is claimed.
 An earlier deep-equality prototype was discarded after measured regressions.
 These are callback/render timings, not OS input latency. See
-[PR2_AUDIT.md](archive/PR2_AUDIT.md) and its raw-data links for protocol and limits.
+[PR2_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PR2_AUDIT.md) and its raw-data links for protocol and limits.
 
 ## Earlier audited changes (2026-11-13)
 
@@ -125,7 +153,7 @@ with twelve clicks plus `drawnow` per sample:
 The expanded Qt regression passed external model/settings/saved-state changes,
 dirty markers, deleted graphics, nonincident-wire stability, ordinary selection,
 drag/Undo and Run. These timings measure callbacks/rendering, not OS mouse-event
-delivery. See [OPTIMIZATION_AUDIT.md](archive/OPTIMIZATION_AUDIT.md) and
+delivery. See [OPTIMIZATION_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/OPTIMIZATION_AUDIT.md) and
 [benchmarks/README.md](../tests/benchmarks/README.md) for samples, protocol and limits.
 
 ## Earlier retained-graphics measurements

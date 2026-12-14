@@ -9,6 +9,51 @@ function test_ob_inputs ()
   assert (ob_input_value (held, 0.4, true) == 1);
   assert (ob_input_value (held, 1, true) == 3);
   assert (ob_input_value (held, 2) == 5);
+  invalid_cycle = held; invalid_cycle.repeat_step = 0.4;
+  assert_fails (@() ob_input_signal (invalid_cycle));
+  invalid_cycle = ob_input_signal ([0 1], [1; 2], [], 'linear');
+  invalid_cycle.repeat_step = 1;
+  assert_fails (@() ob_input_signal (invalid_cycle));
+  invalid_cycle.method = 'zoh'; invalid_cycle.zero_after = true;
+  assert_fails (@() ob_input_signal (invalid_cycle));
+  % Decimal grids repeat although 0.3 != 3*0.1; the given times are kept.
+  for knots = {0:0.1:0.3, [0 .1 .2 .3]}
+    cycle = ob_input_signal (struct ('t', knots{1}, 'values', [1; 2; 3; 4], 'repeat_step', 0.1));
+    assert (isequal (cycle.t, knots{1}(:)) && cycle.repeat_step == 0.1);
+    assert (ob_input_signal (cycle), cycle);
+    assert (ob_input_value (cycle, 0.3), 4);
+    assert (ob_input_value (cycle, 0.3, true), 3);
+    assert (ob_input_value (cycle, 0.4), 1);
+    assert (ob_input_value (cycle, 0.4, true), 4);
+    assert (ob_input_value (cycle, 0.75), 4);
+  endfor
+  % A longer literal grid, where 0.3, 0.6 and 0.7 all differ from k*0.1.
+  cycle = ob_input_signal (struct ('t', [0 .1 .2 .3 .4 .5 .6 .7], 'values', (1:8)', 'repeat_step', 0.1));
+  assert (ob_input_value (cycle, 0.6), 7);
+  assert (ob_input_value (cycle, 0.6, true), 6);
+  assert (ob_input_value (cycle, 0.7), 8);
+  assert (ob_input_value (cycle, 0.7, true), 7);
+  assert (ob_input_value (cycle, 0.8), 1);
+  assert (ob_input_value (cycle, 0.8, true), 8);
+  % Grids that are not uniform beyond rounding still fail with the same message.
+  for knots = {[0 .1 .25 .3], [0 .1 .2 .3+1e-9]}
+    message = '';
+    try
+      ob_input_signal (struct ('t', knots{1}, 'values', [1; 2; 3; 4], 'repeat_step', 0.1));
+    catch err
+      message = err.message;
+    end_try_catch
+    assert (strcmp (message, 'ob_input_signal: repeat_step needs a uniformly spaced zoh signal without zero_after'));
+  endfor
+  pulse = ob_input_signal ([0 1], [1 2; 3 4], [2 1], 'zoh', true);
+  assert (ob_input_signal (pulse), pulse);
+  assert (ob_input_value (pulse, 1, true), [1; 2]);
+  assert (ob_input_value (pulse, 1), [3; 4]);
+  assert (ob_input_value (pulse, 1 + eps), zeros (2, 1));
+  single_knot = ob_input_signal (0, [2 4], [1 2], 'linear', true);
+  assert (ob_input_value (single_knot, 0), [2 4]);
+  assert (ob_input_value (single_knot, eps), [0 0]);
+  assert_fails (@() ob_input_signal (0, 1, [], 'linear', 'yes'));
   constant = ob_input_signal (0, [2 4], [1 2], 'linear');
   assert (isequal (ob_input_value (constant, -3), [2 4]));
   assert (isequal (ob_input_value (constant, 10, true), [2 4]));
@@ -50,6 +95,18 @@ function test_ob_inputs ()
     matrix.inputs = {matrix_signal}; matrix.blocks(2).value = zeros (2);
     result = ob_run (matrix, [0 0.3 1], options);
     assert_close (result.values{end, 3}, 1.5*[1 2; 3 4], 2e-6);
+    matrix.inputs{1}.zero_after = true;
+    result = ob_run (matrix, [0 1 2], options);
+    assert_close (result.values{2, 1}, [2 4; 6 8], 1e-12);
+    assert_close (result.values{3, 1}, zeros (2), 1e-12);
+    assert_close (result.values{3, 3}, 1.5*[1 2; 3 4], 2e-6);
+    assert (result.inputs, matrix.inputs);
+    matrix.inputs = {ob_input_signal([0 1 1 2], [2; 4; 8; 10] * [1 3 2 4], [2 2], 'linear')};
+    % The largest integrated component reaches 48. Tighten solver
+    % tolerances so the same absolute error bound applies to every entry.
+    precise = options; precise.reltol = 1e-10; precise.abstol = 1e-12;
+    result = ob_run (matrix, [0 0.5 2], precise);
+    assert_close (result.values{end, 3}, 12 * [1 2; 3 4], 2e-6);
 
     child = ob_subsystem_template ();
     child.blocks(2).type = 'Integrator'; child.blocks(2).value = 0;
@@ -89,7 +146,18 @@ function test_ob_inputs ()
   assert (result.values{end, 1} == 3 && result.values{end, 2} == 2);
   assert (result.values{end, 4} == 8);
 
-  assert_fails (@() ob_input_signal ([0 0], [1; 2]));
+  jump = ob_input_signal ([0 0], [1; 2]);
+  assert (ob_input_value (jump, 0, true), 1);
+  assert (ob_input_value (jump, 0), 2);
+  for method = {'linear', 'zoh'}
+    jump = ob_input_signal ([0 0 1 1 1 2 2], [1; 2; 3; 4; 5; 6; 7], [], method{1});
+    assert (ob_input_value (jump, 0, true), 1);
+    assert (ob_input_value (jump, 0), 2);
+    assert (ob_input_value (jump, 1), 5);
+    assert (ob_input_value (jump, 2), 7);
+    assert (ob_input_value (jump, 1, true), 2 + strcmp (method{1}, 'linear'));
+    assert (ob_input_value (jump, 2, true), 5 + strcmp (method{1}, 'linear'));
+  endfor
   assert_fails (@() ob_input_signal ([1 0], [1; 2]));
   assert_fails (@() ob_input_signal ([0 Inf], [1; 2]));
   assert_fails (@() ob_input_signal ([-realmax realmax], [1; 2]));

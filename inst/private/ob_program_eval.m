@@ -31,6 +31,10 @@ function current = ob_program_eval (program, parameters, model, time, states, le
     elseif (op == 12)
       % Scope, Inport, Outport read by another block
       current{id} = current{first(k)};
+    elseif (op == 21)
+      current{id} = current{first(k)};
+      spec = blocks(id).value;
+      ob_check_port_shape (spec(1), spec(2:3), size (current{id}));
     elseif (op == 8 || op == 9 || op == 10)
       % Saturation, Dead Zone, Switch: ob_control_output, whose case bodies
       % are inlined for finite real full double scalar inputs (its checks

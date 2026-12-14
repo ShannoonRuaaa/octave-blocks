@@ -2,8 +2,9 @@
 
 The inventory below covers every installed function. **Stable** functions
 are the 1.x public API. **Experimental** functions and example topologies
-may change in any release. Verification of the 1.0 release is recorded in
-[VALIDATION.md](VALIDATION.md).
+may change in any release. The 1.0 release gate is recorded in
+`tests/validation/v1.0.0/` of the tagged commit; earlier dated evidence is
+in [VALIDATION.md](VALIDATION.md).
 
 Within 1.x, stable functions keep their documented signatures, options and
 result fields, and their default numerical results change only for
@@ -27,9 +28,14 @@ format around it is in [MODEL_FORMAT.md](MODEL_FORMAT.md).
 | --- | --- |
 | `blocks` | struct array; each block has `type` (block type name), `value` (its parameter: a number, a struct or a child model for a Subsystem), `name`, and `x`, `y` (editor position in the unit square); Function blocks may add `outputs` (output count) |
 | `edges` | N-by-4 `[source source_port target target_port]` rows, or legacy N-by-2 `[source target]` rows (`ob_edges` returns the four-column form) |
-| `inputs` | optional cell array of root input signals, one per root Inport number (`ob_input_signal`) |
+| `inputs` | optional cell array of root input signals, one per root Inport number (`ob_input_signal`, including its optional `zero_after` and `repeat_step` fields) |
 | `sample_times` | optional N-by-2 `[period offset]` rows, one per block |
 | `execution` | in a Subsystem's child model: optional execution settings (mode, states, outputs, initial outputs, control) |
+
+A model may also carry `port_shapes`, an optional cell vector indexed by
+Inport number. A nonempty `[rows cols]` entry declares the shape that port
+accepts; a root dataset or an incoming signal of another shape raises
+`octave_blocks:PortShape` ([details](ADVANCED_EXTENSIONS.md)).
 
 ### `ob_run` result
 
@@ -84,6 +90,11 @@ has `Name`, `PropagatedName`, `BlockPath`, `PortType`, `PortIndex` and
 
 Command wrappers in `inst/simulink/` are available only after
 `ob_simulink_setup ()`. Implementation in `inst/private/` is not public.
+`ob_discrete_fir` and `ob_moving_average`, and the `Discrete FIR Filter`
+library mapping built on them, are experimental in 1.0. They are verified
+against Octave's `filter`, C export and the accelerator but not yet against
+Simulink traces, and their arguments and frame handling may change in a 1.x
+release.
 
 | Function | Status | Location |
 | --- | --- | --- |
@@ -99,6 +110,7 @@ Command wrappers in `inst/simulink/` are available only after
 | `ob_dead_zone_dynamic` | stable | `inst/` |
 | `ob_demux` | stable | `inst/` |
 | `ob_disconnect` | stable | `inst/` |
+| `ob_discrete_fir` | experimental | `inst/` |
 | `ob_discrete_state_space` | stable | `inst/` |
 | `ob_discrete_transfer_function` | stable | `inst/` |
 | `ob_edges` | stable | `inst/` |
@@ -112,6 +124,7 @@ Command wrappers in `inst/simulink/` are available only after
 | `ob_lookup_table_1d` | stable | `inst/` |
 | `ob_minmax` | stable | `inst/` |
 | `ob_model_at` | stable | `inst/` |
+| `ob_moving_average` | experimental | `inst/` |
 | `ob_multiport_switch` | stable | `inst/` |
 | `ob_mux` | stable | `inst/` |
 | `ob_pid_controller` | stable | `inst/` |
@@ -211,8 +224,9 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_unavailable` | Compiler, build, cache or MEX loading is unavailable. |
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
+| `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
 
 This list is not an exhaustive error contract. Some operations still raise
-unidentified errors. The proposed `ob_simulink:SolverSubstituted` warning
-is not implemented; see [limitations](LIMITATIONS.md). No 1.0 readiness claim
-follows from the inventory or the focused contract tests.
+unidentified errors. `sim` warns with `ob_simulink:SolverSubstituted` when
+it runs a model with continuous states on a substitute solver
+([limitations](LIMITATIONS.md)).

@@ -1,13 +1,19 @@
 function info = ob_codegen_conditional (model, file, config, options = struct ())
   % Atomic bodies are typed recursive units, never flattened into double state.
   options = ob_solver_options (options);
-  if (!strcmp(options.solver,'rk4'))
-    error ('ob_codegen:UnsupportedSolver', 'ob_codegen: C export requires rk4; adaptive solver code is not yet generated');
-  endif
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
   unit = ob_c_conditional_unit (model);
+  % The recursive count includes states hidden inside conditional children.
+  % Without states or events the clock scheduler has no ODE steps to take.
+  if (! strcmp (options.solver, 'rk4') && unit.continuous_count > 0)
+    if (! isa (options.reltol, 'double') || ! isa (options.abstol, 'double') || ! isa (options.maxstep, 'double'))
+      error ('ob_codegen:InvalidOption', 'ob_codegen: %s C export needs double reltol, abstol and maxstep', options.solver);
+    endif
+    unit.adaptive_options = options;
+  endif
+  unit.link_flags = ob_c_solver_libraries (options.solver, unit.continuous_count > 0);
   [unit, clocks] = ob_c_clock_inventory (unit);
   unit.clock_inventory = clocks;
   if (options.zero_crossings)
@@ -36,12 +42,13 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
     'offsets',unit.offsets,'value_count',unit.value_count,'state_count',unit.state_count, ...
     'continuous_state_count',unit.continuous_count, ...
     'clock_count',numel(clocks),'clocks',{clocks}, ...
-    'signal_map',{unit.signal_map},'solver','rk4', ...
+    'signal_map',{unit.signal_map},'solver',options.solver, ...
     'input_shapes',{cellfun(@(s) s.shape,inputs,'uniformoutput',false)}, ...
     'input_offsets',unit.input_offsets,'input_value_count',unit.input_count, ...
     'sample_times',unit.flat.sample_times, ...
     'typed_conditional',any(strcmp(unit.types,'Conditional Subsystem')));
   info.zero_crossings = options.zero_crossings;
+  info.link_flags = unit.link_flags;
   info.event_guard_count = 0;
   if (options.zero_crossings), info.event_guard_count = numel(unit.event_inventory); endif
 endfunction

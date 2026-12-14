@@ -18,9 +18,6 @@ function options = ob_execution_options (model, check_body = true)
   if (! ischar (options.control) || ! any (strcmp (options.control, {'sampled','continuous'})))
     error ('ob_execution_options: control must be sampled or continuous');
   endif
-  if (ob_is_resettable_mode(options.mode) && !strcmp(options.control,'sampled'))
-    error ('ob_execution_options: resettable subsystems currently require sampled reset');
-  endif
   if (strcmp (options.mode, 'virtual'))
     % Conditional output contracts do not constrain a virtual interface.
     options.states = options.outputs = 'held';
@@ -79,19 +76,9 @@ function options = ob_execution_options (model, check_body = true)
     options.initial_control = double (options.initial_control);
   endif
   if (check_body && ! strcmp (options.mode, 'virtual'))
-    require_body (model, strcmp (options.mode, 'enabled'));
-    if (ob_is_resettable_mode(options.mode)), require_virtual_descendants (model); endif
+    resettable = ob_is_resettable_mode (options.mode);
+    require_body (model, strcmp (options.mode, 'enabled') || resettable);
   endif
-endfunction
-
-function require_virtual_descendants (model)
-  for id = reshape(find(strcmp({model.blocks.type},'Subsystem')),1,[])
-    child = model.blocks(id).value;
-    if (!strcmp(ob_execution_mode(child),'virtual'))
-      error ('ob_execution_options: resettable bodies currently allow only virtual descendants');
-    endif
-    require_virtual_descendants(child);
-  endfor
 endfunction
 
 function require_body (model, continuous)
@@ -109,6 +96,10 @@ function require_body (model, continuous)
     if (! continuous && strcmp (child_options.control, 'continuous'))
       error ('ob_execution_options: continuous controls cannot execute inside a triggered body');
     endif
-    require_body (child, continuous && any (strcmp (mode, {'virtual','enabled'})));
+    % A nested trigger has its own event clock even under a resettable
+    % ancestor. Descendants must inherit that clock throughout its body.
+    follows_parent = any (strcmp (mode, {'virtual','enabled'}));
+    child_reset = ob_is_resettable_mode (mode);
+    require_body (child, continuous && (follows_parent || child_reset));
   endfor
 endfunction

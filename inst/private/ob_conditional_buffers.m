@@ -18,11 +18,14 @@ function varargout = ob_conditional_buffers (action, varargin)
   %       the gating analysis of a body model or of a compiled child runtime;
   %   yes = ob_conditional_buffers ('hit', period, offset, origin, time)
   %       whether a clock hits at TIME (origin + offset + k*period).
+  %   yes = ob_conditional_buffers ('nested-hit', gating, port, origin, time)
+  %       whether any descendant clock feeding PORT hits at TIME.
   switch (action)
     case 'init', varargout{1} = init (varargin{:});
     case 'substitute', varargout{1} = substitute (varargin{:});
     case 'analyse', varargout{1} = analyse (varargin{:});
     case 'hit', varargout{1} = clock_hit (varargin{:});
+    case 'nested-hit', varargout{1} = nested_hit (varargin{:});
     otherwise, error ('ob_conditional_buffers: unknown action %s', action);
   endswitch
 endfunction
@@ -98,11 +101,19 @@ function gating = analyse (source, descriptor)
     endfor
   endfor
   types = {flat.blocks.type};
-  gating = ob_conditional_gating (types, flat.sample_times, edges, out_blocks);
+  gating = ob_conditional_gating (types, flat.sample_times, edges, out_blocks, flat);
   gating.out_blocks = out_blocks;
   gating.rates = double (flat.sample_times);
   gating.delayed = strcmp (types, 'Unit Delay') | strcmp (types, 'Discrete Integrator');
   gating.paths = paths;
+endfunction
+
+function yes = nested_hit (gating, port, origin, time)
+  yes = false;
+  if (! isfield (gating, 'nested') || isempty (gating.nested{port})), return; endif
+  for rate = vertcat (gating.nested{port}.rates)'
+    if (clock_hit (rate(1), rate(2), origin, time)), yes = true; return; endif
+  endfor
 endfunction
 
 function yes = clock_hit (period, offset, origin, time)

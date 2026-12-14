@@ -466,6 +466,11 @@ function meta = library_block (source)
       kind = 'StateSpace'; params = P('A', '1', 'B', '1', 'C', '1', 'D', '1', 'InitialCondition', '0');
     case {'simulink/Continuous/Zero-Pole', 'built-in/ZeroPole'}
       kind = 'ZeroPole'; params = P('Zeros', '[1]', 'Poles', '[0 -1]', 'Gain', '[1]');
+    case 'simulink/Discrete/Discrete FIR Filter'
+      kind = 'DiscreteFir';
+      params = P('CoefSource', 'Dialog parameters', 'Coefficients', '[0.5 0.5]', 'InitialStates', '0', 'SampleTime', '-1', ...
+                 'FilterStructure', 'Direct form', 'InputProcessing', 'Elements as channels (sample based)', ...
+                 'FrameSize', '[]');
     case {'simulink/Discrete/Discrete Transfer Fcn', 'built-in/DiscreteTransferFcn'}
       kind = 'DiscreteTransferFcn';
       params = P('Numerator', '[1]', 'Denominator', '[1 0.5]', 'SampleTime', '-1');
@@ -664,6 +669,7 @@ function paths = library_paths ()
     'simulink/Continuous/Transfer Fcn', ...
     'simulink/Continuous/State-Space', ...
     'simulink/Continuous/Zero-Pole', ...
+    'simulink/Discrete/Discrete FIR Filter', ...
     'simulink/Discrete/Discrete Transfer Fcn', ...
     'simulink/Discrete/Discrete State-Space', ...
     'simulink/Continuous/PID Controller', ...
@@ -944,18 +950,29 @@ function [type, value, extra] = realize (meta, name)
       endif
     case {'Scope', 'Display', 'Terminator'}, type = 'Scope'; value = [];
     case 'FromWorkspace'
-      % A placeholder source, so stored diagrams never count it as an In1
-      % port; realize_model turns it into a root Inport numbered after the
-      % In1 ports, and external_inputs loads the data.
-      if (! isequal (E('SampleTime'), 0))
-        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be 0 (continuous)', name);
+      % A placeholder source keeps the public In1 numbering independent
+      % of workspace data. Only the executable graph needs input tables.
+      timing = E('SampleTime');
+      if (! isnumeric (timing) || ! isreal (timing) || ! isrow (timing) ...
+          || ! any (numel (timing) == [1 2]) || any (! isfinite (timing)))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s SampleTime must be -1, 0, T or [T offset]', name);
       endif
-      if (! strcmpi (p.Interpolate, 'on'))
-        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs Interpolate ''on''', name);
+      extra.workspace_rate = sample_rate (double (timing));
+      % Retain the distinction between inherited and continuous sources
+      % until we know the enclosing execution mode and downstream clocks.
+      if (timing(1) == -1), extra.workspace_rate = [-1 0]; endif
+      if (! any (strcmpi (p.Interpolate, {'on', 'off'})))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs Interpolate on or off', name);
       endif
-      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation'})))
+      if (strcmpi (p.Interpolate, 'off') && strcmpi (p.OutputAfterFinalValue, 'Extrapolation'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s cannot use Extrapolation with Interpolate off', name);
+      endif
+      if (strcmpi (p.OutputAfterFinalValue, 'Cyclic repetition') && strcmpi (p.Interpolate, 'on'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s OutputAfterFinalValue Cyclic repetition requires Interpolate off', name);
+      endif
+      if (! any (strcmpi (p.OutputAfterFinalValue, {'Holding final value', 'Extrapolation', 'Setting to zero', 'Cyclic repetition'})))
         error ('ob_simulink:InvalidParameter', ['ob_simulink: From Workspace %s OutputAfterFinalValue must be ' ...
-               '''Holding final value'' or ''Extrapolation''' ], name);
+               '''Holding final value'', ''Setting to zero'', ''Cyclic repetition'' or ''Extrapolation''' ], name);
       endif
       if (! ischar (p.VariableName) || isempty (strtrim (p.VariableName)))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: From Workspace %s needs a VariableName', name);
@@ -972,6 +989,33 @@ function [type, value, extra] = realize (meta, name)
       if (isscalar (x0)), x0 = x0 * ones (rows (A), 1); endif
       value = ob_state_space (A, E('B'), E('C'), E('D'), x0);
     case 'ZeroPole', type = 'Subsystem'; value = ob_zero_pole (E('Zeros'), E('Poles'), E('Gain'));
+    case 'DiscreteFir'
+      if (! strcmpi (p.FilterStructure, 'Direct form'))
+        error ('ob_simulink:UnsupportedFeature', 'Discrete FIR Filter supports direct form only');
+      endif
+      frame = [];
+      if (strcmpi (p.InputProcessing, 'Columns as channels (frame based)'))
+        frame = E('FrameSize');
+        if (isempty (frame))
+          error ('ob_simulink:InvalidParameter', 'Set FrameSize to [samples channels] for frame processing');
+        endif
+      elseif (! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
+        error ('ob_simulink:InvalidParameter', 'Unknown FIR InputProcessing mode');
+      endif
+      initial = E('InitialStates');
+      taps = E('Coefficients');
+      if (! isscalar (initial))
+        n = numel (taps) - 1;
+        if (n < 1 || isempty (initial) || ndims (initial) > 2 ...
+            || mod (numel (initial), n) != 0 || (! isvector (initial) && rows (initial) != n))
+          error ('ob_simulink:InvalidParameter', ...
+                 'Discrete FIR Filter needs one InitialStates row per delay and one column per channel');
+        endif
+        % Each native delay stores all channels as a column signal.
+        initial = num2cell (reshape (initial, n, []).', 1);
+      endif
+      [period, offset] = discrete_rate (E('SampleTime'));
+      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource, frame);
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
@@ -1036,12 +1080,7 @@ function [type, value, extra] = realize (meta, name)
         error ('ob_simulink:InvalidParameter', 'ob_simulink: MinMax Function must be min or max');
       endif
       type = 'Subsystem';
-      if (isequal (count, 1))
-        % Simulink's default: reduce the elements of one input (Octave only).
-        value = reduction_subsystem (lower (p.Function));
-      else
-        value = ob_minmax (p.Function, count);
-      endif
+      value = ob_minmax (p.Function, count);
     case 'SaturationDynamic', type = 'Subsystem'; value = ob_saturation_dynamic ();
     case 'DeadZoneDynamic', type = 'Subsystem'; value = ob_dead_zone_dynamic ();
     case 'Signum'
@@ -1136,17 +1175,6 @@ function sample_count (value, label)
   if (! isnumeric (value) || ! isscalar (value) || ! isreal (value) || ! isfinite (value) || value != fix (value))
     error ('ob_simulink:InvalidParameter', 'ob_simulink: sample-based Pulse Generator %s must be an integer number of samples', label);
   endif
-endfunction
-
-function model = reduction_subsystem (operation)
-  % MinMax with Inputs = 1: the minimum or maximum over every element of
-  % one input (Simulink's CollapseMode 'All dimensions').  The Function
-  % blocks 'vec' and 'min'/'max' run in Octave but are not exported by
-  % ob_codegen, which has no C reduction.
-  model = empty_model ();
-  model.blocks = [leaf('Inport', 1, 'u', 0.1, 0.5) leaf('Function', [], 'vec', 0.35, 0.5) ...
-                  leaf('Function', [], operation, 0.6, 0.5) leaf('Outport', 1, 'y', 0.9, 0.5)];
-  model.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
 endfunction
 
 function format = save_format (text)
@@ -1335,7 +1363,7 @@ endfunction
 function model = gain_subsystem (gain, multiplication)
   % Non-scalar Gain modes from native blocks: K.*u is a 'times' Function
   % of a Constant K (exportable to C), u*K a Product, and K*u(:) a Gain
-  % after a 'vec' Function (Octave only).
+  % after a 'vec' Function.
   model = empty_model ();
   switch (multiplication)
     case 'Element-wise(K.*u)'
@@ -1375,6 +1403,11 @@ function model = switch_subsystem (criterion, threshold)
   model.edges(end+1:end+3, :) = [3 1 id 1; control 1 id 2; 1 1 id 3];
   model.blocks(end+1) = leaf ('Outport', 1, 'Out1', 0.9, 0.5);
   model.edges(end+1, :) = [id 1 numel(model.blocks) 1];
+endfunction
+
+function [x, y] = default_position (count)
+  x = 0.12 + 0.16 * mod (count, 6);
+  y = 0.85 - 0.2 * mod (floor (count / 6), 5);
 endfunction
 
 function block = leaf (type, value, name, x, y)
@@ -1435,10 +1468,6 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     meta = library_block (source);
   endif
   kind = meta_kind (meta);
-  if (strcmp (kind, 'FromWorkspace') && ! isempty (levels))
-    error ('ob_simulink:UnsupportedFeature', 'add_block: From Workspace is supported in the root diagram only');
-  endif
-  kind = meta_kind (meta);
   if (any (strcmp (kind, {'EnablePort', 'TriggerPort', 'ResetPort'})))
     if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: %s blocks belong inside a subsystem', meta.BlockType); endif
     systems(index).model = add_control_port (model, levels, name, meta, options);
@@ -1448,7 +1477,7 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     meta = set_block_param (meta, options{k}, options{k+1}, name);
   endfor
   count = numel (diagram.blocks);
-  x = 0.12 + 0.16 * mod (count, 6); y = 0.85 - 0.2 * mod (floor (count / 6), 5);
+  [x, y] = default_position (count);
   block = leaf ('Constant', 0, name, x, y);
   block.simulink = meta;
   if (strcmp (kind, 'SubSystem'))
@@ -1542,6 +1571,7 @@ function diagram = realize_block (diagram, id)
   if (strcmp (meta_kind (meta), 'SubSystem')), return; endif
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
+  if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
   old_inputs = []; old_outputs = [];
   try
     [old_inputs, old_outputs] = ob_block_ports (block);
@@ -1600,7 +1630,7 @@ function model = realize_model (model, strict = true, root = true)
 endfunction
 
 function ids = from_workspace_ids (model)
-  % Root blocks added from simulink/Sources/From Workspace.
+  % Direct children added from simulink/Sources/From Workspace.
   ids = [];
   for k = 1:numel (model.blocks)
     meta = block_meta (model.blocks(k));
@@ -1612,7 +1642,7 @@ function model = external_inputs (model, params, config, name)
   % Root Inport data for sim: with LoadExternalInput 'on', ExternalInput
   % feeds the In1 ports ([t u1 u2 ...], one column per port, or a struct
   % with time and signals(k).values); each From Workspace block reads its
-  % VariableName. Both become 'linear' ob_input_signal tables. Simulink
+  % VariableName. Both default to 'linear' ob_input_signal tables. Simulink
   % extrapolates linearly outside the data, so a knot is added at the start
   % time (and at the stop time unless From Workspace holds its final value).
   sources = from_workspace_ids (model);
@@ -1623,21 +1653,224 @@ function model = external_inputs (model, params, config, name)
   if (strcmpi (params.LoadExternalInput, 'on'))
     label = sprintf ('ExternalInput ''%s''', params.ExternalInput);
     data = workspace_data (params.ExternalInput, label);
-    [t, parts] = workspace_columns (data, label, ports, false);
+    [t, parts, shapes] = workspace_columns (data, label, ports, false);
     for k = 1:ports
-      inputs{k} = extrapolated_signal (t, parts{k}, config, true, label);
+      inputs{k} = extrapolated_signal (t, parts{k}, shapes{k}, config, true, label);
     endfor
   endif
-  for k = 1:numel (sources)
-    block = model.blocks(sources(k));
-    meta = block_meta (block); p = meta.Params;
-    label = sprintf ('From Workspace %s/%s', name, block.name);
-    data = workspace_data (p.VariableName, label);
-    [t, parts] = workspace_columns (data, label, 1, true);
-    after = strcmpi (p.OutputAfterFinalValue, 'Extrapolation');
-    inputs{block.value} = extrapolated_signal (t, parts{1}, config, after, label);
-  endfor
+  [model, signals] = bind_workspace_sources (model, config, name, false, false);
+  inputs(ports + (1:numel (signals))) = signals;
   if (! isempty (inputs)), model.inputs = inputs; endif
+endfunction
+
+function [model, signals, deferred] = bind_workspace_sources (model, config, name, enabled, triggered, resettable = false, resolve_rate = [], prefix = [])
+  % The runtime owns input tables at the root. Append private data ports
+  % in the executable copy, preserving public port numbers and block IDs.
+  sources = from_workspace_ids (model);
+  if (isempty (resolve_rate) && ! triggered)
+    resolve_rate = workspace_clock_resolver (model, config(3));
+  endif
+  public = sum (strcmp ({model.blocks.type}, 'Inport')) ...
+           - sum (strcmp ({model.blocks(sources).type}, 'Inport'));
+  signals = {};
+  deferred = {};
+  for local = sources
+    block = model.blocks(local);
+    meta = block_meta (block);
+    rate = meta.WorkspaceRate;
+    if (triggered && rate(1) != -1)
+      error ('ob_simulink:InvalidParameter', ...
+             'sim: From Workspace %s/%s inside a triggered subsystem must inherit SampleTime (-1)', name, block.name);
+    endif
+    if (! triggered && rate(1) == -1)
+      rate = resolve_rate ([prefix local]);
+    endif
+    [signal, untimed] = workspace_signal (block, config, name, rate);
+    if ((enabled || triggered) && untimed)
+      % Untimed sequences advance only on active hits or trigger events.
+      if (triggered), rate = [0 0]; endif
+      model.blocks(local).type = 'Subsystem';
+      model.blocks(local).value = conditional_sequence (signal, rate);
+      model.blocks(local).simulink = [];
+      continue;
+    endif
+    signals{end+1} = signal;
+    deferred{end+1} = [];
+    model.blocks(local).type = 'Inport';
+    model.blocks(local).value = public + numel (signals);
+    if (resettable && rate(1) > 0)
+      % A reset clears local delay state, but From Workspace keeps its
+      % position and held value. Sample outside the reset boundary.
+      deferred{end} = rate;
+    elseif (rate(1) > 0)
+      model = workspace_sampler (model, local, signal, rate);
+    endif
+  endfor
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    parent = model.blocks(id);
+    meta = block_meta (parent);
+    if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
+    count = sum (strcmp ({parent.value.blocks.type}, 'Inport'));
+    mode = ob_execution_mode (parent.value);
+    gate = enabled || strcmp (mode, 'enabled');
+    event = triggered || ob_is_combined_mode (mode) || any (strcmp (mode, {'rising', 'falling', 'either'}));
+    if (strcmp (mode, 'virtual'))
+      [child, tables, clocks] = bind_workspace_sources (parent.value, config, [name '/' parent.name], ...
+                                                       gate, event, resettable, resolve_rate, [prefix id]);
+    else
+      [child, tables, clocks] = bind_workspace_sources (parent.value, config, [name '/' parent.name], ...
+                                                       gate, event, ob_is_resettable_mode (mode));
+    endif
+    model.blocks(id).value = child;
+    if (isempty (tables)), continue; endif
+    % Enable, trigger and reset follow the data ports in the native graph.
+    model.edges = ob_edges (model);
+    controls = model.edges(:, 3) == id & model.edges(:, 4) > count;
+    model.edges(controls, 4) += numel (tables);
+    for k = 1:numel (tables)
+      signals{end+1} = tables{k};
+      deferred{end+1} = clocks{k};
+      index = numel (model.blocks) + 1;
+      [x, y] = default_position (index - 1);
+      label = sprintf ('%s workspace %d', parent.name, k);
+      source = leaf ('Inport', public + numel (signals), label, x, y);
+      model.blocks = ob_store_meta_block (model.blocks, index, source);
+      model.edges(end+1, :) = [index 1 id count+k];
+      if (isfield (model, 'sample_times')), model.sample_times(index, :) = [0 0]; endif
+      if (! resettable && ! isempty (clocks{k}))
+        model = workspace_sampler (model, index, tables{k}, clocks{k});
+        deferred{end} = [];
+      endif
+    endfor
+  endfor
+endfunction
+
+function model = workspace_sampler (model, source, signal, rate)
+  % Sample on the native clock, including hits between requested outputs.
+  % Only the executable copy gets the hold, preserving saved block IDs.
+  id = numel (model.blocks) + 1;
+  [x, y] = default_position (id - 1);
+  sampler = leaf ('Rate Transition', zeros (signal.shape), [model.blocks(source).name ' sample'], x, y);
+  model.blocks = ob_store_meta_block (model.blocks, id, sampler);
+  model.edges = ob_edges (model);
+  model.edges(model.edges(:, 1) == source, 1) = id;
+  model.edges(end+1, :) = [source 1 id 1];
+  model.sample_times(id, :) = rate;
+endfunction
+
+function resolve_rate = workspace_clock_resolver (diagram, step)
+  % Share one lazily compiled graph among all inherited sources in a
+  % virtual hierarchy. Conditional bodies have separate execution clocks.
+  flat = []; paths = {}; consumers = {};
+  resolve_rate = @resolve_source;
+  function rate = resolve_source (path)
+    if (isempty (flat))
+      [flat, ~, paths] = ob_compile_model (diagram, true);
+      % Index the reversed edges once so the incoming adjacency lists
+      % give each source's consumers, including across virtual ports.
+      consumers = ob_c_adjacency (numel (flat.blocks), flat.edges(:, [3 1]));
+    endif
+    source = find (cellfun (@(p) isequal (p, path), paths), 1);
+    if (isempty (source))
+      error ('ob_simulink:InvalidParameter', 'sim: cannot locate workspace source %s', mat2str (path));
+    endif
+    rate = workspace_consumer_rate (flat, consumers, source, step);
+  endfunction
+endfunction
+
+function rate = workspace_consumer_rate (model, consumers, source, step)
+  % Back-propagate a consumer clock through stateless operations.
+  % A sink alone imposes no clock. Stop at state and rate boundaries.
+  rates = model.sample_times;
+  pending = source;
+  seen = false (1, numel (model.blocks));
+  candidates = zeros (0, 2);
+  while (! isempty (pending))
+    id = pending(end); pending(end) = [];
+    if (seen(id)), continue; endif
+    seen(id) = true;
+    kind = model.blocks(id).type;
+    if (rates(id, 1) > 0)
+      candidates(end+1, :) = rates(id, :);
+    elseif (any (strcmp (kind, {'Integrator', 'Limited Integrator', 'Transport Delay'})))
+      candidates(end+1, :) = [0 0];
+    elseif (! any (strcmp (kind, {'Conditional Subsystem', 'Unit Delay', 'Discrete Integrator', 'Rate Transition'})))
+      pending = [pending consumers{id}'];
+    endif
+  endwhile
+  if (isempty (candidates))
+    rate = [step 0];
+  elseif (any (candidates(:, 1) == 0))
+    rate = [0 0];
+  elseif (all (all (candidates == candidates(1, :))))
+    rate = candidates(1, :);
+  else
+    % Simulink preserves an identical offset when it fits inside the
+    % common period. Different offsets require an origin-aligned clock.
+    periods = candidates(:, 1)';
+    offsets = candidates(:, 2)';
+    period = common_step (periods);
+    if (all (offsets == offsets(1)) && offsets(1) < period)
+      rate = [period offsets(1)];
+    else
+      rate = [common_step([periods offsets(offsets > 0)]) 0];
+    endif
+  endif
+endfunction
+
+function model = conditional_sequence (signal, rate)
+  % A shift register updates only on active clock hits. The last stage
+  % recirculates the first sample, holds its own value or shifts in zeros.
+  model = ob_builder_block ();
+  n = rows (signal.values);
+  for k = 1:n
+    value = reshape (signal.values(k, :), signal.shape);
+    model = ob_builder_block (model, 'Unit Delay', value, sprintf ('Row %d', k), 0.25, 0.5);
+  endfor
+  tail = n;
+  if (isfield (signal, 'repeat_step'))
+    tail = 1;
+  elseif (isfield (signal, 'zero_after'))
+    [model, tail] = ob_builder_block (model, 'Constant', zeros (signal.shape), 'Zero', 0.1, 0.5);
+  endif
+  model.edges = [[2:n tail]' ones(n, 1) (1:n)' ones(n, 1)];
+  [model, hold_id] = ob_builder_block (model, 'Rate Transition', zeros (signal.shape), 'Sample', 0.6, 0.5, 1);
+  model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, hold_id);
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times([1:n hold_id], :) = repmat (rate, n+1, 1);
+endfunction
+
+function [signal, untimed] = workspace_signal (block, config, name, rate)
+  meta = block_meta (block); p = meta.Params;
+  label = sprintf ('From Workspace %s/%s', name, block.name);
+  data = workspace_data (p.VariableName, label);
+  untimed = isstruct (data) && isscalar (data) && isfield (data, 'time') && isempty (data.time);
+  cyclic = strcmpi (p.OutputAfterFinalValue, 'Cyclic repetition');
+  if (cyclic && ! untimed)
+    error ('ob_simulink:InvalidParameter', 'sim: %s Cyclic repetition requires a structure without time', label);
+  endif
+  if (untimed && rate(1) == 0)
+    error ('ob_simulink:InvalidParameter', 'sim: %s needs a discrete SampleTime for a structure without time', label);
+  endif
+  if (untimed && strcmpi (p.Interpolate, 'on'))
+    error ('ob_simulink:InvalidParameter', 'sim: %s needs Interpolate off for a structure without time', label);
+  endif
+  [t, parts, shapes] = workspace_columns (data, label, 1, true);
+  after = strcmpi (p.OutputAfterFinalValue, 'Extrapolation');
+  linear = strcmpi (p.Interpolate, 'on');
+  if (untimed)
+    % Advance one data row per source hit. The sampler below supplies
+    % the initial zero until the first offset hit.
+    % Triggered sequences use row indices, never wall-clock timestamps.
+    if (rate(1) == -1), step = 1; first = 0;
+    else step = rate(1); first = config(1) + rate(2); endif
+    t = first + (0:rows(parts{1})-1)' * step;
+    signal = extrapolated_signal (t, parts{1}, shapes{1}, [first config(2)], false, label, false);
+    if (cyclic && numel (t) > 1), signal.repeat_step = step; endif
+  else
+    signal = extrapolated_signal (t, parts{1}, shapes{1}, config, after, label, linear);
+  endif
+  if (strcmpi (p.OutputAfterFinalValue, 'Setting to zero')), signal.zero_after = true; endif
 endfunction
 
 function data = workspace_data (text, label)
@@ -1649,9 +1882,10 @@ function data = workspace_data (text, label)
   end_try_catch
 endfunction
 
-function [t, parts] = workspace_columns (data, label, ports, single)
+function [t, parts, shapes] = workspace_columns (data, label, ports, single)
   % Time and the per-port value matrices (one row per time) of a [t u]
   % matrix or a structure with time. SINGLE: one port takes every column.
+  shapes = cell (1, ports);
   if (isnumeric (data))
     if (! isreal (data) || ndims (data) != 2 || columns (data) < 2 || rows (data) < 1)
       error ('ob_simulink:InvalidParameter', ['sim: %s must be a real [t u] matrix: time in ' ...
@@ -1668,7 +1902,7 @@ function [t, parts] = workspace_columns (data, label, ports, single)
     endif
   elseif (isstruct (data) && isscalar (data) && all (isfield (data, {'time', 'signals'})))
     t = data.time;
-    if (isempty (t))
+    if (isempty (t) && ! single)
       error ('ob_simulink:UnsupportedFeature', 'sim: %s is a structure without time; give its time vector', label);
     endif
     count = numel (data.signals);
@@ -1679,9 +1913,34 @@ function [t, parts] = workspace_columns (data, label, ports, single)
     parts = cell (1, count);
     for k = 1:count
       values = data.signals(k).values;
-      if (! isnumeric (values) || ! isreal (values) || ndims (values) != 2 || rows (values) != numel (t))
-        error ('ob_simulink:UnsupportedFeature', ['sim: %s signals(%d).values must be a real matrix ' ...
-               'with one row per time (matrix samples are not supported)'], label, k);
+      dims = [];
+      if (isfield (data.signals, 'dimensions')), dims = data.signals(k).dimensions; endif
+      if (! isempty (dims) && (! isnumeric (dims) || ! isreal (dims) || ! isvector (dims) ...
+          || numel (dims) > 2 || any (! isfinite (dims) | dims < 1 | dims != fix (dims))))
+        error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).dimensions must be a width or [rows columns]', label, k);
+      endif
+      if (! isnumeric (values) || ! isreal (values) || issparse (values))
+        error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values must be full real numeric data', label, k);
+      endif
+      if (isempty (t))
+        % Validate dimensions using row indices until the source clock
+        % supplies the timestamps. Matrices store the sample axis last.
+        samples = rows (values);
+        if (numel (dims) == 2), samples = size (values, 3); endif
+        if (samples == 0), error ('ob_simulink:InvalidParameter', 'sim: %s has no samples', label); endif
+        t = (0:samples-1)';
+      endif
+      if (numel (dims) == 2)
+        % Matrix samples have time last, including a singleton time axis.
+        shapes{k} = double (dims(:).');
+        if (ndims (values) > 3 || ! isequal ([rows(values), columns(values), size(values, 3)], ...
+                                             [shapes{k}, numel(t)]))
+          error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values must match [rows columns times]', label, k);
+        endif
+        values = reshape (values, [], numel (t)).';
+      elseif (ndims (values) != 2 || rows (values) != numel (t) ...
+              || (! isempty (dims) && columns (values) != dims))
+        error ('ob_simulink:InvalidParameter', 'sim: %s signals(%d).values needs one row per time and the declared width', label, k);
       endif
       parts{k} = double (values);
     endfor
@@ -1695,19 +1954,30 @@ function text = ifelse_text (condition, yes, no)
   if (condition), text = yes; else text = no; endif
 endfunction
 
-function signal = extrapolated_signal (t, values, config, after, label)
+function signal = extrapolated_signal (t, values, shape, config, after, label, linear = true)
+  if (isempty (shape)), shape = [columns(values) 1]; endif
   try
-    signal = ob_input_signal (t, values, [columns(values) 1], 'linear');
+    signal = ob_input_signal (t, values, shape, 'linear');
   catch err
     error ('ob_simulink:InvalidParameter', 'sim: %s: %s', label, strrep (err.message, 'ob_input_signal: ', ''));
   end_try_catch
   t = signal.t; values = signal.values;
+  if (! linear)
+    signal.method = 'zoh';
+    if (config(1) < t(1))
+      signal.t = [config(1); t];
+      signal.values = [zeros(1, columns(values)); values];
+    endif
+    return;
+  endif
   if (numel (t) < 2), return; endif
-  if (config(1) < t(1))
+  % At a repeated endpoint the adjacent interval has no slope. Hold
+  % the outer value on that side of the jump.
+  if (config(1) < t(1) && t(2) > t(1))
     slope = (values(2, :) - values(1, :)) / (t(2) - t(1));
     values = [values(1, :) + (config(1) - t(1)) * slope; values]; t = [config(1); t];
   endif
-  if (after && config(2) > t(end))
+  if (after && config(2) > t(end) && t(end) > t(end-1))
     slope = (values(end, :) - values(end-1, :)) / (t(end) - t(end-1));
     values = [values; values(end, :) + (config(2) - t(end)) * slope]; t = [t; config(2)];
   endif
@@ -1965,7 +2235,7 @@ function systems = delete_block (systems, path)
     diagram.simulink_ports = ports;
     diagram = set_mode (diagram, control_mode (ports), ports);
     model = ob_set_model_at (model, levels, diagram);
-    systems(index).model = drop_parent_ports (model, levels, 'input', port, port);
+    systems(index).model = ob_drop_parent_ports (model, levels, 'input', port, port);
     return;
   endif
   block = diagram.blocks(id);
@@ -1976,52 +2246,17 @@ function systems = delete_block (systems, path)
   diagram.edges = edges;
   if (isfield (diagram, 'sample_times')), diagram.sample_times(id, :) = []; endif
   if (any (strcmp (block.type, {'Inport', 'Outport'})))
-    % Renumber the remaining ports and the parent's wires, as Simulink does.
     number = block.value;
-    for k = find (strcmp ({diagram.blocks.type}, block.type))
-      if (diagram.blocks(k).value > number)
-        diagram.blocks(k).value -= 1;
-        meta = block_meta (diagram.blocks(k));
-        if (! isempty (meta))
-          diagram.blocks(k).simulink.Params.Port = num2str (diagram.blocks(k).value);
-        endif
-      endif
-    endfor
-    if (strcmp (block.type, 'Outport') && isfield (diagram, 'execution') ...
-        && isfield (diagram.execution, 'initial_outputs'))
-      diagram.execution.initial_outputs(number) = [];
-      if (isfield (diagram.execution, 'outputs') && iscell (diagram.execution.outputs) ...
-          && number <= numel (diagram.execution.outputs))
-        diagram.execution.outputs(number) = [];
-      endif
-    endif
+    diagram = ob_remove_port (diagram, block);
     model = ob_set_model_at (model, levels, diagram);
     if (! isempty (levels))
       kind = 'input'; if (strcmp (block.type, 'Outport')), kind = 'output'; endif
-      model = drop_parent_ports (model, levels, kind, number, number);
+      model = ob_drop_parent_ports (model, levels, kind, number, number);
     endif
   else
     model = ob_set_model_at (model, levels, diagram);
   endif
   systems(index).model = model;
-endfunction
-
-function model = drop_parent_ports (model, levels, kind, first, last)
-  % Remove parent wires on ports FIRST..LAST of the subsystem at LEVELS and
-  % shift higher-numbered ports down.
-  parent = ob_model_at (model, levels(1:end-1));
-  id = levels(end);
-  edges = ob_edges (parent);
-  removed = last - first + 1;
-  if (removed <= 0), return; endif
-  if (strcmp (kind, 'input')), block_col = 3; port_col = 4; else block_col = 1; port_col = 2; endif
-  mine = edges(:, block_col) == id;
-  edges(mine & edges(:, port_col) >= first & edges(:, port_col) <= last, :) = [];
-  mine = edges(:, block_col) == id;
-  shift = mine & edges(:, port_col) > last;
-  edges(shift, port_col) -= removed;
-  parent.edges = edges;
-  model = ob_set_model_at (model, levels(1:end-1), parent);
 endfunction
 
 function [index, levels, id] = resolve_port_or_block (systems, path)
@@ -2154,6 +2389,7 @@ function value = canonical_enum (kind, field, value)
                       'DataPortForDefault', {{'Last data port', 'Additional data port'}}, ...
                       'DiagnosticForDefault', {{'None', 'Warning', 'Error'}});
     case 'Signum', table = struct ('ZeroCross', {on_off});
+    case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
     case 'SecondOrderIntegrator'
       table = struct ('ICSourceX', {{'internal', 'external'}}, 'ICSourceDXDT', {{'internal', 'external'}}, ...
@@ -2234,43 +2470,11 @@ function systems = set_param (systems, path, varargin)
   diagram.blocks = ob_store_meta_block (diagram.blocks, id, block);
   diagram = realize_block (diagram, id);       % errors leave the system unchanged
   if (any (strcmp (block.type, {'Inport', 'Outport'})) && ! isequal (previous.blocks(id).value, diagram.blocks(id).value))
-    diagram = renumber_ports (diagram, id, previous.blocks(id).value);
+    diagram = ob_renumber_ports (diagram, id, previous.blocks(id).value);
     ob_validate_model (realize_model (diagram, false));
   endif
   systems(index).model = ob_set_model_at (model, levels, diagram);
   systems(index).dirty = true;
-endfunction
-
-function diagram = renumber_ports (diagram, id, old)
-  % Moving one In1/Out1 to another number shifts the ports in between by
-  % one, as Simulink does.  The parent's lines stay on their port numbers.
-  type = diagram.blocks(id).type; new = diagram.blocks(id).value;
-  ports = find (strcmp ({diagram.blocks.type}, type));
-  if (! isnumeric (new) || ! isscalar (new) || new != fix (new) || new < 1 || new > numel (ports))
-    error ('ob_simulink:InvalidParameter', 'set_param: %s Port must be an integer from 1 to %d', type, numel (ports));
-  endif
-  before = [diagram.blocks(ports).value]; before(ports == id) = old;
-  after = before;
-  if (old < new), shift = before > old & before <= new; after(shift) -= 1;
-  else shift = before >= new & before < old; after(shift) += 1; endif
-  after(ports == id) = new;
-  for k = find (after != before)
-    diagram.blocks(ports(k)).value = after(k);
-    if (! isempty (block_meta (diagram.blocks(ports(k)))))
-      diagram.blocks(ports(k)).simulink.Params.Port = num2str (after(k));
-    endif
-  endfor
-  if (strcmp (type, 'Outport') && isfield (diagram, 'execution') ...
-      && isfield (diagram.execution, 'initial_outputs'))
-    % Initial outputs belong to the Outport blocks, so they move with them.
-    initial = diagram.execution.initial_outputs;
-    diagram.execution.initial_outputs(after) = initial(before);
-    if (isfield (diagram.execution, 'outputs') && iscell (diagram.execution.outputs) ...
-        && numel (diagram.execution.outputs) == numel (initial))
-      policies = diagram.execution.outputs;
-      diagram.execution.outputs(after) = policies(before);
-    endif
-  endif
 endfunction
 
 function value = get_param (systems, path, name)
@@ -2505,7 +2709,10 @@ endfunction
 function step = fundamental_step (model)
   % GCD of every explicit discrete period and offset, including those
   % inside library-built subsystems; [] when the model has none.
-  values = discrete_times (model);
+  step = common_step (discrete_times (model));
+endfunction
+
+function step = common_step (values)
   step = [];
   if (isempty (values)), return; endif
   step = values(1);
@@ -2515,9 +2722,13 @@ endfunction
 
 function values = discrete_times (model)
   values = [];
+  for id = from_workspace_ids (model)
+    rate = model.blocks(id).simulink.WorkspaceRate;
+    values = [values rate(rate > 0)];
+  endfor
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times))
     rates = model.sample_times;
-    values = [rates(rates(:, 1) > 0, 1); rates(rates(:, 2) > 0, 2)]';
+    values = [values rates(rates(:, 1) > 0, 1)' rates(rates(:, 2) > 0, 2)'];
   endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     % A Rate Limiter is inherited or continuous in Simulink, so its

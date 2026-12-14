@@ -1,5 +1,19 @@
 function test_ob_run ()
   test_path_cleanup = ob_test_setup ();
+  private_path = ob_test_private_path ();
+  % Exercise the shared projection independently of both simulation paths.
+  flat = {1, 2, 3; 4, 5, 6};
+  map = struct ('path', {1, 2, 3}, 'outputs', {1, 2, 3});
+  projected = ob_root_values (flat, map, 3);
+  assert (isequal (projected, flat));
+  projected{1,1} = 7;
+  assert (flat{1,1} == 1);
+  map = struct ('path', {1, [1 1], 2, 3}, 'outputs', {[3 2], 1, 3, 1});
+  assert (isequal (ob_root_values (flat, map, 3), {3, 3, 1; 6, 6, 4}));
+  map(3).outputs = [];
+  assert (isequal (ob_root_values (flat, map, 3), {3, [], 1; 6, [], 4}));
+  assert (isequal (size (ob_root_values (flat, [], 0)), [2 0]));
+  clear private_path;
   grid = ob_time_grid (0, 1, 0.3);
   assert (numel (grid) == 5 && max (abs (grid - [0 0.3 0.6 0.9 1])) < 1e-12);
   assert (grid(end) == 1);

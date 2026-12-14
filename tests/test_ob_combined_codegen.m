@@ -9,7 +9,12 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
       actual = dlmread(fullfile(directory,[cases(k).name '.csv']),',',1,0);
       assert(isequal(size(actual),size(expected)));
       assert(all(isfinite(actual(:))));
-      assert(max(abs(actual(:)-expected(:))./(1+abs(expected(:)))) < 1e-8);
+      [err, index] = max (abs(actual(:)-expected(:))./(1+abs(expected(:))));
+      if (err >= 1e-8)
+        [row, col] = ind2sub (size (expected), index);
+        error ('%s at row %d column %d: generated %.17g, expected %.17g', ...
+               cases(k).name, row, col, actual(index), expected(index));
+      endif
     endfor
     fprintf('combined generated C: %d cases passed\n',numel(cases));
     return;
@@ -17,6 +22,25 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
   if (!exist(directory,'dir')),mkdir(directory);endif
   manifest = struct('name',{},'source',{},'standalone',{},'expected',{});
   if (!advanced_only)
+  for item = ob_reset_child_cases ()
+    export_case (item.model, item.name, [0 3 .25], struct('zero_crossings',true,'maxstep',.25));
+  endfor
+  for item = ob_reset_integrator_cases (true)
+    export_case (item.model, ['continuous_' item.name], [0 3 .25], ...
+                 struct('zero_crossings',true,'maxstep',.1));
+  endfor
+  for item = ob_reset_integrator_cases ()
+    for zc = [false true]
+      export_case (item.model, sprintf('%s_%d',item.name,zc), [0 3 .25], ...
+                   struct('zero_crossings',zc));
+    endfor
+  endfor
+  for item = ob_reset_combined_cases ()
+    for zc = [false true]
+      export_case (item.model, sprintf('%s_%d',item.name,zc), [0 8 1], ...
+                   struct('zero_crossings',zc), item.expected, item.scopes);
+    endfor
+  endfor
   for mode = {'enabled_rising','enabled_falling','enabled_either'}
     for states = {'held','reset'}
       for outputs = {'held','reset'}
@@ -108,14 +132,18 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
     export_case(c.model,['simulink_continuous_' mode{1} '_high_compat'],[0 2 .05],options);
   endfor
   endif
-  for c = test_ob_advanced_simulink ()
-    export_case(c.model,c.name,c.config,c.options);
-  endfor
+  test_ob_advanced_simulink (@export_checked);
   fid=fopen(manifest_file,'w');assert(fid>=0);
   unwind_protect,fputs(fid,jsonencode(manifest));unwind_protect_cleanup,fclose(fid);end_unwind_protect
-  function export_case(model,name,config,options,scope_expected = [],scopes = [])
+  function export_checked (item, checked)
+    export_case (item.model, item.name, item.config, item.options, [], [], checked);
+  endfunction
+
+  function export_case(model,name,config,options,scope_expected = [],scopes = [],result = [])
           info=ob_codegen(model,fullfile(directory,[name '.c']),config,options);
-          result=ob_run(model,ob_time_grid(config(1),config(2),config(3)),options);
+          if (isempty (result))
+            result=ob_run(model,ob_time_grid(config(1),config(2),config(3)),options);
+          endif
           if(isempty(scopes)),scopes=3+(1:columns(scope_expected));endif
           for port = 1:columns(scope_expected)
             assert(ob_scope_data(result,scopes(port)),scope_expected(:,port),0);

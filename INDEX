@@ -20,6 +20,7 @@ Subsystem and signal builders
  ob_discrete_transfer_function ob_c2d_state_space ob_lookup_table_1d
  ob_rate_limiter ob_relay ob_atomic_feedthrough
  ob_first_order_filter ob_second_order_integrator ob_rate_transition
+ ob_discrete_fir ob_moving_average
 Nonlinear and logic builders
  ob_backlash ob_quantizer ob_minmax ob_saturation_dynamic
  ob_dead_zone_dynamic ob_sign ob_coulomb_viscous_friction

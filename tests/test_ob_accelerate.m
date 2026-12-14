@@ -35,6 +35,7 @@ function test_ob_accelerate ()
       assert(strcmp(getenv('TMPDIR'),before_tmp));
     unwind_protect_cleanup
       setenv('OB_ACCELERATOR_CACHE',cache);
+      if (any (strcmp (strsplit (path (), pathsep ()), spaced))), rmpath (spaced); endif
     end_unwind_protect
     cases += 1;
 
@@ -55,14 +56,12 @@ function test_ob_accelerate ()
     end_unwind_protect
     cases += 1;
 
-    % Shared benchmark cases: all but control_zc_ode45 (zero crossings with
-    % ode45) are accelerated.  The Mackey-Glass grids are shortened here to
+    % Shared benchmark cases. The Mackey-Glass grids are shortened here to
     % keep the interpreted reference quick; they still read the delayed
     % history (tau = 17) for many delays.
     worst = 0;
     benchmarks = ob_benchmark_models ();
     for item = benchmarks
-      if (strcmp (item.name, 'control_zc_ode45')), continue; endif
       t = item.t;
       if (strncmp (item.name, 'mackey', 6)), t = t(t <= 60); endif
       worst = max (worst, compare (item.name, item.model, t, item.options));
@@ -76,6 +75,13 @@ function test_ob_accelerate ()
       cases += 1;
     endfor
     printf ('Accelerated results: worst scaled error %.3g\n', worst);
+    % Independent of agreement with the interpreter, check the physical
+    % roots and directions even though the two output guards have equal sign.
+    double_hit = ob_accelerate (ob_adaptive_crossing_case (), [0 1], ...
+                               struct ('solver','ode45','zero_crossings',true));
+    assert ([double_hit.events.time], [.25 .75], 1e-9);
+    assert ([double_hit.events.direction], [-1 1]);
+    assert (ob_scope_data (double_hit, 6)(end), .5, 1e-9);
 
     % Event records from the C log (guard, time, direction, kind, search
     % step): guard fields from the inventory, and a continuous-control change
@@ -121,16 +127,14 @@ function test_ob_accelerate ()
     cases += 1;
 
     % Outside the subset: rejected before anything is compiled.
-    % ode15s has no C port; ode45 exists only on the flat path; the typed
+    % Adaptive integration requires double settings; the typed
     % exporter rejects user Functions and Transport Delays.
     inner = ob_conditional_example ();
     inner.blocks(3).value.blocks(2).type = 'Function';
     inner.blocks(3).value.blocks(2).name = 'ob_test_accel_double';
     inner.blocks(3).value.blocks(2).value = [];
-    unsupported = {{dde.model, 0:0.1:1, struct('solver', 'ode15s'), 'solver ode15s'}, ...
-                   {ob_control_example(), 0:0.1:1, struct('solver', 'ode45', 'zero_crossings', true), ...
-                    'solver ode45 with conditional subsystems'}, ...
-                   {ob_conditional_example(), 0:1:3, struct('solver', 'ode45'), 'typed C exporter uses rk4'}, ...
+    unsupported = {{ob_zero_crossing_example(), 0:0.1:1, struct('solver', 'ode15s', 'zero_crossings', true, 'maxstep', single(.1)), 'needs double'}, ...
+                   {ob_enabled_continuous_example(), 0:1:3, struct('solver', 'ode45', 'maxstep', single(.1)), 'needs double'}, ...
                    {inner, 0:1:3, struct(), 'ob_test_accel_double'}};
     for item = unsupported
       [model, t, options, fragment] = item{1}{:};
@@ -479,6 +483,10 @@ function cases = sample_models ()
   matrix.blocks(1).type = 'Constant'; matrix.blocks(1).value = [1 2; 3 4];
   matrix.blocks(2).type = 'Integrator'; matrix.blocks(2).value = zeros (2);
   add ('matrix_integrator', matrix, 0:0.25:2);
+  rectangular = matrix;
+  rectangular.blocks(1).value = reshape (1:12, 3, 4);
+  rectangular.blocks(2).value = zeros (3, 4);
+  add ('rectangular_integrator', rectangular, 0:0.25:2);
   step.blocks = [B('Step', [0.35 0 1], 'Step') B('Transport Delay', [0.2 -1], 'Delay') ...
                  B('Integrator', 0, 'Integrator') B('Scope', [], 'Scope')];
   step.edges = [1 2; 2 3; 3 4];
@@ -518,21 +526,37 @@ function cases = sample_models ()
   add ('ode45_limited_reset', reset, 0:0.1:3, ode45);
   add ('ode45_limited_level', gate, 0:0.1:3, ode45);
 
-  % Typed exporter (rk4).
+  % Typed exporter. A discrete child uses only the sample clock.
   add ('typed_conditional', ob_conditional_example (), 0:1:6);
+  add ('typed_sampled_ode45', ob_conditional_example (), 0:1:6, struct ('solver','ode45'));
   triggered = ob_conditional_example ();
   triggered.inputs = {ob_input_signal(0:9, [-1;0;1;0;0;1;-1;0;0;1])};
   triggered.blocks(3).value.execution.mode = 'either';
   add ('typed_trigger_either', triggered, 0:1:9);
   add ('typed_multioutput', ob_multioutput_example (), 0:1:3);
   add ('typed_enabled_continuous', ob_enabled_continuous_example (), 0:0.1:4);
+  add ('typed_enabled_ode45', ob_enabled_continuous_example (), 0:.5:4, ...
+       struct ('solver','ode45','maxstep',.1,'reltol',1e-8,'abstol',1e-10));
+  reset_flow = ob_enabled_continuous_example ();
+  reset_flow.blocks(3).value.execution = struct ('mode','reset_rising');
+  add ('typed_reset_ode45', reset_flow, 0:.5:3, ...
+       struct ('solver','ode45','maxstep',.1,'reltol',1e-8,'abstol',1e-10));
   add ('typed_enabled_multirate', ob_enabled_multirate_example (), 0:0.1:3);
+  add ('typed_multirate_ode45', ob_enabled_multirate_example (), 0:.1:3, struct ('solver','ode45'));
   add ('typed_combined', ob_combined_control_example (), 0:0.1:4);
   add ('typed_zero_crossing', ob_zero_crossing_example (), 0:0.5:3, ...
        struct ('solver', 'rk4', 'zero_crossings', true, 'maxstep', 0.1));
   add ('typed_controls_events', ob_control_example (), 0:0.05:5, struct ('zero_crossings', true));
   [continuous, settings] = ob_continuous_control_example ();
   add ('typed_continuous_control', continuous, 0:0.1:2, settings);
+  add ('typed_gate_ode45', continuous, [0 1], ...
+       struct ('solver','ode45','zero_crossings',true,'maxstep',.3));
+  add ('typed_double_crossing_ode45', ob_adaptive_crossing_case (), [0 1], ...
+       struct ('solver','ode45','zero_crossings',true));
+  shifted = ob_zero_crossing_example ();
+  shifted.blocks(4).value = 1e10 + .35;
+  add ('typed_shifted_ode45', shifted, [1e10 1e10+1], ...
+       struct ('solver','ode45','zero_crossings',true));
   add ('typed_combined_continuous', ob_combined_continuous_example (), 0:0.1:3, struct ('zero_crossings', true));
   % An inherited enabled body with sampled control also samples at its
   % inner clocks (0.125 and 0.25), between and at the output times.

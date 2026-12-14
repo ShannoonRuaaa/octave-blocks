@@ -1,17 +1,19 @@
 # Limitations and workarounds
 
-**These development changes are not fully tested and will be verified on
-another machine.** The current released package is 0.3.0. This branch adds
-release preparation work; it does not establish a verified 1.0 release.
-Detailed feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
+This page lists the user-facing limits of Octave Blocks 1.0.0. Detailed
+feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md);
+dated evidence is in [VALIDATION.md](VALIDATION.md).
 
 ## Platforms and numerical assumptions
 
 | Platform | Evidence and remaining work |
 | --- | --- |
-| Windows x86_64 | Verified with Octave 11.3.0: every gate stage, the editor, the release smoke test and both PowerShell launchers ([VALIDATION.md](VALIDATION.md), release-candidate integration). |
-| Linux x86_64 | Verified with Octave 11.3.0 (every non-editor stage, smoke test, CI in the pinned official image) and 11.1.0 (smoke test, ode45 agreement and the stages without `ode15s`). The editor is not verified on Linux. |
+| Windows x86_64 | In runs up to 2026-11-30 (`76e2c22` and earlier, before the post-0.9.0 feature commits), verified with Octave 11.3.0: every gate stage, the editor, the release smoke test and both PowerShell launchers ([VALIDATION.md](VALIDATION.md), release-candidate integration). |
+| Linux x86_64 | In the same runs, verified with Octave 11.3.0 (every non-editor stage, smoke test, CI in the pinned official image) and 11.1.0 (smoke test, ode45 agreement and the stages without `ode15s`). The editor is not verified on Linux. |
 | macOS | macOS: unverified. No platform claim is made. |
+
+The 1.0.0 gate is recorded with the release, in `tests/validation/v1.0.0/`
+of the tagged commit ([VALIDATION.md](VALIDATION.md#tested-octave-versions)).
 
 The package depends on GNU Octave 11.1.0 or newer, the oldest version in
 [VALIDATION.md](VALIDATION.md#tested-octave-versions). With double settings,
@@ -24,12 +26,18 @@ requires a desktop Qt session.
 ## C export and acceleration
 
 `ob_codegen` supports real-double static-shape models: RK4 for flat and
-supported conditional/event models, and adaptive `ode45` for flat models.
-It rejects `ode15s`, adaptive conditional/event models, algebraic loops,
-arbitrary user `.m` Functions and single-input MinMax reduction.
+supported conditional/event models, and adaptive `ode45` for the same models.
+Flat and conditional `ode15s` models with continuous states also need
+double-precision SUNDIALS IDA development headers and libraries for the C
+compiler ([CODEGEN.md](CODEGEN.md#stiff-ode15s-export)). This path is
+tested on Windows with SUNDIALS 7. On Linux the stiff agreement suite
+prints `SKIPPED` instead of failing when IDA or its headers are missing,
+unless `OB_REQUIRE_IDA` is set; check [VALIDATION.md](VALIDATION.md) for
+whether a Linux run exercised it.
+The exporter rejects algebraic loops and arbitrary user `.m` Functions.
 
-The accelerator covers flat RK4/ode45 models, supported typed RK4 models
-and user `.m` callbacks on its flat path. Typed ode45, algebraic loops,
+The accelerator covers the same solver combinations
+and user `.m` callbacks on its flat path. Algebraic loops
 and Transport Delay/Limited Integrator inside conditional/event exports
 remain gaps. `accelerate='auto'` can fall back on unsupported/unavailable
 builds or exhausted delay capacity. C-mapped nonfinite results still fail;
@@ -54,13 +62,14 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
 | Function-call and broader subsystem families | Not implemented; sampled/continuous enable, trigger and supported reset modes cover only their documented cases. |
 | Fcn expressions and the MATLAB Function block | An Fcn `Expr` must be a function name or `name(u)`, and MATLAB Fcn names a function; general expressions and MATLAB Function block code are unsupported. Write the expression as an `.m` function on the Octave path (C export maps only supported builtins). |
 | Zero-Order Hold and Memory | A Zero-Order Hold needs an explicit `SampleTime` (Simulink's inherited default is refused by `sim`); Memory runs only in models without continuous states. Use a Rate Transition or Unit Delay with an explicit period otherwise. |
-| External input data | `ExternalInput` and From Workspace take `[t u]` matrices or structures with time, interpolated linearly with linear extrapolation (or a held final value); `Dataset` and `timeseries` objects, repeated times (steps), matrix samples, discrete From Workspace sample times and From Workspace inside subsystems are rejected. Set `model.inputs` with `ob_input_signal` for zero-order-hold tables. |
+| External input data | `ExternalInput` and From Workspace take `[t u]` matrices or structures with time, including [matrix samples](INPUTS.md) and [jumps at repeated timestamps](INPUTS.md#jumps-at-repeated-timestamps). From Workspace supports [discrete sampling](INPUTS.md#from-workspace-sampling), [cyclic repetition](INPUTS.md#repeating-a-sequence-without-timestamps), [virtual, enabled and resettable subsystems](INPUTS.md#from-workspace-inside-a-subsystem) and [triggered playback and multirate inheritance](INPUTS.md#inherited-sample-time-and-triggers). Remaining gaps include `Dataset` and `timeseries` objects, rate inference through conditional boundaries and inherited states and untimed root `ExternalInput`. |
+| Discrete FIR and moving average (experimental) | `ob_discrete_fir`, `ob_moving_average` and the `Discrete/Discrete FIR Filter` path support direct form with a tap count fixed before simulation, sample or frame input (frames need an explicit `FrameSize`) and dialog or input-port coefficients. They are checked against Octave's `filter`, strict C99 and the accelerator, not against recorded Simulink traces. Exponential averaging, changing tap counts and automatic frame-size or coefficient-width inference are unsupported, and large frames use dense convolution matrices. See [ADVANCED_EXTENSIONS.md](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development). |
 | Atomic, If/If Action and Switch Case subsystems | Not implemented. Use virtual subsystems, enabled/triggered/resettable subsystems, or Switch and Multiport Switch blocks to select signals. |
 | Unconnected required inputs | Rejected with the block and port named; connect an explicit input such as a Constant or Ground. |
 | Nonfinite signals | The interpreter passes NaN and Inf to Scopes; C export and the accelerator stop on a nonfinite C-mapped signal (`octave_blocks:accelerate_runtime`, also under `'auto'`). Guard the signal (for example with Saturation) or run interpreted. |
 | Options rejected on existing blocks | `set_param` edits only blocks created by `add_block` (edit loaded editor models in the editor), and a subsystem's execution mode changes only by adding Enable, Trigger or Reset blocks. |
 | Dataset-like results in MAT files | Function handles must be removed and rebuilt with `ob_simulink('dataset', s)`, or use Octave binary/text serialization. |
-| Historical model compatibility | Models saved by 0.2.0-preview.1, 0.2.1-preview.1 and 0.3.0 load and reproduce their outputs (`tests/fixtures/models`); the 1.x fixture set is made at the 0.9.0 release candidate. |
+| Historical model compatibility | Models saved by 0.2.0-preview.1, 0.2.1-preview.1, 0.3.0 and 0.9.0 load and reproduce their outputs (`tests/fixtures/models`); the 1.0.0 set saved with the release is the 1.x reference ([fixtures](../tests/fixtures/models/README.md)). |
 
 ## Editor
 
@@ -73,5 +82,6 @@ backend pass. See [CODEGEN.md](CODEGEN.md) for the detailed supported subsets.
   blocks, or rebuild it from a script.
 - Wires are routed automatically and cannot be shaped by hand.
 
-Proposed stability and deprecation rules are in [API.md](API.md). Remaining
-release criteria are tracked in [ROADMAP.md](ROADMAP.md).
+The 1.x stability and deprecation rules are in [API.md](API.md) and
+[RELEASING.md](RELEASING.md#version-numbers). Work deferred beyond 1.0 is
+listed in [ROADMAP.md](ROADMAP.md).

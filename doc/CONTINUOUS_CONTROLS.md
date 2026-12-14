@@ -203,12 +203,10 @@ control/data values, shapes, finite domains, and times remain checked during
 execution.
 
 A continuous control requires `zero_crossings=true`; runtime initialization
-and C generation reject the model otherwise. RK4 C export supports declared
+and C generation reject the model otherwise. RK4, ode45 and ode15s C export support declared
 continuous enable/trigger controls through the typed event runtime. Turning
 events off cannot silently convert a declared continuous gate to sampled timing.
-The typed event runtime is RK4 only: `ode45` and `ode15s` exports of these
-models fail before file replacement (flat models without events may export
-with `ode45`). The accelerator runs them compiled with `rk4` only.
+The accelerator supports all three solvers. Continuous ode15s models require SUNDIALS IDA.
 See [CODEGEN.md](CODEGEN.md) for options, static-shape restrictions and APIs.
 
 Generated contexts store cumulative `event_count` and `last_event_time` instead

@@ -17,6 +17,14 @@ $status = & git @gitArguments status --porcelain
 if ($LASTEXITCODE -ne 0 -or $status) { throw 'Commit the release changes before packaging.' }
 $commit = & git @gitArguments rev-parse --verify "$Revision^{commit}"
 if ($LASTEXITCODE -ne 0) { throw 'Unknown release revision.' }
+# The archive names must carry the version the packaged DESCRIPTION declares.
+$description = & git @gitArguments show "${commit}:DESCRIPTION"
+if ($LASTEXITCODE -ne 0) { throw "DESCRIPTION is missing at $commit." }
+$described = @($description | Where-Object { $_ -match '^Version:' } | ForEach-Object { ($_ -replace '^Version:', '').Trim() })
+if ($described.Count -ne 1 -or $described[0] -cne $Version) {
+    $found = if ($described.Count) { $described -join ', ' } else { 'none' }
+    throw "DESCRIPTION at $commit says Version $found, not $Version."
+}
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path ([IO.Path]::GetTempPath()) ('octave-blocks-release-' + [guid]::NewGuid().ToString('N'))
 }

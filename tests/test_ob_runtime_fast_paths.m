@@ -203,7 +203,7 @@ function test_ob_runtime_fast_paths (mode = 'check')
   partial = rmfield (record, 'shape'); driven.inputs = {partial};
   assert (isequal (ob_model_inputs (driven, true), {record}));
   record.t = [1; 0]; driven.inputs = {record};
-  assert_error (@() ob_model_inputs (driven, true), 'root Inport 1: ob_input_signal: times must be strictly increasing');
+  assert_error (@() ob_model_inputs (driven, true), 'root Inport 1: ob_input_signal: times must be nondecreasing');
   disp ('Octave Blocks runtime fast-path tests passed');
 endfunction
 

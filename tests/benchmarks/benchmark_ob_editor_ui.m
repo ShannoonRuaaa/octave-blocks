@@ -13,13 +13,15 @@ function measurements = benchmark_ob_editor_ui (counts = [10 40], clicks = 8)
       fig = octave_blocks (model);
       unwind_protect
         drawnow ();
+        % Qt already knows the click target. Exclude synthetic discovery
+        % of every patch and callback from the timed editor operations.
+        state = guidata (fig);
+        patches = findall (state.axes, 'type', 'patch');
+        callbacks = get (patches, 'buttondownfcn');
+        if (!iscell(callbacks)), callbacks = {callbacks}; endif
+        selectable = find (!cellfun(@isempty,callbacks));
         elapsed = tic ();
         for k = 1:clicks
-          state = guidata (fig);
-          patches = findall (state.axes, 'type', 'patch');
-          callbacks = get (patches, 'buttondownfcn');
-          if (!iscell(callbacks)), callbacks = {callbacks}; endif
-          selectable = find (!cellfun(@isempty,callbacks));
           selected = selectable(1 + mod(k-1,numel(selectable)));
           feval (callbacks{selected}, patches(selected), []);
           feval (get(fig,'windowbuttonupfcn'), fig, []);

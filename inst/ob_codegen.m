@@ -1,5 +1,5 @@
 function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (), build = struct ())
-  % Export a validated static real-double model as standalone, allocation-free C99.
+  % Export a validated static real-double model as standalone C99.
   %
   %   info = ob_codegen (model, file, config, options)
   %
@@ -15,14 +15,15 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   file     Output path ending in .c; its folder must exist.
   %   config   [start stop step] output grid for the standalone runner
   %            (default [0 10 0.1]).
-  %   options  Optional solver settings struct, as for ob_run.  solver
-  %            must be rk4, or ode45 for flat models (default rk4).
+  %   options  Optional solver settings struct, as for ob_run. Choose
+  %            rk4 (default) or ode45 with optional zero crossings.
+  %            Continuous ode15s exports use SUNDIALS IDA for continuous states.
   %   build    Internal build options (see below).
   %
   % Outputs:
   %   info  Export metadata struct: source (the file), paths and shapes of
   %         the compiled blocks, offsets, value_count, state_count,
-  %         continuous_state_count, signal_map, solver, input_shapes,
+  %         continuous_state_count, signal_map, solver, link_flags, input_shapes,
   %         input_offsets, input_value_count, sample_times, clock_count,
   %         clocks, typed_conditional, zero_crossings, event_guard_count.
   %
@@ -35,8 +36,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   record_times  host step times used to size Transport Delay histories
   %                 (default: the config output grid)
   %   standalone    false omits the OB_STANDALONE CSV runner (default true)
-  %   count_steps   true adds ob_model.integration_steps, the number of RK4
-  %                 segments taken, as ob_run reports it (default false)
+  %   count_steps   true adds ob_model.integration_steps, the number of integration
+  %                 steps taken, as ob_run reports it (default false)
   %   capacity_scale  power-of-two factor applied to every Transport Delay
   %                 history capacity (default 1; ob_accelerate doubles it
   %                 after OB_DELAY_OVERFLOW)
@@ -46,17 +47,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 Octave function); the output shape is fixed and the
   %                 source does not compile without that host function
   %
-  % options.solver may be rk4 or ode45 (flat models only; see
-  % ob_c_ode45_lines); ode15s is rejected.
+  % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
   options = ob_solver_options (options);
   build = build_options (build, config);
-  if (strcmp (options.solver, "ode15s"))
-    % ode15s is an implicit variable-order method with Jacobian updates;
-    % only the explicit fixed-step rk4 and adaptive ode45 have C ports.
-    error ('ob_codegen:UnsupportedSolver', "ob_codegen: C export supports rk4 and ode45; ode15s is interpreted only");
-  endif
-  adaptive = strcmp (options.solver, "ode45");
+  stiff = strcmp (options.solver, "ode15s");
+  adaptive = stiff || strcmp (options.solver, "ode45");
   if (! ischar (file) || rows (file) != 1 || isempty (file) || any (file == 0))
     error ('ob_codegen:InvalidOutput', "ob_codegen: supply a C source file path");
   endif
@@ -77,14 +73,14 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   types = {flat.blocks.type};
   if (any (ismember (types, {'Conditional Subsystem', 'Multiple Function'})))
     reject_typed (model, options);
-    info = ob_codegen_conditional (model, file, config); return;
+    info = ob_codegen_conditional (model, file, config, options); return;
   endif
   if (adaptive && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                      && isa (options.maxstep, 'double')))
     % The C port reproduces ob_run's Dormand-Prince path, which ob_run takes
     % only for double settings (private/ob_runtime_integrate.m lean_ode45);
     % other classes run Octave's ode45 in their own arithmetic.
-    error ('ob_codegen:InvalidOption', 'ob_codegen: ode45 C export needs double reltol, abstol and maxstep');
+    error ('ob_codegen:InvalidOption', 'ob_codegen: %s C export needs double reltol, abstol and maxstep', options.solver);
   endif
   external = build_externals (build.external_shapes, flat, types);
   stateful |= strcmp (types, 'Rate Transition');
@@ -122,7 +118,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   times = ob_time_grid (config(1), config(2), config(3));
   delay = struct ();
   if (! isempty (delays))
-    % ode45 records every accepted interior point as well (several per output
+    % Adaptive integration records every accepted interior point as well (several per output
     % interval at tight tolerances), so its histories start four times larger;
     % ob_accelerate doubles them again after OB_DELAY_OVERFLOW.
     delay = delay_info (delays, parameters, shapes, sources_by_block, offsets, flat, ...
@@ -131,9 +127,17 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         build.capacity_scale * (1 + 3 * adaptive));
   endif
   lines = {};
-  method = 'RK4'; if (adaptive), method = 'adaptive ode45 (Dormand-Prince 5(4))'; endif
+  method = 'RK4'; libraries = ob_c_solver_libraries (options.solver, ! isempty (continuous));
+  if (stiff)
+    method = 'ode15s (discrete clocks only)';
+    if (! isempty (continuous))
+      method = 'ode15s (SUNDIALS IDA, dense BDF)';
+    endif
+  elseif (adaptive)
+    method = 'adaptive ode45 (Dormand-Prince 5(4))';
+  endif
   add (['/* Generated by Octave Blocks. C99; real doubles, fixed sizes, ' method '. */'], ...
-       '/* Build a CSV runner with: cc -std=c99 -O2 -DOB_STANDALONE model.c -lm -o model */', ...
+       ['/* Build a CSV runner with: cc -std=c99 -O2 -DOB_STANDALONE model.c ' strjoin([libraries {'-lm'}],' ') ' -o model */'], ...
        '/* Without OB_STANDALONE, include this file in a host translation unit. */');
   if (! isempty (delays))
     add ('/* Transport Delay histories live at the end of ob_model and are rolled back', ...
@@ -150,8 +154,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        sprintf ('#define OB_INPUT_PORT_STORAGE %d', max(1, numel(inputs))), ...
        'enum { OB_OK = 0, OB_BAD_ARGUMENT = 1, OB_NONFINITE = 2, OB_INPUT_ERROR = 3 };');
   if (adaptive)
-    % ode45 failed to reach a segment end (step size underflow or 5000
-    % consecutive rejections), where ob_run raises an error.
+    % Both adaptive solvers report failure to reach a segment end.
     add ('enum { OB_STEP_FAILED = 7 };');
   endif
   if (! isempty (external.ids))
@@ -175,7 +178,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('fields', delay)]; endif
   ode_points = 0;
   if (adaptive && ! isempty (delays) && ! isempty (continuous))
-    % Accepted ode45 points of one segment, recorded after it (scratch, zero
+    % Accepted adaptive points of one segment, recorded after it (scratch, zero
     % between calls, after the histories so rollback never copies it).
     ode_points = max (delay.capacity);
     add (sprintf ('  double ode_t[%d];', ode_points), ...
@@ -224,11 +227,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Delay intervals split at input knots even without continuous states.
   lines = [lines ob_c_input_lines(inputs, ! isempty(continuous) || ! isempty(delays))];
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('support', delay)]; endif
-  add ('static int ob_eval(const ob_model *model, double time, const double *state, double *v, int left, const unsigned char *hit, double *sampled_state) {', ...
+  add ('static int ob_eval(const ob_model *model, double time, const double *state, double *v, int side, const unsigned char *hit, double *sampled_state) {', ...
+       '  const int left = side > 0;', ...
        '  (void)model; (void)time; (void)state; (void)left; (void)hit; (void)sampled_state;');
   if (! isempty (inputs))
     add ('  double input[OB_INPUT_STORAGE];', ...
-         '  int input_status = ob_read_inputs(model, time, left, input);', ...
+         '  int input_status = ob_read_inputs(model, time, side, input);', ...
          '  if (input_status != OB_OK) return input_status;');
   endif
   for id = order
@@ -302,6 +306,10 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         endif
         if (strcmp (block.type, 'Sum')), expression = '(INPUT_A + INPUT_B)';
         else expression = expressions{id}; endif
+        if (isempty (expression))
+          lines = [lines ob_c_array_function(block.name, shapes{sources(1)}, offsets(sources(1)), o)];
+          continue;
+        endif
         add (sprintf ('  for (size_t i = 0; i < %d; ++i) {', count));
         a = input_expression (offsets(sources(1)), shapes{sources(1)}, shapes{id});
         expression = strrep (expression, 'INPUT_A', a);
@@ -371,12 +379,13 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   add ('int ob_model_init(ob_model *model, double start_time) {', ...
        '  return ob_model_init_inputs(model, start_time, NULL, NULL, NULL);', '}');
   if (adaptive && ! isempty (continuous))
-    lines = [lines ob_c_ode45_lines(ode45_info(continuous, types, parameters, sources_by_block, offsets, ...
-                                                   state_offsets, sizes, options, ! isempty (delays), ...
-                                                   build.count_steps, ode_points))];
+    ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
+                         state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
+    if (stiff), lines = [lines ob_c_ida_lines(ode)];
+    else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
     add ('static int ob_rhs(const ob_model *model, double time, const double *state, double *dy, int left) {', ...
-         '  double v[OB_VALUE_COUNT];', '  int status = ob_eval(model, time, state, v, left, NULL, NULL);', ...
+         '  double v[OB_VALUE_COUNT];', '  int status = ob_eval(model, time, state, v, left ? 1 : -1, NULL, NULL);', ...
          '  if (status != OB_OK) return status;', '  memset(dy, 0, OB_STATE_STORAGE * sizeof(double));');
     for id = continuous
       source = sources_by_block{id};
@@ -448,7 +457,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
       endif
       if (adaptive)
         add ('    {', '      size_t points;', '      double accepted;', ...
-             '      status = ob_ode45(&work, start, end, work.state, NULL, NULL, 0, &points, &accepted);', ...
+             '      status = ob_adaptive_step(&work, start, end, work.state, NULL, NULL, 0, &points, &accepted);', ...
              '      if (status != OB_OK) return status;');
         if (build.count_steps), add ('      work.integration_steps += accepted;'); endif
         add ('    }');
@@ -519,7 +528,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   [unused_clock_unit, clocks] = ob_c_clock_inventory (clock_unit);
   info = struct ('source', file, 'paths', {paths}, 'shapes', {shapes}, ...
                  'offsets', offsets, 'value_count', sum(sizes), 'state_count', state_size, ...
-                 'signal_map', {signal_map}, 'solver', options.solver, ...
+                   'signal_map', {signal_map}, 'solver', options.solver, 'link_flags', {libraries}, ...
                  'input_shapes', {cellfun(@(signal) signal.shape, inputs, 'uniformoutput', false)}, ...
                  'input_offsets', input_offsets, 'input_value_count', sum(input_sizes), ...
                  'sample_times', rates, ...
@@ -599,12 +608,6 @@ function reject_typed (model, options)
   if (isstruct (model) && isscalar (model) && isfield (model, 'blocks') ...
       && isstruct (model.blocks) && isfield (model.blocks, 'type'))
     ob_require_runtime_support (model, options, 'ob_codegen_conditional');
-  endif
-  % The adaptive C integrator exists only on the flat path.
-  if (! strcmp (options.solver, 'rk4'))
-    error ('ob_codegen:UnsupportedSolver', ['ob_codegen: the conditional/event C exporter requires rk4; ode45 C export ' ...
-            'supports flat models without conditional subsystems, multiple-output Functions ' ...
-            'or zero crossings']);
   endif
 endfunction
 
@@ -751,7 +754,7 @@ function lines = limited_integrate_lines (continuous, limited, parameters, sourc
   endfor
   lines = [lines {'}', ...
     'static int ob_rhs(const ob_model *model, double time, const double *state, double *dy, int left, const unsigned char *saturated) {', ...
-    '  double v[OB_VALUE_COUNT];', '  int status = ob_eval(model, time, state, v, left, NULL, NULL);', ...
+    '  double v[OB_VALUE_COUNT];', '  int status = ob_eval(model, time, state, v, left ? 1 : -1, NULL, NULL);', ...
     '  if (status != OB_OK) return status;', '  ob_derivatives(v, saturated, dy);', '  return OB_OK;', '}', ...
     'static int ob_integrate(const ob_model *model, double start, double end, double *state, const double *initial) {', ...
     '  double k1[OB_STATE_STORAGE], k2[OB_STATE_STORAGE], k3[OB_STATE_STORAGE], k4[OB_STATE_STORAGE];', ...
@@ -819,9 +822,9 @@ function lines = external_declarations (external, flat, shapes, sources)
            'static int ob_external_call(size_t index, const double *const *inputs, double *output);'};
 endfunction
 
-function o = ode45_info (continuous, types, parameters, sources, offsets, state_offsets, sizes, ...
+function o = adaptive_info (continuous, types, parameters, sources, offsets, state_offsets, sizes, ...
                          options, delays, count_steps, points)
-  % Continuous states and solver settings for ob_c_ode45_lines.
+  % Continuous states and settings shared by the two adaptive solvers.
   entries = struct ('id', {}, 'state', {}, 'size', {}, 'source', {}, 'output', {}, ...
                     'limited', {}, 'level', {}, 'reset', {});
   for id = continuous
@@ -835,7 +838,7 @@ function o = ode45_info (continuous, types, parameters, sources, offsets, state_
                              'source', offsets(sources{id}(1)), 'output', offsets(id), ...
                              'limited', limited, 'level', level, 'reset', reset);
   endfor
-  o = struct ('count', sum (sizes(continuous)), 'entries', entries, 'reltol', options.reltol, ...
+  o = struct ('solver', options.solver, 'count', sum (sizes(continuous)), 'entries', entries, 'reltol', options.reltol, ...
               'abstol', options.abstol, 'maxstep', options.maxstep, 'delays', delays, ...
               'count_steps', count_steps, 'points', points);
 endfunction

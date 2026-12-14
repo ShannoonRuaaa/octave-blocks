@@ -208,9 +208,16 @@ bodies with inner clocks; every recorded Simulink 26.2 trace
 
 - A port's *gates* are the Unit Delays, Discrete Integrators and Rate
   Transitions with their own period that drive it, through blocks without a
-  period of their own. A port that also depends on an Inport, Time,
-  Constant, continuous Integrator, inherited-rate state or nested
-  conditional output follows the body's own rate.
+  period of their own. A port that also depends on a changing Inport,
+  Time, continuous Integrator, inherited-rate state, or a nested
+  conditional output that itself follows its body's rate, follows the
+  body's own rate. A nested output driven by a clocked block passes that
+  clock on (see
+  [Clock inheritance through enabled wrappers](#clock-inheritance-through-enabled-wrappers)).
+  Constants, including a Constant wired directly to a subsystem data port,
+  do not add clock hits. A port driven entirely by constants still
+  publishes at activation. See the
+  [enabled workspace example](INPUTS.md#from-workspace-inside-a-subsystem).
 - The port takes a new value only when one of its gates hits, or, for a
   port following the body's rate, at every evaluation of the body. Between
   those it keeps its held value, or its initial output before its first
@@ -294,7 +301,271 @@ and reset behavior, matrix-compatible contexts, nested clock routing, mixed
 continuous/discrete bodies, Outport timing of clocked sources with per-port
 reset at the port's clock (`ob_gated_outputs_example`), checkpoints, and
 transactional failures.
-Current limitations include resettable variants,
+
+### Resettable subsystems
+
+Use `reset_rising`, `reset_falling` or `reset_either` for a body
+that runs while its reset input is low or high. By default the parent samples the
+reset port on its own hits. A faster inner clock can update state between
+those hits without sampling the reset port again.
+
+A Unit Delay with sample time `[0.5 0.25]` runs at 0.25, 0.75, 1.25 seconds
+and so on. If the parent detects a reset at 1 second, the direct Outport
+keeps the output from 0.75 seconds until the delay publishes its initial
+condition at 1.25 seconds. A reset at 0.75 seconds takes effect on that hit.
+Neither reset shifts the clock or rewinds a From Workspace source.
+
+The second output of [the MATLAB reference script](../tests/reference/reference_ob_reset_workspace.m)
+contains six Simulink traces for the Unit Delay cases in `test_ob_external_inputs`.
+`test_ob_advanced_simulink` checks a faster Discrete Integrator against
+calculated values with all three reset modes and zero crossings on and off.
+The standalone C suite compares the generated traces with Octave.
+
+#### Continuous state with a sampled Reset port
+
+An Integrator inside a resettable subsystem shares the parent solver.
+The reset port samples its input at its configured hits. When it detects
+the selected edge, the Integrator publishes its initial condition at
+that hit. Integration resumes immediately, even if the reset input stays
+high. A pulse entirely between hits can go undetected.
+
+For example, with initial condition −3, derivative 2 and a rising reset
+at 1 second, the output is −1.5 at 0.75 seconds, −3 at 1 second and
+−2.5 at 1.25 seconds. A falling reset at 2 seconds instead lets the
+output reach 0.5 at 1.75 seconds before it returns to −3.
+
+Run [`reference_ob_reset_integrator`](../tests/reference/reference_ob_reset_integrator.m)
+in MATLAB with `'ode4'`, `'ode45'` or `'ode15s'`. Columns correspond to
+rising, falling and either edge. The comparison uses the 13 reset sample
+times from 0 to 3 seconds. [The Octave cases](../tests/ob_reset_integrator_cases.m)
+also check exponential decay with feedback and a Step between samples
+against their analytical solutions. Generated C uses RK4.
+
+#### Continuous Reset port
+
+Set `execution.control` to `'continuous'` on the subsystem and enable
+zero-crossing detection in the solver. Leave the subsystem sample time
+inherited. A reset can then occur between output requests. Blocks with
+their own clocks keep their original phase.
+
+```octave
+m = ob_conditional_example ();
+m.blocks(1).type = 'Constant';
+m.blocks(1).value = 2;
+m.blocks(3).value.blocks(2).type = 'Integrator';
+m.blocks(3).value.blocks(2).value = -3;
+m.blocks(3).value.execution = struct ('mode', 'reset_either', 'control', 'continuous');
+m.inputs = {ob_input_signal([0 1.375 3], [-1.25; 1.5; -1.75], [], 'linear')};
+opts = struct ('zero_crossings', true, 'maxstep', .1);
+r = ob_run (m, 0:.25:3, opts);
+disp ([r.events.time]);  % 0.625 and 2.125
+```
+
+The Integrator returns to −3 at both crossings. At 0.75 and 2.25 seconds
+its value is already −2.75. Use `reference_ob_reset_integrator('ode45', true)`
+or `reference_ob_reset_integrator('ode15s', true)` in MATLAB to reproduce
+the rising, falling and either-edge traces. The event log includes both
+crossings even when only one direction resets the state. A step small
+enough to bracket each crossing is still necessary.
+
+#### Enabled child inside a resettable subsystem
+
+A sampled enabled child can keep or restart its discrete state when the
+parent detects a reset. Set the child's `execution.states` to `'held'` to
+keep the state, or `'reset'` to restart at the next active evaluation.
+When the enable signal stays high, that evaluation occurs on the reset hit.
+While disabled, the child's `execution.outputs` independently selects
+whether each output holds its last value or returns to its initial value.
+An output driven by a slow Unit Delay waits for that clock's next hit.
+
+For example, suppose the delay starts at −5, its input starts at 10 and
+increases by one each second, and the parent resets at 2 seconds while
+the enable signal stays high. At 2 seconds the inherited delay outputs 11
+with held states and −5 with reset states. If the delay runs at `[2 1]`,
+the parent Outport holds its own initial value until the first hit at
+1 second, even if the child has a different initial output.
+
+Run [`reference_ob_reset_enabled`](../tests/reference/reference_ob_reset_enabled.m)
+in MATLAB with no argument, then with `'2'` and `'[2 1]'`. Each call
+returns eight Simulink traces covering the two state policies, two output
+policies and resets while enabled or disabled. `test_ob_advanced_simulink`
+checks the same scenarios with zero-crossing detection on and off.
+
+The parent also inherits the child's output clock through a chain of Gain
+blocks. For example, with a Gain of 2 and period/offset `[2 1]`, the
+parent initially publishes 0 even though the child's initial output is
+−9. At 1 second the delay produces −5 and the parent publishes −10.
+The Gain propagates the clock without sharing the delay's output buffer.
+Run `reference_ob_reset_enabled('[2 1]', 'Enable', 2)` and
+`reference_ob_reset_enabled('2', 'Enable', 2)` to reproduce the single-Gain
+reference cases in Simulink R2026b.
+
+#### Clock inheritance through enabled wrappers
+
+An enabled wrapper can pass the clock of a nested Unit Delay up to a
+resettable parent. Each Outport holds its own initial value until the
+first tick. With a delay at `[2 1]`, a child initial output of −9, a
+wrapper initial output of −13 and a parent initial output of 0, the
+parent publishes 0 at startup and the delay's −5 at 1 second.
+
+An ancestor reset reaches enabled descendants through a held wrapper.
+Each descendant still applies its own state and output policies. If the
+wrapper itself disables between ticks and has reset outputs, it publishes
+its initial value at the next contributing tick.
+
+Use `reference_ob_reset_enabled('[2 1]', 'Enable', 'nested')` and
+`reference_ob_reset_enabled('2', 'Enable', 'nested')` to reproduce the
+16 Simulink R2026b traces with an always-enabled wrapper. The additional
+wrapper-disable test uses an analytical expectation. Octave and generated
+C use the same descendant clock paths for publication and disabled resets.
+
+#### Sums of clocked child outputs
+
+A Sum in a resettable parent can combine several enabled child outputs.
+The parent publishes when any contributing clock fires. A constant adds
+no clock. A changing parent Inport makes the Sum follow the parent rate.
+The parent holds its own initial output until the first publication.
+
+On a parent reset, a child's reset-policy output returns to its initial
+value before any coincident child execution. A faster reader can see that
+change immediately. The child's state still follows its separate state
+policy. For example, take a child delay with period 2, offset 1, initial
+state −5, held state and reset output −9. Its parent resets at 2 seconds.
+
+| Parent expression | 0 s | 1 s | 2 s |
+| --- | ---: | ---: | ---: |
+| Child + 3 | 0 | −2 | −2 |
+| Child + input starting at 10 and rising by 1 each second | 1 | 6 | 3 |
+| Child + second delay with period 2, offset 0 and initial state −7 | −16 | −12 | 1 |
+
+Reproduce these rows with column 3 of
+`reference_ob_reset_enabled('[2 1]', 'Enable', operand)` in MATLAB.
+Use `'constant'`, `'input'` and `'2'` respectively. The second delay has
+held state and output. The tests also cover sibling clocks `'[2 1]'`,
+`'[4 1]'` and `'1'` with zero-crossing detection on and off.
+
+#### Triggered and resettable children
+
+A sampled resettable parent can contain a triggered or resettable child.
+Use `rising`, `falling` or `either` for the trigger and `reset_rising`,
+`reset_falling` or `reset_either` for a reset port.
+
+* A triggered child executes only on a trigger. With the default Simulink
+  trigger initialization (`initial_control = 'compatibility'`), a parent
+  reset preserves the edge history and the last published output. A
+  coincident trigger executes with the reset state. Otherwise a Unit Delay
+  publishes its initial condition at the next trigger. Blocks inside this
+  child must inherit the trigger clock.
+* A resettable child continues executing at its own hits. Either reset
+  restores the child's discrete state. A slower Unit Delay keeps its clock
+  phase and publishes the initial condition on its next hit.
+
+To reproduce the Simulink R2026b comparisons, run
+`reference_ob_reset_enabled('-1', 'Trigger')` and
+`reference_ob_reset_enabled('-1', 'Reset')`. Columns 1–3, 4–6 and 7–9
+cover rising, falling and either edge. Each group varies the parent reset
+time from 3 to 5 seconds. For the two slower Reset examples use
+`'2'` and `'[2 1]'` as the first argument.
+
+An always-enabled intermediate wrapper changes which state restarts.
+With `states = 'held'`, the triggered or resettable child keeps running
+as if the outer reset had not occurred. With `states = 'reset'`, the
+same child behaves as it does directly inside the resettable parent.
+For example, a delay starting at −5 captures 11 on a rising trigger at
+1 second. If the next rising trigger coincides with the outer reset at
+3 seconds, the held wrapper publishes 11 and the reset wrapper publishes
+−5. Both recognize the trigger.
+
+Use `reference_ob_reset_enabled('-1', 'Trigger', 'nested', 'held')` in
+MATLAB. Substitute `'Reset'` for `'Trigger'` and `'reset'` for `'held'`
+to cover all four combinations. Each call returns nine traces. These
+comparisons cover inherited delays and an always-enabled wrapper.
+
+For a wrapper that switches off at 3 seconds and back on at 6 seconds,
+run `reference_ob_reset_enabled('-1', 'Trigger', 'switched', 'held')`.
+With a rising trigger, the held wrapper publishes 11 at 6 seconds.
+Changing the last argument to `'reset'` gives −5. With either edge
+selected, the corresponding outputs are 12 and −5. The output stays
+at its last published value throughout the disabled interval in both
+cases. Moving the parent reset between 3, 4 and 5 seconds leaves these
+traces unchanged.
+
+Substitute `'Reset'` for `'Trigger'` to reproduce the resettable child.
+For a falling reset, the held wrapper resumes at 12 and the reset
+wrapper at −5. The regression suite checks all three edge settings
+with zero-crossing detection on and off for a parent reset at 4 seconds.
+
+To reset the wrapper output while disabled, run
+`reference_ob_reset_enabled('2','Reset','switched','held','reset')`.
+Column 5 uses a falling child reset and resets the parent at 4 seconds.
+The wrapper switches off at 3 seconds. Its output changes to −13 at
+4 seconds, when the delay clock next ticks. At 6 seconds, the held
+state produces 12. Changing the fourth argument to `'reset'` gives −5.
+With the shifted clock `'[2 1]'`, the output instead resets at 3 seconds
+and stays at −13 through 6 seconds. The first active tick is at 7 seconds.
+
+#### Combined Enable and Trigger inside a resettable subsystem
+
+A sampled combined child accepts a trigger while enabled and keeps its
+edge history across a parent reset. Its `states` policy determines whether
+to restart at the next accepted trigger. Its `outputs` policy independently
+determines which ports return to their initial values on the parent reset.
+An accepted trigger at that instant publishes after the reset. See the
+[timing example and reference cases](COMBINED_CONTROLS.md#sampled-parent-reset).
+
+#### Continuous child controls inside a resettable subsystem
+
+Set the child's `execution.control` to `'continuous'` and run with
+`zero_crossings` enabled. A child Enable, Trigger or Reset port can
+change between the parent's samples. The solver also tracks both control
+ports of a combined child. A child crossing alone does not advance
+inherited discrete state in the parent. A triggered body still requires
+its descendants to inherit its execution clock.
+
+For an Integrator starting at −3 with derivative 2, suppose the child
+enables at 0.625 seconds, the parent resets at 1.5 seconds and the child
+disables at 2.125 seconds. With held outputs the final value is 0 for
+held states and −1.75 for reset states. With reset outputs the final
+value is the Outport's initial value, −9 in this example.
+
+Run [`reference_ob_reset_child_control('ode45','Enable')`](../tests/reference/reference_ob_reset_child_control.m)
+in MATLAB for the four state and output combinations. Use `'Trigger'`,
+`'Reset'` or `'Combined'` for the other traces. Both `ode45` and `ode15s`
+were checked in Simulink R2026b. The combined example keeps Enable high
+while Trigger crosses zero twice. With `'Switched'`, Enable rises at 1.25
+seconds. The first edge at 0.625 seconds is ignored and the second edge
+at 2.125 seconds captures the current time. [The Octave fixtures](../tests/ob_reset_child_cases.m)
+also check a continuously varying parent reset at 1.5625 seconds against
+the analytical solution.
+
+Use `reference_ob_reset_child_control('ode45','Coincident')` or replace
+`ode45` with `ode15s` to reproduce six Simulink R2026b traces. Columns
+1–3 use identical linear Enable and Trigger signals. Columns 4–6 negate
+Enable. Each group tests rising, falling and either edge in that order.
+Only columns 1 and 3 capture the clock at 0.625 seconds and hold it
+through the parent reset. The other four stay at zero. In Octave Blocks,
+when both signals rise from negative values to exactly zero, Enable is
+still inactive. The move into positive values can fire the trigger once.
+The reference samples are 0.25 seconds apart, so they establish the
+output after each crossing, without sampling the exact root.
+
+For a quarter-second pause at zero, run the same six cases with this
+waveform in MATLAB. Both solvers capture 0.875 seconds in columns 1 and 3
+and 2.375 seconds in columns 5 and 6. Columns 2 and 4 stay at zero.
+
+```matlab
+w = [0 -1.25; .625 0; .875 0; 1.375 1; 2.125 0; 2.375 0; 3 -1.25];
+y = reference_ob_reset_child_control('ode45', 'Coincident', w);
+```
+
+For the falling trigger with rising Enable, Octave Blocks and generated C
+distinguish a pause from the numerical delay in locating a zero crossing
+using a time tolerance of `1e-11 * max(1, abs(t))` seconds. Shorter pauses
+can be treated as a single crossing. Very short pauses and large time
+offsets have not been compared with Simulink.
+
+Current limitations include clock propagation through feedback paths and
+unverified combinations of nested triggered and resettable bodies,
 broader event classes beyond registered primitive and continuous-control
 guards, and data feedback across an atomic boundary (currently conservatively
 treated as a direct dependency). Full sample-time propagation remains a gap.
@@ -315,8 +586,8 @@ registered primitives and explicitly continuous enable/trigger controls in
 active enabled descendants. Accepted lifecycle changes preserve clock phase;
 trial stages cannot commit child execution. Generated contexts retain event
 counts/latest time rather than an unbounded event log. Continuous controls
-require the event option. Conditional exports are RK4 only; `ode45` and
-`ode15s` exports of conditional models fail before source replacement. See [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md)
+require the event option. Conditional exports support RK4, adaptive
+`ode45` and [stiff `ode15s`](CODEGEN.md#stiff-ode15s-export). See [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md)
 for initialization, plateau and event-search limits.
 Unsupported models are rejected
 before replacing an existing source. See [CODEGEN.md](CODEGEN.md) for metadata

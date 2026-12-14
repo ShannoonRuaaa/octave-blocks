@@ -31,7 +31,10 @@ Developer material (the test suites, the stage runner and audits) is in
 
 ## Install
 
-Octave Blocks needs **GNU Octave** (verified with 11.3.0). The editor needs
+Octave Blocks needs **GNU Octave** 11.1.0 or newer (verified in runs up to
+2026-11-30, before the post-0.9.0 feature commits, with 11.3.0 on Windows
+and Linux and 11.1.0 on Linux; see
+[VALIDATION.md](VALIDATION.md#tested-octave-versions)). The editor needs
 Octave's Qt graphics toolkit; the simulator, C export and command API also
 run without a GUI (`octave-cli`). C export and the accelerator need a C
 compiler: Octave's `mkoctfile` and its compiler.
@@ -42,10 +45,12 @@ compiler: Octave's `mkoctfile` and its compiler.
    editor, the accelerator and C compilation work without other tools.
 2. Start the Octave GUI once and finish its "Welcome to GNU Octave" wizard
    (see [Troubleshooting](#troubleshooting)).
-3. Install the package from the release `.tar.gz`, in Octave:
+3. Download `octave-blocks-1.0.0.tar.gz` from the
+   [1.0.0 release](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+   and install it in Octave:
 
    ```octave
-   pkg install '/path/to/octave-blocks-0.3.0.tar.gz';
+   pkg install '/path/to/octave-blocks-1.0.0.tar.gz';
    pkg load octave-blocks;
    octave_blocks ();
    ```
@@ -74,7 +79,7 @@ octave_blocks ();` does the same.
 2. Install and load the package as on Windows:
 
    ```octave
-   pkg install /path/to/octave-blocks-0.3.0.tar.gz
+   pkg install /path/to/octave-blocks-1.0.0.tar.gz
    pkg load octave-blocks
    ```
 
@@ -204,9 +209,9 @@ editor) generates standalone C99 for supported fixed-size real-double
 models: matrices, state blocks, nested subsystems, selected builtin Function
 blocks, Conditional Subsystems as typed child contexts, and, with zero
 crossings enabled, located events of registered primitives and continuous
-controls. Choose `rk4`, or `ode45` for flat models (no conditional
-subsystems, multiple-output Functions or zero crossings), which export with
-an adaptive solver; `ode15s` is interpreted only.
+controls. Choose `rk4`, `ode45` or `ode15s` for [event handling](CODEGEN.md#event-enabled-c-export),
+including continuous states inside enabled and resettable subsystems.
+[Continuous ode15s export and acceleration](CODEGEN.md#stiff-ode15s-export) require SUNDIALS.
 
 The source has a reusable C API and an optional CSV runner. Compile it with
 the same strict flags the tests use:
@@ -354,8 +359,8 @@ follow it; dropping it routes the whole diagram again. Routes are not saved.
 
 Save, Load, New, Settings, and Run apply to the whole model. Run includes scopes
 inside subsystems. Edits inside a subsystem are saved in the root model and are
-covered by undo/redo; undo/redo returns to the root view. After changing or
-deleting interface port numbers, update affected wires in the parent diagram.
+covered by undo/redo. Undo/redo returns to the root view. After renumbering
+ports, check the parent connections since wires stay on numbered sockets.
 Measured editor responsiveness is in [UI_PERFORMANCE.md](UI_PERFORMANCE.md).
 
 ### Models and blocks
@@ -422,10 +427,17 @@ zero crossings in **Settings** to locate gate events between output requests;
 see [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md).
 See [CONDITIONAL.md](CONDITIONAL.md) for state/output policies, sample clocks,
 matrix shapes, and current restrictions.
-**Inport** and **Outport** add numbered interface blocks; use **Edit** to change
-their port numbers. Port numbers of each kind must be unique and consecutive
-from 1 before a model can be saved or run. Ports may carry scalar or matrix
-signals. **Nested Demo** loads an oscillator with both states inside subsystems.
+**Inport** and **Outport** add numbered interface blocks. Use **Edit** to
+move a port within its numbered list. The other ports shift to make room.
+Parent wires stay on their numbered sockets, so moving a port can change
+which signal reaches it. Shape declarations and output policies move with
+the blocks. **Delete** removes the port's parent connections and shifts
+later sockets and their wires down together. At the root, saved datasets
+move with their input blocks and are removed when those blocks are deleted.
+**Undo** restores the previous diagram.
+
+Ports may carry scalar or matrix signals. **Nested Demo** loads an
+oscillator with both states inside subsystems.
 
 A Subsystem block stores its child model in `block.value`; Inport and Outport
 blocks store their port number there:
@@ -490,10 +502,10 @@ for port order, shape requirements, and solver limitations at crossings.
 Saturation, and Dead Zone with RK4, ode45, or ode15s. It defaults to 0. Set it
 to 1 to split integration at computed signal crossings; the maximum-step
 setting also bounds the RK4 event search. Events appear in
-`ob_last_result.events`. RK4 C export accepts this option and stores cumulative
-event count/latest time in each generated context; it does not keep an
-unbounded event log. Continuous controls require the option. Adaptive (ode45)
-C export is not supported with zero crossings; use `rk4`.
+`ob_last_result.events`. C export with RK4, ode45 or ode15s accepts this
+option and stores cumulative event count/latest time in each generated
+context; it does not keep an unbounded event log. Continuous controls require
+the option. See [CODEGEN.md](CODEGEN.md#event-enabled-c-export).
 
 ```octave
 options = struct ('zero_crossings', true);
@@ -537,9 +549,12 @@ Builders for common Simulink library blocks: `ob_backlash`, `ob_quantizer`,
 `ob_coulomb_viscous_friction`, `ob_relational_operator`,
 `ob_logical_operator`, `ob_mux`, `ob_demux`, `ob_multiport_switch`,
 `ob_pulse_generator`, `ob_chirp`, `ob_second_order_integrator`,
-`ob_rate_transition` and `ob_first_order_filter`. Each returns a virtual
-subsystem model for the `value` of a Subsystem block, built from primitives
-that export to C. For example, a sign-driven friction force on a sine:
+`ob_rate_transition`, `ob_first_order_filter` and the experimental sampled
+filters `ob_discrete_fir` and `ob_moving_average`
+([ADVANCED_EXTENSIONS.md](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)).
+Each returns a virtual subsystem model for the `value` of a Subsystem block,
+built from primitives that export to C. For example, a sign-driven friction
+force on a sine:
 
 ```octave
 m.blocks = struct ('type', {'Time', 'Function', 'Subsystem', 'Scope'}, ...
@@ -564,4 +579,5 @@ clocks; copies can continue independently and failed steps preserve the prior
 context. See [RUNTIME.md](RUNTIME.md) for hierarchy-aware reads and MAT
 checkpoint examples. `ob_run` collects samples using this same scheduler;
 runtime execution caches immutable routing and conditional metadata (see
-[RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md)).
+[RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md)
+in the repository).

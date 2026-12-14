@@ -5,15 +5,29 @@
 # is not run. Usage: tests/run-tests-linux.sh REPO OUTDIR [JOBS] [STAGE...]
 # Needs octave-cli, mkoctfile, gcc and git on PATH. Stages run in parallel
 # (JOBS, default 6), each with its own TMPDIR; logs and summary.txt go to OUTDIR.
+# Refuses to run with OB_SKIP_ACCELERATOR set. Set OB_REQUIRE_IDA=1 for a release
+# gate, so the ode15s checks fail instead of skipping where SUNDIALS IDA is missing
+# (a Linux Octave without IDA fails the stages with ode15s cases anyway).
 set -u
 R="$(cd "$1" && pwd)"; G="$2"; J="${3:-6}"; shift 3 2>/dev/null || shift $#
 ONLY=" $* "
-rm -rf "$G"; mkdir -p "$G"
+# As in Run-Tests.ps1, a gate must exercise the accelerator.
+if [ -n "${OB_SKIP_ACCELERATOR:-}" ]; then
+  echo "OB_SKIP_ACCELERATOR is set ('$OB_SKIP_ACCELERATOR'). The stage runner checks the accelerator; unset it and run again." >&2
+  exit 2
+fi
+# Recorded, not enforced: a release gate runs on a clean fresh clone (0).
+rm -rf "$G"
+if S=$(git -C "$R" status --porcelain); then UNCOMMITTED=$(printf '%s' "$S" | grep -c .); else UNCOMMITTED=unknown; fi
+mkdir -p "$G"
 OCT="octave-cli --quiet --no-window-system"
 SETUP="addpath('$R'); ob_setup('tests');"
 CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
-{ echo "revision $(git -C "$R" rev-parse HEAD)"; octave-cli --version | head -1; gcc --version | head -1
-  head -1 /etc/os-release | cut -d= -f2; echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
+{ echo "revision $(git -C "$R" rev-parse HEAD)"; echo "uncommitted paths $UNCOMMITTED"
+  octave-cli --version | head -1; gcc --version | head -1
+  head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
+  echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
+  echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
 
 cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)
   local d=$1 man=$2 prep=${3//@OUT@/$1} ver=${4//@OUT@/$1} n=0 name source sa

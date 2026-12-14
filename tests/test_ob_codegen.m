@@ -169,6 +169,7 @@ function test_ob_codegen (directory, conditional_references_only = false)
   add_case ('conditional_empty_child', conditional, [0 2 1]);
 
   % Continuous enabled children share every RK stage with their parent.
+  adaptive = struct ('solver','ode45','reltol',1e-8,'abstol',1e-10,'maxstep',.1);
   for states={'held','reset'}
     for outputs={'held','reset'}
       flow=ob_enabled_continuous_example ();
@@ -186,24 +187,38 @@ function test_ob_codegen (directory, conditional_references_only = false)
   flow.blocks(3).value.blocks(2).value=[4 0;-1 2];
   flow.blocks(3).value.execution.initial_outputs={-ones(2)};
   add_case ('continuous_enabled_matrix',flow,[0 4 .1]);
+  add_case ('ode45_enabled_matrix',flow,[0 4 .5],adaptive,1e-9);
   flow=continuous_coupled ();
   probe=ob_run(flow,0:.05:2);
   assert(max(abs(ob_scope_data(probe,4)'-cos(0:.05:2)))<2e-7);
   add_case ('continuous_enabled_coupled',flow,[0 2 .05]);
+  % Change the active vector length between two and one. The parent
+  % continues integrating against the child's held output while disabled.
+  flow.sample_times(3,1) = .5;
+  flow.blocks(2).type = 'Inport';
+  flow.inputs = {ob_input_signal([0 1 2 3],[1;0;1;0])};
+  add_case ('ode45_coupled_switch',flow,[0 3 .5],adaptive,1e-9);
   flow=ob_enabled_continuous_example ();
   flow.blocks(3).value.blocks(1).type='Step';
   flow.blocks(3).value.blocks(1).value=[.375 2 5];
   flow.edges=[2 1 3 1;3 1 4 1];
   flow.inputs={ob_input_signal(0,1)}; flow.sample_times(3,:)=[.5 0];
   add_case ('continuous_enabled_inner_step',flow,[0 1 1]);
+  add_case ('ode45_enabled_inner_step',flow,[0 1 1],adaptive,1e-9);
   flow=continuous_mixed ();
   add_case ('continuous_enabled_mixed',flow,[0 4 .1]);
+  add_case ('ode45_enabled_mixed',flow,[0 3 .5],adaptive,1e-9);
+  clocked_flow = flow;
+  clocked_flow.blocks(3).value.sample_times = zeros (8,2);
+  clocked_flow.blocks(3).value.sample_times(5,:) = [.125 0];
+  add_case ('ode45_enabled_inner_clock',clocked_flow,[0 3 .5],adaptive,1e-9);
   flow.inputs={ob_input_signal(0,1)};
   add_case ('continuous_enabled_mixed_always',flow,[0 1 .1]);
   for reset={'held','reset'}
     flow=continuous_nested ();
     flow.blocks(3).value.execution.states=reset{1};
     add_case (['continuous_enabled_nested_' reset{1}],flow,[0 7 .5]);
+    add_case (['ode45_enabled_nested_' reset{1}],flow,[0 7 .5],adaptive,1e-9);
   endfor
   flow=continuous_nested ();
   flow.blocks(3).value.blocks(2).type='Constant'; flow.blocks(3).value.blocks(2).value=0;
@@ -212,6 +227,7 @@ function test_ob_codegen (directory, conditional_references_only = false)
   flow.edges=[1 1 3 1;2 1 3 2;3 1 4 1];
   flow.inputs={ob_input_signal([0 1],[1;0])};
   add_case ('continuous_enabled_empty_active',flow,[0 2 .1]);
+  add_case ('ode45_enabled_empty_active',flow,[0 2 .5],adaptive,1e-9);
   flow=ob_enabled_continuous_example ();
   inner=flow.blocks(3).value;
   inner.blocks(4)=inner.blocks(2); inner.blocks(4).type='Function';
@@ -567,10 +583,17 @@ function test_ob_codegen (directory, conditional_references_only = false)
   invalid = control_switch (7, -7, 1, 0); invalid.edges(1, 1) = 4;
   assert_error (@() ob_codegen (invalid, protected), 'algebraic loop');
   assert (strcmp (fileread(protected), 'keep me'));
-  assert_error (@() ob_codegen (ob_example (), protected, [0 1 0.1], struct('solver','ode15s')), 'ode15s is interpreted only');
-  assert_error (@() ob_codegen (ob_conditional_example (), protected, [0 1 0.1], struct('solver','ode45')), 'requires rk4');
   assert_error (@() ob_codegen (ob_zero_crossing_example (), protected, [0 1 0.1], ...
-                                struct('solver','ode45','zero_crossings',true)), 'requires rk4');
+                                struct('solver','ode15s','zero_crossings',true,'maxstep',single(.1))), 'needs double');
+  add_case ('sampled_enabled_ode45', ob_conditional_example (), [0 6 1], struct ('solver','ode45'));
+  add_case ('sampled_multirate_ode45', ob_enabled_multirate_example (), [0 3 .1], struct ('solver','ode45'));
+  continuous_child = ob_conditional_example ();
+  continuous_child.blocks(3).value.blocks(2).type = 'Integrator';
+  add_case ('ode45_enabled_time', continuous_child, [0 3 .5], adaptive, 1e-9);
+  assert_error (@() ob_codegen (continuous_child, protected, [0 1 0.1], ...
+                               struct('solver','ode45','maxstep',single(.1))), 'needs double');
+  add_case ('ode45_event_switch', ob_zero_crossing_example (), [0 1 .5], ...
+            struct ('solver','ode45','zero_crossings',true), 1e-9);
   % ob_run reproduces Octave's ode45 in C arithmetic only for double settings.
   for setting = {'reltol', 'abstol', 'maxstep'}
     assert_error (@() ob_codegen (ob_oscillator (), protected, [0 1 0.1], ...
@@ -950,6 +973,21 @@ function test_ob_codegen (directory, conditional_references_only = false)
     '  puts("C ode45 failure and rollback tests passed");', '  return 0;', '}'};
   write_text (fullfile (directory, 'api_ode45.c'), strjoin (ode45_api, char (10)));
   cases(end+1) = struct ('name','api_ode45','source','api_ode45.c','standalone',false,'expected','');
+  % x' = x^2 also drives an enabled child y' = x. A failed step must
+  % preserve both continuous states, the accepted-step count and clock.
+  gate = ob_enabled_continuous_example ();
+  blow.blocks(4) = B('Constant', 1, 'Enable');
+  blow.blocks(5) = B('Subsystem', gate.blocks(3).value, 'Child');
+  blow.blocks(6) = B('Scope', [], 'Child output');
+  blow.edges = [blow.edges; 1 1 5 1; 4 1 5 2; 5 1 6 1];
+  ob_codegen (blow, fullfile (directory, 'api_shared_model.c'), [0 1 .5], ...
+              struct ('solver','ode45','reltol',1e-10,'abstol',1e-12));
+  shared_api = strrep (ode45_api, 'api_ode45_model.c', 'api_shared_model.c');
+  shared_api = [shared_api(1:end-2), ...
+                {'  assert(fabs(model.child_5.state[0] - log(10.0)) < 1e-6);', ...
+                 '  assert(model.integration_steps > 2);'}, shared_api(end-1:end)];
+  write_text (fullfile (directory, 'api_shared.c'), strjoin (shared_api, char (10)));
+  cases(end+1) = struct ('name','api_shared','source','api_shared.c','standalone',false,'expected','');
   % Simulink-style command API model using the structural Switch criteria and
   % non-scalar Gain realizations (SIMULINK_API.md), compiled and compared.
   cases(end+1) = ob_simulink_codegen_case (directory);

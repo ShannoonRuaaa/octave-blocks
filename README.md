@@ -2,31 +2,44 @@
 
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
-[![Stage: preview](https://img.shields.io/badge/stage-preview-e6a23c)](https://github.com/ShannoonRuaaa/octave-blocks/releases)
+[![Release: 1.0.0](https://img.shields.io/badge/release-1.0.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
 [![GNU Octave](https://img.shields.io/badge/GNU%20Octave-11.3.0-0790c0)](https://octave.org/)
 [![License: GPL--3.0--or--later](https://img.shields.io/badge/license-GPL--3.0--or--later-2b8a65)](LICENSE)
 
-**Development note:** this is the 1.0 release candidate in preparation. Its
-Windows and Linux verification is recorded in
-[VALIDATION.md](doc/VALIDATION.md); the released version remains 0.3.0. See
-[ROADMAP.md](doc/ROADMAP.md) for the open release criteria.
+Octave Blocks is an open-source, Simulink-style block diagram editor for
+GNU Octave. Connect continuous and discrete blocks, run your own `.m`
+functions and inspect scalar, vector or matrix signals in a Scope.
+Models use Octave Blocks' own `.mat` format. Simulink `.slx` and `.mdl`
+files cannot be opened.
 
-Octave Blocks is a visual modeling and simulation project built around GNU
-Octave. Connect continuous and discrete blocks, place your own `.m` functions
-in the diagram, and inspect scalar, vector or matrix signals in a Scope.
+**Download Octave Blocks 1.0.0**
+· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.zip)
+· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.tar.gz)
+· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+
+With GNU Octave 11.1 or newer and Qt installed, extract the ZIP, open
+Octave in the folder containing `ob_setup.m` and run the following.
+
+```octave
+ob_setup ();
+octave_blocks (ob_oscillator ());
+```
+
+Click **Run** to see the oscillator's position over time.
+[See the expected plot](#try-an-example) or [install the package](#install-as-an-octave-package).
 
 ![Octave Blocks editor with oscillator feedback wires routed in separate orthogonal lanes](doc/images/editor.jpg)
 
 Feedback wires follow separate lanes around the oscillator blocks.
 [View the diagram detail](doc/images/editor-canvas.png).
 
-[Download the preview](https://github.com/ShannoonRuaaa/octave-blocks/releases)
-· [User guide](doc/USER_GUIDE.md)
+[User guide](doc/USER_GUIDE.md)
 · [Examples](#try-an-example)
+· [Limitations](doc/LIMITATIONS.md)
 · [Roadmap](doc/ROADMAP.md)
 · [Report a problem](https://github.com/ShannoonRuaaa/octave-blocks/issues/new/choose)
 
-## Start in a minute
+## Launch the editor from source
 
 Install **GNU Octave with Qt**. Verified on Octave 11.3.0 (Windows and Linux)
 and 11.1.0 (Linux); the editor is verified on Windows. macOS: unverified.
@@ -54,18 +67,24 @@ See the [user guide](doc/USER_GUIDE.md) for input data and subsystem editing.
 
 ## Install as an Octave package
 
-For a packaged release, use Octave's package manager:
+Download the [1.0.0 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.tar.gz)
+and run these commands in Octave from the download folder. Install once
+and repeat the load command in each new session.
 
 ```octave
-pkg install '/path/to/octave-blocks-0.3.0.tar.gz';
+pkg install octave-blocks-1.0.0.tar.gz
 pkg load octave-blocks;
 octave_blocks();
 ```
 
-The package archive is produced by `tools/Package-Release.ps1`; older preview
-ZIPs use the source-checkout instructions above. Browse the installed API
-with `pkg describe -verbose octave-blocks`. See [package layout](doc/PACKAGE_LAYOUT.md)
-and the [documentation index](doc/README.md).
+The package archive is produced by `tools/Package-Release.ps1`; check
+downloads against the release's `SHA256SUMS.txt`. Older preview ZIPs use
+the source-checkout instructions above. The `ode15s` solver needs an Octave
+built with SUNDIALS IDA, and exporting or accelerating `ode15s` models with
+continuous states also needs the SUNDIALS development files. Browse the
+installed API with `pkg describe -verbose octave-blocks`. See
+[package layout](doc/PACKAGE_LAYOUT.md) and the
+[documentation index](doc/README.md).
 
 The Simulink-style [command API](doc/SIMULINK_API.md) (`new_system`,
 `add_block`, `add_line`, `sim` and related commands) is opt-in. After
@@ -82,21 +101,21 @@ deliberately take precedence over same-named functions on the path.
 
 ## What you can build
 
-| Capability | Available on `main` |
+| Capability | Available in 1.0.0 |
 | --- | --- |
 | Visual modeling | Selection and dragging, numbered ports, nested diagrams, undo/redo and persistence |
 | Simulation | RK4, Octave `ode45` and `ode15s`, explicit periods and offsets |
 | Octave functions | Ordinary `.m` functions on the Octave path, including multiple outputs |
 | Controls and hierarchy | Enabled/triggered subsystems, state/output policies, Saturation, Dead Zone, Switch and registered zero crossings |
 | Linear systems | Continuous state-space and proper SISO transfer-function builders |
-| C export | Static real-double C99 subset with RK4 and flat-model adaptive ode45, supported events and transactional APIs |
+| C export | Static real-double C99 subset with RK4, adaptive `ode45`, [stiff `ode15s`](doc/CODEGEN.md#stiff-ode15s-export), supported events and transactional APIs |
 | Acceleration | Cached compiled MEX simulation for supported flat and conditional models; explicit fallback outside the subset |
 | Additional blocks | PID and discrete-system builders, lookup tables, Transport Delay and Limited Integrator within the documented subsets |
-| Library builders | Backlash, Quantizer, MinMax, Saturation/Dead Zone Dynamic, Sign, Coulomb & Viscous Friction, Relational and Logical Operators, Mux/Demux, Multiport Switch, Pulse Generator, Chirp, second-order integrator and Rate Transition modes, built from exportable primitives |
+| Library builders | Backlash, Quantizer, MinMax, Saturation/Dead Zone Dynamic, Sign, Coulomb & Viscous Friction, Relational and Logical Operators, Mux/Demux, Multiport Switch, Pulse Generator, Chirp, second-order integrator and Rate Transition modes, built from exportable primitives; experimental sampled Discrete FIR and moving-average filters |
 | Analysis | `ob_linearize` (linmod), `ob_findop` (trim), `ob_bode` (frequency response and margins) and `ob_stepinfo` |
 | Programmatic modeling | Simulink-style construction, parameter and simulation commands (including `Dataset`-style outputs) with recorded reference comparisons |
 
-This is an experimental independent project. Simulink `.slx`/`.mdl` file
+This is an independent project. Simulink `.slx`/`.mdl` file
 interchange and full Simulink compatibility are unfinished. Arbitrary `.m`
 functions run in Octave; export supports a documented subset of Function blocks.
 See [supported exports](doc/CODEGEN.md) and [compatibility gaps](doc/COMPATIBILITY_GAPS.md).
@@ -154,13 +173,13 @@ verification, not for ordinary interpreted simulation.
 | [Validation](doc/VALIDATION.md) | Dated test evidence, reproduction and limits |
 | [Contributing](CONTRIBUTING.md) · [Review guide](doc/REVIEW_GUIDE.md) | Development and code review |
 
-`tests/Run-Tests.ps1` is the local gate. It runs 21 stages: 13 Octave test
-stages (including the embedded BIST checks and the recorded Simulink
-reference suites), six strict C99 export stages, the package check and the
-Qt editor checks. Each run writes a `manifest.json` with the git revision,
-per-stage logs and exit codes. Dated results are recorded in
-[VALIDATION.md](doc/VALIDATION.md); they are not a GitHub CI badge or a
-claim of complete compatibility. Run locally:
+`tests/Run-Tests.ps1` is the local gate. It runs 23 stages: 14 Octave test
+stages (including the release-contract checks, the embedded BIST checks and
+the recorded Simulink reference suites), six strict C99 export stages, the
+package check, the launcher check and the Qt editor checks. Each run writes
+a `manifest.json` with the git revision, per-stage logs and exit codes.
+Dated results are recorded in [VALIDATION.md](doc/VALIDATION.md); they are
+not a GitHub CI badge or a claim of complete compatibility. Run locally:
 
 ```powershell
 ./tests/Run-Tests.ps1

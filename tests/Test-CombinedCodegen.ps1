@@ -4,7 +4,8 @@ param(
     [string] $OctaveHome,
     [string] $Compiler,
     [string] $OutputDirectory,
-    [switch] $AdvancedOnly
+    [switch] $AdvancedOnly,
+    [ValidateRange(1,4)] [int] $Workers = 2
 )
 
 Set-StrictMode -Version Latest
@@ -45,19 +46,33 @@ try {
     & $octaveExecutable --quiet --eval "addpath('$octaveSource'); ob_setup('tests'); test_ob_combined_codegen('$octaveArtifacts',false,$advanced);"
     if ($LASTEXITCODE -ne 0) { throw 'Combined control C preparation failed.' }
     $cases = @(Get-Content -LiteralPath (Join-Path $artifactRoot 'combined-manifest.json') -Raw | ConvertFrom-Json)
-    foreach ($case in $cases) {
+    # Each worker owns its binary and output. Reject collisions before starting.
+    if (!$cases.Count -or @($cases.name | Sort-Object -Unique).Count -ne $cases.Count) {
+        throw 'Combined control manifest must contain unique cases.'
+    }
+    $completed = @($cases | ForEach-Object -Parallel {
+        Set-StrictMode -Version Latest
+        $ErrorActionPreference = 'Stop'
+        $case = $_
+        $artifactRoot = $using:artifactRoot
+        $Compiler = $using:Compiler
         $source = Join-Path $artifactRoot $case.source
         $binary = Join-Path $artifactRoot ($case.name + '.exe')
         $arguments = @('-std=c99', '-O2', '-Wall', '-Wextra', '-Werror')
         if ($case.standalone) { $arguments += '-DOB_STANDALONE' }
         $arguments += @($source, '-lm', '-o', $binary)
-        & $Compiler @arguments
+        & $Compiler @arguments | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Combined control compilation failed for $($case.name)" }
         $output = & $binary
         if ($LASTEXITCODE -ne 0) { throw "Generated combined control executable failed for $($case.name)" }
         if ($case.standalone) {
             $output | Set-Content -LiteralPath (Join-Path $artifactRoot ($case.name + '.csv')) -Encoding utf8NoBOM
-        } else { $output | Write-Output }
+        } else { $output | Out-Host }
+        $case.name
+    } -ThrottleLimit $Workers)
+    # A terminating worker error can be nonterminating in the parent pipeline.
+    if ($completed.Count -ne $cases.Count) {
+        throw "Completed $($completed.Count) of $($cases.Count) combined control cases."
     }
     & $octaveExecutable --quiet --eval "addpath('$octaveSource'); ob_setup('tests'); test_ob_combined_codegen('$octaveArtifacts',true);"
     if ($LASTEXITCODE -ne 0) { throw 'Generated combined control C differs from Octave.' }

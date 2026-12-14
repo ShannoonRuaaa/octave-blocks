@@ -1,5 +1,15 @@
 function test_ob_simulink_api ()
   test_path_cleanup = ob_test_setup ();
+  % Close all systems before the outer scope restores the Octave path,
+  % including when a command assertion throws.
+  unwind_protect
+    run_command_cases ();
+  unwind_protect_cleanup
+    ob_simulink ('bdclose', 'all');
+  end_unwind_protect
+endfunction
+
+function run_command_cases ()
   % Simulink-style command API: construction, parameters, hierarchy,
   % simulation outputs, persistence, and explicit unsupported cases.
   % test_ob_simulink_api_reference compares the same API with recorded
@@ -7,7 +17,6 @@ function test_ob_simulink_api ()
   here = fileparts (mfilename ('fullpath'));
   addpath (fullfile (fileparts (here), 'inst', 'simulink'));
   bdclose ('all');
-  cleanup = onCleanup (@() ob_simulink ('bdclose', 'all'));
   cases = 0;
 
   % Sources, an integrator and a root Outport.
@@ -469,13 +478,17 @@ function test_ob_simulink_api ()
   normal = sim ('pp', 'SimulationMode', 'normal');
   assert (normal.SimulationMetadata.ModelInfo.SimulationMode, 'normal');
   assert (! normal.SimulationMetadata.Accelerated);
-  ode15s = sim ('pp', 'Solver', 'ode15s');      % outside the accelerator's subset
+  % This sampled hierarchy has no continuous states and needs no IDA libraries.
+  ode15s = sim ('pp', 'Solver', 'ode15s');
   assert (ode15s.SimulationMetadata.ModelInfo.SimulationMode, 'accelerator');
-  assert (! ode15s.SimulationMetadata.Accelerated);
-  note = ode15s.SimulationMetadata.ExecutionInfo.WarningDiagnostics(1).Diagnostic.message;
-  assert (! isempty (strfind (note, 'ran in normal (interpreted) mode')));
+  if (! ode15s.SimulationMetadata.Accelerated)
+    note = ode15s.SimulationMetadata.ExecutionInfo.WarningDiagnostics(1).Diagnostic.message;
+    assert (! isempty (strfind (note, 'ran in normal (interpreted) mode')));
+  endif
   assert (ode15s.yout, normal.yout, 1e-12);
   if (! isempty (file_in_path (getenv ('PATH'), 'gcc.exe')) || ! isempty (file_in_path (getenv ('PATH'), 'gcc')))
+    assert (ode15s.SimulationMetadata.Accelerated);
+    assert (isempty (ode15s.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
     fast = sim ('pp', 'SimulationMode', 'rapid-accelerator');
     assert (fast.SimulationMetadata.Accelerated);
     assert (isempty (fast.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
@@ -987,14 +1000,17 @@ function test_ob_simulink_api ()
   model = ob_simulink ('get_model', 'nb');
   assert (any (strcmp ({model.blocks.type}, 'Function') & strcmp ({model.blocks.name}, 'sign')));
   assert (sim ('nb').yout(:, 1), sign (s));
-  % MinMax Inputs = 1 reduces every element of one input (Octave-only
-  % Function blocks; documented as not exportable to C).
+  % MinMax Inputs = 1 reduces every element of one input.
   add_block ('simulink/Sources/Constant', 'nb/V', 'Value', '[3 -1; 7 2]');
   add_block ('simulink/Math Operations/MinMax', 'nb/Min');
   assert ({get_param('nb/Min', 'Inputs'), get_param('nb/Min', 'Function')}, {'1', 'min'});   % Simulink's defaults
   add_block ('simulink/Sinks/Out1', 'nb/y7');
   add_line ('nb', 'V/1', 'Min/1'); add_line ('nb', 'Min/1', 'y7/1');
   assert (sim ('nb').yout(:, 7), -ones (13, 1));
+  add_block ('simulink/Logic and Bit Operations/Logical Operator', 'nb/Parity', 'Inputs', '1', 'Operator', 'XOR');
+  add_block ('simulink/Sinks/Out1', 'nb/y8');
+  add_line ('nb', 'V/1', 'Parity/1'); add_line ('nb', 'Parity/1', 'y8/1');
+  assert (sim ('nb').yout(:, 8), zeros (13, 1));
   % Invalid settings: the builders' messages, systems left unchanged.
   assert_error (@() set_param ('nb/Q', 'QuantizationInterval', '-1'), 'ob_quantizer');
   assert (get_param ('nb/Q', 'QuantizationInterval'), '0.5');
@@ -1004,6 +1020,19 @@ function test_ob_simulink_api ()
   assert_error (@() set_param ('nb/Sign', 'SampleTime', '0.1'), 'discrete sample time is not supported');
   assert_error (@() set_param ('nb/Rel', 'OutDataTypeStr', 'double'), 'does not have a parameter named');
   close_system ('nb', 0);
+
+  % The held output starts at zero. The first hit uses the initial play state.
+  new_system ('play');
+  add_block ('simulink/Sources/Constant', 'play/U', 'Value', '0.2');
+  add_block ('simulink/Discontinuities/Backlash', 'play/B', 'BacklashWidth', '[0 0.5 1]', ...
+             'InitialOutput', '0.3', 'SampleTime', '[0.25 0.1]');
+  add_block ('simulink/Sinks/Out1', 'play/Y');
+  add_line ('play', 'U/1', 'B/1'); add_line ('play', 'B/1', 'Y/1');
+  set_param ('play', 'StopTime', '0.2', 'Solver', 'ode4', 'FixedStep', '0.05');
+  out = sim ('play');
+  assert (out.yout, [zeros(2,3); repmat([0.2 0.3 0.3],3,1)], 1e-14);
+  close_system ('play', 0);
+  cases += 1;
 
   new_system ('rb');
   add_block ('simulink/Sources/Pulse Generator', 'rb/P');

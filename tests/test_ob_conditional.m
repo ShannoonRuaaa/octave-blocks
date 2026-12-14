@@ -256,6 +256,75 @@ function test_ob_conditional ()
   invalid.blocks(3).value.sample_times = [0 0;1 0;0 0];
   invalid.blocks(3).value.execution.mode = 'rising';
   assert_error (@() ob_validate_model(invalid), 'inherit its execution clock');
+  % A parent Reset port does not relax a nested trigger's clock rules.
+  inner = ob_subsystem_template ();
+  inner.execution = struct ('mode', 'enabled');
+  outer = wrap_child (inner);
+  outer.execution = struct ('mode', 'reset_rising');
+  ob_execution_options (outer);
+  invalid = outer;
+  invalid.blocks(3).value.execution.mode = 'rising';
+  invalid.blocks(3).value.blocks(2).type = 'Unit Delay';
+  invalid.blocks(3).value.sample_times = [0 0;1 0;0 0];
+  assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
+  invalid.blocks(3).value.execution.mode = 'enabled_either';
+  assert_error (@() ob_execution_options(invalid), 'inherit its execution clock');
+  outer.blocks(3).value.execution.control = 'continuous';
+  ob_execution_options (outer);
+  invalid = outer;
+  invalid.execution.mode = 'rising';
+  assert_error (@() ob_execution_options(invalid), 'continuous controls cannot execute');
+  outer.blocks(3).value.execution.control = 'sampled';
+  outer.blocks(3).value.blocks(2).type = 'Integrator';
+  ob_execution_options (outer);
+  outer.blocks(3).value.execution.mode = 'rising';
+  assert_error (@() ob_execution_options(outer), 'discrete blocks');
+  for item = ob_reset_child_cases ()
+    opts = struct ('maxstep',.25,'zero_crossings',true);
+    result = ob_run (item.model, 0:.25:3, opts);
+    assert (ob_scope_data (result, 4), item.expected, 1e-6);
+    hits = [.625 2.125];
+    if (strcmp (item.name, 'reset_child_ramp')), hits = [.625 1.5625 2.125]; endif
+    if (strcmp (item.name, 'reset_child_switched')), hits = [.625 1.25 2.125]; endif
+    if (startsWith (item.name, 'reset_child_coincident_'))
+      hits = [.625 .625 2.125 2.125];
+      if (startsWith (item.name, 'reset_child_coincident_plateau_'))
+        hits = [.625 .625 .875 .875 2.125 2.125 2.375 2.375];
+      endif
+      channels = repmat ([1 2], 1, numel (hits) / 2);
+      assert ([result.events.channel], channels);
+      for solver = {'ode45','ode15s'}
+        opts.solver = solver{1};
+        opts.reltol = 1e-8; opts.abstol = 1e-10;
+        adaptive = ob_run (item.model, 0:.25:3, opts);
+        assert (ob_scope_data (adaptive, 4), item.expected, 1e-6);
+        assert ([adaptive.events.time], hits, 1e-7);
+        assert ([adaptive.events.channel], channels);
+      endfor
+    endif
+    assert ([result.events.time], hits, 1e-7);
+  endfor
+  for item = ob_reset_integrator_cases (true)
+    for solver = {'rk4','ode45','ode15s'}
+      opts = struct ('solver',solver{1},'reltol',1e-8,'abstol',1e-10, ...
+                     'maxstep',.1,'zero_crossings',true);
+      result = ob_run (item.model, 0:.25:3, opts);
+      assert (ob_scope_data (result, 4), item.expected, 1e-6);
+      assert ([result.events.time], [.625 2.125], 1e-7);
+    endfor
+  endfor
+  for item = ob_reset_integrator_cases ()
+    for solver = {'rk4','ode45','ode15s'}
+      opts = struct ('solver',solver{1},'reltol',1e-8,'abstol',1e-10);
+      result = ob_run (item.model, 0:.25:3, opts);
+      tol = 1e-6;
+      if (strcmp (solver{1}, 'rk4'))
+        tol = 1e-12;
+        if (strcmp (item.name, 'reset_feedback')), tol = 2e-5; endif
+      endif
+      assert (ob_scope_data (result, 4), item.expected, tol);
+    endfor
+  endfor
   invalid = ob_conditional_example ();
   invalid.blocks(3).value.execution.initial_outputs = {zeros(2)};
   assert_error (@() ob_run(invalid,0:6), 'initial output shape');

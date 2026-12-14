@@ -41,7 +41,7 @@ function lines = ob_emit_c_event_child (u)
     endif
     add(sprintf('  hit[%d]=!frame->reconcile&&(%s);',id-1,condition));
   endfor
-  add(sprintf('  int status=%seval(m,time,m->state,m->value,0,input,hit,m,interval,major?OB_INTERVAL_INHERITED:OB_INTERVAL_ELAPSED,frame);',p), ...
+  add(sprintf('  int status=%seval(m,time,m->state,m->value,0,input,hit,m,interval,major&&interval>0.0?OB_INTERVAL_INHERITED:OB_INTERVAL_ELAPSED,frame);',p), ...
       '  if(status!=OB_OK)return status;');
   for id = delayed(u.clock_ids(delayed)>0)
     source=u.sources{id}; o=u.state_offsets(id); n=u.sizes(id);
@@ -65,10 +65,7 @@ function lines = ob_emit_c_event_child (u)
   for id = reshape(find(u.numeric_state),1,[])
     add(sprintf('  memcpy(m->state+%d,%sp%d,%d*sizeof(double));',u.state_offsets(id),p,id,u.sizes(id)));
   endfor
-  for id = 1:u.n
-    child=u.children{id};
-    if (!isempty(child)), add(sprintf('  %sancestor_reset(&m->child_%d,time);',child.prefix,id)); endif
-  endfor
+  add (ob_conditional_c_gate (u, 'init_children'){:});
   % Blocks sharing an Outport's buffer start from its held value.
   add (ob_conditional_c_gate (u, 'init', '!frame->reconcile&&'){:});
   add('  m->time=time;m->start_time=frame->origin;m->initialized=1;', ...
@@ -103,8 +100,8 @@ function lines = ob_emit_c_event_child (u)
       add('    }',sprintf('    if(previous&&!active&&m->initialized)%ssuspend(m,time);',p));
     endif
     if (strcmp(u.options.states,'reset'))
-      add('    reset=active&&!previous;', ...
-          '    if(reset){m->continuous_elapsed=0.0;m->advance_interval=0.0;}');
+      add('    reset=active&&(!previous||m->reset_pending);if(reset)m->reset_pending=0;', ...
+          '    if(reset){m->continuous_elapsed=0.0;m->advance_interval=0.0;m->active_since=time;}');
     endif
     disable = ob_conditional_c_gate (u, 'disable');
     if (!isempty(disable)), add('    if(previous&&!active&&m->initialized){', disable{:}, '    }'); endif
@@ -122,10 +119,32 @@ function lines = ob_emit_c_event_child (u)
     % OutputWhenDisabled 'reset': a port fed by inner clocks resets at one of
     % their hits while disabled, any other port at once (idempotent here).
     add('  if(!active){', ob_conditional_c_gate (u, 'reset', '!frame->reconcile&&'){:}, '    return OB_OK;}');
+  elseif (ob_is_resettable_mode (u.options.mode))
+    add('  (void)active;');
+    if (continuous_control), lifecycle='1'; else lifecycle='major&&!frame->reconcile'; endif
+    add(sprintf('  if(%s){',lifecycle), ob_conditional_c_gate(u,'reset_edge'){:}, ...
+        '    m->control_sign=sign;m->was_enabled=1;}', ...
+        '  if(major&&!frame->reconcile){', ...
+        '    m->advance_interval=interval_kind==OB_INTERVAL_ELAPSED?time-m->last_sample:inherited_interval;', ...
+        '    m->last_sample=time;m->last_executed=0;}');
+    % Accepted descendant guards need a nonmajor evaluation even when
+    % neither the parent reset nor a child clock fires.
+    if (!any(cellfun(@(c) !isempty(c) && c.continuous_controls, u.children)))
+      add(sprintf('  else if(!reset&&(!m->initialized||frame->reconcile||!(%s)))return OB_OK;',clock_test(u.all_clocks)));
+    endif
   else
     if (continuous_control), lifecycle='1'; else lifecycle='major&&!frame->reconcile'; endif
     add(sprintf('  if(!(%s))return OB_OK;',lifecycle));
     if(combined)
+      if (continuous_control)
+        add('  const int shared_zero=control==0.0&&m->previous_sign<0&&enable==0.0&&m->enable_sign<0;', ...
+            '  if(control==0.0&&enable==0.0&&m->previous_sign>0&&m->enable_sign<0){', ...
+            '    m->zero_arrival=time;m->zero_arrival_valid=1;', ...
+            '  }else if(m->zero_arrival_valid&&(control!=0.0||enable!=0.0)){', ...
+            '    if(control<0.0&&enable>0.0&&time-m->zero_arrival>1e-11*fmax(1.0,fabs(time)))m->last_falling=0;', ...
+            '    m->zero_arrival_valid=0;', ...
+            '  }');
+      endif
       add('  if(!isfinite(enable))return OB_NONFINITE;', ...
           '  const int enabled=enable>0.0;');
       if(strcmp(u.options.states,'reset')),add('  if(enabled&&!m->was_enabled)m->reset_pending=1;');endif
@@ -149,14 +168,11 @@ function lines = ob_emit_c_event_child (u)
     add(['  active=' active ';']);
     if (continuous_control)
       add('  if(sign!=m->previous_sign&&(rising||falling)){m->last_rising=rising;m->last_falling=falling;}');
+      if (combined), add('  if(shared_zero)m->last_rising=0;'); endif
     else
       add('  m->last_rising=rising;m->last_falling=falling;');
     endif
     add('  m->previous_sign=sign;m->control_sign=sign;');
-    if(ob_is_resettable_mode(u.options.mode))
-      add('  reset=active;active=1;', ...
-          '  m->advance_interval=interval_kind==OB_INTERVAL_ELAPSED?time-m->last_sample:inherited_interval;');
-    endif
     if(combined),add('  active=active&&enabled;reset=m->reset_pending;');endif
     add( ...
         '  if(!active)return OB_OK;', ...
@@ -184,13 +200,16 @@ function lines = ob_emit_c_event_child (u)
   add('  if(major&&!frame->reconcile)m->last_executed=1;');
   if (enabled)
     add(sprintf('  if(entering||(!frame->reconcile&&(major||(%s)))){++m->executions;}',clock_test(u.all_clocks)));
+  elseif (ob_is_resettable_mode (u.options.mode))
+    % Refreshing a descendant guard alone is not a parent execution.
+    add(sprintf('  if(reset||(!frame->reconcile&&(major||(%s)))){++m->executions;}',clock_test(u.all_clocks)));
   else
     add('  ++m->executions;');
   endif
   add('  return OB_OK;}', ...
       sprintf('static int %sflow(%s *m,double time,const double *input,int left,const ob_clock_frame *frame){',p,t), ...
       '  (void)m;(void)time;(void)input;(void)left;(void)frame;');
-  if (enabled && u.needs_flow)
+  if ((enabled || ob_is_resettable_mode (u.options.mode)) && u.needs_flow)
     add('  if(!m->initialized||!m->was_enabled)return OB_OK;', ...
         '  ob_clock_frame frozen;const ob_clock_frame *flow_frame=frame;', ...
         '  if(frame){frozen=*frame;frozen.accepted=0;flow_frame=&frozen;}', ...

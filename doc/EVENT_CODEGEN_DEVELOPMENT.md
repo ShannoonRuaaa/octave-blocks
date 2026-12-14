@@ -1,17 +1,18 @@
 # C event runtime architecture and regression guide
 
-`ob_codegen` selects the typed event runtime for RK4 exports with
-`zero_crossings=true`, including models without conditional children. Declared
-continuous controls require that option. The ordinary event-off path retains
-its supported sampled behavior. [CODEGEN.md](CODEGEN.md) describes public use,
-static-shape restrictions, return codes and metadata.
+`ob_codegen` selects the typed event runtime for RK4, `ode45` and `ode15s`
+exports with `zero_crossings=true`, including models without conditional
+children. Declared continuous controls require that option. The ordinary
+event-off path retains its supported sampled behavior.
+[CODEGEN.md](CODEGEN.md) describes public use, static-shape restrictions,
+return codes and metadata.
 
 The registered milestone checks passed on `development/event-c-integration`: 21
 Octave suites, 25 BIST checks, 235 strict C99 cases, and the expanded Qt tests.
 All 219 numeric C models matched Octave with worst scaled error 0; sixteen
 API harnesses passed. Verification completed across the retained main run and
 an explicit successful final-stage rerun. Consult
-[VALIDATION.md](VALIDATION.md) and [ADVANCED_PLAN.md](archive/ADVANCED_PLAN.md) for final
+[VALIDATION.md](VALIDATION.md) and [ADVANCED_PLAN.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/ADVANCED_PLAN.md) for final
 recorded status. These checks do not establish full Simulink compatibility.
 
 ## Run the public regression gates

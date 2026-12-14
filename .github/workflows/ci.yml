@@ -2,7 +2,9 @@ name: Release preparation checks
 
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main, 'codex/**', 'release/**']
+    # Release tags get a recorded run on the exact tagged commit (ROADMAP.md).
+    tags: ['v*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -10,7 +12,53 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run; branch pushes always
+# run to completion.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  pull-request-notes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # GitHub's test merge commit and its parents; HEAD^1 is the base.
+          fetch-depth: 2
+      - name: Note what the change needs beyond CI
+        run: |
+          set -euo pipefail
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          note() {  # LEVEL TITLE MESSAGE
+            echo "::$1 title=$2::$3"
+            echo "- **$2:** $3" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo '### Notes for this pull request' >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '^inst/' <<< "$changed" && ! grep -qx 'NEWS' <<< "$changed"; then
+            note warning 'NEWS' 'Files under inst/ changed but NEWS did not. Add an entry for user-visible changes (CONTRIBUTING.md).'
+          fi
+          if grep -qE '^inst/(ob_codegen|ob_accelerate)\.m$|^inst/private/ob_(c|emit|codegen|accelerate)_' <<< "$changed"; then
+            note notice 'C export' 'C export or accelerator code changed. CI compiles only the smoke-test models; run the c-* and accelerator stages (tests/run-tests-linux.sh, the Linux gate workflow or tests/Run-Tests.ps1) or list them as not run.'
+          fi
+          if grep -q '^inst/octave_blocks\.m$' <<< "$changed"; then
+            note notice 'Editor' 'The editor changed. CI cannot run the Qt editor stage; the maintainer runs tests/Test-Editor.ps1 on Windows.'
+          fi
+          if grep -q '^tests/reference/' <<< "$changed"; then
+            note notice 'Simulink references' 'Recorded references or their producers changed. Reference JSON comes only from its producer run in licensed MATLAB; name the MATLAB release in the pull request.'
+          fi
+          if grep -q '^tests/fixtures/models/' <<< "$changed"; then
+            note warning 'Model fixtures' 'Saved model fixtures changed. They record earlier releases and are not modified or regenerated (tests/fixtures/models/README.md).'
+          fi
+          echo "Changed files: $(grep -c . <<< "$changed" || true)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check whitespace in the changed lines
+        run: git diff --check HEAD^1 HEAD
+
   linux-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -37,12 +85,18 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_model_format(); test_ob_api_contract(); test_ob_package_layout(); test_ob_docs();" 2>&1 | tee /tmp/ob-ci/contracts.log
+      - name: Run the contributor quick check
+        run: |
+          set -euo pipefail
+          # The same command CONTRIBUTING.md gives contributors: headless suites
+          # that need no compiler, SUNDIALS IDA or Qt window.
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); ob_quick_check();" 2>&1 | tee /tmp/ob-ci/quick-check.log
       - name: Run the headless command API and builder suites
         run: |
           set -euo pipefail
           # The Linux accelerator passes the smoke test, so the accelerated cases
           # run too (OB_SKIP_ACCELERATOR is not set).
-          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_nonlinear_builders(); test_ob_routing_builders();" 2>&1 | tee /tmp/ob-ci/suites.log
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders();" 2>&1 | tee /tmp/ob-ci/suites.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

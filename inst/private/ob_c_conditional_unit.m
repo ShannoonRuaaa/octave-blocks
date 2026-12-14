@@ -118,16 +118,20 @@ function [shape, expression] = numeric_shape (block, inputs, signals, location)
     case 'Gain', shape = product_shape(size(block.value), inputs{1}, location);
     case 'Product', shape = product_shape(inputs{1}, inputs{2}, location);
     case 'Sum', shape = broadcast_shape(inputs{1}, inputs{2}, location);
-    case {'Scope','Inport','Outport','Saturation','Dead Zone'}, shape = inputs{1};
+    case {'Scope','Inport','Outport','Saturation','Dead Zone'}
+      shape = inputs{1};
+      if (strcmp (block.type, 'Inport') && numel (block.value) == 3)
+        ob_check_port_shape (block.value(1), block.value(2:3), shape);
+      endif
     case 'Switch'
       if (! isequal(inputs{1},inputs{3}) || (prod(inputs{2}) != 1 && ! isequal(inputs{1},inputs{2})))
         error ('ob_codegen:InvalidShape', 'ob_codegen: Switch block %s has incompatible data/control shapes',location);
       endif
       shape = inputs{1};
     case 'Function'
-      [expression,arity] = ob_c_function(block.name);
+      [expression,arity] = ob_c_function(block.name, numel(inputs));
       if (numel(inputs) != arity), error('ob_codegen:Unsupported', 'ob_codegen: Function %s needs %d inputs',block.name,arity); endif
-      if (arity == 1), shape = inputs{1}; else shape = broadcast_shape(inputs{1},inputs{2},location); endif
+      if (arity == 1), shape = ob_c_unary_shape (block.name, inputs{1}); else shape = broadcast_shape(inputs{1},inputs{2},location); endif
     otherwise, error('ob_codegen:Unsupported', 'ob_codegen: unsupported block %s at %s',block.type,location);
   endswitch
 endfunction
@@ -158,10 +162,8 @@ function shapes = ob_c_multi_function (block, inputs, location)
   endif
   if (strcmp (block.name, 'size'))
     shape = [1 1];
-  elseif (inputs{1}(1) == 1)
-    shape = [1 1];
   else
-    shape = [1 inputs{1}(2)];
+    shape = ob_c_unary_shape (block.name, inputs{1});
   endif
   shapes = {shape, shape};
 endfunction

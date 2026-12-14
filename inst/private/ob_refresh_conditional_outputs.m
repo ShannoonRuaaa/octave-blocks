@@ -75,7 +75,7 @@ function [state, publish] = gate (state, descriptor, child, count)
   hits = child.sample_hits;
   publish = true (1, count);
   for port = find (! gating.port_every)
-    fires = false;
+    fires = ob_conditional_buffers ('nested-hit', gating, port, child.start_time, child.time);
     for g = gating.port_blocks{port}
       if (! isempty (hits{g}) && hits{g}(end) == child.time), fires = true; break; endif
     endfor

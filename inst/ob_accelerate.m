@@ -31,13 +31,14 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   plot (result.t, ob_scope_data (result, 4));
   %   info.cache_hit      % true when an earlier build was reused
   %
-  % Covered: flat models with solver rk4 or ode45 (ob_codegen's flat path,
-  % including Transport Delay and Limited Integrator), and rk4 models that
+  % Covered: flat models with rk4, ode45 or ode15s (ob_codegen's flat path,
+  % including Transport Delay and Limited Integrator), and models that
   % need the typed recursive exporter (conditional subsystems, multiple-
-  % output Functions, zero_crossings=true).  Function blocks whose function
+  % output Functions, zero_crossings=true) with all three solvers.
+  % Function blocks whose function
   % has no C mapping (user .m functions) are evaluated by Octave through an
-  % ob_external_call hook in flat models.  Everything else (ode15s, ode45
-  % with typed models, zero crossings or non-double tolerances, user
+  % ob_external_call hook in flat models. Continuous ode15s uses SUNDIALS IDA.
+  % Everything else (adaptive integration with non-double tolerances, user
   % Functions in typed models, algebraic loops, ...) fails before
   % anything is compiled, with error identifier
   % octave_blocks:accelerate_unsupported; a missing compiler gives
@@ -117,7 +118,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     clock = tic ();
     cache_hit = exist (entry.binary, 'file') != 0;
     if (! cache_hit)
-      compile (entry.source, entry.binary, entry.text, compile_flags ());
+      compile (entry.source, entry.binary, entry.text, compile_flags (), entry.link_flags);
     endif
     on_path = strsplit (path (), pathsep ());
     if (! any (same_folder (on_path, cache)))
@@ -253,24 +254,28 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
     if (exist (scratch, 'file')), unlink (scratch); endif
   end_unwind_protect
   events = false; guards = [];
+  % Adaptive typed exports already count accepted steps in the solver.
   if (strcmp (plan.exporter, 'typed'))
-    [source, events] = instrument_typed (source);
+    if (! (! strcmp (options.solver, 'rk4') && generated.continuous_state_count > 0))
+      source = instrument_steps (source);
+    endif
+    [source, events] = instrument_events (source);
     if (events), guards = event_guards (model); endif
   endif
   gateway = ob_accelerate_gateway (! isempty (plan.ids), events);
-  source = hide_export_symbols (source);
-  key = hash ('sha1', [source gateway compile_flags() OCTAVE_VERSION computer() 'ob-accelerate-v2']);
+  source = hide_export_symbols (source, generated.link_flags);
+  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() 'ob-accelerate-v3']);
   name = ['ob_accel_' key(1:32)];
   entry = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                   'binary', fullfile (cache, [name '.' mexext()]), 'text', [source gateway], ...
-                  'delay_capacity', delay_capacity (source), ...
+                  'link_flags', {generated.link_flags}, 'delay_capacity', delay_capacity (source), ...
                   'delay_shortest', delay_shortest (source), 'capacity_scale', scale, ...
                   'generated', struct ('shapes', {generated.shapes}, 'offsets', generated.offsets, ...
                                        'sample_times', generated.sample_times), ...
                   'plan', plan, 'statics', statics, 'events', events, 'guards', guards);
 endfunction
 
-function source = hide_export_symbols (source)
+function source = hide_export_symbols (source, link_flags)
   % Give the export's external symbols (ob_sample_period, ob_model_step, ...)
   % hidden visibility outside Windows.  Octave loads MEX files with
   % RTLD_GLOBAL, so on ELF systems a default-visible symbol of a later
@@ -289,15 +294,18 @@ function source = hide_export_symbols (source)
   prefix = {guard, '#include <math.h>', '#include <float.h>', '#include <stddef.h>', ...
           '#include <string.h>', '#include <stdio.h>', '#include <stdlib.h>', ...
           '#pragma GCC visibility push(hidden)', '#endif', ''};
+  if (! isempty (link_flags))
+    % Library imports need default visibility just like the system headers.
+    headers = regexp (source, '(?m)^#include <(?:ida|nvector|sunmatrix|sunlinsol)/[^>]+>', 'match');
+    prefix = [prefix(1:end-3) headers(:)' prefix(end-2:end)];
+  endif
   suffix = {'', guard, '#pragma GCC visibility pop', '#endif', ''};
   source = [strjoin(prefix, char (10)) source strjoin(suffix, char (10))];
 endfunction
 
-function [source, events] = instrument_typed (source)
-  % Add what ob_run reports but the typed exporter (ob_emit_c_conditional,
-  % ob_emit_c_event_root; see the cross-track proposal in CODEGEN.md) does
-  % not keep: an integration step counter in the root context and, with
-  % zero crossings, a log of the event records.  Every place that must be
+function source = instrument_steps (source)
+  % Add the step counter for exports without an adaptive integrator.
+  % Adaptive models count distinct accepted times directly. Every place that must be
   % instrumented is matched exactly; a source of any other shape is
   % rejected (unsupported) rather than miscounted.
   %
@@ -307,20 +315,6 @@ function [source, events] = instrument_typed (source)
   % accepted event flow (each '*m=candidate;' commit in
   % ob_integrate_events).
   %
-  % Events: the C context counts each guard record once per guard and
-  % instant (event_count).  Every counting site is instrumented with
-  % ob_run's direction and passed to the gateway's ob_accel_event with a kind
-  % (1 continuous-control change, 2 plateau departure, 3 located crossing):
-  % the ob_event_record calls of the first two (through ob_accel_record,
-  % which logs only records that count) and the inline counter of the
-  % crossing loop, which already applies ob_run's origin_departures rule
-  % (time of the search origin, no second record after an arrival from the
-  % other side).  Directions: sign (after - before) of a continuous control,
-  % the outgoing regime of a departure, sign (after - before) of a crossing.
-  % Each search step (one pass of ob_integrate_events' loop) starts with
-  % ob_accel_search, so every record carries its step and
-  % ob_accelerate_events can order the records of one step as ob_run does.
-  % The C counters themselves are never changed.
   if (! isempty (strfind (source, 'integration_steps')) || ! isempty (strfind (source, 'ob_accel_')))
     unsupported ('the typed export already declares accelerator fields');
   endif
@@ -348,6 +342,23 @@ function [source, events] = instrument_typed (source)
   if (uses != numel (strfind (source, 'integration_steps+=')))
     unsupported ('the typed export integrates in a way the step counter does not recognize');
   endif
+endfunction
+
+function [source, events] = instrument_events (source)
+  % Events: the C context counts each guard record once per guard and
+  % instant (event_count).  Every counting site is instrumented with
+  % ob_run's direction and passed to the gateway's ob_accel_event with a kind
+  % (1 continuous-control change, 2 plateau departure, 3 located crossing):
+  % the ob_event_record calls of the first two (through ob_accel_record,
+  % which logs only records that count) and the inline counter of the
+  % crossing loop, which already applies ob_run's origin_departures rule
+  % (time of the search origin, no second record after an arrival from the
+  % other side).  Directions: sign (after - before) of a continuous control,
+  % the outgoing regime of a departure, sign (after - before) of a crossing.
+  % Each search step (one pass of ob_integrate_events' loop) starts with
+  % ob_accel_search, so every record carries its step and
+  % ob_accelerate_events can order the records of one step as ob_run does.
+  % The C counters themselves are never changed.
   events = ! isempty (strfind (source, 'static void ob_event_record('));
   if (! events), return; endif
   unknown = 'the typed export records events in a way the accelerator does not recognize';
@@ -469,9 +480,6 @@ function plan = require_subset (model, options)
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
   endif
-  if (strcmp (options.solver, 'ode15s'))
-    unsupported ('solver ode15s is interpreted only; the C subset uses rk4 or ode45');
-  endif
   flat = ob_compile_model (model);
   types = {flat.blocks.type};
   if (isempty (types))
@@ -481,24 +489,21 @@ function plan = require_subset (model, options)
           || ob_has_continuous_control (model) || options.zero_crossings;
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   if (typed)
-    if (! strcmp (options.solver, 'rk4'))
-      unsupported (['solver %s with conditional subsystems, multiple-output Functions or ' ...
-                    'zero crossings is interpreted only; their typed C exporter uses rk4'], options.solver);
-    endif
     plan.exporter = 'typed';
     return;
   endif
-  if (strcmp (options.solver, 'ode45') && ! (isa (options.reltol, 'double') ...
+  if (! strcmp (options.solver, 'rk4') && ! (isa (options.reltol, 'double') ...
       && isa (options.abstol, 'double') && isa (options.maxstep, 'double')))
     % ob_run takes the Dormand-Prince path that the C port reproduces only
     % for double settings; otherwise Octave's ode45 runs in their class.
-    unsupported ('ode45 C export needs double reltol, abstol and maxstep');
+    unsupported ('%s C export needs double reltol, abstol and maxstep', options.solver);
   endif
   % Function blocks without a C mapping (ob_c_function) call Octave.
+  counts = accumarray (flat.edges(:,3), 1, [numel(types) 1]);
   for id = find (strcmp (types, 'Function'))
     name = flat.blocks(id).name;
     try
-      ob_c_function (name);
+      ob_c_function (name, counts(id));
     catch
       if (! ischar (name) || ! isvarname (name))
         unsupported ('Function block %d has no valid function name', id);
@@ -528,7 +533,8 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   count = numel (t);
   blocks = runtime.model.blocks;
   n = numel (blocks);
-  data = values';
+  % The gateway stores each sample in a column, with each matrix in
+  % column-major order. Reshape the block slice directly.
   flat_values = cell (count, n);
   cores = false (1, n);
   for id = 1:n
@@ -538,9 +544,9 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
     if (any (strcmp (blocks(id).type, {'Conditional Subsystem', 'Multiple Function'})))
       cores(id) = true;
     elseif (width == 1)
-      flat_values(:, id) = num2cell (data(:, columns));
+      flat_values(:, id) = num2cell (values(columns, :).');
     else
-      stacked = reshape (data(:, columns)', [shape count]);
+      stacked = reshape (values(columns, :), [shape count]);
       flat_values(:, id) = reshape (num2cell (stacked, [1 2]), count, 1);
     endif
   endfor
@@ -576,12 +582,7 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   result.sample_times = runtime.rates;
   result.events = runtime.events;
   if (! isempty (records)), result.events = [result.events records]; endif
-  result.values = cell (count, numel (model.blocks));
-  for item = runtime.signal_map
-    if (numel (item.path) == 1 && ! isempty (item.outputs))
-      result.values(:, item.path) = flat_values(:, item.outputs(1));
-    endif
-  endfor
+  result.values = ob_root_values (flat_values, runtime.signal_map, numel (model.blocks));
   % The same fields as an ob_run result (see ob_run).
   result.accelerated = true;
   result.accelerate_fallback = [];
@@ -630,7 +631,7 @@ function flags = compile_flags ()
   if (! ispc ()), flags = [flags ' -pthread -DOB_ACCEL_PTHREAD']; endif
 endfunction
 
-function compile (file, binary, text, flags)
+function compile (file, binary, text, flags, libraries)
   % Write the source and compile to a private name, then rename, so that
   % concurrent sessions never load a partial file.
   [folder, base] = fileparts (binary);
@@ -649,9 +650,17 @@ function compile (file, binary, text, flags)
         for variable = temporary_variables, setenv(variable{1},'.'); endfor
         [unused,source_name,source_extension] = fileparts(file);
         [unused,binary_name] = fileparts(temporary);
-        [output, status] = mkoctfile ('--mex', '-o', [binary_name '.' mexext()], [source_name source_extension]);
+        target = [binary_name '.' mexext()];
+        source = [source_name source_extension];
       else
-        [output, status] = mkoctfile ('--mex', '-o', [temporary '.' mexext()], file);
+        target = [temporary '.' mexext()];
+        source = file;
+      endif
+      [output, status] = mkoctfile ('--mex', '-o', target, source, libraries{:});
+      if (status != 0 && any (strcmp (libraries, '-lsundials_core')))
+        % SUNDIALS 6 provides the core routines in the component libraries.
+        libraries(strcmp (libraries, '-lsundials_core')) = [];
+        [output, status] = mkoctfile ('--mex', '-o', target, source, libraries{:});
       endif
     catch err
       unavailable ('mkoctfile failed: %s', err.message);

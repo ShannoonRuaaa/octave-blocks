@@ -14,6 +14,21 @@ models with fixed parameters.
 | `ob_rate_limiter`, `ob_relay` | Scalar sampled slew limiting and sampled hysteresis, respectively. Both hold their outputs between clock ticks. The limiter uses its initial value and one period of allowance at the first hit; the relay starts off. |
 | `ob_atomic_feedthrough` | Logical matrix indexed by numbered input and output ports. Nested controls are treated conservatively. This is structural analysis only; atomic scheduling is unchanged. |
 
+## Reading the feedthrough matrix
+
+`[paths, direct] = ob_atomic_feedthrough(body)` reports which current
+inputs can affect current outputs. Rows follow the body's numbered Inports
+and columns follow its numbered Outports. Internal virtual ports can reuse
+these numbers without changing the matrix dimensions. Nested conditional
+control inputs conservatively count as direct for every child output.
+
+For a Limited Integrator with an external reset, the derivative input
+affects the next interval. The reset input can change the output on the
+current hit. With ports ordered as derivative, reset and one output,
+`paths` is `logical([0; 1])`. A positive Transport Delay reads past input
+history, so its data path is indirect. The scheduler still treats an
+atomic subsystem as a dependency when checking feedback loops.
+
 ## Simulink library builders (0.3.0)
 
 These builders reproduce Simulink library blocks from native primitives
@@ -28,14 +43,14 @@ to them.
 
 | API | Simulink block | Supported behavior and limits |
 | --- | --- | --- |
-| `ob_backlash(width, y0, Ts, offset)` | Backlash | Play of total `width` (scalar) centred on the output; `Ts > 0` clocks and holds the output. A vector signal needs a `y0` of its shape. With an inherited rate the state updates on the output grid. |
+| `ob_backlash(width, y0, Ts, offset)` | Backlash | Scalar or per-channel `width` sets the deadband. A vector width expands scalar `y0`. With scalar width, supply `y0` matching the signal shape. A nonscalar width or `y0` fixes the orientation: use a column width such as `[0; 0.5; 1]` for a column (`ob_mux`) signal; a row width with a column input stops the run at the internal Unit Delay. A sampled output holds zero until its first hit. With an inherited rate the state updates on the output grid. |
 | `ob_quantizer(q, Ts, offset)` | Quantizer | `q*round(u/q)` with a true division (half-way quotients round away from zero as in Simulink); `q` scalar or array; optional held sample time (the hold starts at `zeros(size(q))`). |
-| `ob_minmax(func, n)` | MinMax | Element-wise `min`/`max` of `n >= 2` inputs with scalar expansion. `n = 1` (Simulink's element reduction) is an error; the command API realizes it with Octave-only `vec`/`min` Functions. |
+| `ob_minmax(func, n)` | MinMax | Element-wise `min`/`max` of `n >= 2` inputs with scalar expansion. `n = 1` reduces every element to one minimum or maximum in Octave, C and MEX. |
 | `ob_saturation_dynamic()`, `ob_dead_zone_dynamic()` | Saturation Dynamic, Dead Zone Dynamic | Bounds as signals on ports `up`, `u`, `lo`, Simulink's priority when the bounds cross, scalar bounds expand; the dead zone never outputs −0. |
 | `ob_sign()` | Sign | +1/0/−1 levels shaped like the input, with zero-crossing guards. |
 | `ob_coulomb_viscous_friction(offset, gain)` | Coulomb & Viscous Friction | `gain.*u + offset.*sign(u)`, defaults `[1 3 2 0]` and 1, element-wise vectors. |
 | `ob_relational_operator(op)` | Relational Operator | `==`, `~=` (`!=`), `<`, `<=` (default), `>=`, `>`; double 0/1 output; no `isInf`/`isNaN`/`isFinite`; a difference that overflows stops the run. |
-| `ob_logical_operator(op, n)` | Logical Operator | `AND`, `OR`, `NAND`, `NOR`, `XOR`, `NXOR` over `n` inputs and `NOT`; nonzero is true; double 0/1 output; no zero-crossing guards, like Simulink's Logic block; no single-input reduction. |
+| `ob_logical_operator(op, n)` | Logical Operator | `AND`, `OR`, `NAND`, `NOR`, `XOR`, `NXOR` over `n` inputs and `NOT`; nonzero is true; double 0/1 output; no zero-crossing guards, like Simulink's Logic block; one vector reduces to a scalar except for elementwise `NOT`. Matrix reduction is an Octave Blocks extension. |
 | `ob_mux(n, widths)`, `ob_demux(n, width)` | Mux, Demux | Column vectors from `n` inputs of declared widths (a chain of two-input Sums), and Simulink's uneven split back; widths are not propagated, so non-scalar parts must be declared. |
 | `ob_multiport_switch(n, order, default)` | Multiport Switch | One- or zero-based data ports, control truncated toward zero, last or additional default port; `DiagnosticForDefault` `Error` is not modelled (always `None`); NaN controls are rejected. |
 | `ob_pulse_generator(amp, period, width, delay)` | Pulse Generator | Time-based pulse on simulation time with few-ulp edge tolerance; use `zero_crossings = true` for exact edges in downstream integrators. Sample-based pulses are mapped by the command API. |
@@ -44,8 +59,65 @@ to them.
 | `ob_rate_transition(in, out, ic, det, integrity)` | Rate Transition (modes) | Simulink's Integrity/Deterministic semantics between explicit rates (see [MULTIRATE.md](MULTIRATE.md#rate-transition)). |
 | `ob_first_order_filter(kind, tau, gain, Ts, method, x0, offset)` | (wrapper) | Continuous or ZOH/Tustin-discretized first-order low-pass, high-pass or lead-lag filter; `x0` is the lag state. Not a Simulink block. |
 
-Not provided: Zero-Order Hold (use a native Rate Transition), Moving
-Average, and Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
+### Sampled FIR filters (development)
+
+In the editor select **Library...** and choose **simulink/Discrete/Discrete FIR Filter**.
+The default averages two samples. For a four-sample moving average set
+`Coefficients` to `[0.25 0.25 0.25 0.25]` and `SampleTime` to `0.5` for
+two updates per second. The [command API](SIMULINK_API.md) uses the same block path.
+
+Set `InitialStates` to a scalar for uniform history or use one row per
+delay (newest first) and one column per channel of a column signal.
+Per-channel history requires a column input: a row or 1-D vector such as
+Constant `[4 1]` stops with a Unit Delay shape error, so use `[4;1]`.
+For three coefficients and two channels, `[5 6; 7 8]` and the flattened
+vector `[5 7 6 8]` both start with previous input `[5; 6]` and older
+input `[7; 8]`. In the native builder use `{[5;6], [7;8]}` for this history.
+Before a positive offset the current tap repeats the newest history sample.
+
+Use `ob_discrete_fir(b, Ts, x0, offset)` as a Subsystem value. The first
+coefficient multiplies the current sample and later coefficients multiply
+successively older samples. For example, `ob_discrete_fir([1 -1], 0.1)`
+computes the change over one tenth of a second.
+
+`ob_moving_average(4, 0.5)` uses four equal weights. A constant input of
+4 produces 1, 2, 3, 4 at successive half-second hits. Missing samples
+start at `x0` (default zero). Supply an initial matrix of the same shape
+as a matrix input to filter each element independently across time.
+With an explicit period, the output holds between hits and starts at
+`sum(b)*x0` before a positive offset. With an inherited period (0 or -1),
+the delays use the model step and the current tap follows the input.
+
+For time-varying weights, set `CoefSource` to `Input port` and connect
+a coefficient column to port 2. A row or 1-D coefficient vector, such as a
+Constant with `Value` `[1 0 -1]`, is rejected with a port-shape error; use
+`[1;0;-1]`. Set `Coefficients` to a vector of the desired length. Octave
+Blocks uses its length to construct the delay line, so the number of taps
+must be known before simulation. For example,
+`ob_discrete_fir([0 0 0], 0.5, 0, 0, 'Input port')` accepts three weights.
+At each hit, the new weights multiply the current and stored samples.
+Before the first hit the output is zero. The same weights apply to every
+channel. Changing tap counts and exponential averaging are unsupported.
+
+For frames, set `InputProcessing` to `Columns as channels (frame based)`.
+Octave Blocks requires the additional `FrameSize` parameter, a vector
+`[samples channels]`. Each update consumes one matrix, filtering down each
+column and retaining the trailing samples for the next frame. The sample
+period is the interval between frames. Input-port weights apply to a whole
+frame. For example, `ob_moving_average(4, 0.1, 0, 0, [8 2])` processes
+eight rows from each of two channels every 0.1 seconds. Use small frames
+because the generated subsystem stores dense convolution matrices.
+
+Frame and coefficient ports check the declared dimensions during simulation
+and C export. A scalar cannot stand in for a three-weight column or a
+multirow frame. A mismatch raises `octave_blocks:PortShape` and reports the
+port number and both dimensions.
+Native subsystems can opt in by setting `model.port_shapes` to a cell vector
+indexed by Inport number. For example, `{[], [3 1]}` leaves port 1
+unconstrained and requires a 3-by-1 column on port 2. Omitted trailing
+ports are unconstrained. Keep this list aligned when renumbering ports.
+
+Other gaps include Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
 element names).
 
 ## Linearization and analysis
@@ -293,11 +365,12 @@ MATLAB session running part of the time):
 equivalent Simulink models. Medians of 7 warm `sim()` runs take 0.10–0.14 s,
 and 0.026–0.046 s with Fast Restart (`simulink-benchmark-reference.json`).
 After the speed work the interpreter is roughly 25–165 times slower than warm
-`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) run D,
+`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md) run D,
 32–165 in the final gate of [VALIDATION.md](VALIDATION.md)). Warm accelerated
 calls (`ob_accelerate`) take 0.14–0.30 times Simulink's warm `sim()` time;
 the Mackey-Glass cases, whose production term is an `.m` Function called back
-into Octave, take about 2.2 times. `control_zc_ode45` is not accelerated.
+into Octave, take about 2.2 times. The recorded run predates compiled
+support for `control_zc_ode45`.
 The first accelerated call adds 0.15–0.3 s of export and 2–5 s of
 compilation. See [CODEGEN.md](CODEGEN.md#accelerated-simulation).
 
@@ -334,11 +407,16 @@ a Transfer Fcn step response and the 1-D Lookup Table default with recorded
 Simulink traces. The PID loop agrees to 2e-3 under ode4 because Simulink's
 fixed-step stages sample the Step at its grid time. The Rate Limiter and
 Relay are sampled here but continuous by default in Simulink (documented in
-SIMULINK_API.md). The resettable-subsystem traces are not yet compared live.
+SIMULINK_API.md). For live Simulink comparisons of resettable parents with
+triggered or resettable children, see the [wrapper reference models](CONDITIONAL.md#triggered-and-resettable-children).
 
-Run `test_ob_advanced_simulink()` to check analytical traces in Octave.
-`Test-CombinedCodegen.ps1 -AdvancedOnly` checks these models against generated
-C99. The default run includes the existing combined and nested reset cases.
+Run `test_ob_advanced_simulink()` to check analytical and recorded reference
+traces in Octave. `Test-CombinedCodegen.ps1 -AdvancedOnly` also compiles and
+runs each generated C99 model. The exporter uses the same Octave run that
+passed the reference check to write all expected numerical channels.
+The default run includes the existing combined and nested reset cases.
+On Windows the script compiles and runs two cases at a time. Add
+`-Workers 1` for serial execution or `-Workers 4` for four concurrent builds.
 
 ## Archive review
 

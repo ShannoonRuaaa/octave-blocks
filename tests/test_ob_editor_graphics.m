@@ -136,6 +136,24 @@ function test_ob_editor_graphics ()
     assert(abs(moved_y(end)-branching.model.blocks(3).y)<1e-14);
     feval(get(branch,'windowbuttonupfcn'),branch,[]);
 
+    % A plain drag keeps the displayed clock. External rate edits must
+    % invalidate the shortcut even if the same block is still selected.
+    timed = ob_example ();
+    timed.blocks(2).type = 'Unit Delay'; timed.blocks(2).value = 0;
+    timed.sample_times = [0 0; .25 0; 0 0];
+    clock_fig = octave_blocks (timed); figures(end+1) = clock_fig;
+    click_block (clock_fig, 2); timed_state = guidata (clock_fig);
+    label = get (timed_state.status, 'string');
+    assert (! isempty (strfind (label, 'Ts=0.25')));
+    [~, ~, rates] = profile_motion (clock_fig, [.02 .01]);
+    assert (rates == 0 && strcmp (get (timed_state.status, 'string'), label));
+    timed_state = guidata (clock_fig);
+    timed_state.model.sample_times(2,:) = [.5 .125];
+    guidata (clock_fig, timed_state);
+    [~, ~, rates] = profile_motion (clock_fig, [.04 .02]);
+    assert (rates > 0 && ! isempty (strfind (get (timed_state.status, 'string'), 'Ts=0.5 offset=0.125')));
+    feval (get (clock_fig, 'windowbuttonupfcn'), clock_fig, []);
+
     % A trusted callback skips the coordinate-discovery loop. External moves
     % of nonselected blocks invalidate that hint and update every moved block
     % and incident wire, while retaining the existing scene objects.
@@ -359,7 +377,7 @@ function test_ob_editor_graphics ()
   disp ('Octave Blocks retained editor graphics tests passed');
 endfunction
 
-function [scans,checks] = profile_motion (fig,delta)
+function [scans,checks,rates] = profile_motion (fig,delta)
   state=guidata(fig); point=get(state.axes,'currentpoint');
   point(:,1:2)=repmat(state.drag_origin+delta,2,1);
   set(state.axes,'currentpoint',point);
@@ -370,10 +388,11 @@ function [scans,checks] = profile_motion (fig,delta)
   unwind_protect_cleanup
     profile off;
   end_unwind_protect
-  info=profile('info'); scans=0; checks=0;
+  info=profile('info'); scans=0; checks=0; rates=0;
   for entry=info.FunctionTable'
     if (!isempty(strfind(entry.FunctionName,'ob_moved_blocks'))), scans += entry.NumCalls; endif
     if (!isempty(strfind(entry.FunctionName,'ob_motion_coherent'))), checks += entry.NumCalls; endif
+    if (strcmp (entry.FunctionName, 'ob_sample_times')), rates += entry.NumCalls; endif
   endfor
 endfunction
 

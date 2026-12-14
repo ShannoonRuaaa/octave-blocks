@@ -16,6 +16,11 @@ function [cases, api] = test_ob_event_codegen_cases ()
                             {2,0,1,.3,[]});
   state_guard.edges = [1 1 4 1;2 1 4 2;3 1 4 3;4 1 2 1;2 1 5 1];
   add ('event_state_guard',state_guard,[0 1 1],1.7);
+  adaptive = struct ('solver','ode45','zero_crossings',true);
+  add ('event_ode45_state_guard',state_guard,[0 1 1],1.7,2e-8,adaptive);
+  add ('event_ode45_two_crossings',ob_adaptive_crossing_case(),[0 1 1],.5,2e-8,adaptive);
+  adaptive.maxstep = .3;
+  add ('event_ode45_continuous_gate',ob_continuous_control_example(),[0 1 1],.5,2e-8,adaptive);
   add ('event_saturation',limited_integrator('Saturation',[.2 .7]),[0 1 1],.475);
   add ('event_dead_zone',limited_integrator('Dead Zone',[.2 .7]),[0 1 1],.025);
   equal = limited_integrator ('Dead Zone',[0 0]);

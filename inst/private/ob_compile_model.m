@@ -1,8 +1,27 @@
-function [flat, signal_map, block_paths] = ob_compile_model (model)
+function [flat, signal_map, block_paths] = ob_compile_model (model, topology_only = false)
   % Inline virtual subsystem boundaries before dependency sorting/integration.
-  ob_validate_model (model, true);
+  % Clock inheritance needs the same port mapping before workspace input
+  % tables exist. That graph is for analysis only and cannot be executed.
+  ob_validate_model (model, ! topology_only);
   [flat, signal_map, block_paths] = compile_level (model, []);
+  if (topology_only), return; endif
   flat.inputs = ob_model_inputs (model, true);
+  % A constant feeding an enabled body does not give a clocked expression
+  % an extra hit when the body activates between two clock ticks.
+  types = {flat.blocks.type};
+  fixed = strcmp (types, 'Constant');
+  if (isfield (model, 'constant_input_ports'))
+    for id = find (strcmp (types, 'External Input'))
+      fixed(id) = any (flat.blocks(id).value == model.constant_input_ports);
+    endfor
+    flat.constant_inputs = find (fixed & strcmp (types, 'External Input'));
+  endif
+  for id = find (strcmp (types, 'Conditional Subsystem'))
+    incoming = flat.edges(flat.edges(:, 3) == id, :);
+    ports = incoming(fixed(incoming(:, 1)), 4);
+    if (! isempty (ports)), flat.blocks(id).value.constant_input_ports = ports(:)'; endif
+  endfor
+  if (isfield (model, 'port_shapes')), flat.port_shapes = model.port_shapes; endif
 endfunction
 
 function [flat, signal_map, block_paths, interface_in, interface_out] = compile_level (model, prefix)
@@ -76,6 +95,10 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
                      "x", block.x, "y", block.y);
       if (isempty (prefix) && strcmp (block.type, 'Inport'))
         leaf.type = 'External Input';
+      elseif (strcmp (block.type, 'Inport') && isfield (model, 'port_shapes') ...
+              && block.value <= numel (model.port_shapes) && ! isempty (model.port_shapes{block.value}))
+        % Only flattened internal ports carry [number rows columns].
+        leaf.value = [double(block.value) double(model.port_shapes{block.value})];
       endif
       flat.blocks(end + 1) = leaf;
       flat.sample_times(end + 1, :) = rates(id, :);
