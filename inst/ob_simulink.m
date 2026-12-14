@@ -1107,9 +1107,9 @@ function [type, value, extra] = realize (meta, name)
       type = 'Subsystem';
       if (strcmpi (p.DataPortOrder, 'Specify indices'))
         indices = E('DataPortIndices');
-        value = ob_multiport_switch (numel (indices), p.DataPortOrder, p.DataPortForDefault, indices);
+        [value, extra.switch_keys] = ob_multiport_switch (numel (indices), p.DataPortOrder, p.DataPortForDefault, indices);
       else
-        value = ob_multiport_switch (E('Inputs'), p.DataPortOrder, p.DataPortForDefault);
+        [value, extra.switch_keys] = ob_multiport_switch (E('Inputs'), p.DataPortOrder, p.DataPortForDefault);
       endif
     case 'DiscretePulseGenerator'
       if (! strcmpi (p.TimeSource, 'Use simulation time'))
@@ -1578,6 +1578,7 @@ function diagram = realize_block (diagram, id)
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
   if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
+  if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   old_inputs = []; old_outputs = [];
   try
     [old_inputs, old_outputs] = ob_block_ports (block);
@@ -2810,13 +2811,15 @@ function varargout = simulate (systems, count, name, varargin)
   substitution_warning (params.Solver, options.solver, model);
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();
-  routing = routing_blocks (model, [], name);
+  [routing, switches] = routing_blocks (model, [], name);
   try
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode);
   catch err
     routing_failure (err, routing);
   end_try_catch
-  routing_shape_check (routing, result);
+  matches = routing_matches (routing, switches, result);
+  routing_shape_check (routing, result, matches(1:numel (routing)));
+  diagnostics = switch_diagnostics (switches, result, matches(numel (routing)+1:end));
   execution_time = toc (execution);
   out = struct ('tout', result.t(:));
   variables = {'tout'};
@@ -2874,8 +2877,7 @@ function varargout = simulate (systems, count, name, varargin)
   out.SimulationMetadata = metadata (name, params, model, config, options, result, started, ...
                                      execution_time, toc (total));
   out.SimulationMetadata.Accelerated = accelerated;
-  diagnostics = struct ('Diagnostic', {});
-  if (! isempty (note)), diagnostics(1).Diagnostic = struct ('message', note); endif
+  if (! isempty (note)), diagnostics(end+1).Diagnostic = struct ('message', note); endif
   out.SimulationMetadata.ExecutionInfo = struct ('WarningDiagnostics', diagnostics);
   out.result = result;
   if (! legacy)
@@ -2887,13 +2889,14 @@ function varargout = simulate (systems, count, name, varargin)
   endif
 endfunction
 
-function found = routing_blocks (diagram, prefix, label)
+function [found, switches] = routing_blocks (diagram, prefix, label)
   % API Mux and Demux blocks in the virtual hierarchy (their flattened
   % signals are in ob_run's signal_map), with the output shapes their
   % declared Inputs/Outputs imply.  Simulink infers Mux and Demux widths;
   % the builders fix them, so a scalar or row vector where a column of
   % another width is expected must be reported instead of broadcast.
   found = struct ('path', {}, 'label', {}, 'kind', {}, 'expected', {});
+  switches = struct ('path', {}, 'label', {}, 'keys', {}, 'policy', {});
   names = display_names (diagram);
   for id = 1:numel (diagram.blocks)
     block = diagram.blocks(id);
@@ -2911,19 +2914,64 @@ function found = routing_blocks (diagram, prefix, label)
         expected = arrayfun (@(g) [rows(inner(g).value) 1], gains, 'UniformOutput', false);
       endif
       found(end+1) = struct ('path', [prefix id], 'label', here, 'kind', kind, 'expected', {expected});
+    elseif (strcmp (kind, 'MultiPortSwitch') && ! strcmpi (meta.Params.DiagnosticForDefault, 'None'))
+      % The builder's first block is the control Inport.
+      switches(end+1) = struct ('path', [prefix id 1], 'label', here, ...
+                               'keys', meta.SwitchKeys, 'policy', meta.Params.DiagnosticForDefault);
     elseif ((isempty (meta) || strcmp (kind, 'SubSystem')) && strcmp (ob_execution_mode (block.value), 'virtual'))
-      found = [found routing_blocks(block.value, [prefix id], here)];
+      [nested, controls] = routing_blocks (block.value, [prefix id], here);
+      % Concatenating two empty structs in Octave loses their fields.
+      if (! isempty (nested)), found = [found nested]; endif
+      if (! isempty (controls)), switches = [switches controls]; endif
     endif
   endfor
 endfunction
 
-function routing_shape_check (found, result)
-  if (isempty (found) || ! isfield (result, 'signal_map') || isempty (result.flat_values)), return; endif
-  map = result.signal_map;
-  for item = found
-    match = find (cellfun (@(p) isequal (p, item.path), {map.path}), 1);
-    if (isempty (match)), continue; endif
-    outputs = map(match).outputs;
+function matches = routing_matches (routing, switches, result)
+  % Match all hierarchical block paths in one batch. A separator keeps
+  % paths such as [1 23] and [12 3] distinct.
+  wanted = [{routing.path} {switches.path}];
+  matches = zeros (size (wanted));
+  if (isempty (wanted) || ! isfield (result, 'signal_map') || isempty (result.flat_values)), return; endif
+  key = @(path) sprintf ('/%d', path);
+  [unused, matches] = ismember (cellfun (key, wanted, 'UniformOutput', false), ...
+                                cellfun (key, {result.signal_map.path}, 'UniformOutput', false));
+endfunction
+
+function diagnostics = switch_diagnostics (switches, result, matches)
+  % Both backends expose the same accepted output samples. Check the
+  % control itself since a valid last port may also be the fallback.
+  diagnostics = struct ('Diagnostic', {});
+  if (isempty (switches)), return; endif
+  hits = struct ('sample', {}, 'message', {}, 'policy', {});
+  for id = 1:numel (switches)
+    item = switches(id);
+    match = matches(id);
+    if (! match), continue; endif
+    samples = result.flat_values(:, result.signal_map(match).outputs(1));
+    controls = reshape ([samples{:}], [], numel (samples));
+    [channel, sample] = find (! ismember (fix (controls), item.keys), 1);
+    if (isempty (sample)), continue; endif
+    message = sprintf ('Multiport Switch ''%s'' selected its default port at time %.17g (control %.17g, element %d)', ...
+                       item.label, result.t(sample), controls(channel, sample), channel);
+    hits(end+1) = struct ('sample', sample, 'message', message, 'policy', item.policy);
+  endfor
+  [unused, order] = sort ([hits.sample]);
+  for k = order
+    if (strcmpi (hits(k).policy, 'Error'))
+      error ('ob_simulink:MultiportDefault', '%s', hits(k).message);
+    endif
+    warning ('ob_simulink:MultiportDefault', '%s', hits(k).message);
+    diagnostics(end+1).Diagnostic = struct ('message', hits(k).message);
+  endfor
+endfunction
+
+function routing_shape_check (found, result, matches)
+  for id = 1:numel (found)
+    item = found(id);
+    match = matches(id);
+    if (! match), continue; endif
+    outputs = result.signal_map(match).outputs;
     for k = 1:min (numel (outputs), numel (item.expected))
       value = result.flat_values(1, outputs(k));
       if (iscell (value)), value = value{1}; endif
@@ -3132,9 +3180,9 @@ endfunction
 
 function data = stack (values)
   % Stack per-time samples; scalars and row vectors become rows.
-  if (all (cellfun (@(v) isscalar (v), values)))
+  if (all (cellfun (@isscalar, values)))
     data = cell2mat (values(:));
-  elseif (all (cellfun (@(v) isvector (v), values)))
+  elseif (all (cellfun (@isvector, values)))
     data = cell2mat (cellfun (@(v) v(:)', values(:), 'UniformOutput', false));
   else
     data = cat (3, values{:});
@@ -3150,16 +3198,17 @@ function [block, label, variable, format, shown] = block_at (model, path)
   for k = 1:numel (path)
     if (path(k) > numel (diagram.blocks)), block = []; return; endif
     current = diagram.blocks(path(k));
-    shown = display_names (diagram){path(k)};
+    if (k == numel (path) && ! strcmp (current.type, 'Scope')), return; endif
+    shown = current.name;
+    meta = block_meta (current);
+    if (! isempty (meta) && isfield (meta, 'DisplayName')), shown = meta.DisplayName; endif
     names{end+1} = shown;
     if (k < numel (path))
       if (! strcmp (current.type, 'Subsystem')), return; endif
       diagram = current.value;
     endif
   endfor
-  if (! strcmp (current.type, 'Scope')), return; endif
   label = strjoin (names, '/');
-  meta = block_meta (current);
   if (isempty (meta))
     block = current;                        % a native Scope
   elseif (strcmp (meta_kind (meta), 'ToWorkspace'))

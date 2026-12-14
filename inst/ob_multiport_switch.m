@@ -1,4 +1,4 @@
-function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-based contiguous', default_port = 'Last data port', indices = {})
+function [model, keys] = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-based contiguous', default_port = 'Last data port', indices = {})
 % OB_MULTIPORT_SWITCH  Build a Simulink-style Multiport Switch subsystem.
 %   model = ob_multiport_switch (n_data_ports, data_port_order, default_port, indices)
 %
@@ -32,7 +32,9 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
 %   Differences from Simulink: DiagnosticForDefault = 'Error' (the library
 %   default) stops a Simulink simulation when the control leaves the data
 %   port range; this subsystem always behaves as 'None' and routes the
-%   default port.  A NaN control is rejected by ob_run (Switch inputs must be
+%   default port. The sim command checks its own policy on recorded samples
+%   for root and virtual diagrams.
+%   A NaN control is rejected by ob_run (Switch inputs must be
 %   finite).  Inputs = 1 (Index Vector mode) is not
 %   supported.
 %
@@ -49,6 +51,8 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
 %            for the value of a Subsystem block: Inport 1 is the control,
 %            Inports 2..N+1 the data inputs, Inport N+2 the default input
 %            (with 'Additional data port'), Outport 1 is y.
+%
+%     keys   optional vector of valid truncated controls for diagnostics
 %
 %   Example:
 %     % Control t selects 10, 20 or 30 (one-based; 30 outside 1 <= t < 4)
@@ -75,6 +79,7 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
     base = 1;
   else
     base = port_base (data_port_order);
+    if (nargout > 1), keys = base + (0:n-1); endif
   endif
   additional = default_mode (default_port);
 

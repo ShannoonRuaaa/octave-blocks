@@ -463,13 +463,13 @@ tracks. All items below are additive in a 1.x release unless noted.
   on solver step semantics.
 - Option gaps in existing blocks: Relational `isInf`/`isNaN`/`isFinite`,
   Multiport Switch
-  `DiagnosticForDefault`/enumerated indices/NaN controls, Integrator
+  execution-time diagnostics, enumerated indices and NaN controls, Integrator
   Second-Order options and its Limited variant, zero or per-element Transport
   Delay times, and signal-width inference. Most are rejected today, mostly
   without error identifiers (identifiers are a 1.0 criterion). Multiport
-  Switch `DiagnosticForDefault` Warning/Error is accepted but not enforced,
-  and signal widths are declared rather than inferred: `sim` reports a
-  mismatch.
+  Switch `DiagnosticForDefault` Warning/Error is checked by `sim` after
+  execution on recorded samples in root and virtual diagrams. Signal
+  widths are declared and `sim` reports a mismatch.
 - Fixed-step `ode1`/`ode2`/`ode3` with a matching `FixedStepAuto`. They need
   implementing in the interpreter, C and the accelerator; 1.0 keeps rejecting
   them and warns when `FixedStepAuto` runs RK4.

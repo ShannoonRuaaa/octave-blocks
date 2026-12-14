@@ -1057,6 +1057,8 @@ function run_command_cases ()
   assert (get_param ('rb/MS', 'Ports'), [4 1 0 0 0 0 0 0 0 0]);
   assert (get_param ('rb/Demux', 'Ports'), [1 2 0 0 0 0 0 0 0 0]);
   set_param ('rb', 'StopTime', '4', 'Solver', 'ode4', 'FixedStep', '0.25');
+  assert_error (@() sim ('rb'), '''rb/MS'' selected its default port at time 2');
+  set_param ('rb/MS', 'DiagnosticForDefault', 'None');
   out = sim ('rb', 'SaveFormat', 'StructureWithTime');
   t = out.tout; v = @(k) out.yout.signals(k).values;
   % Sample-based: 0.5 s samples, on for sample 1 of every 4 after a delay of 1.
@@ -1072,6 +1074,12 @@ function run_command_cases ()
              'DiagnosticForDefault', 'None');
   grouped = sim ('rb', 'SaveFormat', 'StructureWithTime');
   assert (grouped.yout.signals(2).values, 3 - 2 * ismember (fix (t), [0 3]) - (fix (t) == 2));
+  set_param ('rb/MS', 'DiagnosticForDefault', 'Warning');
+  warned = sim ('rb', 'SaveFormat', 'StructureWithTime');
+  assert (warned.yout, grouped.yout);
+  info = warned.SimulationMetadata.ExecutionInfo.WarningDiagnostics;
+  assert (numel (info), 1);
+  assert (! isempty (strfind (info.Diagnostic.message, 'at time 1 (control 1,')));
   assert_error (@() set_param ('rb/MS', 'DataPortIndices', '{[0 3], 3}'), 'unique');
   assert (get_param ('rb/MS', 'DataPortIndices'), '{[0 3], 2}');
   assert_error (@() set_param ('rb/I2', 'LimitX', 'on'), 'supports only LimitX');
@@ -1089,6 +1097,28 @@ function run_command_cases ()
   set_param ('rb/P', 'PulseType', 'time based');
   assert (get_param ('rb/P', 'PulseType'), 'Time based');
   close_system ('rb', 0);
+
+  % Nested vector control. The last valid index is also the default data
+  % port, and -0.5 truncates to zero. Neither should trigger a diagnostic.
+  new_system ('vectorMS');
+  add_block ('simulink/Sources/Constant', 'vectorMS/U', 'Value', '[-0.5;1]');
+  add_block ('simulink/Ports & Subsystems/Subsystem', 'vectorMS/Sub');
+  add_line ('vectorMS', 'U/1', 'Sub/1');
+  add_block ('simulink/Signal Routing/Multiport Switch', 'vectorMS/Sub/MS', ...
+             'Inputs', '2', 'DataPortOrder', 'Zero-based contiguous');
+  add_line ('vectorMS/Sub', 'In1/1', 'MS/1');
+  for k = 1:2
+    add_block ('simulink/Sources/Constant', sprintf ('vectorMS/Sub/D%d', k), 'Value', '[10;20]');
+    add_line ('vectorMS/Sub', sprintf ('D%d/1', k), sprintf ('MS/%d', k+1));
+  endfor
+  set_param ('vectorMS', 'StopTime', '1', 'FixedStep', '0.5', 'Solver', 'ode4');
+  ok = sim ('vectorMS');
+  assert (isempty (ok.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
+  set_param ('vectorMS/U', 'Value', '[-0.5;2]');
+  assert_error (@() sim ('vectorMS', 'SimulationMode', 'accelerator'), ...
+                '''vectorMS/Sub/MS'' selected its default port at time 0 (control 2, element 2)');
+  close_system ('vectorMS', 0);
+  cases += 1;
   % A sample-based pulse keeps its rate: FixedStep 'auto' takes it, and an
   % inherited Unit Delay downstream delays by one pulse sample.
   new_system ('pr');
