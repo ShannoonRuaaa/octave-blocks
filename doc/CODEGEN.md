@@ -276,8 +276,10 @@ be a real double matrix. Only Octave's main thread may evaluate Octave code,
 so a model whose estimated stack need is at most 256 KB runs on the main
 thread (a thread handshake per call cost several times the call itself);
 larger models keep the simulation thread, which posts each call and waits.
-The call goes straight to the function with `mexCallMATLAB` under the trap
-flag; a failed call is repeated through `private/ob_accelerate_call.m`
+Octave lends a non-scalar `mexCallMATLAB` argument's buffer to the function,
+so each non-scalar input is first copied into an array Octave owns (through
+the same helper); a function may keep its inputs. The call goes straight to
+the function with `mexCallMATLAB` under the trap flag; a failed call is repeated through `private/ob_accelerate_call.m`
 (`feval` by name from the same folder as `ob_runtime_eval`), which returns
 the error message. The result must be a real double matrix of the compiled
 shape. An error inside the function fails the run with that message

@@ -5,7 +5,7 @@ indices, automatic Rate Transition input rates for the command API and
 opt-in Multiport Switch diagnostics, and brings Rate Transition timing in
 line with recorded Simulink R2026b traces. Stable functions keep their
 signatures, options and result fields; the additions below are new
-optional arguments, outputs, parameters and identifiers. Three changes
+optional arguments, outputs, parameters and identifiers. Four changes
 alter the results of models that 1.0.0 could run. They are the first
 entries below, marked "Changed results (bug fix)", so that 1.0.0 users
 can check the affected blocks and solvers.
@@ -42,6 +42,14 @@ can check the affected blocks and solvers.
     built by 1.0.0 (for example a file saved with ob_save_model) keeps the
     hold until the transfer is rebuilt; sim realizes command-API models
     again on every run and uses the new behaviour.
+
+ ** Changed results (bug fix): in an accelerated run (ob_accelerate, or
+    accelerate = true or 'auto'), a Function block's Octave function
+    that kept a non-scalar input, in a persistent, a global or a handle,
+    could later read freed memory: Octave lends such an argument's buffer
+    to the function, and the accelerator freed it after the call. Each
+    non-scalar input is now passed as a copy that Octave owns. Functions
+    that do not keep their inputs give the same results as before.
 
  ** Changed results (bug fix): with MaxStep auto (the default), sim
     bounds the step of ode45, ode15s and the solvers mapped onto them by
