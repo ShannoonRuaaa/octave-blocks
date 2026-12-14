@@ -43,7 +43,7 @@ to them.
 
 | API | Simulink block | Supported behavior and limits |
 | --- | --- | --- |
-| `ob_backlash(width, y0, Ts, offset)` | Backlash | Play of total `width` (scalar) centred on the output; `Ts > 0` clocks and holds the output. A vector signal needs a `y0` of its shape. With an inherited rate the state updates on the output grid. |
+| `ob_backlash(width, y0, Ts, offset)` | Backlash | Scalar or per-channel `width` sets the deadband. A vector width expands scalar `y0`. With scalar width, supply `y0` matching the signal shape. A sampled output holds zero until its first hit. With an inherited rate the state updates on the output grid. |
 | `ob_quantizer(q, Ts, offset)` | Quantizer | `q*round(u/q)` with a true division (half-way quotients round away from zero as in Simulink); `q` scalar or array; optional held sample time (the hold starts at `zeros(size(q))`). |
 | `ob_minmax(func, n)` | MinMax | Element-wise `min`/`max` of `n >= 2` inputs with scalar expansion. `n = 1` reduces every element to one minimum or maximum in Octave, C and MEX. |
 | `ob_saturation_dynamic()`, `ob_dead_zone_dynamic()` | Saturation Dynamic, Dead Zone Dynamic | Bounds as signals on ports `up`, `u`, `lo`, Simulink's priority when the bounds cross, scalar bounds expand; the dead zone never outputs −0. |

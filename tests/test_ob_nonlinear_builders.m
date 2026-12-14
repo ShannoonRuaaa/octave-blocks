@@ -91,6 +91,12 @@ function check_analytic ()
   assert (evaluate (ob_backlash (1, 2), {1.75}), 2);
   assert (evaluate (ob_backlash (0.5, [0 1]), {[1 -1]}), [0.75 -0.75]);
   assert (evaluate (ob_backlash (0, 0), {1.25}), 1.25);
+  for period = [0 0.25]
+    assert (evaluate (ob_backlash ([0 1 2], 0, period), {[2 -2 0.2]}), [2 -1.5 0]);
+    assert (evaluate (ob_backlash ([0; 1; 2], 0, period), {2}), [2; 1.5; 1]);
+    assert (evaluate (ob_backlash ([1 2], [1 -1], period), {0}), [0.5 -1]);
+  endfor
+  assert (evaluate (ob_backlash (0, 0, 0.25), {realmax}), realmax);
 
   % MinMax: ties, scalar expansion, n = 4.
   assert (evaluate (ob_minmax ('max', 3), {1, [0 2 3], 2.5}), [2.5 2.5 3]);
@@ -165,7 +171,10 @@ function check_invalid ()
   assert_error (@() ob_sign (1), 'ob_sign: function called with too many inputs');
   assert_error (@() ob_backlash (-1), 'ob_backlash: width must be nonnegative');
   assert_error (@() ob_backlash ('a'), 'ob_backlash: width must be of class');
-  assert_error (@() ob_backlash ([1 2]), 'ob_backlash: width must be scalar');
+  assert_error (@() ob_backlash (ones (2)), 'width must be vector');
+  assert_error (@() ob_backlash ([1 -1]), 'width must be nonnegative');
+  assert_error (@() ob_backlash ([1 2], [1; 2]), 'must have the same shape');
+  assert_error (@() ob_backlash ([1 2], [1 2 3]), 'must have the same shape');
   assert_error (@() ob_backlash (1i), 'ob_backlash: width must be real');
   assert_error (@() ob_backlash (1, Inf), 'ob_backlash: initial_output must be finite');
   assert_error (@() ob_backlash (1, []), 'ob_backlash: initial_output must be nonempty');
@@ -297,6 +306,12 @@ function check_zero_crossings ()
   plain = ob_run (m, 0:0.05:10, struct ('solver', 'rk4'));
   assert (isequal (ob_scope_data (r, numel (m.blocks) - 1), ob_scope_data (plain, numel (m.blocks) - 1)));
   assert (! any (strcmp ({ob_backlash(1, 0, 0.25).blocks.type}, 'Dead Zone')));
+  widths = [0 0.5 1];
+  source = S ([2 -2 1], 0);
+  inherited = ob_run (harness (ob_backlash (widths), source, false), 0:0.1:2, zc);
+  sampled = ob_run (harness (ob_backlash (widths, 0.3, 0.25, 0.1), source, false), 0:0.1:2, zc);
+  assert (! isempty (inherited.events));
+  assert (isempty (sampled.events));
   r = ob_run (harness (ob_logical_operator ('XOR', 2), [R(0.6, 0), R(0.6, pi/2)], false), t, zc);
   assert (numel (r.events), 0);
 endfunction
@@ -309,10 +324,12 @@ function check_compiled (ref)
   root = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'nonlinear-builders');
   if (! exist (root, 'dir')), mkdir (root); endif
   gcc = compiler ();
-  cases = {'backlash', 'backlash_ts_offset', 'quantizer_half', 'quantizer_ts', 'minmax_expand', ...
+  cases = {'backlash', 'backlash_ts_offset', 'backlash_widths', 'backlash_widths_scalar', ...
+           'backlash_widths_ts', 'quantizer_half', 'quantizer_ts', 'minmax_expand', ...
            'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec', 'logic_nxor3', 'logic_vec', ...
            'reduce_min', 'reduce_xor'};
-  guarded = {'backlash', 'minmax_expand', 'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec'};
+  event_cases = {'backlash', 'backlash_widths', 'backlash_widths_ts', ...
+                  'minmax_expand', 'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec'};
   compiled = 0; accelerated = 0;
   % Exercise all reductions in one translation unit, including matrix
   % column reductions alongside all-element and parity reductions.
@@ -358,7 +375,7 @@ function check_compiled (ref)
     model = harness (sub, c.sources, zeros (1, columns (c.y)));   % integrate the DUT output
     config = [0 4 c.t(2) - c.t(1)];
     for zc = [false true]
-      if (zc && ! any (strcmp (cases{k}, guarded))), continue; endif
+      if (zc && ! any (strcmp (cases{k}, event_cases))), continue; endif
       options = struct ('solver', 'rk4', 'zero_crossings', zc);
       name = sprintf ('%s_zc%d', cases{k}, zc);
       t = ob_time_grid (config(1), config(2), config(3));

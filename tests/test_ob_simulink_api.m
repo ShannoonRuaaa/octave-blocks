@@ -1021,6 +1021,19 @@ function run_command_cases ()
   assert_error (@() set_param ('nb/Rel', 'OutDataTypeStr', 'double'), 'does not have a parameter named');
   close_system ('nb', 0);
 
+  % The held output starts at zero. The first hit uses the initial play state.
+  new_system ('play');
+  add_block ('simulink/Sources/Constant', 'play/U', 'Value', '0.2');
+  add_block ('simulink/Discontinuities/Backlash', 'play/B', 'BacklashWidth', '[0 0.5 1]', ...
+             'InitialOutput', '0.3', 'SampleTime', '[0.25 0.1]');
+  add_block ('simulink/Sinks/Out1', 'play/Y');
+  add_line ('play', 'U/1', 'B/1'); add_line ('play', 'B/1', 'Y/1');
+  set_param ('play', 'StopTime', '0.2', 'Solver', 'ode4', 'FixedStep', '0.05');
+  out = sim ('play');
+  assert (out.yout, [zeros(2,3); repmat([0.2 0.3 0.3],3,1)], 1e-14);
+  close_system ('play', 0);
+  cases += 1;
+
   new_system ('rb');
   add_block ('simulink/Sources/Pulse Generator', 'rb/P');
   assert ({get_param('rb/P', 'BlockType'), get_param('rb/P', 'Period'), get_param('rb/P', 'PulseType')}, ...

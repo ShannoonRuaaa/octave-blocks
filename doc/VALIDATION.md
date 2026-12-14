@@ -27,6 +27,16 @@ names the oldest version listed here.
 `SystemRequirements`); without it `ob_run` raises
 `ob_run:ode15sUnavailable`. The editor is verified on Windows only.
 
+## Per-channel Backlash — 2026-12-13
+
+The nonlinear builder producer records three additional Simulink R2026b
+traces with widths `[0 0.5 1]`. The cases cover a vector sine wave, a
+scalar sine wave with three initial outputs and a 0.25 second sample period
+with a 0.1 second offset. The offset trace starts at zero until the first
+hit, when the internal play state starts from 0.3. Across 403 sample
+times the largest scaled error was 3.55e-15. Regeneration preserved the
+52 earlier traces and the recorded library defaults.
+
 ## Single-input reductions — 2026-12-13
 
 The nonlinear builder reference producer records eight time-varying

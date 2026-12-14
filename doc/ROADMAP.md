@@ -462,7 +462,7 @@ tracks. All items below are additive in a 1.x release unless noted.
   Generator, Derivative, Digital Clock and sample-based Sine Wave. Some depend
   on solver step semantics.
 - Option gaps in existing blocks: Relational `isInf`/`isNaN`/`isFinite`,
-  vector Backlash widths, Multiport Switch
+  Multiport Switch
   `DiagnosticForDefault`/"Specify indices"/NaN controls, Integrator
   Second-Order options and its Limited variant, zero or per-element Transport
   Delay times, and signal-width inference. Most are rejected today, mostly

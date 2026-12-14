@@ -499,9 +499,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   single-input MinMax and Logical Operator reduce all elements to a scalar
   in Octave, standalone C and MEX. `NOT` remains elementwise. For portability
   use a vector for single-input logical reductions. Simulink R2026b rejected
-  the 2-by-3 matrix accepted by Octave Blocks. Backlash
-  `BacklashWidth` is a scalar and a vector signal needs an `InitialOutput`
-  of its shape; Backlash with an inherited rate updates on the output grid;
+  the 2-by-3 matrix accepted by Octave Blocks. Backlash accepts scalar or
+  vector `BacklashWidth`. A scalar `InitialOutput` expands to a vector width.
+  For a vector input with scalar width, supply a matching vector `InitialOutput`.
+  Inherited Backlash updates on the output grid. A sampled block outputs
+  zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
   `DiagnosticForDefault` `Error`/`Warning` behave as `None` (Simulink stops
