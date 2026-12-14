@@ -6,27 +6,39 @@
 [![GNU Octave](https://img.shields.io/badge/GNU%20Octave-11.3.0-0790c0)](https://octave.org/)
 [![License: GPL--3.0--or--later](https://img.shields.io/badge/license-GPL--3.0--or--later-2b8a65)](LICENSE)
 
-**Development note:** this is the 1.0 release candidate in preparation. Its
-Windows and Linux verification is recorded in
-[VALIDATION.md](doc/VALIDATION.md); the released version remains 0.3.0. See
-[ROADMAP.md](doc/ROADMAP.md) for the open release criteria.
+Octave Blocks is an open-source, Simulink-style block diagram editor for
+GNU Octave. Connect continuous and discrete blocks, run your own `.m`
+functions and inspect scalar, vector or matrix signals in a Scope.
+Models use Octave Blocks' own `.mat` format. Simulink `.slx` and `.mdl`
+files cannot be opened.
 
-Octave Blocks is a visual modeling and simulation project built around GNU
-Octave. Connect continuous and discrete blocks, place your own `.m` functions
-in the diagram, and inspect scalar, vector or matrix signals in a Scope.
+**Try the 0.9.0 release candidate**
+· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v0.9.0/octave-blocks-0.9.0.zip)
+· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v0.9.0/octave-blocks-0.9.0.tar.gz)
+· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v0.9.0)
+
+With GNU Octave 11.1 or newer and Qt installed, extract the ZIP, open
+Octave in the folder containing `ob_setup.m` and run the following.
+
+```octave
+ob_setup ();
+octave_blocks (ob_oscillator ());
+```
+
+Click **Run** to see the oscillator's position over time.
+[See the expected plot](#try-an-example) or [install the package](#install-as-an-octave-package).
 
 ![Octave Blocks editor with oscillator feedback wires routed in separate orthogonal lanes](doc/images/editor.jpg)
 
 Feedback wires follow separate lanes around the oscillator blocks.
 [View the diagram detail](doc/images/editor-canvas.png).
 
-[Download the preview](https://github.com/ShannoonRuaaa/octave-blocks/releases)
-· [User guide](doc/USER_GUIDE.md)
+[User guide](doc/USER_GUIDE.md)
 · [Examples](#try-an-example)
 · [Roadmap](doc/ROADMAP.md)
 · [Report a problem](https://github.com/ShannoonRuaaa/octave-blocks/issues/new/choose)
 
-## Start in a minute
+## Launch the editor from source
 
 Install **GNU Octave with Qt**. Verified on Octave 11.3.0 (Windows and Linux)
 and 11.1.0 (Linux); the editor is verified on Windows. macOS: unverified.
@@ -54,10 +66,12 @@ See the [user guide](doc/USER_GUIDE.md) for input data and subsystem editing.
 
 ## Install as an Octave package
 
-For a packaged release, use Octave's package manager:
+Download the [0.9.0 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v0.9.0/octave-blocks-0.9.0.tar.gz)
+and run these commands in Octave from the download folder. Install once
+and repeat the load command in each new session.
 
 ```octave
-pkg install '/path/to/octave-blocks-0.3.0.tar.gz';
+pkg install octave-blocks-0.9.0.tar.gz
 pkg load octave-blocks;
 octave_blocks();
 ```

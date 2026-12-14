@@ -1,7 +1,7 @@
 # Road to 1.0
 
-Status: **draft**, reviewed 2026-11-24. Current version: 0.3.0 (tagged
-`v0.3.0`; earlier tags are `v0.2.0-preview.1` and `v0.2.1-preview.1`).
+The [0.9.0 release candidate](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v0.9.0)
+is available for testing. This draft tracks the remaining 1.0 criteria.
 
 The reviewed [release preparation proposal](archive/V1_PROPOSAL_REVIEW.md) adds a
 schema guard, API inventory and verification helpers. Those development
@@ -361,7 +361,7 @@ acceptance criterion and a size (S/M/L/XL).
   Status: NEWS is the single changelog with the corrected labels,
   RELEASING.md states both policies, and v0.2.0-preview.1, v0.2.1-preview.1
   and 0.3.0 (published 2026-11-30) each carry their archives and
-  `SHA256SUMS.txt`; the README install instructions name the 0.3.0 tarball.
+  `SHA256SUMS.txt`. The README links to the 0.9.0 candidate archives.
 
   **S**
 
