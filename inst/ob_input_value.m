@@ -1,10 +1,16 @@
 function value = ob_input_value (signal, time, left_limit = false)
-  % Query a normalized ob_input_signal. Default to holding the endpoint.
+  % Evaluate a normalized ob_input_signal at one query time.
   %
   %   value = ob_input_value (signal, time, left_limit)
   %
   % 'zoh' signals hold the preceding sample; 'linear' signals interpolate
-  % each component between adjacent samples.
+  % each component between adjacent samples. The first sample is held
+  % before the first time and the last sample after the final time,
+  % except as follows. A signal with zero_after is zero strictly after
+  % its final time. A signal with repeat_step repeats its rows cyclically
+  % from its first time: row k starts at t(1) + (k-1)*repeat_step, plus
+  % whole cycles. A query within clock rounding of such a start, such as
+  % 0.3 against 3*0.1, counts as that start.
   %
   % Inputs:
   %   signal      Struct returned by ob_input_signal.

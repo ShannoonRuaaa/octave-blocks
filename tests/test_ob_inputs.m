@@ -16,6 +16,35 @@ function test_ob_inputs ()
   assert_fails (@() ob_input_signal (invalid_cycle));
   invalid_cycle.method = 'zoh'; invalid_cycle.zero_after = true;
   assert_fails (@() ob_input_signal (invalid_cycle));
+  % Decimal grids repeat although 0.3 != 3*0.1; the given times are kept.
+  for knots = {0:0.1:0.3, [0 .1 .2 .3]}
+    cycle = ob_input_signal (struct ('t', knots{1}, 'values', [1; 2; 3; 4], 'repeat_step', 0.1));
+    assert (isequal (cycle.t, knots{1}(:)) && cycle.repeat_step == 0.1);
+    assert (ob_input_signal (cycle), cycle);
+    assert (ob_input_value (cycle, 0.3), 4);
+    assert (ob_input_value (cycle, 0.3, true), 3);
+    assert (ob_input_value (cycle, 0.4), 1);
+    assert (ob_input_value (cycle, 0.4, true), 4);
+    assert (ob_input_value (cycle, 0.75), 4);
+  endfor
+  % A longer literal grid, where 0.3, 0.6 and 0.7 all differ from k*0.1.
+  cycle = ob_input_signal (struct ('t', [0 .1 .2 .3 .4 .5 .6 .7], 'values', (1:8)', 'repeat_step', 0.1));
+  assert (ob_input_value (cycle, 0.6), 7);
+  assert (ob_input_value (cycle, 0.6, true), 6);
+  assert (ob_input_value (cycle, 0.7), 8);
+  assert (ob_input_value (cycle, 0.7, true), 7);
+  assert (ob_input_value (cycle, 0.8), 1);
+  assert (ob_input_value (cycle, 0.8, true), 8);
+  % Grids that are not uniform beyond rounding still fail with the same message.
+  for knots = {[0 .1 .25 .3], [0 .1 .2 .3+1e-9]}
+    message = '';
+    try
+      ob_input_signal (struct ('t', knots{1}, 'values', [1; 2; 3; 4], 'repeat_step', 0.1));
+    catch err
+      message = err.message;
+    end_try_catch
+    assert (strcmp (message, 'ob_input_signal: repeat_step needs a uniformly spaced zoh signal without zero_after'));
+  endfor
   pulse = ob_input_signal ([0 1], [1 2; 3 4], [2 1], 'zoh', true);
   assert (ob_input_signal (pulse), pulse);
   assert (ob_input_value (pulse, 1, true), [1; 2]);
