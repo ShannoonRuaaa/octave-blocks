@@ -532,7 +532,7 @@ function meta = library_block (source)
       kind = 'Logic'; params = P('Operator', 'AND', 'Inputs', '2', 'SampleTime', '-1');
     case {'simulink/Signal Routing/Multiport Switch', 'built-in/MultiPortSwitch'}
       kind = 'MultiPortSwitch';
-      params = P('DataPortOrder', 'One-based contiguous', 'Inputs', '3', 'DataPortForDefault', 'Last data port', ...
+      params = P('DataPortOrder', 'One-based contiguous', 'Inputs', '3', 'DataPortIndices', '{1,2,3}', 'DataPortForDefault', 'Last data port', ...
                  'DiagnosticForDefault', 'Error', 'SampleTime', '-1');
     case {'simulink/Sources/Pulse Generator', 'built-in/DiscretePulseGenerator'}
       % SampleTime applies to 'Sample based' pulses only, as in Simulink.
@@ -1104,7 +1104,13 @@ function [type, value, extra] = realize (meta, name)
       if (! any (strcmpi (p.DiagnosticForDefault, {'None', 'Warning', 'Error'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Multiport Switch DiagnosticForDefault must be None, Warning or Error');
       endif
-      type = 'Subsystem'; value = ob_multiport_switch (E('Inputs'), p.DataPortOrder, p.DataPortForDefault);
+      type = 'Subsystem';
+      if (strcmpi (p.DataPortOrder, 'Specify indices'))
+        indices = E('DataPortIndices');
+        value = ob_multiport_switch (numel (indices), p.DataPortOrder, p.DataPortForDefault, indices);
+      else
+        value = ob_multiport_switch (E('Inputs'), p.DataPortOrder, p.DataPortForDefault);
+      endif
     case 'DiscretePulseGenerator'
       if (! strcmpi (p.TimeSource, 'Use simulation time'))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Pulse Generator TimeSource must be ''Use simulation time''');

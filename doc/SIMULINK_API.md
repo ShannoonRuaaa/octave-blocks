@@ -298,7 +298,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discontinuities/Coulomb & Viscous Friction` | SubSystem, MaskType `Coulombic and Viscous Friction` | `offset` (`[1 3 2 0]`), `gain` (1) | `ob_coulomb_viscous_friction` |
 | `Logic and Bit Operations/Relational Operator`, `Commonly Used Blocks/Relational Operator` | RelationalOperator | `Operator` (`<=`; also `==`, `~=`, `<`, `>=`, `>`), `SampleTime` (−1) | `ob_relational_operator` (double 0/1 output) |
 | `Logic and Bit Operations/Logical Operator`, `Commonly Used Blocks/Logical Operator` | Logic | `Operator` (`AND`; also `OR`, `NAND`, `NOR`, `XOR`, `NXOR`, `NOT`), `Inputs` (2; ignored for `NOT`, which has one port as in Simulink), `SampleTime` (−1) | `ob_logical_operator` (double 0/1 output) |
-| `Signal Routing/Multiport Switch` | MultiPortSwitch | `Inputs` (3), `DataPortOrder` (`One-based contiguous`; also `Zero-based contiguous`), `DataPortForDefault` (`Last data port`; also `Additional data port`), `DiagnosticForDefault` (`Error`; accepted, always behaves as `None`), `SampleTime` (−1) | `ob_multiport_switch` (control truncated toward zero, as Simulink does) |
+| `Signal Routing/Multiport Switch` | MultiPortSwitch | `Inputs` (3), `DataPortOrder` (`One-based contiguous`, `Zero-based contiguous` or `Specify indices`), `DataPortIndices` (`{1,2,3}`), `DataPortForDefault` (`Last data port`; also `Additional data port`), `DiagnosticForDefault` (`Error`; accepted, always behaves as `None`), `SampleTime` (−1) | `ob_multiport_switch` (control truncated toward zero, as Simulink does) |
 | `Sources/Pulse Generator` | DiscretePulseGenerator | `PulseType` (`Time based`; also `Sample based`), `TimeSource` (`Use simulation time` only), `Amplitude` (1), `Period` (10), `PulseWidth` (5, percent; samples when sample based), `PhaseDelay` (0), `SampleTime` (1, used when sample based) | `ob_pulse_generator`; a sample-based pulse is the time-based pulse with edges at `Period*SampleTime`, `PulseWidth*SampleTime` and `PhaseDelay*SampleTime`, sampled and held at `[SampleTime 0]` by a native Rate Transition, so it has Simulink's discrete rate for `FixedStep` `auto` and for inherited blocks downstream; `PulseWidth` is 1 to `Period` samples (`Period` holds `Amplitude`), as in Simulink |
 | `Sources/Chirp Signal` | SubSystem, MaskType `chirp` | `f1` (0.1), `T` (100), `f2` (1) | `ob_chirp` |
 | `Signal Routing/Mux`, `Commonly Used Blocks/Mux`; `Signal Routing/Demux`, `Commonly Used Blocks/Demux` | Mux; Demux | `Inputs` (2) / `Outputs` (2): a count of scalar signals or a vector of widths; `DisplayOption` (`bar`, cosmetic) | `ob_mux`, `ob_demux` (column vectors; widths must be declared because signal widths are not propagated). A count takes scalars. When a signal does not have the declared shape, `sim` stops with an `ob_simulink:MuxWidth` or `ob_simulink:DemuxWidth` error naming the block (Simulink would infer the width). It also adds the same hint to dimension errors raised in models with Mux or Demux blocks |
@@ -508,7 +508,12 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
   `DiagnosticForDefault` `Error`/`Warning` behave as `None` (Simulink stops
   or warns when the control leaves the data port range), a NaN control is
-  rejected, and `Specify indices` and `Inputs` 1 are not supported; Pulse
+  rejected, and single-port Index Vector mode is unsupported. With
+  `Specify indices`, each numeric group in `DataPortIndices` defines a port.
+  For example, `{[-3 2],0,[-1 4]}` sends −3 and 2 to the first port,
+  0 to the second, and −1 and 4 to the third. Unlisted integers use the
+  selected default. Fractional controls truncate toward zero. Enumerated
+  types are unsupported. Pulse
   Generator `TimeSource` must be simulation time and its edges are exact in
   downstream integrators only with `ZeroCrossControl` `EnableAll`; Mux and
   Demux need declared widths (`Inputs` −1 is rejected) and column-vector

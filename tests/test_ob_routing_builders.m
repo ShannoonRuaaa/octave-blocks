@@ -22,7 +22,7 @@ function test_ob_routing_builders (reference_file)
   default_switch = ob_multiport_switch ();
   expect (sum (strcmp ({default_switch.blocks.type}, 'Inport')) == 4, 'default Multiport Switch has 3 data ports');
   for id = {'mps_onebased_none', 'mps_onebased_inrange', 'mps_zerobased_none', 'mps_additional_none', ...
-            'mps_vector_none', 'mps_two_ports_warning', 'mps_vector_control'}
+            'mps_vector_none', 'mps_two_ports_warning', 'mps_vector_control', 'mps_indices', 'mps_indices_last'}
     c = C.(id{1});
     expect (c.ok, '%s: reference run failed', id{1});
     model = mps_model (c.parameters);
@@ -66,6 +66,10 @@ function test_ob_routing_builders (reference_file)
   assert_error (@() ob_multiport_switch (Inf), 'ob_multiport_switch:');
   assert_error (@() ob_multiport_switch (2.5), 'ob_multiport_switch:');
   assert_error (@() ob_multiport_switch (3, 'Specify indices'), 'Specify indices');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', {[1 2], 2}), 'unique');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', {[1 2], []}), 'nonempty');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', [0 1.5]), 'integer');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', [0 flintmax]), 'flintmax');
   assert_error (@() ob_multiport_switch (3, 'yes'), 'ob_multiport_switch:');
   assert_error (@() ob_multiport_switch (3, [1 0]), 'ob_multiport_switch:');
   % Numbers are not order flags (1 would read as one-based); logicals are.
@@ -78,8 +82,20 @@ function test_ob_routing_builders (reference_file)
                              'Data', {{'[10;11;12;13]', '[20;21;22;23]', '[30;31;32;33]'}}));
   expect (isequal (run_trace (model, [0 1])(1, :), [10 31 32 33]), 'zero-based vector control');
   assert_error (@() ob_multiport_switch (3, 1, 'first'), 'ob_multiport_switch:');
-  assert_error (@() ob_multiport_switch (3, 1, 'last', 4), 'called with too many inputs');
+  assert_error (@() ob_multiport_switch (3, 1, 'last', 4, 5), 'called with too many inputs');
   checks += 6;
+  indexed = mps_model (C.mps_indices.parameters);
+  integral = integrate_output (indexed);
+  % Four seconds at 99, two each at 10, 20 and 30.
+  result = ob_run (integral, [0 10], struct ('zero_crossings', true, 'maxstep', 0.5));
+  assert (ob_scope_data (result, numel (integral.blocks))(end), 516, 1e-6);
+  sparse_ports = ob_multiport_switch (2, 'Specify indices', 'additional', [2 1e9]);
+  assert (numel (sparse_ports.blocks) < 15);
+  sparse_input = routed_model ({'[-0.1 2.5 3 1e9]', '[1 2 3 4]', '[5 6 7 8]', '[9 10 11 12]'}, sparse_ports, 1);
+  assert (run_trace (sparse_input, [0 1])(1,:), [9 2 11 8]);
+  checks += 7;
+  compiled{end+1} = {'mps_indices', indexed, [0 10 0.125], struct()};
+  compiled{end+1} = {'mps_indexed_events', integral, [0 10 0.5], struct('zero_crossings', true)};
   compiled{end+1} = {'mps_rk4', mps_model(C.mps_additional_none.parameters), [0 5 0.125], struct()};
   compiled{end+1} = {'mps_zc', zc, [0 4.5 0.25], struct('zero_crossings', true)};
   compiled{end+1} = {'mps_vector_control', model, [0 1 0.5], struct()};
@@ -502,7 +518,12 @@ function model = mps_model (p)
   if (isfield (p, 'DataPortOrder')), order = p.DataPortOrder; endif
   default = 'Last data port';
   if (isfield (p, 'DataPortForDefault')), default = p.DataPortForDefault; endif
-  dut = ob_multiport_switch (str2double (p.Inputs), order, default);
+  indices = {};
+  if (isfield (p, 'DataPortIndices'))
+    assert (p.DataPortIndices, '{[-3 2],0,[-1 4]}');
+    indices = {[-3 2], 0, [-1 4]};
+  endif
+  dut = ob_multiport_switch (str2double (p.Inputs), order, default, indices);
   m = ob_builder_block ();
   if (isfield (p, 'Control'))
     % A constant (possibly vector) control.

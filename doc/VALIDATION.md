@@ -27,6 +27,15 @@ names the oldest version listed here.
 `SystemRequirements`); without it `ob_run` raises
 `ob_run:ode15sUnavailable`. The editor is verified on Windows only.
 
+## Multiport Switch with grouped indices — 2026-12-14
+
+The routing reference producer sweeps a control from −4 to 6 in steps of
+0.125. With `{[-3 2],0,[-1 4]}`, all 81 values for each of the two default
+port modes matched Simulink R2026b exactly. The 88 earlier reference cases
+and library defaults remained unchanged. For data values 10, 20 and 30
+and an extra default of 99, the integral over ten seconds is 516.
+Both RK4 and ode45 reached this value with zero crossings enabled.
+
 ## Per-channel Backlash — 2026-12-13
 
 The nonlinear builder producer records three additional Simulink R2026b

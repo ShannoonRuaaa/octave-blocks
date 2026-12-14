@@ -1068,6 +1068,12 @@ function run_command_cases ()
   assert (v(5), sin (pi * t.^2), 1e-12);
   assert (v(6), double (mod (t, 10) < 0.5));
   assert (v(7), 2 + t, 1e-12);
+  set_param ('rb/MS', 'DataPortOrder', 'Specify indices', 'DataPortIndices', '{[0 3], 2}', ...
+             'DiagnosticForDefault', 'None');
+  grouped = sim ('rb', 'SaveFormat', 'StructureWithTime');
+  assert (grouped.yout.signals(2).values, 3 - 2 * ismember (fix (t), [0 3]) - (fix (t) == 2));
+  assert_error (@() set_param ('rb/MS', 'DataPortIndices', '{[0 3], 3}'), 'unique');
+  assert (get_param ('rb/MS', 'DataPortIndices'), '{[0 3], 2}');
   assert_error (@() set_param ('rb/I2', 'LimitX', 'on'), 'supports only LimitX');
   assert_error (@() set_param ('rb/PS', 'PulseWidth', '1.5'), 'integer number of samples');
   assert_error (@() set_param ('rb/P', 'TimeSource', 'Use external signal'), 'TimeSource');

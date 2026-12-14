@@ -1,13 +1,17 @@
-function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-based contiguous', default_port = 'Last data port')
+function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-based contiguous', default_port = 'Last data port', indices = {})
 % OB_MULTIPORT_SWITCH  Build a Simulink-style Multiport Switch subsystem.
-%   model = ob_multiport_switch (n_data_ports, data_port_order, default_port)
+%   model = ob_multiport_switch (n_data_ports, data_port_order, default_port, indices)
 %
-%   MODEL = OB_MULTIPORT_SWITCH([N[, ORDER[, DEFAULT]]]) routes one of N >= 2
+%   MODEL = OB_MULTIPORT_SWITCH([N[, ORDER[, DEFAULT[, INDICES]]]]) routes one of N >= 2
 %   data inputs to the output.  Inport 1 is the scalar control, Inports
 %   2..N+1 are the data inputs and, when DEFAULT is 'Additional data port',
 %   Inport N+2 is the default data input.
 %
-%   ORDER is 'One-based contiguous' (default) or 'Zero-based contiguous'
+%   For 'Specify indices', supply one group of integers per data port:
+%     ob_multiport_switch (3, 'Specify indices', 'additional', {[-3 2], 0, [-1 4]})
+%   Both -3 and 2 select the first port. Unlisted values use the default.
+%
+%   Contiguous ORDER is 'One-based contiguous' (default) or 'Zero-based contiguous'
 %   (also 'one-based'/'zero-based', or a logical scalar that is true for
 %   zero-based; numbers are rejected).  As in Simulink, a fractional control is truncated toward
 %   zero (Simulink warns "Non integer control signal truncated"): control
@@ -29,15 +33,16 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
 %   default) stops a Simulink simulation when the control leaves the data
 %   port range; this subsystem always behaves as 'None' and routes the
 %   default port.  A NaN control is rejected by ob_run (Switch inputs must be
-%   finite).  'Specify indices' and Inputs = 1 (Index Vector mode) are not
+%   finite).  Inputs = 1 (Index Vector mode) is not
 %   supported.
 %
 %   Inputs (all optional):
 %     n_data_ports     number of data inputs N, an integer >= 2 (default 3)
 %     data_port_order  ORDER: 'One-based contiguous' (default) or
-%                      'Zero-based contiguous'
+%                      'Zero-based contiguous' or 'Specify indices'
 %     default_port     DEFAULT: 'Last data port' (default) or 'Additional
 %                      data port' (also 'last' or 'additional')
+%     indices          numeric vector or cell vector of disjoint integer groups
 %
 %   Outputs:
 %     model  virtual subsystem model (fields blocks, edges and execution)
@@ -64,7 +69,13 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
   validateattributes (n_data_ports, {'numeric'}, {'scalar', 'real', 'finite', 'integer', '>=', 2}, ...
                       'ob_multiport_switch', 'n_data_ports');
   n = double (n_data_ports);
-  base = port_base (data_port_order);
+  indexed = ischar (data_port_order) && strcmpi (strtrim (data_port_order), 'Specify indices');
+  if (indexed)
+    [keys, ports] = port_indices (indices, n);
+    base = 1;
+  else
+    base = port_base (data_port_order);
+  endif
   additional = default_mode (default_port);
 
   model = ob_builder_block ();
@@ -77,6 +88,12 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
   fallback = data(n);
   if (additional)
     [model, fallback] = ob_builder_block (model, 'Inport', n + 2, 'default', 0.06, 0.06);
+  endif
+  if (indexed)
+    model = indexed_switch (model, ctrl, data, fallback, keys, ports);
+    return;
+  endif
+  if (additional)
     % control >= base + n is above the range: route the default port.
     [model, chain] = ob_builder_block (model, 'Switch', base + n, 'above range', 0.30, 0.50, ...
                                        [fallback ctrl data(n)]);
@@ -101,6 +118,60 @@ function model = ob_multiport_switch (n_data_ports = 3, data_port_order = 'One-b
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.94, 0.50, guard);
 endfunction
 
+function [keys, ports] = port_indices (indices, n)
+  if (isnumeric (indices) && isvector (indices)), indices = num2cell (indices); endif
+  if (! iscell (indices) || ! isvector (indices) || numel (indices) != n)
+    error ('ob_multiport_switch: Specify indices requires one group per data port');
+  endif
+  groups = cell (1, n);
+  for k = 1:n
+    group = indices{k};
+    validateattributes (group, {'numeric'}, {'nonempty','vector','real','finite','integer'}, ...
+                        'ob_multiport_switch', 'indices');
+    groups{k} = full (double (group(:)'));
+    if (any (abs (groups{k}) >= flintmax))
+      error ('ob_multiport_switch: index magnitude must be less than flintmax');
+    endif
+  endfor
+  keys = [groups{:}];
+  if (numel (unique (keys)) != numel (keys))
+    error ('ob_multiport_switch: indices must be unique across all groups');
+  endif
+  ports = repelem (1:n, cellfun (@numel, groups));
+endfunction
+
+function model = indexed_switch (model, ctrl, data, fallback, keys, ports)
+  % Start at truncation zero, then walk outwards in each direction.
+  % Negative keys compare -control so -k is included but -k-1 is excluded.
+  center = fallback;
+  zero = find (keys == 0);
+  if (! isempty (zero)), center = data(ports(zero)); endif
+  chain = center;
+  for direction = [1 -1]
+    magnitude = direction * keys;
+    % Only entry and exit thresholds can change a selection. A gap of
+    % any size needs just one transition back to the fallback.
+    positive = magnitude(magnitude > 0);
+    boundaries = unique ([1 positive positive+1]);
+    [listed, positions] = ismember (boundaries, magnitude);
+    targets = repmat (fallback, size (boundaries));
+    targets(listed) = data(ports(positions(listed)));
+    changes = find (targets != [center targets(1:end-1)]);
+    if (isempty (changes)), continue; endif
+    input = ctrl;
+    if (direction < 0)
+      [model, input] = ob_builder_block (model, 'Gain', -1, '-control', 0.20, 0.90, ctrl);
+    endif
+    for j = changes
+      target = targets(j);
+      x = 0.25 + 0.30 * (direction < 0) + 0.30 * j / numel (boundaries);
+      [model, chain] = ob_builder_block (model, 'Switch', boundaries(j), ...
+          sprintf ('index %g', direction * boundaries(j)), x, 0.50, [target input chain]);
+    endfor
+  endfor
+  model = ob_builder_block (model, 'Outport', 1, 'y', 0.94, 0.50, chain);
+endfunction
+
 function base = port_base (order)
   % Only a logical scalar is a flag (true = zero-based): the number 1 would
   % read as "one-based" next to Simulink's setting names, so it is rejected.
@@ -114,8 +185,6 @@ function base = port_base (order)
   switch (lower (strtrim (order)))
     case {'one-based contiguous', 'one-based'}, base = 1;
     case {'zero-based contiguous', 'zero-based'}, base = 0;
-    case 'specify indices'
-      error ('ob_multiport_switch: data_port_order ''Specify indices'' is not supported');
     otherwise
       error ('ob_multiport_switch: data_port_order must be ''One-based contiguous'' or ''Zero-based contiguous''');
   endswitch
