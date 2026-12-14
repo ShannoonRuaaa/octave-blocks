@@ -1,4 +1,4 @@
-function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_', root = true)
+function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_', root = true, compiled = [])
   % Compile atomic bodies separately; their runtime contexts remain typed trees.
   if (! root)
     model.inputs = cell (1, numel (input_shapes));
@@ -6,8 +6,14 @@ function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_',
       model.inputs{port} = ob_input_signal (0, zeros(1,prod(input_shapes{port})), input_shapes{port});
     endfor
   endif
-  [unit.flat, unit.signal_map, unit.paths] = ob_compile_model (model);
-  [unit.order, unit.edges, stateful] = ob_execution_order (unit.flat);
+  if (isempty (compiled))
+    [unit.flat, unit.signal_map, unit.paths] = ob_compile_model (model);
+    [unit.order, unit.edges, stateful] = ob_execution_order (unit.flat);
+  else
+    % The root caller (ob_codegen) already compiled and ordered this model.
+    unit.flat = compiled.flat; unit.signal_map = compiled.signal_map; unit.paths = compiled.paths;
+    unit.order = compiled.order; unit.edges = compiled.edges; stateful = compiled.stateful;
+  endif
   [unit.sources, unit.proxies] = ob_c_adjacency (numel(unit.flat.blocks), unit.edges);
   unit.prefix = prefix; unit.root = root;
   unit.options = ob_execution_options (model);
