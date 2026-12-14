@@ -64,7 +64,11 @@ function value = ob_input_value (signal, time, left_limit = false)
     else index = find (times <= time, 1, 'last'); endif
     held = strcmp (signal.method, 'zoh');
     if (times(index) == time)
-      if (left_limit)
+      % Repeated timestamps are jumps: a left limit takes the row before the
+      % group.  A non-double query compares in its own class, where distinct
+      % double knots can look equal; for linear tables keep the historical
+      % value there instead of walking back through them.
+      if (left_limit && (held || isa (time, 'double')))
         while (index > 1 && times(index-1) == time), index -= 1; endwhile
         if (held && index > 1), index -= 1; endif
       endif

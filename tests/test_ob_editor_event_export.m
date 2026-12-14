@@ -92,10 +92,12 @@ function test_ob_editor_event_export (directory = '', verify = false)
       protected = fullfile(directory,[names{index} '.protected.c']);
       sentinel = sprintf('existing source must survive\n'); write_text(protected,sentinel);
       response = dialog_response([names{index} '.protected.c'],directory);
+      % ode45 and ode15s now export events; a single-precision maxstep does not.
       setappdata(0,key,response); state = guidata(fig); state.options.solver = 'ode45';
+      state.options.maxstep = single(0.1);
       guidata(fig,state); press_button(fig,'Export C'); response = getappdata(0,key);
       assert(response.calls==1 && isempty(response.msgbox) && numel(response.errordlg)==1);
-      assert(!isempty(strfind(response.errordlg{1},'rk4')));
+      assert(!isempty(strfind(response.errordlg{1},'double reltol, abstol and maxstep')));
       assert(strcmp(fileread(protected),sentinel));
       assert(isequaln(evalin('base','ob_last_export'),info));
     endfor
