@@ -1,3 +1,16 @@
+Octave Blocks 1.1.0 (in development)
+
+- Multiport Switch supports grouped numeric indices. The sim command
+  checks DiagnosticForDefault at recorded output times for root and
+  virtual models. Use None to retain silent default routing.
+- Rate Transition accepts OctaveInputSampleTime = auto for inference
+  through Gain, Sum and Product. The default -1 retains the native hold.
+  Correct unprotected continuous transfers into Integrators and mixed
+  continuous arithmetic under ode4 and ode45. Scopes retain the output
+  clock. See doc/MULTIRATE.md for the scheduling limits.
+- Reuse validated rates during editor selection, batch signal lookups
+  and avoid repeated display-name scans when building simulation logs.
+
 Octave Blocks 1.0.0
 
 The first stable release. doc/API.md marks the 1.x public API stable; the

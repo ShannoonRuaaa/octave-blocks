@@ -56,7 +56,7 @@ all 304 cases match, including Simulink's default `compatibility` trigger
 state. Further producers record continuous controls and crossings under
 ode45/ode15s, multiple outputs, inner clocks, Outport timing
 (`reference_ob_conditional_outputs.m`: 7 traces and 27 parameter probes) and
-the shared benchmarks; `test_ob_simulink_extended` matches all 78 cases,
+the shared benchmarks; `test_ob_simulink_extended` covers 88 recorded cases,
 including unprotected Rate Transition inputs under ode4 and ode45. See
 [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-references).
 
