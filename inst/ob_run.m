@@ -99,8 +99,12 @@ function result = ob_run (model, t, options = struct ())
   runtime = ob_runtime_init (model, t(1), options);
   values = cell (numel (t), numel (runtime.model.blocks));
   values(1, :) = runtime.current;
+  % ob_runtime_step's engine call, with this loop's guarantee that nothing
+  % changes the context between steps: a step may then reuse the previous
+  % output evaluation as its first RK4 stage (ob_runtime_engine advance).
+  fresh = false;
   for sample = 2:numel (t)
-    runtime = ob_runtime_step (runtime, t(sample));
+    [runtime, fresh] = ob_runtime_engine ('owned-step', runtime, t(sample), fresh);
     values(sample, :) = runtime.current;
   endfor
   result = struct ('t', t(:), 'values', {values}, 'order', runtime.order, ...

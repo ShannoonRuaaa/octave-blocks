@@ -1,8 +1,13 @@
-function value = ob_runtime_engine (action, varargin)
+function [value, fresh] = ob_runtime_engine (action, varargin)
+  % FRESH is set only by 'owned-step' (ob_run's own loop); see advance.
+  fresh = false;
   switch (action)
     case 'step'
       validate_context (varargin{1});
       value = advance (varargin{:});
+    case 'owned-step'
+      validate_context (varargin{1});
+      [value, fresh] = advance (varargin{:});
     case 'init'
       value = initialize (varargin{:});
     case 'outputs'
@@ -132,7 +137,12 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
   if (embedded), runtime.major_current = runtime.current; endif
 endfunction
 
-function runtime = advance (runtime, next_time)
+function [runtime, fresh] = advance (runtime, next_time, initial_ok = false)
+  % INITIAL_OK (ob_run's loop only) states that runtime.current is unchanged
+  % from a previous call that returned FRESH = true: the program evaluation
+  % at runtime.time with runtime.states, also unchanged, and no record after
+  % it.  The public 'step' never passes it.
+  fresh = false;
   if (! isfield (runtime, 'event_memory')), runtime.event_memory = struct (); endif
   if (! isfield (runtime, 'events'))
     runtime.events = struct ('time', {}, 'path', {}, 'type', {}, 'channel', {}, ...
@@ -159,14 +169,25 @@ function runtime = advance (runtime, next_time)
     % unlearned delay shapes, the general loop below makes exactly one
     % integration to next_time and a hit whose only effects are the output
     % evaluation, the delays' right-limit records and the time update.
+    % A fresh runtime.current is the first RK4 stage's evaluation: the same
+    % program, parameters, model, time (the first segment starts exactly at
+    % runtime.time), states, left_limit and flow.  Reuse it only without
+    % External Inputs (whose integration copy of the model can differ),
+    % delays, Function blocks (user call counts) and delay outputs.
+    initial = [];
+    if (initial_ok && isempty (runtime.model.inputs) && isempty (plan.delay_blocks) ...
+        && isfield (plan, 'program') && ! any (ismember (plan.program.ops, [1 11 13 20])))
+      initial = runtime.current;
+    endif
     [runtime.states, accepted] = ob_runtime_integrate (runtime.model, runtime.edges, ...
         runtime.order, num2cell (plan.integrator_blocks), runtime.states, runtime.time, ...
-        next_time, runtime.options, runtime.event_memory, plan);
+        next_time, runtime.options, runtime.event_memory, plan, initial);
     runtime.integration_steps += accepted;
     if (isfield (plan, 'program'))
       % ob_runtime_eval's own program path, without its call overhead.
       runtime.current = ob_program_eval (plan.program, plan.parameters, runtime.model, ...
                                          next_time, runtime.states, false, []);
+      fresh = isempty (plan.delay_blocks);
     else
       [runtime.current, runtime.states] = ob_runtime_eval (runtime.model, runtime.edges, ...
           runtime.order, next_time, runtime.states);

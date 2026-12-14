@@ -1,4 +1,7 @@
-function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime_integrate (model, edges, order, ids, states, start_time, end_time, options, memory = struct (), plan = 'lookup')
+function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime_integrate (model, edges, order, ids, states, start_time, end_time, options, memory = struct (), plan = 'lookup', initial0 = [])
+  % INITIAL0, when given, is the evaluation at start_time with these states
+  % (plan program, left_limit false, no flow); fixed-step RK4 uses it as the
+  % first segment's first stage instead of evaluating it again.
   accepted = 0;
   if (nargout > 2)
     % Callers taking only states and steps skip building the event outputs.
@@ -84,6 +87,7 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     begin = boundaries(segment); finish = boundaries(segment + 1);
     h = finish - begin;
     initial = [];
+    if (segment == 1), initial = initial0; endif
     if (segment > 1 && ! isempty (delays))
       % An interior boundary is not an accepted hit, so only its left limit
       % has been recorded.  Record the right limit too: a discontinuity there
