@@ -14,7 +14,7 @@ The layout follows GNU Octave's [package structure](https://docs.octave.org/late
 | `tests/` | Suites, runners, reference producers/data, benchmarks and ignored artifacts |
 | `tools/` | Release packaging, image generation and editor diagnostics |
 | `ob_setup.m`, `Launch-Blocks.ps1` | Source-checkout setup and Windows launch shortcuts |
-| `.github/` | Issue and pull request templates |
+| `.github/`, `.editorconfig`, `.gitattributes` | Issue and pull request templates, CI workflows and the security policy; editor whitespace and Git line-ending settings |
 
 Installed `.m` code belongs in `inst/`; `pkg install` copies it into the
 package's installation directory. Octave reserves `src/` for native code
@@ -84,7 +84,7 @@ private helpers for regression checks and restore the path afterward.
 ## Installed package
 
 ```octave
-pkg install '/path/to/octave-blocks-0.3.0.tar.gz';
+pkg install '/path/to/octave-blocks-1.0.0.tar.gz';
 pkg load octave-blocks;
 octave_blocks();
 ```

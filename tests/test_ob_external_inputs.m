@@ -296,6 +296,33 @@ function test_ob_external_inputs ()
       checked += 1;
     endif
 
+    % A zero-after input whose last knot is a zero-crossing search origin.
+    % ob_run reads the origin as outgoing flow, where the input is already
+    % zero, so the Saturation upper guard starts below its limit and no
+    % crossing is located. The C export must read the same side.
+    clamp.blocks = struct ('type', {'Inport', 'Saturation', 'Integrator', 'Scope'}, ...
+                           'value', {1, [-1 1], 0, []}, ...
+                           'name', {'u', 'Clamp', 'x', 'Scope'}, ...
+                           'x', {0.12, 0.35, 0.58, 0.81}, 'y', 0.55);
+    clamp.edges = [1 2; 2 3; 3 4];
+    clamp.inputs = {ob_input_signal([0 1], [2; 4], [], 'zoh', true)};
+    grid = [0 0.5 1 1.5 2];
+    for solver = {'rk4', 'ode45'}
+      options = struct ('solver', solver{1}, 'zero_crossings', true, 'maxstep', 0.1);
+      native = ob_run (clamp, grid, options);
+      assert (isempty (native.events), sprintf ('%s: zero-after origin gave an event', solver{1}));
+      assert (ob_scope_data(native, 2)', [1 1 1 0 0], 1e-12);
+      assert (ob_scope_data(native, 3)', [0 0.5 1 1 1], 1e-9);
+      checked += 1;
+      if (accelerate)
+        compiled = ob_accelerate (clamp, grid, options);
+        assert (isempty (compiled.events), sprintf ('%s: C zero-after origin gave an event', solver{1}));
+        assert (ob_scope_data(compiled, 2), ob_scope_data(native, 2), 1e-12);
+        assert (ob_scope_data(compiled, 3), ob_scope_data(native, 3), 1e-9);
+        checked += 1;
+      endif
+    endfor
+
     % A repeated timestamp represents a jump. The incoming and outgoing
     % ramps have different endpoints, even when a requested time skips it.
     set_param ('sampled/F', 'SampleTime', '0', 'Interpolate', 'on', ...

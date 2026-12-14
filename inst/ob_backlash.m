@@ -18,6 +18,11 @@ function model = ob_backlash (width = 1, initial_output = 0, Ts = 0, offset = 0)
 %   nonscalar they must have identical shapes. For a vector or matrix
 %   signal with scalar WIDTH, supply an INITIAL_OUTPUT of the signal shape
 %   so the Unit Delay has the correct size before the first sample.
+%   A nonscalar WIDTH or INITIAL_OUTPUT also fixes the signal's
+%   orientation: the input must be a scalar or have exactly that shape.
+%   Use a column such as [0; 0.5; 1] for a column signal (an ob_mux
+%   output). A row WIDTH with a column input broadcasts to a matrix and
+%   stops the run at the internal Unit Delay.
 %
 %   With an inherited rate the play state advances once per ob_run output
 %   (or integration) step, like Simulink under a fixed-step solver at that
@@ -33,7 +38,8 @@ function model = ob_backlash (width = 1, initial_output = 0, Ts = 0, offset = 0)
 %
 %   Inputs (all optional):
 %     width           total play width, a nonnegative scalar or vector (default 1)
-%     initial_output  starting output y_prev (default 0)
+%     initial_output  starting play state y_prev; with a scalar WIDTH its
+%                     shape fixes the signal shape (default 0)
 %     Ts              sample time: 0 or -1 inherits the rate, Ts > 0
 %                     samples and holds the output (default 0)
 %     offset          sample-time offset, 0 <= offset < Ts; must be 0 when

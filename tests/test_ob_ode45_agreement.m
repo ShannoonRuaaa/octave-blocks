@@ -1,5 +1,7 @@
 function test_ob_ode45_agreement (solver = 'ode45')
   % Pass 'ode15s' for the stiff suite, which also needs SUNDIALS development files.
+  % Without them it prints a SKIPPED line and returns, or fails when the
+  % environment variable OB_REQUIRE_IDA is set to anything but 0.
   % Interpreted, exported C and accelerated ode45 agree on this Octave
   % version. The interpreter always runs ob_dormand_prince (Octave 11.3's
   % ode45 algorithm), so this holds whatever ode45 the installed Octave has;
@@ -10,18 +12,23 @@ function test_ob_ode45_agreement (solver = 'ode45')
   test_path_cleanup = ob_test_setup ();
   models = cases ();
   if (strcmp (solver, 'ode15s'))
+    reason = '';
     if (! ob_ode15s_available ())
-      printf ('Skipping ode15s agreement (Octave lacks IDA)\n');
-      return;
-    endif
-    % Distribution builds may have the runtime library without development headers.
-    if (! ispc ())
+      reason = 'this Octave lacks SUNDIALS IDA';
+    elseif (! ispc ())
+      % Distribution builds may have the runtime library without development headers.
       cc = strtrim (mkoctfile ('-p', 'CC'));
-      command = sprintf ('"%s" -E -x c -include ida/ida.h - </dev/null >/dev/null 2>&1', cc);
-      if (system (command) != 0)
-        printf ('Skipping ode15s agreement (IDA headers unavailable)\n');
-        return;
+      command = sprintf ('"%s" %s -E -x c -include ida/ida.h - </dev/null >/dev/null 2>&1', cc, host_flags ().cflags);
+      if (system (command) != 0), reason = 'the SUNDIALS IDA headers are unavailable'; endif
+    endif
+    if (! isempty (reason))
+      % A gate sets OB_REQUIRE_IDA (tests/Run-Tests.ps1), so this cannot pass silently.
+      if (! any (strcmp (getenv ('OB_REQUIRE_IDA'), {'', '0'})))
+        error ('test_ob_ode45_agreement:NoIDA', ...
+               'test_ob_ode45_agreement: OB_REQUIRE_IDA is set, but the ode15s agreement cannot run: %s', reason);
       endif
+      printf ('SKIPPED: ode15s agreement did not run (%s); set OB_REQUIRE_IDA=1 to make this an error\n', reason);
+      return;
     endif
     for k = 1:numel (models)
       models(k).options.solver = solver;
@@ -172,14 +179,35 @@ function list = cases ()
 endfunction
 
 function compile_model (compiler, source, binary, libraries, mode)
-  build = @(flags) sprintf ('"%s" -std=c99 -O2 -Wall -Wextra -Werror %s "%s" %s -lm -o "%s"', ...
-                            compiler, mode, source, strjoin (flags), binary);
+  host = host_flags ();
+  build = @(flags) sprintf ('"%s" -std=c99 -O2 -Wall -Wextra -Werror %s %s "%s" %s %s -lm -o "%s"', ...
+                            compiler, host.cflags, mode, source, strjoin (flags), host.libs, binary);
   flags = libraries;
   [status, output] = system (build (flags));
   if (status && any (strcmp (flags, '-lsundials_core')))
     [status, output] = system (build (flags(! strcmp (flags, '-lsundials_core'))));
   endif
   assert (status == 0, '%s: C compilation failed:\n%s', source, output);
+endfunction
+
+% Host flags for standalone SUNDIALS builds (doc/CODEGEN.md, "Stiff ode15s
+% export"). Ubuntu's SUNDIALS is built with MPI: its headers include
+% <mpi.h> and the objects need the MPI library, so add the flags of the MPI
+% compiler wrapper. The accelerator links into Octave, which already has them.
+function host = host_flags ()
+  host = struct ('cflags', '', 'libs', '');
+  if (ispc ()), return; endif
+  host.cflags = strtrim (mkoctfile ('-p', 'CPPFLAGS'));
+  cc = strtrim (mkoctfile ('-p', 'CC'));
+  [~, defines] = system (sprintf ('"%s" %s -dM -E -x c -include sundials/sundials_config.h - </dev/null 2>/dev/null', cc, host.cflags));
+  if (isempty (regexp (defines, '#define SUNDIALS_MPI_ENABLED 1', 'once'))), return; endif
+  [status, cflags] = system ('mpicc --showme:compile 2>/dev/null');
+  [status_libs, libs] = system ('mpicc --showme:link 2>/dev/null');
+  if (status || status_libs)
+    error ('test_ob_ode45_agreement: SUNDIALS is built with MPI, but mpicc --showme cannot give its flags');
+  endif
+  host.cflags = strtrim ([host.cflags ' ' strtrim(cflags)]);
+  host.libs = strtrim (libs);
 endfunction
 
 function check_retry (folder, compiler, options)

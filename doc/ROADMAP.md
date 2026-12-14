@@ -1,12 +1,49 @@
 # Road to 1.0
 
-Status: **draft**, reviewed 2026-11-24. Current version: 0.3.0 (tagged
-`v0.3.0`; earlier tags are `v0.2.0-preview.1` and `v0.2.1-preview.1`).
+Status: **release in preparation**, reviewed 2026-12-14. The tag before
+1.0.0 is `v0.9.0`, the
+[0.9.0 release candidate](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v0.9.0)
+(earlier tags are `v0.3.0`, `v0.2.1-preview.1` and `v0.2.0-preview.1`).
+`DESCRIPTION` and [NEWS](../NEWS) say 1.0.0, which is tagged on the commit
+after its gate ([RELEASING.md](RELEASING.md)).
 
-The reviewed [release preparation proposal](archive/V1_PROPOSAL_REVIEW.md) adds a
-schema guard, API inventory and verification helpers. Those development
-changes are not fully tested and will be verified on another machine;
-milestones below still require their complete acceptance evidence.
+**Exception to the 0.9.0 code freeze.** The plan below accepted only bug and
+documentation fixes after 0.9.0. By maintainer decision, 1.0.0 is instead
+released from the development line that continued after the `v0.9.0` tag,
+so it also ships features added after the freeze:
+
+- sampled Discrete FIR (`ob_discrete_fir` and the
+  `Discrete/Discrete FIR Filter` library path) and sliding moving-average
+  (`ob_moving_average`) builders, with per-channel histories, frame input
+  and time-varying coefficients, experimental in [API.md](API.md);
+- From Workspace sample times with offsets and Interpolate off, untimed
+  sequences that hold, zero or repeat after the last sample, jumps at
+  repeated timestamps, matrix samples, and sources inside virtual, enabled,
+  triggered and resettable subsystems ([INPUTS.md](INPUTS.md));
+- continuous states, continuous Reset ports and enabled, triggered,
+  combined or resettable children inside resettable subsystems
+  ([CONDITIONAL.md](CONDITIONAL.md#resettable-subsystems));
+- adaptive `ode45` C export and acceleration for conditional and event
+  models, and `ode15s` C export and acceleration through SUNDIALS IDA,
+  tested on Windows with SUNDIALS 7
+  ([CODEGEN.md](CODEGEN.md#stiff-ode15s-export));
+- per-channel Backlash widths, with a sampled Backlash output that is zero
+  before its first hit, and single-input MinMax and logical reductions in
+  Octave, standalone C and the accelerator;
+- Inport and Outport renumbering that moves shape declarations, output
+  policies and saved root datasets with the port blocks, while parent wires
+  stay on their numbered sockets; deleting a port removes its parent
+  connections and shifts later sockets down.
+
+These are new simulation semantics, beyond the original 1.0 scope below.
+Apart from the experimental FIR builders, they carry the same promises as
+the rest of 1.0 once the release gate passes on the release commit. The
+Discrete FIR and moving-average results are checked against Octave's
+`filter`, strict C99 and the accelerator, not against recorded Simulink
+traces ([COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md)). The release line is
+tagged before it reaches `main` and is then merged into `main` without
+squashing or rebasing, so the tag stays in `main`'s history
+([RELEASING.md](RELEASING.md)).
 
 1.0 is a stable, installable and honestly documented release of the
 capability subset that exists today, plus a few thin mappings onto
@@ -16,7 +53,7 @@ primitives that are already verified. It promises:
   result structures users script against are documented and frozen, with a
   deprecation rule.
 - **Readable models.** A model saved by 1.0 loads in every later 1.x release,
-  and files from 0.2.x and 0.3.0 load through a tested migration.
+  and files from 0.2.x, 0.3.0 and 0.9.0 load through a tested migration.
 - **Stable results.** Within 1.x, the default results of a supported model
   change only for a documented bug fix named in [NEWS](../NEWS). New numerical
   behaviour ships as an opt-in.
@@ -28,24 +65,28 @@ primitives that are already verified. It promises:
 - **Recorded evidence.** One all-pass gate manifest, bound to the commit just
   before the tag, is committed in the release tree.
 
-1.0 does **not** mean full Simulink parity, and it adds no new simulation
-semantics. Every remaining gap stays in
-[COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md), the detailed ledger, and on
-one user-facing limitations page.
+1.0 does **not** mean full Simulink parity. Apart from the post-0.9.0
+features listed at the top of this file, it adds no new simulation
+semantics; later semantics ship in 1.x minor releases. Every remaining gap
+stays in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md), the detailed
+ledger, and on one user-facing limitations page.
 
-**Current evidence.** On 2026-11-22 all 21 stages of `tests/Run-Tests.ps1`
-passed on the Windows 11 desktop test machine at commit `b54eddc`, but across
-three separate runs, and that evidence is not committed. The committed
-[tests/validation/pr4/README.md](../tests/validation/pr4/README.md) covers 20
-stages across two runs. The 0.3.0 entries in [VALIDATION.md](VALIDATION.md)
-were run in `octave-cli` rather than through a full `Run-Tests.ps1` run.
+**Current evidence.** The last complete gate (23 Windows stages and 21
+Linux stages, 2026-11-30) ran on `76e2c22`. It is recorded in
+`tests/validation/v1.0.0/`, but that commit is no longer the release
+source. The only later entries in [VALIDATION.md](VALIDATION.md), dated
+2026-12-13, add Simulink traces for per-channel Backlash and single-input
+reductions; they are not a gate. Open release criteria: one uninterrupted
+gate on the 1.0.0 release commit, the 1.0.0 fixture re-save with the
+coverage the 0.9.0 set lacks, and passing CI runs for the commits `v0.9.0`
+and `v1.0.0` point at, linked from VALIDATION.md.
 
 ## Release criteria
 
-In this first draft, `[x]` means implemented, with the implementing document
-or file linked; the 0.3.0 gate manifest re-confirms each one with run
-evidence. `[ ]` items in this section block the release. Each has an
-acceptance criterion and a size (S/M/L/XL).
+`[x]` means implemented, with the implementing document or file linked;
+the 1.0.0 gate manifest re-confirms each one with run evidence. `[ ]` items
+in this section block the release. Each has an acceptance criterion and a
+size (S/M/L/XL).
 
 ### Validation and evidence
 
@@ -81,13 +122,17 @@ acceptance criterion and a size (S/M/L/XL).
   the manifest, refuses to run while that variable is set, hashes
   `tests/reference/*.json`, and every release-criterion test except the
   smoke test runs in a stage (`Test-Launcher.ps1` as the `launcher` stage).
-  Open: the gate itself, on the 1.0.0 commit.
+  Open: the gate itself, on the 1.0.0 release commit of the post-freeze
+  line. `tests/validation/v1.0.0/` currently holds the 2026-11-30 gate of
+  `76e2c22`, which is no longer the release source; the R+1 commit replaces
+  its contents with the new manifest.
 - [x] Performance claims (remeasured 2026-11-30 in
   [CODEGEN.md](CODEGEN.md#accelerated-simulation) with
   `tests/benchmarks/accelerator-20261130/`; RUNTIME_PERFORMANCE.md is archived
   and the older VALIDATION.md figures are marked superseded). Acceptance: every speed or timing figure in
   [CODEGEN.md](CODEGEN.md), [VALIDATION.md](VALIDATION.md) and
-  [RUNTIME_PERFORMANCE.md](archive/RUNTIME_PERFORMANCE.md) (for example 2.74x
+  [RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md)
+  (for example 2.74x
   interpreted, 66–261x accelerated, the warm-call timings) is remeasured with
   the committed benchmark scripts, at least 5 repetitions with the median
   reported and the CPU, OS, Octave and compiler recorded in JSON under
@@ -148,18 +193,21 @@ acceptance criterion and a size (S/M/L/XL).
   `tests/smoke_release.m` and the headless api and builders suites on every
   pull request to main. `OB_SKIP_ACCELERATOR` is set unless the Linux
   accelerator criterion passed, and every suite in those stages honours it
-  (today only `test_ob_routing_builders` reads it; `test_ob_nonlinear_builders`
+  (today `test_ob_routing_builders`, `test_ob_discrete_blocks`,
+  `test_ob_external_inputs` and `test_ob_ode45_agreement` read it; `test_ob_nonlinear_builders`
   and `test_ob_simulink_api` run accelerated cases unconditionally). A passing run on the 0.9.0 and 1.0.0 tag
   commits is linked from [VALIDATION.md](VALIDATION.md); making it a required
-  check is recommended. Today `.github/` holds only issue and pull request
-  templates. **M–L**
+  check is recommended. **M–L**
 
   Status: `.github/workflows/ci.yml` (PR #14, extended on the 1.0 candidate)
   runs `smoke_release.m`, the contract suites and the headless api and
   builders suites in the pinned `ghcr.io/gnu-octave/octave:11.3.0` image on
   every pull request to main, with the accelerated cases enabled (the Linux
-  accelerator criterion passes). Open: passing runs on the 0.9.0 and 1.0.0
-  tag commits, linked from VALIDATION.md.
+  accelerator criterion passes). The workflow runs on pushes to `main`,
+  `codex/**` and `release/**` branches and to `v*` tags, on pull requests to
+  `main` and on manual dispatch. Open: passing runs for the commits `v0.9.0`
+  and `v1.0.0` point at (the `v1.0.0` tag push starts one; `v0.9.0` needs a
+  `workflow_dispatch` run on that tag), linked from VALIDATION.md.
 - [x] macOS decision (unverified, stated in `DESCRIPTION`, the README and
   [LIMITATIONS.md](LIMITATIONS.md)). Acceptance: a recorded passing smoke run on macOS, or
   `DESCRIPTION` `SystemRequirements`, the README and the limitations page
@@ -182,8 +230,8 @@ acceptance criterion and a size (S/M/L/XL).
   `new_system`, unloads, and checks that the API is gone.
 - [x] Accelerator diagnostics. Writable-cache fallback and actionable load
   errors are implemented
-  ([PROJECT_REVIEW_20261122.md](archive/PROJECT_REVIEW_20261122.md), follow-up
-  resolution).
+  ([PROJECT_REVIEW_20261122.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PROJECT_REVIEW_20261122.md),
+  follow-up resolution).
 - [x] Editor-stage preflight. `tests/Test-Editor.ps1` fails with an
   explanation in session 0 or before Octave's first-run wizard instead of
   hanging ([tests/README.md](../tests/README.md)).
@@ -201,17 +249,18 @@ acceptance criterion and a size (S/M/L/XL).
 
 - [x] Models are validated before loading or saving. An invalid file leaves
   the current diagram intact, and saving writes a temporary file and renames
-  it ([RELEASE_PLAN.md](archive/RELEASE_PLAN.md); `inst/ob_save_model.m`).
+  it ([RELEASE_PLAN.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RELEASE_PLAN.md);
+  `inst/ob_save_model.m`).
 - [ ] Versioned model files. Acceptance:
   - `ob_save_model` writes `format_version`. `ob_load_model` migrates files
     without the field and rejects newer ones with an identified error.
   - Fixtures under `tests/fixtures/models/`: editor models saved by
     `v0.2.0-preview.1`; editor, conditional, multirate and `ode45` models saved
     by `v0.2.1-preview.1`; the same set plus command-API models (via
-    `save_system`) saved by 0.3.0; and a set saved by the 0.9.0 release
-    candidate covering every shipped 1.0 target, a discrete-only model, an
-    `ode15s` model and command-API solver settings that substitute a solver,
-    re-saved by 1.0.0 as the reference for 1.x.
+    `save_system`) saved by 0.3.0; a set saved by the 0.9.0 release
+    candidate (the 0.3.0 models); and a 1.0.0 set covering every shipped 1.0
+    target, a discrete-only model, an `ode15s` model and command-API solver
+    settings that substitute a solver, as the reference for 1.x.
   - Each fixture stores the outputs its saving release computed. A test
     reloads every fixture with the current release and compares the maximum
     elementwise difference against 1e-12·max(1,|y|) for rk4 and discrete
@@ -225,7 +274,11 @@ acceptance criterion and a size (S/M/L/XL).
   Status: `format_version` and the guarded loader (PR #14), and fixtures from
   `v0.2.0-preview.1`, `v0.2.1-preview.1` and 0.3.0 with their outputs,
   reproduced exactly by `test_ob_model_fixtures` (release-contract stage).
-  Open: the 0.9.0 release-candidate set and its 1.0.0 re-save.
+  The 0.9.0 set (`tests/fixtures/models/0.9.0`, saved from `7c9c534`)
+  repeats the 0.3.0 models only. Open: the 1.0.0 set as the 1.x
+  reference, with the coverage required above (the 1.0 targets, a
+  discrete-only model, an `ode15s` model and a solver substitution), which
+  the 0.9.0 set lacks.
 - [x] Frozen public API. Acceptance:
   - `doc/API.md` marks every function in `inst/`, `inst/simulink/` and
     `inst/examples/` as stable or experimental.
@@ -361,7 +414,10 @@ acceptance criterion and a size (S/M/L/XL).
   Status: NEWS is the single changelog with the corrected labels,
   RELEASING.md states both policies, and v0.2.0-preview.1, v0.2.1-preview.1
   and 0.3.0 (published 2026-11-30) each carry their archives and
-  `SHA256SUMS.txt`; the README install instructions name the 0.3.0 tarball.
+  `SHA256SUMS.txt`; the 0.9.0 candidate's README linked its archives. The
+  README install instructions name `octave-blocks-1.0.0.tar.gz` at
+  `https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/`;
+  the links work once v1.0.0 is published with its archives.
 
   **S**
 
@@ -439,25 +495,40 @@ orders it before 1.0.0. Full gates run on the desktop test machine only.
    a fresh clone on the desktop test machine, run `tests/smoke_release.m` on
    Windows and Linux against the candidate tarball, re-run the fixture loads,
    and save the 0.9.0 fixture set.
-5. **1.0.0.** Bump the version and write the NEWS heading. Run the gate at
-   the commit just before the tag and commit its manifest under
-   `tests/validation/v1.0.0/`, as in the gate criterion. Build the release
-   tarball with `tools/Package-Release.ps1`, run the package and smoke tests
-   against it, re-save the fixtures as the 1.x reference set, then tag and
-   publish it with `SHA256SUMS.txt`.
+   **Exception (maintainer decision, 2026-12):** the freeze was lifted for
+   1.0.0. Features added after the `v0.9.0` tag ship in 1.0.0 (listed at
+   the top of this file), so the 0.9.0 smoke runs and fixture loads do not
+   cover 1.0.0; only the 1.0.0 gate below does.
+5. **1.0.0.** Released from the post-freeze line on branch `release/1.0.0`.
+   The preparation commits set the version and date, write the NEWS heading
+   with the features added after 0.9.0 and fix the release docs. The 1.0.0
+   fixture set is then saved with that code on the desktop test machine and
+   committed as R, which changes only `tests/fixtures/models/`. Run the full
+   gate on R from a fresh clone, build the archives from R with
+   `tools/Package-Release.ps1`, and run the package and smoke tests against
+   that tarball on Windows and Linux. Commit the evidence as R+1 under
+   `tests/validation/v1.0.0/`, as in the gate criterion, and tag R+1
+   `v1.0.0`. Publish the archives built from R with `SHA256SUMS.txt`;
+   `tests/validation` is `export-ignore`, so they have the same files as the
+   tag's archive. Then merge the line into `main` without squashing or
+   rebasing ([RELEASING.md](RELEASING.md)).
 
 ## After 1.0
 
 The "Next acceptance milestones" in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md)
 and sections 2–5 of "Next work" in
-[PROJECT_REVIEW_20261122.md](archive/PROJECT_REVIEW_20261122.md) continue as post-1.0
-tracks. All items below are additive in a 1.x release unless noted.
+[PROJECT_REVIEW_20261122.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PROJECT_REVIEW_20261122.md)
+continue as post-1.0 tracks. All items below are additive in a 1.x release
+unless noted.
 
 - Further library mappings: Discrete Filter, Discrete Zero-Pole, Transfer Fcn
-  First Order and Lead or Lag, Discrete FIR, Moving Average, Discrete
-  Derivative, Bias, Unary Minus, Rounding, Compare To Constant/Zero, Sum and
-  Product of Elements, and extra Math Function operators. Each needs its own
-  traces.
+  First Order and Lead or Lag, Moving Average, Discrete Derivative, Bias,
+  Unary Minus, Rounding, Compare To Constant/Zero, Sum and Product of
+  Elements, and extra Math Function operators. Each needs its own traces.
+- Simulink traces for the experimental Discrete FIR Filter mapping and the
+  `ob_discrete_fir` and `ob_moving_average` builders before they become
+  stable, plus exponential averaging, frame-size inference and variable tap
+  counts.
 - Sources: Random Number, Band-Limited White Noise, Repeating Sequence, Signal
   Generator, Derivative, Digital Clock and sample-based Sine Wave. Some depend
   on solver step semantics.
@@ -465,8 +536,7 @@ tracks. All items below are additive in a 1.x release unless noted.
   Multiport Switch
   execution-time diagnostics, enumerated indices and NaN controls, Integrator
   Second-Order options and its Limited variant, zero or per-element Transport
-  Delay times, and signal-width inference. Most are rejected today, mostly
-  without error identifiers (identifiers are a 1.0 criterion). Multiport
+  Delay times, and signal-width inference. Most are rejected with identified errors. Multiport
   Switch `DiagnosticForDefault` Warning/Error is checked by `sim` after
   execution on recorded samples in root and virtual diagrams. Signal
   widths are declared and `sim` reports a mismatch.
@@ -489,17 +559,17 @@ tracks. All items below are additive in a 1.x release unless noted.
 - General zero crossings for Abs, Relational and Function outputs, and
   multiple or tangential crossing policies. These would change the results of
   existing models, so they ship as opt-ins.
-- Adaptive solver continuity, Refine output and adaptive
-  conditional/event C. The current restart-at-output behaviour is documented
-  and deterministic.
-- Accelerator and C coverage: `ode15s` acceleration; `ode45`, user-Function
-  callbacks, Transport Delay and Limited Integrator in models that need the
-  typed exporter; broader Function and multi-output signatures in C; build
-  system integration. `'auto'` falls back for these today.
+- Adaptive solver continuity and Refine output. The current
+  restart-at-output behaviour is documented and deterministic.
+- Accelerator and C coverage: user-Function callbacks, Transport Delay
+  and Limited Integrator in models that need the typed exporter; `ode15s`
+  C beyond the tested Windows SUNDIALS 7 toolchain; broader Function and
+  multi-output signatures in C; build system integration. `'auto'` falls
+  back for these today.
 - Function-call subsystems, atomic subsystems with feedthrough scheduling and
-  state-broken feedback across atomic boundaries, continuous and nested
-  resettable subsystems, vector enable/trigger controls, and If/Switch
-  Case/For Each/Merge. All are new execution semantics.
+  state-broken feedback across atomic boundaries, Reset ports combined with
+  Enable or Trigger ports on one subsystem, vector enable/trigger controls,
+  and If/Switch Case/For Each/Merge. All are new execution semantics.
 - Algebraic loops: broader loop blocks, atomic hierarchy analysis,
   sparse/analytic Jacobians and large-loop performance. The current smooth
   fixed-shape solver and its diagnostics are the 1.x contract.
@@ -530,6 +600,9 @@ tracks. All items below are additive in a 1.x release unless noted.
 - Texinfo help and `%!` BIST blocks in `inst/`. Plain help text meets the 1.0
   bar.
 - Evidence gaps that need the licensed MATLAB machine or extra toolboxes:
+  a scalar-width sampled Backlash trace with nonzero InitialOutput and a
+  SampleTime offset (`backlash_y0_ts_offset` in
+  `tests/reference/reference_ob_nonlinear_builders.m`);
   live traces for variable-step combined or nested continuous controls and
   resettable subsystems; multirate traces for offsets, first hits,
   disable/re-enable, reset and coincident events; MATLAB
@@ -547,9 +620,12 @@ tracks. All items below are additive in a 1.x release unless noted.
   and the C emitter assume, so they are a 2.x line.
 - Stateflow, Simscape, toolbox libraries, model reference and variant
   subsystems. These are separate products.
-- Implicit DAEs and mass matrices in 1.x. A stiff/DAE solver library backend
-  (for example SUNDIALS) needs its own licensing review and is at most a
-  research item; `ode15s` on explicit ODEs is the 1.x ceiling.
+- Implicit DAEs and mass matrices in 1.x. Exported and accelerated `ode15s`
+  models link a separately installed SUNDIALS IDA library (BSD-3-Clause,
+  compatible with GPL-3.0-or-later, and not bundled; see
+  [LICENSING.md](LICENSING.md)) only to solve explicit ODEs as residuals.
+  `ode15s` on explicit ODEs is the 1.x ceiling, and general DAEs remain a
+  research item.
 - Multitasking, asynchronous scheduling and preemption. Deterministic
   single-tasking execution is a design property.
 - Deployment targets, SIL/PIL/external modes, Rapid Accelerator, standalone
@@ -569,3 +645,7 @@ revision, or a committed manifest) and link it in the note. Moving an item betwe
 1.0 targets, After 1.0 and Out of scope needs a one-line reason in the pull
 request. Keep detailed per-area status in
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md), not here.
+
+The tagged release commit may change only its `tests/validation/v<version>/`
+folder, so that release's gate and fixture boxes and its VALIDATION.md entry
+are updated in the first commit after the tag, linking the folder.

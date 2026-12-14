@@ -12,7 +12,8 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
   %           vector. Equal times encode a jump from the first row at
   %           that time to the last. Alternatively a struct s with t and
   %           values and optional shape, method, zero_after and repeat_step.
-  %           repeat_step repeats equally spaced zoh rows at that interval.
+  %           repeat_step repeats equally spaced zoh rows at that interval;
+  %           t may differ from t(1) + k*repeat_step only by rounding.
   %   values  Full, finite, real double matrix with one row per time; each
   %           row is one complete sample flattened in column order.
   %   shape   [rows cols] of each sample; prod (shape) must equal
@@ -22,7 +23,8 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
   %
   % Outputs:
   %   signal  Struct with fields t (column vector), values, shape (row)
-  %           and method.
+  %           and method, plus zero_after (only when true) and
+  %           repeat_step (only when given in the struct form).
   %
   % Example:
   %   model = ob_example ();
@@ -77,11 +79,20 @@ function signal = ob_input_signal (t, values = [], shape = [], method = 'zoh', z
   if (zero_after), signal.zero_after = true; endif
   if (repeating)
     step = input.repeat_step;
-    if (! isnumeric (step) || ! isreal (step) || ! isscalar (step) || ! isfinite (step) ...
-        || step <= 0 || zero_after || ! strcmp (method, 'zoh') || any (intervals <= 0) ...
-        || ! isequal (t, t(1) + (0:numel(t)-1)' * double (step)))
+    uniform = false;
+    if (isnumeric (step) && isreal (step) && isscalar (step) && isfinite (step) && step > 0)
+      step = double (step);
+      % Same per-sample clock tolerance as ob_input_value, so decimal
+      % grids such as [0 .1 .2 .3] pass although 0.3 != 3*0.1. The
+      % stored times stay as given.
+      ticks = t(1) + (0:numel(t)-1)' * step;
+      scale = max (realmin (), max (abs (t(1)), max (abs (t), abs (ticks))));
+      slack = min (step / 16, 8 * eps (1) * scale);
+      uniform = all (abs (t - ticks) <= slack);
+    endif
+    if (! uniform || zero_after || ! strcmp (method, 'zoh') || any (intervals <= 0))
       error ('ob_input_signal: repeat_step needs a uniformly spaced zoh signal without zero_after');
     endif
-    signal.repeat_step = double (step);
+    signal.repeat_step = step;
   endif
 endfunction

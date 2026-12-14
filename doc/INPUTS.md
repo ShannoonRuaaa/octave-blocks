@@ -205,7 +205,11 @@ close_system ('looped', 0);
 
 For a native table, set `s = ob_input_signal ((0:2)*0.5, [2; 4; 8]);`
 and `s.repeat_step = 0.5;`. The interval must match the uniform spacing
-of the supplied rows. Repetition requires `zoh` and cannot be combined
+of the supplied rows. Each time may differ from `t(1) + k*repeat_step`
+only by rounding: at most 8 `eps` relative to the times' magnitude and
+never more than `repeat_step/16`. So `[0 .1 .2 .3]` with
+`repeat_step = 0.1` is accepted although `0.3 != 3*0.1`. The times are
+stored as given. Repetition requires `zoh` and cannot be combined
 with `zero_after`. Octave and generated C store one cycle. For direct
 native inputs, the Octave integrator limits each integration interval to
 one million repeated segments. Use a shorter output interval for faster

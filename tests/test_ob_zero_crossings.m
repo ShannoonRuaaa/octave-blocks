@@ -332,9 +332,14 @@ function test_ob_zero_crossings ()
     exported = event_options('rk4');
     info = ob_codegen(rising,source,[0 1 1],exported);
     assert (info.zero_crossings && info.event_guard_count==1);
-    stream = fopen(source,'w'); assert(stream>=0); fputs(stream,sentinel); fclose(stream);
+    % Adaptive ode45 exports zero crossings too (located at accepted steps).
     exported.solver = 'ode45';
-    assert_error (@() ob_codegen(rising,source,[0 1 1],exported), 'rk4');
+    info = ob_codegen(rising,source,[0 1 1],exported);
+    assert (info.zero_crossings && info.event_guard_count==1 && strcmp(info.solver,'ode45'));
+    % A rejected selection leaves an existing source untouched.
+    stream = fopen(source,'w'); assert(stream>=0); fputs(stream,sentinel); fclose(stream);
+    exported.maxstep = single(0.1);
+    assert_error (@() ob_codegen(rising,source,[0 1 1],exported), 'double reltol, abstol and maxstep');
     assert (strcmp (fileread(source), sentinel));
   unwind_protect_cleanup
     if (exist(file,'file')), unlink(file); endif

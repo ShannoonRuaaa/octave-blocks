@@ -10,8 +10,9 @@
   [multirate scheduling](MULTIRATE.md), [multiple outputs](MULTIOUTPUT.md).
 - [Events](ZERO_CROSSINGS.md), [algebraic systems](ALGEBRAIC.md),
   [C export](CODEGEN.md).
-- [Advanced builders](ADVANCED_EXTENSIONS.md): PID, linear systems, the 0.3.0
-  Simulink library builders and the
+- [Advanced builders](ADVANCED_EXTENSIONS.md): PID, linear systems, the
+  Simulink library builders, the experimental
+  [sampled FIR filters](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development) and the
   [linearization and analysis functions](ADVANCED_EXTENSIONS.md#linearization-and-analysis).
 - [Simulink-style command API](SIMULINK_API.md), including
   [Dataset output](SIMULINK_API.md#dataset-output).
@@ -25,18 +26,34 @@
 - [Code style](CODE_STYLE.md): Octave formatting, generated C, UI and help conventions.
 - [Public API and stability policy](API.md),
   [model file format](MODEL_FORMAT.md), [user-facing limitations](LIMITATIONS.md).
-- [Release proposal review and another-machine verification](archive/V1_PROPOSAL_REVIEW.md).
+- [Release proposal review and another-machine verification][v1-proposal].
 - [Review guide](REVIEW_GUIDE.md), [validation](VALIDATION.md),
   [release packaging](RELEASING.md).
+- [Maintaining](MAINTAINING.md): triage, labels, review order and merging
+  for contributor pull requests.
 - [Road to 1.0](ROADMAP.md): release criteria, intermediate releases and scope.
-- [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan](archive/ADVANCED_PLAN.md).
+- [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan][advanced-plan].
 - [C event runtime architecture](EVENT_CODEGEN_DEVELOPMENT.md): the typed
   event runtime behind `ob_codegen` and its regression guide.
-- [Runtime performance](archive/RUNTIME_PERFORMANCE.md), [UI performance](UI_PERFORMANCE.md),
+- [Runtime performance][runtime-performance], [UI performance](UI_PERFORMANCE.md),
   [benchmark reproduction](../tests/benchmarks/README.md).
-- Historical reviews: [optimization audit](archive/OPTIMIZATION_AUDIT.md),
-  [PR2 audit](archive/PR2_AUDIT.md), [built-ins](archive/BUILTIN_REVIEW.md),
+- Historical reviews: [optimization audit][optimization-audit],
+  [PR2 audit][pr2-audit], [built-ins][builtin-review],
   [reference evidence](REFERENCE_EVIDENCE.md),
-  [style review](archive/STYLE_REVIEW.md) (2026-11-10),
-  [reorganization review](archive/PROJECT_REVIEW_20261122.md) (2026-11-22),
-  [first release record](archive/RELEASE_PLAN.md).
+  [style review][style-review] (2026-11-10),
+  [reorganization review][project-review] (2026-11-22),
+  [first release record][release-plan].
+
+Dated audits, reviews and plans are in `doc/archive/` in the repository and
+are left out of release archives, so the links above point to the `v1.0.0`
+tag on GitHub.
+
+[v1-proposal]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/V1_PROPOSAL_REVIEW.md
+[advanced-plan]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/ADVANCED_PLAN.md
+[runtime-performance]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md
+[optimization-audit]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/OPTIMIZATION_AUDIT.md
+[pr2-audit]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PR2_AUDIT.md
+[builtin-review]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/BUILTIN_REVIEW.md
+[style-review]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/STYLE_REVIEW.md
+[project-review]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PROJECT_REVIEW_20261122.md
+[release-plan]: https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RELEASE_PLAN.md

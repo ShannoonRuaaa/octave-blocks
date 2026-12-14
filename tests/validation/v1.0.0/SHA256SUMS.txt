@@ -1,0 +1,2 @@
+238deb5b423a5c2d37e4f9a9145cd9bfef7b7f049ed25b13f1e0c0f309c349b0  octave-blocks-1.0.0.zip
+da5012f906af09edd9ad02066b1e9d8960f8a5750d9883f3bf8094d96930345f  octave-blocks-1.0.0.tar.gz
