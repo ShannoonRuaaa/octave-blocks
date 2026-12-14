@@ -1,5 +1,10 @@
 # 1.0.0 release validation
 
+**Superseded.** This record covers the earlier freeze commit `76e2c22`.
+The 1.0.0 release line adds later commits, so this is not the gate of the
+tagged release. The commit after the release gate replaces this folder
+(see doc/RELEASING.md).
+
 Release commit `76e2c22` (`76e2c223630d8f903c86607a91f764900dc81cfc`) was
 tested from fresh clones on the desktop test machine. This folder is
 committed in the next commit, which adds only this folder and is the one to

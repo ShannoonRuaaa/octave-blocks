@@ -22,6 +22,10 @@ if (-not (Test-Path -LiteralPath $cli)) { throw "Octave not found: $cli" }
 if ($env:OB_SKIP_ACCELERATOR) {
     throw "OB_SKIP_ACCELERATOR is set ('$env:OB_SKIP_ACCELERATOR'). The stage runner checks the accelerator; unset it and run again."
 }
+# The Windows Octave installer ships SUNDIALS IDA, so the ode15s checks must
+# run here: with OB_REQUIRE_IDA set, a missing IDA fails the stage instead of
+# skipping it. Only the stage processes get the variable.
+$requireIda = '1'
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
@@ -70,7 +74,14 @@ function Get-SourceHashes {
             $relative = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
             $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
         }
-    foreach ($file in @('ob_setup.m','DESCRIPTION','COPYING','LICENSE','NOTICE')) {
+    # The saved model fixtures that test_ob_model_fixtures reloads.
+    Get-ChildItem -LiteralPath (Join-Path $root 'tests/fixtures/models') -File -Recurse -Filter '*.mat' |
+        Sort-Object FullName | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
+            $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
+        }
+    # Package metadata and the load hooks pkg install runs.
+    foreach ($file in @('ob_setup.m','DESCRIPTION','COPYING','LICENSE','NOTICE','INDEX','inst/PKG_ADD','inst/PKG_DEL')) {
         $hashes[$file] = (Get-FileHash -LiteralPath (Join-Path $root $file) -Algorithm SHA256).Hash
     }
     return $hashes
@@ -79,10 +90,13 @@ $before = Get-SourceHashes
 $before | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $run 'source-hashes.json') -Encoding utf8
 $revision = & git -c "safe.directory=$($root.Replace('\','/'))" -C $root rev-parse HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Could not identify the test revision.' }
+# Recorded, not enforced: a release gate runs on a clean fresh clone (0).
+$uncommitted = @(& git -c "safe.directory=$($root.Replace('\','/'))" -C $root status --porcelain).Count
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the working tree status.' }
 $version = & $cli --version | Select-Object -First 1
 $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
-$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; OB_REQUIRE_IDA=$requireIda; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
 function Save-Manifest {
     # Write a temporary file and move it into place, retrying while a reader
@@ -112,6 +126,7 @@ while ($queue.Count -or $active.Count) {
         $start.FileName = $shell; $start.UseShellExecute = $false; $start.CreateNoWindow = $true; $start.WindowStyle = 'Hidden'
         $start.WorkingDirectory = $root; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
         foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
+        $start.Environment['OB_REQUIRE_IDA'] = $requireIda
         $process = [Diagnostics.Process]::Start($start)
         $active.Add(@{Definition=$definition; Process=$process; OutTask=$process.StandardOutput.ReadToEndAsync(); ErrTask=$process.StandardError.ReadToEndAsync(); Started=[DateTime]::UtcNow; Out=$stdout; Err=$stderr})
         Write-Output "Started $($definition.Name)"
