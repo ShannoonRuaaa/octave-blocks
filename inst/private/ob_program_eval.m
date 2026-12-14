@@ -104,7 +104,37 @@ function current = ob_program_eval (program, parameters, model, time, states, le
       endif
     elseif (op == 1)
       % External Input
-      current{id} = ob_input_value (model.inputs{blocks(id).value}, time, left_limit);
+      signal = model.inputs{blocks(id).value};
+      if (isfield (signal, 'repeat_step') || isfield (signal, 'zero_after') ...
+          || ! (isa (time, 'double') && isscalar (time) && isreal (time) && isfinite (time)))
+        current{id} = ob_input_value (signal, time, left_limit);
+      else
+        % ob_input_value's general branch for a finite real double scalar
+        % time (its check passes and lookup applies), inlined with the
+        % identical expressions; keep it in step with ob_input_value.m.
+        knots = signal.t;
+        if (time < knots(1))
+          row = signal.values(1, :);
+        elseif (time > knots(end))
+          row = signal.values(end, :);
+        else
+          knot = lookup (knots, time);
+          zoh = strcmp (signal.method, 'zoh');
+          if (knots(knot) == time)
+            if (left_limit && (zoh || isa (time, 'double')))
+              while (knot > 1 && knots(knot-1) == time), knot -= 1; endwhile
+              if (zoh && knot > 1), knot -= 1; endif
+            endif
+            row = signal.values(knot, :);
+          elseif (zoh)
+            row = signal.values(knot, :);
+          else
+            alpha = (time - knots(knot)) / (knots(knot + 1) - knots(knot));
+            row = (1 - alpha) * signal.values(knot, :) + alpha * signal.values(knot + 1, :);
+          endif
+        endif
+        current{id} = reshape (row, signal.shape);
+      endif
     elseif (op == 19)
       % Limited Integrator (ob_runtime_parameters' plan lookup).
       params = parameters{id};
