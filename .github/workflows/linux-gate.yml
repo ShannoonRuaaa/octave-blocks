@@ -1,0 +1,78 @@
+name: Linux gate
+
+# tests/run-tests-linux.sh (every stage of tests/Run-Tests.ps1 except the Qt
+# editor and the Windows launcher) in the Octave image that the release
+# preparation checks use. Start it by hand from the Actions tab, on a branch
+# of this repository or of a fork, optionally with stage names.
+on:
+  workflow_dispatch:
+    inputs:
+      stages:
+        description: 'Stage names separated by spaces, for example "c-codegen package" (empty: all)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  linux-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      # Same image and digest as the linux-smoke job in ci.yml.
+      image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
+    defaults:
+      run:
+        shell: bash
+    env:
+      GATE: /tmp/ob-gate
+      STAGES: ${{ inputs.stages }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the stage names and record ode15s support
+        run: |
+          set -euo pipefail
+          allowed='^[a-z0-9 -]*$'
+          if [[ ! "$STAGES" =~ $allowed ]]; then
+            echo "::error::Stage names contain only lowercase letters, digits and hyphens."
+            exit 1
+          fi
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ida=$(octave-cli --quiet --no-window-system --eval "try, f = __octave_config_info__ ('build_features'); printf ('%d', f.SUNDIALS_IDA && f.SUNDIALS_NVECSERIAL); catch, printf ('unknown'); end_try_catch")
+          echo "SUNDIALS IDA for ode15s: $ida" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ida" != 1 ]; then
+            echo "::warning title=ode15s unavailable::This Octave lacks SUNDIALS IDA, so suites with ode15s cases stop with ob_run:ode15sUnavailable (tests/README.md)."
+          fi
+      - name: Run tests/run-tests-linux.sh
+        # STAGES is split into stage names on purpose; the runner exits
+        # non-zero when a selected stage fails.
+        run: bash tests/run-tests-linux.sh "$GITHUB_WORKSPACE" "$GATE" "$(nproc)" $STAGES
+      - name: Show the end of each failed stage log
+        if: failure()
+        run: |
+          [ -f "$GATE/summary.txt" ] || exit 0
+          awk '$2 != "exit=0" {print $1}' "$GATE/summary.txt" | while read -r stage; do
+            echo "::group::$stage (last 200 lines)"
+            tail -n 200 "$GATE/$stage.log"
+            echo "::endgroup::"
+          done
+      - name: Summarize the stages
+        if: always()
+        run: |
+          {
+            echo '### Linux gate'
+            echo '```'
+            if [ -f "$GATE/summary.txt" ]; then sort "$GATE/summary.txt"; else echo 'No stage finished.'; fi
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux-gate
+          path: |
+            /tmp/ob-gate/*.log
+            /tmp/ob-gate/summary.txt
+            /tmp/ob-gate/environment.txt
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Known limitations
+    url: https://github.com/ShannoonRuaaa/octave-blocks/blob/main/doc/LIMITATIONS.md
+    about: Check whether a block, option or platform is a documented limitation before reporting it.
+  - name: Simulink compatibility gaps
+    url: https://github.com/ShannoonRuaaa/octave-blocks/blob/main/doc/COMPATIBILITY_GAPS.md
+    about: Unsupported Simulink behavior and planned work.
+  - name: User guide
+    url: https://github.com/ShannoonRuaaa/octave-blocks/blob/main/doc/USER_GUIDE.md
+    about: Installation, a first model, editor controls and examples.
+  - name: GNU Octave community
+    url: https://octave.discourse.group/
+    about: Questions about GNU Octave itself rather than Octave Blocks.

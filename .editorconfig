@@ -1,0 +1,35 @@
+# Editor settings for the conventions in doc/CODE_STYLE.md; see
+# https://editorconfig.org. CI checks the changed lines of a pull request
+# with git diff --check.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{m,sh,yml,yaml,md}]
+indent_size = 2
+
+[*.ps1]
+indent_size = 4
+
+# Recorded references, benchmark results and gate manifests are written by
+# their producers, some as one line without a final newline.
+[*.json]
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+
+# License texts are verbatim copies.
+[{COPYING,LICENSE,LICENSES/**,doc/LICENSES/**}]
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+
+# Model fixtures and images.
+[*.{mat,png,jpg,zip}]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset

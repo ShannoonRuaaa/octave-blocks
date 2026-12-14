@@ -40,10 +40,30 @@ names, matching filenames and declarations, reachable help, and agreement
 between `inst/`, its examples and opt-in wrappers, `INDEX` and `Contents.m`.
 
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
-skip the accelerated comparisons in `test_ob_routing_builders` (for machines
+skip the accelerated comparisons in `test_ob_routing_builders`,
+`test_ob_discrete_blocks`, `test_ob_external_inputs` and
+`test_ob_ode45_agreement` (for machines
 where compiled MEX files cannot load, such as under Windows Smart App
 Control). The suite prints each skipped case and counts fewer checks; a full
 gate run must leave the variable unset.
+
+## Contributor quick check
+
+`ob_quick_check` runs headless suites in one Octave process on any
+platform, without PowerShell. After `ob_setup ('tests')`,
+`ob_quick_check ()` runs the suites that need no C compiler, no SUNDIALS
+IDA and no Qt window; CI runs the same set. `ob_quick_check ('engine', 'api')`
+runs Octave stages read from `Run-Tests.ps1`, `ob_quick_check ('all')` runs
+every Octave stage, and `ob_quick_check ('list')` prints the stages and
+their suites. A suite that stops with `ob_run:ode15sUnavailable`, or with
+`octave_blocks:accelerate_unavailable` when no compiler was found, is
+reported as incomplete, not passed. After its summary the function raises
+an error if a suite failed. It does not run the C99 export, package,
+launcher or editor stages, writes no manifest and does not replace either
+gate runner. Keep suites that need `ode15s`, compile C, use the accelerator
+or open a figure out of its `quick_suites` list; `test_ob_model_fixtures`
+stays in it because it prints a `SKIPPED` line for its `ode15s` fixture
+where SUNDIALS IDA is missing.
 
 ## Release preparation checks
 
@@ -60,7 +80,7 @@ and mkoctfile on PATH, without `ob_setup` or an existing loaded package:
 
 ```octave
 addpath ('tests');
-report = smoke_release ('/absolute/path/octave-blocks-0.3.0.tar.gz');
+report = smoke_release ('/absolute/path/octave-blocks-1.0.0.tar.gz');
 ```
 
 It isolates the package prefix and both package registries, compares RK4
@@ -72,7 +92,7 @@ report and generated files remain in a new `tests/.artifacts/` directory
 `OB_SKIP_ACCELERATOR` skips MEX checks without claiming fallback was tested.
 A successful smoke check with skips is not a full backend pass. The complete
 release gates and another-machine run remain required before a release claim;
-see [the review plan](../doc/archive/V1_PROPOSAL_REVIEW.md).
+see [the review plan](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/V1_PROPOSAL_REVIEW.md).
 
 On Linux, `tests/run-tests-linux.sh REPO OUTDIR [JOBS] [STAGE...]` runs the
 same Octave stages, ports the strict C99 stages and the package check to
@@ -83,7 +103,11 @@ install `libsundials-dev`, `libsuitesparse-dev` and `mpi-default-dev`
 (Ubuntu's SUNDIALS headers include `<mpi.h>`), then run configure with
 `CPPFLAGS=-I/usr/lib/x86_64-linux-gnu/openmpi/include`. Its summary must list
 the SUNDIALS IDA, NVECTOR and SUNLINSOL KLU libraries. Put that Octave's
-`bin` first on `PATH` when running the script.
+`bin` first on `PATH` when running the script. The Linux gate workflow
+(`.github/workflows/linux-gate.yml`) runs this script in the Octave
+container used by CI. Start it from the Actions tab, also in a fork, with
+optional stage names; its summary records whether that Octave has
+SUNDIALS IDA.
 
 The stage runner accepts `-Workers 1` through `-Workers 4` (default 2) and
 optional `-Stages engine,api` for focused retries. Each run keeps a fresh
@@ -121,10 +145,10 @@ Moved from the user guide:
   [EVENT_CODEGEN_DEVELOPMENT.md](../doc/EVENT_CODEGEN_DEVELOPMENT.md) and
   [SIMULINK_REFERENCE.md](../doc/SIMULINK_REFERENCE.md) (the feature
   cross-reference).
-- Audits and plans: [OPTIMIZATION_AUDIT.md](../doc/archive/OPTIMIZATION_AUDIT.md),
-  [PR2_AUDIT.md](../doc/archive/PR2_AUDIT.md),
-  [BUILTIN_REVIEW.md](../doc/archive/BUILTIN_REVIEW.md),
-  [ADVANCED_PLAN.md](../doc/archive/ADVANCED_PLAN.md) and
+- Audits and plans: [OPTIMIZATION_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/OPTIMIZATION_AUDIT.md),
+  [PR2_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/PR2_AUDIT.md),
+  [BUILTIN_REVIEW.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/BUILTIN_REVIEW.md),
+  [ADVANCED_PLAN.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/ADVANCED_PLAN.md) and
   [benchmarks/README.md](benchmarks/README.md) for reproducing the
   before/after comparisons.
 - `test_ob_user_guide` (engine stage) runs the user guide's tutorials.
