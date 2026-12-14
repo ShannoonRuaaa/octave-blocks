@@ -124,6 +124,7 @@ function lines = ob_emit_c_event_root (root)
         terms=arrayfun(@(c)sprintf('due[%d]',c-1),child.all_clocks,'uniformoutput',false);
         condition=['output||' strjoin(terms,'||')];
       endif
+      if (any (root.flat.major_holds == id)), condition = '1'; endif
       add(sprintf('  hit[%d]=%s;',id-1,condition));
     endfor
     add('  int status=ob_eval(m,time,m->state,m->value,0,NULL,hit,m,0.0,OB_INTERVAL_ELAPSED,frame);if(status!=OB_OK)return status;', ...
@@ -308,6 +309,7 @@ function lines = ob_emit_c_event_root (root)
           '      if(!isfinite(tick)||tick<=start)return OB_BAD_ARGUMENT;', ...
           '      if(tick<end&&!ob_clock_close(tick,next_time,work.start_time))end=tick;}');
     endif
+    if (adaptive), lines = [lines ob_c_major_step(root.flat, root.adaptive_options, 'ob_clock_close')]; endif
     add('    const double scheduled_end=end;');
     emit_boundaries(root,'work.','1');
     if(root.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif

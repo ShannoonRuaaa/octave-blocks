@@ -33,9 +33,11 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   INTEGRITY such hits output 0.  Before the first OUT_RATE hit (OUT_RATE
 %   offset > 0) the output is 0, as Simulink logs it.  OUT_RATE = 0
 %   (discrete to continuous) and -1 (inherited) are rejected because Octave
-%   Blocks does not propagate sample times: state both rates explicitly.  A
-%   continuous integrator downstream of the output sees the held value
-%   between hits (doc/MULTIRATE.md).  The integrity-only slow-to-fast mode
+%   Blocks does not propagate sample times: state both rates explicitly.
+%   With continuous input and INTEGRITY off, direct Integrator consumers
+%   sample at scheduled hits, output times and adaptive MaxStep boundaries.
+%   Other consumers see the output-rate hold (doc/MULTIRATE.md).
+%   The integrity-only slow-to-fast mode
 %   samples at the common base period of both rates, which must exist.
 %
 %   IC sets the signal shape (also for ob_codegen).  For a vector or matrix
@@ -136,6 +138,9 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.92, 0.50, y);
   rates(end+1:numel (model.blocks), :) = 0;
   model.sample_times = rates;
+  % A direct continuous derivative reads a separate major-step buffer.
+  % Keep the public output clock intact for logging and discrete consumers.
+  if (! integrity && in_rate(1) == 0), model.unprotected_transfer = true; endif
 endfunction
 
 function rate = sample_rate (value, name, allow_continuous)

@@ -182,14 +182,6 @@ function table = pending_table ()
   % delays_rate_transition_hold) and the Outport buffers shared by clocked
   % blocks (gating_*) now agree and are asserted.
   table = struct ('id', {}, 'category', {}, 'diagnosis', {});
-  hold = ['Rate Transition with Integrity and Deterministic off: the value seen by the continuous ' ...
-          'Integrator is updated at every major solver step (each ode4 step adds h*t_n: 0.475 at t = 1), ' ...
-          'while the logged Outport is sampled at the declared 0.25 s; Octave Blocks holds both at ' ...
-          '0.25 s (0.375, as the deterministic case does)'];
-  table(end+1) = struct ('id', 'root_rate_transition_hold_ode4', 'category', 'documented-difference', ...
-                         'diagnosis', [hold '; a Rate Transition at the 0.05 s step reproduces the integral']);
-  table(end+1) = struct ('id', 'root_rate_transition_hold_ode45', 'category', 'documented-difference', ...
-                         'diagnosis', [hold '; the integral lies between the 0.25 s hold and t^2/2']);
 endfunction
 
 % --- Continuous controls and primitive crossings ---------------------------
@@ -441,22 +433,8 @@ function out = inner_clock_case (id, c)
         options = struct ('solver', c.solver, 'reltol', c.reltol, 'abstol', c.abstol);
         out.tol = 1e-8;
       endif
+      if (strcmp (c.solver, 'ode45')), options.maxstep = (c.stop_time - c.start_time) / 50; endif
       out.y = scopes (ob_run (root_transition (p, p.period), times, options), 4:5);
-      if (strcmp (p.transfer, 'hold'))
-        if (strcmp (c.solver, 'ode4'))
-          % The Integrator sees the Clock held at every major (0.05 s) step,
-          % while the logged Outport keeps the declared 0.25 s staircase: a
-          % Rate Transition at the solver step reproduces the integral.
-          stepped = scopes (ob_run (root_transition (p, c.fixed_step), times, options), 4:5);
-          out.alternate = [out.y(:, 1) stepped(:, 2)];
-        else
-          % ode45 steps are not recorded: the logged staircase must agree,
-          % and the integral must lie between the 0.25 s hold and the
-          % continuous integral t^2/2 (held more often than 0.25 s).
-          out.confined = false (size (out.y)); out.confined(:, 2) = true;
-          out.check = @(sl) max ([0; out.y(:, 2) - sl(:, 2); sl(:, 2) - times(:).^2 / 2]);
-        endif
-      endif
     otherwise
       error ('unknown inner-clock reference model %s', c.model);
   endswitch
@@ -488,9 +466,10 @@ function model = delay_rates (p, deterministic)
 endfunction
 
 function model = root_transition (p, period)
-  model = make_model ({'Time', []; 'Rate Transition', p.initial; 'Integrator', 0; 'Scope', []; 'Scope', []}, ...
+  protected = strcmp (p.transfer, 'deterministic');
+  transfer = ob_rate_transition (0, period, p.initial, protected, protected);
+  model = make_model ({'Time', []; 'Subsystem', transfer; 'Integrator', 0; 'Scope', []; 'Scope', []}, ...
                       [1 1 2 1; 2 1 3 1; 2 1 4 1; 3 1 5 1]);
-  model.sample_times = zeros (5, 2); model.sample_times(2, :) = [period 0];
 endfunction
 
 % --- Conditional Outport timing and policies ---------------------------------

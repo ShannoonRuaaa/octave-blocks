@@ -35,7 +35,11 @@ function lines = ob_c_schedule_lines (flat, edges, offsets, state_offsets, sizes
     add ('  }');
   endfor
   for id = find (strcmp(types, 'Rate Transition') & rates(:, 1)' == 0)
-    add (sprintf ('  if (output) hit[%d] = 1;', id-1));
+    if (any (flat.major_holds == id))
+      add (sprintf ('  hit[%d] = 1;', id-1));
+    else
+      add (sprintf ('  if (output) hit[%d] = 1;', id-1));
+    endif
   endfor
   add (before_eval{:});
   add ('  int status = ob_eval(model, time, model->state, model->value, 0, hit, model->state);', ...

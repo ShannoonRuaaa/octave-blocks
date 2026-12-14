@@ -480,9 +480,9 @@ tracks. All items below are additive in a 1.x release unless noted.
 - Rate Transition now supports opt-in direct producer inference with
   `OctaveInputSampleTime` set to `auto`. Remaining work includes rate
   propagation through algebraic blocks and subsystem ports, inherited
-  output rates and discrete-to-continuous transfers. Two recorded
-  integrity-off cases still differ for continuous consumers under ode4
-  and ode45 ([MULTIRATE.md](MULTIRATE.md)).
+  output rates and discrete-to-continuous transfers. Extend the
+  [unprotected Integrator path](MULTIRATE.md) through algebraic blocks
+  and investigate accepted adaptive steps within scheduled intervals.
 - Limited Integrator limits and ExternalReset located at events instead of at
   samples, and Transport Delay and Limited Integrator inside conditional
   bodies or zero-crossing runs (rejected today by

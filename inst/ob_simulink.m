@@ -2755,7 +2755,24 @@ function [config, options] = run_settings (params, model)
     error ('ob_simulink:InvalidParameter', 'ob_simulink: LoadExternalInput must be on or off');
   endif
   config = ob_validate_config ([start stop step]);
+  if (nargin > 1 && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
+      && span > 0 && has_unprotected_transfer (model))
+    % Specified output times can be farther apart than the automatic
+    % major-step bound reported by SolverInfo.
+    options.maxstep = span / 50;
+  endif
   options = ob_solver_options (options);
+endfunction
+
+function yes = has_unprotected_transfer (model)
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    child = model.blocks(id).value;
+    if (isfield (child, 'unprotected_transfer') || has_unprotected_transfer (child))
+      yes = true;
+      return;
+    endif
+  endfor
 endfunction
 
 function step = fundamental_step (model)

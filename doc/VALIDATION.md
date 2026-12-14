@@ -1,5 +1,22 @@
 # Validation report
 
+## Rate Transition checks on 2026-12-14
+
+On Windows with Octave 11.3, `test_ob_simulink_extended` matched all 78
+recorded Simulink R2026b cases within the existing tolerances. The six
+Rate Transition cases include the enabled slow-to-fast transfer and
+the protected and unprotected direct Integrator inputs. The maximum
+absolute error for the two previously pending unprotected traces was
+6.66e-16 under ode4 and 2.66e-15 under ode45. The reference files were
+unchanged.
+
+`test_ob_routing_builders` passed 204 checks including 29 standalone C
+and accelerated comparisons. Two Integrators shared one input buffer
+while an inherited Unit Delay kept its output clock. The command API
+passed 86 cases and 199 recorded reference checks. See
+[MULTIRATE.md](MULTIRATE.md#rate-transition) for the limits of direct
+consumer support and the adaptive step settings.
+
 ## Tested Octave versions
 
 The interpreter runs `ode45` through `ob_dormand_prince` (Octave 11.3's

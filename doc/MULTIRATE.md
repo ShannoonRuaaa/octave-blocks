@@ -123,8 +123,20 @@ supply a continuous rate. For an unknown source such as a Gain with an
 inherited rate, supply the input rate explicitly. Inference does not
 trace through algebraic blocks or across subsystem boundaries.
 
-With integrity off, a continuous consumer still sees the output-rate hold;
-Simulink's unprotected signal can change at every major solver step.
+With continuous input and integrity off, the compiler gives direct
+Integrator consumers a shared hold that samples at output times,
+scheduled clock hits and finite adaptive `maxstep` boundaries. The public
+output keeps its declared clock for scopes, Outports and discrete
+consumers. A private update does not advance an inherited Unit Delay.
+This works in the interpreter, C export and accelerator. Placing a Gain
+or a subsystem boundary between the transfer and Integrator keeps the
+ordinary sampled path. Solver-internal adaptive steps do not independently
+refresh the hold.
+
+For this transfer, `sim` uses the simulation span divided by 50 as the
+automatic adaptive bound, following the [Simulink duration rule](https://www.mathworks.com/help/simulink/gui/maxstepsize.html).
+Periodic-source frequency constraints are not inferred. For `ob_run` and
+`ob_codegen`, set `options.maxstep` explicitly to reproduce that bound.
 
 ## Continuous integration and input jumps
 
@@ -179,12 +191,10 @@ recordings (`simulink-inner-clocks-reference.json`, compared by
   including the Outport's initial output before the first slow hit.
   The native hold passes the current sample.
 - **Integrity and Deterministic off.** The logged Rate Transition output is
-  the same 0.25 s staircase in both products, but a continuous Integrator
-  downstream sees the input updated at every major solver step: each ode4
-  step of Simulink's integral adds h·t_n (0.475 at t = 1 with h = 0.05,
-  instead of 0.375). A Rate Transition whose period is the fixed step
-  reproduces that integral. Under ode45 the integral lies between the
-  0.25 s hold and the exact t²/2, as major-step sampling implies.
+  same 0.25 s staircase in both products. With a Clock input and
+  outputs every 0.05 s, the direct Integrator reaches 0.475 at t = 1
+  under ode4 and 0.483 under ode45 with a 0.04 s maximum step. Both
+  complete traces match the recorded values within test tolerances.
 
 In enabled bodies with inner clocks, an Outport fed by a Rate Transition
 updates only when the Rate Transition hits. A slow Unit Delay that drives an

@@ -377,6 +377,7 @@ function lines = ob_emit_c_conditional (root, times)
           condition=['(' condition ')||(' clock_test(u.children{id}.all_clocks) ')'];
         endif
       endif
+      if (any (u.flat.major_holds == id)), condition = '1'; endif
       add(sprintf('  hit[%d]=%s;',id-1,condition));
     endfor
   endfunction
@@ -659,8 +660,9 @@ function lines = ob_emit_c_conditional (root, times)
     add('  double start=work.time;while(start<next_time){double end=next_time;', ...
         '    for(size_t i=0;i<OB_CLOCK_COUNT;++i){double hit=ob_clock_time(&work,i);', ...
         '      if(!isfinite(hit)||hit<=start)return OB_BAD_ARGUMENT;', ...
-        '      if(hit<end&&!ob_clock_close(hit,next_time,work.start_time))end=hit;}', ...
-        '    const double scheduled_end=end;');
+        '      if(hit<end&&!ob_clock_close(hit,next_time,work.start_time))end=hit;}');
+    if (adaptive), lines = [lines ob_c_major_step(u.flat, root.adaptive_options, 'ob_clock_close')]; endif
+    add('    const double scheduled_end=end;');
     if(u.has_continuous)
       emit_tree_boundaries(u,'work.','1');
       if(u.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif
@@ -695,7 +697,8 @@ function lines = ob_emit_c_conditional (root, times)
       add('  }');
     endfor
     for id=reshape(find((strcmp(u.types,'Rate Transition')|strcmp(u.types,'Conditional Subsystem')) & rates(:,1)'==0),1,[])
-      add(sprintf('  if(output)hit[%d]=1;',id-1));
+      if (any (u.flat.major_holds == id)), add(sprintf('  hit[%d]=1;',id-1));
+      else add(sprintf('  if(output)hit[%d]=1;',id-1)); endif
     endfor
     add('  int status=ob_eval(m,time,m->state,m->value,0,NULL,hit,m,0.0,0,NULL);if(status!=OB_OK)return status;');
     for id=explicit
@@ -752,6 +755,7 @@ function lines = ob_emit_c_conditional (root, times)
       add(sprintf('    double tick%d=ob_tick_time(&work,%d);if(!isfinite(tick%d)||tick%d<=start)return OB_BAD_ARGUMENT;',id,id-1,id,id), ...
         sprintf('    if(tick%d<end&&!ob_time_close(tick%d,next_time,work.start_time))end=tick%d;',id,id,id));
     endfor
+    if (adaptive), lines = [lines ob_c_major_step(u.flat, root.adaptive_options, 'ob_time_close')]; endif
     add('    const double scheduled_end=end;');
     if(u.has_continuous)
       if(u.has_continuous_children),emit_tree_boundaries(u,'work.','1');

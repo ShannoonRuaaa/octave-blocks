@@ -433,6 +433,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          sprintf ('    if (!isfinite(tick%d) || tick%d <= start) return OB_BAD_ARGUMENT;', id, id), ...
          sprintf ('    if (tick%d < end && !ob_time_close(tick%d, next_time, work.start_time)) end = tick%d;', id, id, id));
   endfor
+  lines = [lines ob_c_major_step(flat, options, 'ob_time_close')];
   if (! isempty (delays))
     % ob_runtime_integrate fixes all boundaries of a scheduled interval at its
     % start, from the delay histories recorded so far; ob_delay_interval

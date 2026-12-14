@@ -87,6 +87,29 @@ function run_command_cases ()
   assert_error (@() sim ('rtmode'), 'cannot infer the input rate');
   cases += 9;
 
+  % A single continuous source drives both the logged staircase and the
+  % derivative. The adaptive automatic bound is 2 / 50 seconds.
+  new_system ('dualrate');
+  add_block ('simulink/Sources/Clock', 'dualrate/Clock');
+  add_block ('simulink/Signal Attributes/Rate Transition', 'dualrate/Hold', ...
+             'OctaveInputSampleTime', 'auto', 'OutPortSampleTime', '0.25', 'Integrity', 'off');
+  add_block ('simulink/Continuous/Integrator', 'dualrate/I');
+  add_block ('simulink/Sinks/Out1', 'dualrate/Logged');
+  add_block ('simulink/Sinks/Out1', 'dualrate/Integrated');
+  add_line ('dualrate', 'Clock/1', 'Hold/1');
+  add_line ('dualrate', 'Hold/1', 'I/1');
+  add_line ('dualrate', 'Hold/1', 'Logged/1');
+  add_line ('dualrate', 'I/1', 'Integrated/1');
+  set_param ('dualrate', 'StopTime', '2', 'Solver', 'ode45', 'FixedStep', '0.05');
+  out = sim ('dualrate');
+  assert (out.yout(21, :), [1 .483], 1e-10);
+  assert (out.yout(end, :), [2 1.966], 1e-10);
+  set_param ('dualrate/Hold', 'Integrity', 'on');
+  out = sim ('dualrate');
+  assert (out.yout(21, :), [1 .375], 1e-10);
+  close_system ('dualrate', 0);
+  cases += 2;
+
   % Signed sums, element-wise products, gains and a To Workspace log.
   new_system ('ops');
   for k = 1:3

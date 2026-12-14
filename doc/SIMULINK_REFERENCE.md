@@ -23,7 +23,7 @@ Octave code; it does not use MATLAB source or Simulink binaries.
 | Subsystems | Group blocks behind input/output ports. [Subsystems](https://www.mathworks.com/help/simulink/ug/creating-subsystems.html) | Editable nested virtual subsystems with numbered Inport/Outport interfaces, multiple outputs, shared state integration, and hierarchy-aware results. |
 | Conditional execution | Enable/trigger controls determine when a child executes and how it retains state and output. [Enabled](https://www.mathworks.com/help/simulink/ug/enabled-subsystems.html), [Triggered](https://www.mathworks.com/help/simulink/ug/triggered-subsystems.html) | Sampled or explicitly continuous enabled/rising/falling/either controls with lazy child contexts, reset/held policies, explicit clocks, nested snapshots, and editor settings. Enabled continuous bodies share the parent Octave solver or generated RK4 stages. Octave and C support globally aligned enabled inner clocks with Simulink's Outport timing, continuous controls (RK4 C export), per-port OutputWhenDisabled, scalar InitialOutput expansion and all four InitialTriggerSignalState values; recorded Simulink traces agree. Function-call triggers and broader event semantics remain gaps. See [CONDITIONAL.md](CONDITIONAL.md) and [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md). |
 | Sample times | Periods and offsets define discrete hit times; inherited rates propagate through the compiled model. [Types of Sample Time](https://www.mathworks.com/help/simulink/ug/types-of-sample-time.html) | Explicit per-block periods/offsets for Delay, Euler, and sample/hold transitions; the local `[0 0]` value retains output-schedule behavior. This schema is not a Simulink sample-time encoding. |
-| Rate transitions | Behavior depends on rates, task priorities, integrity/determinism settings, and target configuration. [Rate Transition](https://www.mathworks.com/help/simulink/slref/ratetransition.html) | Current Rate Transition is a deterministic single-thread sample-and-hold at its destination clock. Simulink's default deterministic slow-to-fast transfer (one slow period late) and its integrity-off mode differ, as recorded traces show ([MULTIRATE.md](MULTIRATE.md#rate-transition)); target-specific buffering policies remain compatibility gaps. |
+| Rate transitions | Behavior depends on rates, task priorities, integrity/determinism settings, and target configuration. [Rate Transition](https://www.mathworks.com/help/simulink/slref/ratetransition.html) | The native block holds at its destination clock. The [transfer builder](MULTIRATE.md#rate-transition) supports deterministic buffering and direct unprotected Integrator inputs. Target-specific buffering remains a gap. |
 
 The multirate implementation uses offsets relative to this simulator's start
 time and explicitly configured discrete clocks. Simulink's full sample-time
@@ -56,8 +56,8 @@ all 304 cases match, including Simulink's default `compatibility` trigger
 state. Further producers record continuous controls and crossings under
 ode45/ode15s, multiple outputs, inner clocks, Outport timing
 (`reference_ob_conditional_outputs.m`: 7 traces and 27 parameter probes) and
-the shared benchmarks; `test_ob_simulink_extended` agrees in 76 of 78 cases,
-with two remaining integrity-off Rate Transition differences under ode4 and ode45. See
+the shared benchmarks; `test_ob_simulink_extended` matches all 78 cases,
+including unprotected Rate Transition inputs under ode4 and ode45. See
 [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-references).
 
 A fresh REA 6.8.0 [bounded inspection summary](REFERENCE_EVIDENCE.md#rea-installation-inspection)

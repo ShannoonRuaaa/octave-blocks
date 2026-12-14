@@ -311,6 +311,31 @@ function test_ob_routing_builders (reference_file)
   % Integrity off ignores Deterministic, offsets included (recorded).
   ob_rate_transition ([0.5 0.1], [0.25 0.05], 0, true, false);
   checks += 3;
+  % Two derivative consumers share a major-step sample. Logging keeps the
+  % transfer's explicit rate and the Unit Delay advances only at outputs.
+  split = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  split = ob_builder_block (split, 'Integrator', 0, 'A', .6, .3, 2);
+  split = ob_builder_block (split, 'Integrator', 1, 'B', .6, .2, 2);
+  split = ob_builder_block (split, 'Unit Delay', -1, 'D', .6, .1, 1);
+  split = ob_builder_block (split, 'Scope', [], 'integral', .9, .3, 4);
+  split = ob_builder_block (split, 'Scope', [], 'delayed', .9, .1, 6);
+  adaptive = struct ('solver', 'ode45', 'maxstep', .04);
+  t = 0:.05:1;
+  for opts = {struct(), adaptive}
+    r = ob_run (split, t, opts{1});
+    assert (numel (r.compiled_model.major_holds), 1);
+    assert (ob_scope_data (r, 3), floor ((t(:) + 1e-12) * 4) / 4, 1e-12);
+    assert (ob_scope_data (r, 8), [-1 t(1:end-1)]', 1e-12);
+    integral = .475;
+    if (isfield (opts{1}, 'maxstep')), integral = .483; endif
+    assert (r.values{end,4}, integral, 1e-10);
+    assert (r.values{end,5}, 1 + integral, 1e-10);
+  endfor
+  compiled{end+1} = {'rate_major', split, [0 1 .05], struct()};
+  compiled{end+1} = {'rate_adaptive', split, [0 1 .05], adaptive};
+  adaptive.zero_crossings = true;
+  compiled{end+1} = {'rate_events', split, [0 1 .05], adaptive};
+  checks += 2;
   compiled{end+1} = {'rate_det', rate_model(C.rt_vector_s2f_det.parameters), [0 2 0.25], struct()};
   compiled{end+1} = {'rate_integrity', rate_model(C.rt_offset_nondet.parameters), [0 2 0.05], struct()};
   compiled{end+1} = {'rate_hold', integrate_output(rate_model(C.rt_c2d_nondet.parameters)), [0 3 0.1], struct()};
