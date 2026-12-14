@@ -13,6 +13,7 @@ folder here, so a new set needs no change to the test.
 | `0.3.0` | tag `v0.3.0` | the same set and a command-API model saved with `save_system` |
 | `0.9.0` | release candidate commit `7c9c534` (tag `v0.9.0` is the next commit, `21ae5ec`, which adds this folder) | the same set |
 | `1.0.0` | release preparation commit `43e2b33` (the release commit adds this folder) | the same set and the 1.x reference cases below |
+| `1.1.0` | release preparation commit `079aca7` (the release commit adds this folder) | the 1.0.0 set and the three 1.1.0 command-API cases |
 
 Each `<name>.mat` is the saved model file; `<name>.expected.mat` holds the
 times, Scope paths and traces, solver and release. The sets up to 0.9.0
@@ -73,15 +74,15 @@ make_fixtures.m lists the case names.
   `SKIPPED` line for `ode15s` fixtures. It fails instead when
   `OB_REQUIRE_IDA` is set, as `tests/Run-Tests.ps1` does.
 
-## The 1.1.0 set (to be saved)
+## The 1.1.0 set
 
-1.1.0 saves a further set, so that later 1.x releases also reproduce the
-model content that 1.1.0 adds. It is not in the repository yet. Like the
-1.0.0 set, it is saved on the desktop test machine with GNU Octave 11.3.0
-for Windows, whose SUNDIALS IDA the `ode15s` case needs, in a fresh clone
-of the commit just before the release commit R. The fixtures therefore
-come from the code that is released, and R changes only
-`tests/fixtures/models/` (doc/RELEASING.md). From a folder without
+1.1.0 saved a further set, so that later 1.x releases also reproduce the
+model content that 1.1.0 adds. Like the 1.0.0 set, it was saved on
+2026-12-14 on the desktop test machine with GNU Octave 11.3.0 for Windows,
+whose SUNDIALS IDA the `ode15s` case needs, in a fresh clone of the release
+preparation commit `079aca7`, the commit just before the release commit.
+The fixtures therefore come from the code that is released, and the
+release commit changes only `tests/fixtures/models/` (doc/RELEASING.md). From a folder without
 `ob_setup.m`:
 
 ```octave
@@ -108,12 +109,8 @@ make_fixtures.m adds for any release of 1.1.0 or later, all written by
   Integrator, the unprotected transfer whose Integrator reads major-step
   values (ode4, 0.05 s steps, 2 s).
 
-- The new cases have not run yet. If one fails, fix or drop it in
-  make_fixtures.m in a new preparation commit and save the set again from
-  that commit.
+- All 19 cases ran, and with `OB_REQUIRE_IDA=1` `test_ob_model_fixtures`
+  then reproduced all 57 models from the six sets (worst 9.4e-09 of the
+  tolerance).
 - Sets of releases before 1.1.0 are produced exactly as before; the
   three cases depend only on the release name passed to make_fixtures.m.
-
-In the same commit as the folder, add the `1.1.0` row to the table and
-rewrite this section in the past tense (saved from commit ..., Octave
-11.3.0, Windows).
