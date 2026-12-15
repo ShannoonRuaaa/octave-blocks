@@ -7,8 +7,12 @@ function test_ob_octave_accelerate ()
   % result field, extra models for each supported block and path (Step and
   % delayed boundaries, inputs, controls, multiple-output Functions, models
   % without integrators, vector states), Function call counts, Functions
-  % whose values change type or carry state, derivative errors and errors
-  % raised inside the generated loop, unsupported models and times, and
+  % whose values change type or carry state, inline Function expressions
+  % and inline scalar delay histories (which blocks info reports inlined,
+  % same-instant merges, delayed jumps at output times, long histories, a
+  % delay input that turns Inf), derivative errors (also the first of two
+  % Integrators) and errors raised inside the generated loop, unsupported
+  % models and times, and
   % the session cache (reuse, misses after model, start time, Function and
   % shadowing edits, a cleared function, the LRU bound).  Uses temporary
   % folders of test Functions and removes them afterwards.
@@ -35,6 +39,13 @@ function test_ob_octave_accelerate ()
                   '  if (a > 0.45), y = single (y); endif'], 'y', 'a, b');
   write_function (functions, 'ob_oct_complex_late', 'y = -u; if (u > 0.45), y = complex (y, 1); endif');
   write_function (functions, 'ob_oct_shadow', 'y = -u;');
+  % One arithmetic assignment each (inlined when the inputs are double
+  % scalars), and one that calls a builtin (always feval).
+  write_function (functions, 'ob_oct_pure', 'y = 0.5 * u .^ 2 - u / 3;');
+  write_function (functions, 'ob_oct_root', 'y = (1 + u.^2) .^ 0.5 - 1;');
+  write_function (functions, 'ob_oct_mix', 'y = a*b - 2^-1 * a;', 'y', 'a, b');
+  write_function (functions, 'ob_oct_pole', 'y = 1 ./ (u - 0.5);');
+  write_function (functions, 'ob_oct_sine', 'y = sin (u);');
   shadow = tempname (); mkdir (shadow);
   addpath (functions);
   rehash ();
@@ -54,10 +65,13 @@ function test_ob_octave_accelerate ()
     [result, info] = ob_run (ob_oscillator (), 0:0.5:2, octave);
     assert (strcmp (result.solver_options.accelerate, 'octave') && ! result.accelerated);
     assert (isempty (result.accelerate_fallback) && strcmp (info.mode, 'octave'));
-    assert (isequal (fieldnames (info), {'mode'; 'function'; 'reused'; 'defined'; 'generate_time'; ...
-                                         'run_time'; 'reason'}));
+    fields = {'mode'; 'function'; 'reused'; 'defined'; 'generate_time'; 'run_time'; 'reason'; ...
+              'inlined_functions'; 'inlined_delays'};
+    assert (isequal (fieldnames (info), fields));
+    assert (isequal (info.inlined_functions, zeros (1, 0)) && isequal (info.inlined_delays, zeros (1, 0)));
     [~, info] = ob_run (ob_oscillator (), 0:0.5:2);
     assert (strcmp (info.mode, 'interpreted') && isempty (info.reason));
+    assert (isequal (fieldnames (info), fields));
     if (isempty (getenv ('OB_SKIP_ACCELERATOR')))
       % The second output of a C run, or of its 'auto' fallback.
       [result, info] = ob_run (ob_oscillator (), 0:0.5:2, struct ('accelerate', 'auto'));
@@ -92,6 +106,13 @@ function test_ob_octave_accelerate ()
       if (any (strcmp (item.name, supported)))
         assert (strcmp (info.mode, 'octave'), '%s: expected a generated run (%s)', item.name, info.reason);
         generated += 1;
+        % The delay benchmarks hold their scalar histories inline, and
+        % Mackey-Glass evaluates its Function (0.2 * z ./ (1 + z.^10))
+        % inline.
+        delays = strncmp (item.name, 'dde', 3) || strncmp (item.name, 'mackey', 6);
+        assert (numel (info.inlined_delays) == delays, '%s: inlined delays', item.name);
+        assert (numel (info.inlined_functions) == strncmp (item.name, 'mackey', 6), ...
+                '%s: inlined Functions', item.name);
       else
         assert (strcmp (info.mode, 'interpreted') && ! isempty (info.reason), ...
                 '%s: expected an interpreted fallback', item.name);
@@ -180,10 +201,101 @@ function test_ob_octave_accelerate ()
           assert (strcmp (info.mode, 'octave'), '%s %s: expected a generated run (%s)', ...
                   models(k).name, solver{1}, info.reason);
           generated += 1;
+          % Scalar delays of Step or Time inputs keep their histories inline.
+          expected = any (strcmp (models(k).name, {'step into a delay', 'delay only', 'step through a delay only'}));
+          assert (numel (info.inlined_delays) == expected, '%s %s: inlined delays', models(k).name, solver{1});
         endif
         checked += 1;
       endfor
     endfor
+
+    % (4b) Inline Function expressions and inline scalar delay histories:
+    % expected counts of inlined Functions and delays, each with rk4 and
+    % ode45 (except a vector state).
+    cases = struct ('name', {}, 'model', {}, 't', {}, 'functions', {}, 'delays', {});
+    pure.blocks = [B('Integrator', 0.5, 'x') B('Function', [], 'ob_oct_pure') B('Scope', [], 'Scope')];
+    pure.edges = [1 2; 2 1; 1 3];
+    cases(end+1) = struct ('name', 'inlined Function', 'model', pure, 't', 0:0.1:3, 'functions', 1, 'delays', 0);
+    root_model.blocks = [B('Time', [], 'Time') B('Function', [], 'ob_oct_root') B('Integrator', 0, 'x') ...
+                         B('Scope', [], 'Scope')];
+    root_model.edges = [1 2; 2 3; 3 4];
+    cases(end+1) = struct ('name', 'inlined non-integer power', 'model', root_model, 't', 0:0.1:2, ...
+                            'functions', 1, 'delays', 0);
+    mix.blocks = [B('Time', [], 'Time') B('Integrator', 1, 'x') B('Function', [], 'ob_oct_mix') ...
+                  B('Scope', [], 'Scope')];
+    mix.edges = [1 1 3 1; 2 1 3 2; 3 1 2 1; 2 1 4 1];
+    cases(end+1) = struct ('name', 'inlined two-input Function', 'model', mix, 't', 0:0.1:1, ...
+                            'functions', 1, 'delays', 0);
+    sine.blocks = [B('Integrator', 1, 'x') B('Function', [], 'ob_oct_sine') B('Gain', -1, 'Gain') ...
+                   B('Scope', [], 'Scope')];
+    sine.edges = [1 2; 2 3; 3 1; 1 4];
+    cases(end+1) = struct ('name', 'Function calling a builtin', 'model', sine, 't', 0:0.1:2, ...
+                            'functions', 0, 'delays', 0);
+    cases(end+1) = struct ('name', 'Function with state', 'model', counter, 't', 0:0.1:2, ...
+                            'functions', 0, 'delays', 0);
+    called.blocks = [B('Integrator', 1, 'x') B('Function', [], 'ob_oct_sine') B('Transport Delay', [0.2 0], 'Delay') ...
+                     B('Gain', -1, 'Gain') B('Scope', [], 'Scope')];
+    called.edges = [1 2; 2 3; 3 4; 4 1; 1 5];
+    cases(end+1) = struct ('name', 'delay of a called Function', 'model', called, 't', 0:0.1:2, ...
+                            'functions', 0, 'delays', 0);
+    expression = called; expression.blocks(2).name = 'ob_oct_pure'; expression.blocks(3).value = [0.2 0.1];
+    cases(end+1) = struct ('name', 'delay of an inlined Function', 'model', expression, 't', 0:0.1:2, ...
+                            'functions', 1, 'delays', 1);
+    late_step = stepdelay; late_step.blocks(1).value = [0.7 0 1]; late_step.blocks(2).value = [0.45 0];
+    cases(end+1) = struct ('name', 'step at an output time into a delay', 'model', late_step, 't', 0:0.1:2, ...
+                            'functions', 0, 'delays', 1);
+    near_jump = stepdelay; near_jump.blocks(2).value = [0.45 0];
+    cases(end+1) = struct ('name', 'delayed jump at an output time', 'model', near_jump, 't', 0:0.1:2, ...
+                            'functions', 0, 'delays', 1);
+    long.blocks = [B('Time', [], 'Time') B('Transport Delay', [2 0], 'Delay') B('Integrator', 0, 'x') ...
+                   B('Scope', [], 'Scope')];
+    long.edges = [1 2; 2 3; 3 4];
+    cases(end+1) = struct ('name', 'long delay history', 'model', long, 't', 0:0.01:6, 'functions', 0, 'delays', 1);
+    lags.blocks = [B('Integrator', 1, 'x') B('Transport Delay', [1 1], 'Lag 1') B('Transport Delay', [0.3 1], 'Lag 2') ...
+                   B('Gain', -1, 'Gain 1') B('Gain', 0.5, 'Gain 2') B('Sum', [], 'Sum') B('Scope', [], 'Scope')];
+    lags.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 5 1; 4 1 6 1; 5 1 6 2; 6 1 1 1; 1 1 7 1];
+    cases(end+1) = struct ('name', 'two delays of one state', 'model', lags, 't', 0:0.05:4, 'functions', 0, 'delays', 2);
+    mixed = vector;
+    mixed.blocks = [mixed.blocks B('Step', [0.25 0 1], 'Step') B('Transport Delay', [0.3 0], 'Scalar delay') ...
+                    B('Scope', [], 'Delayed step')];
+    mixed.edges = [mixed.edges; 5 6; 6 7];
+    cases(end+1) = struct ('name', 'scalar and vector delays', 'model', mixed, 't', 0:0.05:1, ...
+                            'functions', 0, 'delays', 1);
+    for k = 1:numel (cases)
+      for solver = {'rk4', 'ode45'}
+        if (strcmp (cases(k).name, 'scalar and vector delays') && strcmp (solver{1}, 'ode45')), continue; endif
+        label = ['inline: ' cases(k).name ' ' solver{1}];
+        info = compare (label, cases(k).model, cases(k).t, struct ('solver', solver{1}));
+        assert (strcmp (info.mode, 'octave'), '%s: expected a generated run (%s)', label, info.reason);
+        assert (numel (info.inlined_functions) == cases(k).functions, '%s: %d inlined Functions', ...
+                label, numel (info.inlined_functions));
+        assert (numel (info.inlined_delays) == cases(k).delays, '%s: %d inlined delays', ...
+                label, numel (info.inlined_delays));
+        checked += 1; generated += 1;
+      endfor
+    endfor
+    % A delay input that becomes Inf (1 / 0 at t = 0.5, from an inlined
+    % Function) raises shape_input's error at the same record; before 0.5
+    % the run is generated with the Function and the delay inline.  Two
+    % Integrators that blow up: the error of the first failing derivative.
+    pole.blocks = [B('Time', [], 'Time') B('Function', [], 'ob_oct_pole') B('Transport Delay', [0.2 0], 'Delay') ...
+                   B('Integrator', 0, 'x') B('Scope', [], 'Scope')];
+    pole.edges = [1 2; 2 3; 3 4; 4 5];
+    blowups.blocks = [B('Integrator', 1, 'x') B('Product', [], 'x squared') B('Integrator', 2, 'y') ...
+                      B('Product', [], 'y squared') B('Scope', [], 'Scope')];
+    blowups.edges = [1 1 2 1; 1 1 2 2; 2 1 1 1; 3 1 4 1; 3 1 4 2; 4 1 3 1; 1 1 5 1];
+    for solver = {'rk4', 'ode45'}
+      options = struct ('solver', solver{1});
+      info = compare (['inline: pole before 0.5 ' solver{1}], pole, [0 0.25 0.4], options);
+      assert (strcmp (info.mode, 'octave') && numel (info.inlined_functions) == 1 ...
+              && numel (info.inlined_delays) == 1, 'pole: expected the Function and the delay inline');
+      same_failure (['inline: Inf into a delay ' solver{1}], @() ob_run (pole, [0 0.25 0.5 0.75 1], options), ...
+                    @() ob_run (pole, [0 0.25 0.5 0.75 1], setfield (options, 'accelerate', 'octave')));
+      [~, message] = failure (@() ob_run (pole, [0 0.25 0.5 0.75 1], setfield (options, 'accelerate', 'octave')));
+      assert (! isempty (strfind (message, 'input must be a finite real matrix')), 'pole: %s', message);
+    endfor
+    % (ode45 would take thousands of steps towards the singularity.)
+    same_failure ('two blow-ups rk4', @() ob_run (blowups, 0:0.1:3), @() ob_run (blowups, 0:0.1:3, octave));
 
     % (5) User Functions are called as often as by the interpreter.
     for solver = {'rk4', 'ode45'}
@@ -306,6 +418,7 @@ function test_ob_octave_accelerate ()
     confirm_recursive_rmdir (confirm);
     clear ob_oct_counter ob_oct_late_single ob_oct_fail_id ob_oct_fail_plain ob_oct_inf_late ob_oct_pair ob_oct_edit;
     clear ob_oct_late_count ob_oct_complex_late ob_oct_shadow;
+    clear ob_oct_pure ob_oct_root ob_oct_mix ob_oct_pole ob_oct_sine;
   end_unwind_protect
   printf ('Generated Octave runs: %d models bit-identical to the interpreter (%d ran generated code)\n', ...
           checked, generated);
