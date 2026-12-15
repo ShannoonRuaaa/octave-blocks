@@ -721,7 +721,7 @@ function [reason, m] = analyze (runtime, options)
   m.hoist.P = ids(kind == 2 | ismember (slot_op, [4 5 8 9 10 13 14 21]));
   m.hoist.R = delays;
   m.hoist.B = ids(ismember (slot_op, [8 9 10]));
-  m.hoist.N = setdiff (ids(ismember (slot_op, [11 13])), m.fn_ids);
+  m.hoist.N = reshape (setdiff (ids(ismember (slot_op, [11 13])), m.fn_ids), 1, []);
   m.hoist.I = ids(slot_op == 1);
   W = struct ();
   W.P = cell (1, count); W.R = W.P; W.B = W.P; W.N = W.P; W.I = W.P;
