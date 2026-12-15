@@ -176,7 +176,6 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     if (! any (same_folder (on_path, cache)))
       addpath (cache, '-end');
     endif
-    if (! cache_hit), rehash (); endif
     info.cache_hit = cache_hit;
     info.compile_time += toc (clock);
 
@@ -186,7 +185,20 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     % through this handle.
     if (! isempty (entry.calls.names)), inputs{2} = @ob_accelerate_call; endif
     try
-      [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+      try
+        [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+      catch err
+        % A new build needs no rehash: a name that is not found makes Octave
+        % rescan the load-path folders whose time stamps changed, which
+        % finds the new file.  Where that misses it, rehash and try once
+        % more (the full rescan that every new build used to pay).
+        if (cache_hit || ! strcmp (err.identifier, 'Octave:undefined-function') ...
+            || isempty (strfind (err.message, entry.name)))
+          rethrow (err);
+        endif
+        rehash ();
+        [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+      end_try_catch
     catch err
       if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
         unavailable ('cannot load accelerator from %s: %s. Set OB_ACCELERATOR_CACHE to a writable local directory.', cache, err.message);
