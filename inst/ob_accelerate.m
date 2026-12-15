@@ -1057,7 +1057,7 @@ function save_toolchain (chain)
   if (strcmp (chain.state, 'direct'))
     lines = {'ob-toolchain-v1', chain.key, 'direct', chain.compile, chain.link};
   else
-    lines = {'ob-toolchain-v1', chain.key, 'none', strrep (chain.note, char (10), ' ')};
+    lines = {'ob-toolchain-v1', chain.key, 'none', strrep(chain.note, char(10), ' ')};
   endif
   store_source (chain.record, [strjoin(lines, char (10)) char(10)]);
 endfunction
