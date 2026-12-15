@@ -307,7 +307,7 @@ the per-call cost that dominates models such as Mackey-Glass:
 ```octave
 [result, info] = ob_accelerate (model, t, struct ('translate_functions', true));
 info.translated_functions   % Function blocks computed in C
-info.external_functions     % Function blocks still evaluated by Octave
+info.external_functions     % Function blocks evaluated by Octave at every evaluation
 ```
 
 A Function block is translated when all of the following hold; otherwise it
@@ -317,7 +317,8 @@ model fail to build:
 - its name resolves (as `ob_runtime_eval` resolves it: by name, from
   `inst/private`) to a user `.m` file outside the package: not a builtin,
   command-line, compiled (`.oct`, `.mex`), private, class or package
-  function;
+  function, and no `@double` method of that name is on the path (Octave
+  would call the method for double inputs);
 - the file's only code is the header with one output and at least one plain
   input name (no `varargin`, `varargout`, `~` or defaults) and one
   assignment `OUT = EXPR;` ending with a semicolon, optionally followed by
@@ -329,9 +330,9 @@ model fail to build:
   ./ ^ .^`, unary `-` and `+`, parentheses and calls of the builtins that
   Function blocks map to C (the unary and binary names above, `min` and
   `max` with two arguments) with matching arity, each of them the builtin
-  itself: not shadowed by a file on the path, by a `private` function next
-  to the user file, or by a `@double` method; `nargin`, `pi`, `Inf` and
-  other names are not translated;
+  itself: not shadowed by a file on the path, by a command-line function,
+  by a `private` function next to the user file, or by a `@double` method;
+  `nargin`, `pi`, `Inf` and other names are not translated;
 - the block has as many inputs as the function declares, and every input and
   the output are 1x1 in the compiled model (checked in the export), so matrix
   and element operators are the same operation.
@@ -342,18 +343,28 @@ below `^ .^`, every binary operator left-associative. So `-2^2` is -4,
 `2^3^2` is 64, `a/b/c` is `(a/b)/c` and `2^-1` is 0.5; a signed
 exponent followed by another power (`2^-1^2`) is not translated. The C is
 fully parenthesized in Octave's evaluation order, literals round-trip
-(`%.17g`), powers become `pow(a, b)` and calls use the mapped C
-functions. `ob_bench_mackey_term` (`y = 0.2 * z ./ (1 + z.^10);`) becomes
-`((0.20000000000000001 * ob_in[0]) / (1.0 + pow(ob_in[0], 10.0)))`.
+(`%.17g`) and calls use the mapped C functions; powers (`^`, `.^`,
+`power`), two-argument `min` and `max` and `hypot` use small helpers of
+the export (`ob_tr_pow`, `ob_tr_min`, `ob_tr_max`, `ob_tr_hypot`) that
+equal `pow`, Octave's `min` and `max` and `hypot` but return NaN for a
+NaN operand (`ob_tr_pow` also for a negative base with a non-integer
+exponent), so that no NaN inside the expression becomes a finite value.
+`ob_bench_mackey_term` (`y = 0.2 * z ./ (1 + z.^10);`) becomes
+`((0.20000000000000001 * ob_in[0]) / (1.0 + ob_tr_pow(ob_in[0], 10.0)))`.
 Arithmetic is the same IEEE double arithmetic, but the C library's `pow`,
 `exp`, `atan2` and other functions may round differently from Octave in
-the last bits, exactly as for builtin Function blocks mapped to C (the
-compiler may also evaluate `pow(x, 2.0)` as `x*x`). Generated code
-rejects nonfinite signals, so a translated Function that gives NaN, Inf or,
-in Octave, a complex value (a negative base with a non-integer power) stops
-the run with `OB_NONFINITE` (`octave_blocks:accelerate_runtime`, also
-under `'auto'`), like a mapped builtin, where the Octave call would have
-raised `octave_blocks:accelerate_unsupported` and let `'auto'` fall back.
+the last bits, exactly as for builtin Function blocks mapped to C.
+
+When the C value of a translated block is NaN or Inf, that evaluation calls
+the Octave function instead, through the same host call as an untranslated
+block. This covers every C domain error where Octave's value is complex
+(`sqrt`, `log` or `log10` of a negative number, `asin` or `acos`
+outside [-1, 1], a negative base to a non-integer power): `abs (sqrt (x))`
+at x = -4 gets Octave's 2, `max (x ./ x, 0)` at x = 0 gets Octave's 0, and
+a NaN, Inf or complex Octave value ends the run exactly as without the
+option (`OB_EXTERNAL_NONFINITE` or `OB_EXTERNAL_SHAPE`, raised as
+`octave_blocks:accelerate_unsupported`, so `'auto'` falls back to
+interpretation). Only finite C values are used without Octave.
 The interpreted initialization still runs as before (static result fields
 and Function output shapes). Each translated block's C carries a comment
 with the SHA-1 of the file's path and text, so the compiled file's key
@@ -363,7 +374,8 @@ each translation succeeded, so editing, moving or shadowing a function, or
 shadowing a builtin it calls, is never served a stale translation.
 `test_ob_accelerate_translate` checks the Mackey-Glass term (bit-identical
 to the Octave call), the fallbacks, these keys and the precedence rules
-against Octave's own evaluation. The option applies to flat models only
+against Octave's own evaluation, and the NaN cases against the Octave
+call. The option applies to flat models only
 (user Functions remain unsupported in typed models), has no effect on interpreted runs or on standalone
 `ob_codegen` exports (which have no host, so user Functions remain
 `ob_codegen:Unsupported`), and is not exposed by the command API (`sim`,
@@ -389,7 +401,8 @@ the compiled model (`OB_NONFINITE`, `OB_DELAY_SEGMENTS`, `OB_STEP_FAILED`,
 whose C-mapped blocks produce complex or infinite values (`sqrt(-1)`,
 `log(0)`), which an interpreted run may pass to a Scope, fails when
 accelerated, also with `'auto'`. Only nonfinite results of user Functions
-called in Octave fall back (see above), not those of translated ones.
+fall back (see above), also those of translated ones, which Octave then
+evaluates.
 
 A fallback is never silent. Every `ob_run` result has `accelerated` (true
 when the compiled model produced it) and `accelerate_fallback`: empty, or,
@@ -399,9 +412,10 @@ the fallback in `SimulationMetadata.ExecutionInfo`.
 
 `info` reports `mex`, `source`, `cache`, `cache_hit`, `reused_export`,
 `exporter` (`flat` or `typed`), `external_functions` (the Function blocks
-still evaluated by Octave, one name per block), `translated_functions`
-(those compiled to C by `translate_functions`, one name per block; empty
-by default), `generate_time`
+evaluated by Octave at every evaluation, one name per block),
+`translated_functions` (those compiled to C by `translate_functions`, one
+name per block, which call Octave only for a NaN or Inf C value; empty by
+default), `generate_time`
 (export and hashing), `compile_time` (mkoctfile on the first call, 1.3-1.5 s
 in the measurement below),
 `run_time` (the compiled simulation), `assemble_time`, `delay_capacity` and

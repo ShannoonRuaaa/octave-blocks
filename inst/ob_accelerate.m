@@ -66,27 +66,33 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % Translated user Functions (opt-in, options.translate_functions = true,
   % flat models only): a Function block whose name resolves to a user .m
   % file outside the package (not a builtin, private, class or package
-  % function) whose only code is one assignment 'OUT = EXPR;' is compiled
-  % to C instead of calling Octave, when EXPR uses only decimal numbers,
-  % the inputs, + - * / .* ./ ^ .^, unary - and +, parentheses and the
-  % builtins that Function blocks map to C (unshadowed, with matching
-  % arity), and every input and the output are 1x1 in the compiled model.
-  % Octave's precedence is kept (-2^2 is -4, 2^3^2 is 64) and powers become
-  % C pow, so results may differ from Octave in the last bits, as for
-  % builtin Functions mapped to C; a NaN, Inf or complex result stops the
-  % run with octave_blocks:accelerate_runtime (OB_NONFINITE), also under
-  % accelerate='auto'.  Anything else silently keeps the Octave call.  The
-  % remembered exports and the compiled file are keyed by the path and text
-  % of each translated file and by how the builtins it calls resolve, so an
-  % edited or newly shadowed function is never served stale.  The default
-  % (false) builds and runs exactly as without the option.
+  % function, and with no @double method of that name) whose only code is
+  % one assignment 'OUT = EXPR;' is compiled to C instead of calling
+  % Octave, when EXPR uses only decimal numbers, the inputs, + - * / .* ./
+  % ^ .^, unary - and +, parentheses and the builtins that Function blocks
+  % map to C (unshadowed, with matching arity), and every input and the
+  % output are 1x1 in the compiled model.  Octave's precedence is kept
+  % (-2^2 is -4, 2^3^2 is 64) and powers become C pow, so results may
+  % differ from Octave in the last bits, as for builtin Functions mapped to
+  % C.  An evaluation whose C value is NaN or Inf (which includes every C
+  % domain error, such as sqrt of a negative number, where Octave's value
+  % is complex) calls the Octave function instead, so it ends exactly as
+  % without the option: Octave's finite value is used, and a NaN, Inf or
+  % complex value raises octave_blocks:accelerate_unsupported, after which
+  % accelerate='auto' falls back to interpretation.  Anything else silently
+  % keeps the Octave call.  The remembered exports and the compiled file are
+  % keyed by the path and text of each translated file and by how the
+  % builtins it calls resolve, so an edited or newly shadowed function is
+  % never served stale.  The default (false) builds and runs exactly as
+  % without the option.
   %
   % info reports mex (function name), source, cache, cache_hit, reused_export
   % (the export was reused from this session, skipping regeneration),
   % exporter ('flat' or 'typed'), external_functions (names of the Function
-  % blocks still evaluated by Octave, one per block), translated_functions
-  % (names of the Function blocks compiled to C by translate_functions, one
-  % per block; empty by default), generate_time (export and hashing),
+  % blocks evaluated by Octave at every evaluation, one per block),
+  % translated_functions (names of the Function blocks compiled to C by
+  % translate_functions, one per block, which call Octave only for a NaN or
+  % Inf C value; empty by default), generate_time (export and hashing),
   % compile_time (mkoctfile, 0 when cached), run_time (the compiled
   % simulation), assemble_time (result struct), delay_capacity (history
   % samples per Transport Delay) and capacity_retries (regenerations after
@@ -147,7 +153,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
 
   while (true)
     info.mex = entry.name; info.source = entry.source; info.delay_capacity = entry.delay_capacity;
-    info.exporter = entry.plan.exporter; info.external_functions = entry.calls.names;
+    info.exporter = entry.plan.exporter; info.external_functions = entry.external;
     info.translated_functions = entry.translated;
     clock = tic ();
     cache_hit = known || exist (entry.binary, 'file') != 0;
@@ -323,12 +329,14 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
       endif
     endif
   endif
-  % Function blocks that still call Octave through ob_external_call (the
-  % export's call index k is the k-th of them), and those compiled to C.
+  % The export's ob_external_call table (call index k is plan.ids(k)) keeps
+  % every Function without a C mapping: a block compiled to C
+  % (translate_functions) still calls Octave for a NaN or Inf C value.
+  % external lists the blocks that call Octave at every evaluation.
   translated = zeros (1, 0);
   if (isfield (generated, 'translated_functions')), translated = generated.translated_functions; endif
-  called = ! ismember (plan.ids, translated);
-  calls = struct ('ids', plan.ids(called), 'names', {plan.names(called)});
+  compiled = ismember (plan.ids, translated);
+  calls = struct ('ids', plan.ids, 'names', {plan.names});
   gateway = ob_accelerate_gateway (! isempty (calls.ids), events);
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() 'ob-accelerate-v3']);
@@ -339,7 +347,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
                   'delay_shortest', delay_shortest (source), 'capacity_scale', scale, ...
                   'generated', struct ('shapes', {generated.shapes}, 'offsets', generated.offsets, ...
                                        'sample_times', generated.sample_times), ...
-                  'plan', plan, 'calls', calls, 'translated', {plan.names(! called)}, ...
+                  'plan', plan, 'calls', calls, 'translated', {plan.names(compiled)}, ...
+                  'external', {plan.names(! compiled)}, ...
                   'statics', statics, 'events', events, 'guards', guards);
 endfunction
 
@@ -483,10 +492,9 @@ function key = export_fingerprint (model, options, t, cache, translations)
   % default "rk4" are the same setting).
   options.accelerate = true;
   options.solver = double (options.solver);
-  % With translate_functions off the digest covers exactly what it did
-  % before the option existed.
-  translate = options.translate_functions;
-  if (! translate), options = rmfield (options, 'translate_functions'); endif
+  % With translate_functions off (ob_solver_options then leaves the field
+  % out) the digest covers exactly what it did before the option existed.
+  translate = isfield (options, 'translate_functions') && options.translate_functions;
   % How each Function name resolves now: whether a builtin is shadowed
   % decides between C math and an Octave call (ob_c_function), so an export
   % made before a user file appeared (or disappeared) is not reused.
@@ -540,7 +548,7 @@ function translations = function_translations (model, options)
   % option is off, so that nothing is read.
   translations = struct ('name', {}, 'file', {}, 'digest', {}, 'ok', {}, 'reason', {}, ...
                          'expression', {}, 'inputs', {});
-  if (! options.translate_functions), return; endif
+  if (! isfield (options, 'translate_functions') || ! options.translate_functions), return; endif
   names = reshape (unique (function_names (model)), 1, []);
   for k = 1:numel (names)
     [file, reason] = ob_function_source (names{k});

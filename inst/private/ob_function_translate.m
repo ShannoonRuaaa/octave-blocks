@@ -24,12 +24,25 @@ function translation = ob_function_translate (name, file, text)
   % are left-associative, so -2^2 is -(2^2), 2^3^2 is (2^3)^2 and 2^-1 is
   % 2^(-1).  A signed exponent followed by another power (2^-1^2) is
   % refused.  The C text is fully parenthesized in Octave's evaluation
-  % order; powers become pow(a, b) and literals round-trip with %.17g.
+  % order and literals round-trip with %.17g.
+  %
+  % NaN and domain errors: where Octave's result would be complex (sqrt,
+  % log or log10 of a negative number, asin or acos outside [-1, 1], a
+  % negative base to a non-integer power), C gives NaN.  ob_codegen calls
+  % the Octave function instead for any evaluation whose C value is NaN or
+  % Inf, so the expression must never turn a NaN into a finite value:
+  % powers (^, .^, power), two-argument min and max and hypot are emitted as
+  % the export's helpers ob_tr_pow, ob_tr_min, ob_tr_max and ob_tr_hypot
+  % (ob_codegen), which return NaN for any NaN operand (ob_tr_pow also for a
+  % negative base with an exponent that Octave does not treat as an
+  % integer); every other operation of the subset propagates NaN in C.  For
+  % other operands they equal pow, Octave's min and max (a tie gives the
+  % first operand, as in Octave) and hypot.
   %
   % Successful parses are cached by name and text; whether each called
-  % builtin is still the unshadowed builtin (on the path, in a private
-  % folder next to the file, or as a @double method) is checked again on
-  % every call.  This function never raises an error.
+  % builtin is still the unshadowed builtin (on the path, as a command-line
+  % function, in a private folder next to the file, or as a @double method)
+  % is checked again on every call.  This function never raises an error.
   translation = struct ('ok', false, 'reason', '', 'expression', '', 'inputs', 0);
   persistent parses
   if (isempty (parses)), parses = containers.Map (); endif
@@ -314,7 +327,7 @@ function [c, p, calls, reason] = parse_power (s, p, depth)
       reason = 'signed exponent followed by another power';
       return;
     endif
-    c = ['pow(' c ', ' right ')'];
+    c = ['ob_tr_pow(' c ', ' right ')'];
     calls = [calls; more];
   endwhile
 endfunction
@@ -404,8 +417,16 @@ function [c, p, calls, reason] = parse_primary (s, p, depth)
         reason = sprintf ('unsupported function ''%s'' with %d arguments', text, count);
         return;
       endif
-      c = strrep (template, 'INPUT_A', operands{1});
-      if (count > 1), c = strrep (c, 'INPUT_B', operands{2}); endif
+      % NaN-propagating helpers (see the help above) instead of the C
+      % templates, which may turn a NaN operand into a finite value.
+      helpers = struct ('power', 'ob_tr_pow', 'min', 'ob_tr_min', 'max', 'ob_tr_max', ...
+                        'hypot', 'ob_tr_hypot');
+      if (count == 2 && isfield (helpers, text))
+        c = [helpers.(text) '(' operands{1} ', ' operands{2} ')'];
+      else
+        c = strrep (template, 'INPUT_A', operands{1});
+        if (count > 1), c = strrep (c, 'INPUT_B', operands{2}); endif
+      endif
       calls = [calls; {text, count}];
     otherwise
       if (strcmp (text, '('))
@@ -424,9 +445,11 @@ endfunction
 
 function reason = check_calls (calls, file)
   % Every called builtin must still be the builtin that this file would
-  % call: not shadowed on the path (ob_c_function), by a private function
-  % next to the file, or by a @double method.
+  % call: not shadowed on the path (ob_c_function), by a command-line
+  % function (exist then reports 103 instead of 5), by a private function
+  % next to the file, or by a @double method of any method file type.
   reason = '';
+  methods = {'.m', '.oct', '.mex', '.p', ['.' mexext()]};
   if (isempty (calls)), return; endif
   beside = fullfile (fileparts (file), 'private');
   local = exist (beside, 'dir') == 7;
@@ -439,13 +462,19 @@ function reason = check_calls (calls, file)
       reason = sprintf ('builtin %s is shadowed or is not the supported builtin', f);
       return;
     end_try_catch
+    if (exist (f) != 5)
+      reason = sprintf ('builtin %s is shadowed (for example by a command-line function)', f);
+      return;
+    endif
     if (local && ! isempty (dir (fullfile (beside, [f '.*']))))
       reason = sprintf ('builtin %s is shadowed by a private function next to the file', f);
       return;
     endif
-    if (! isempty (file_in_loadpath (['@double/' f '.m'])))
-      reason = sprintf ('builtin %s is shadowed by a @double method', f);
-      return;
-    endif
+    for extension = methods
+      if (! isempty (file_in_loadpath (['@double/' f extension{1}])))
+        reason = sprintf ('builtin %s is shadowed by a @double method', f);
+        return;
+      endif
+    endfor
   endfor
 endfunction

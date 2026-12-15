@@ -8,7 +8,8 @@ function options = ob_solver_options (input = struct ())
   % supported, otherwise interpreted).  See CODEGEN.md.
   % translate_functions (1.2.0, opt-in): true lets accelerated runs compile
   % simple user Functions to C instead of calling Octave (ob_accelerate).
-  % It comes last, so the fields of earlier releases keep their order.
+  % It comes last, so the fields of earlier releases keep their order, and
+  % the normalized struct holds it only when it is true (below).
   options = struct ("solver", "rk4", "reltol", 1e-6, "abstol", 1e-9, "maxstep", Inf, ...
                     'zero_crossings', false, 'accelerate', false, 'translate_functions', false);
   fields = fieldnames (input);
@@ -51,5 +52,11 @@ function options = ob_solver_options (input = struct ())
       || ! any (value == [0 1]))
     error ('octave_blocks:InvalidOption', 'ob_solver_options: translate_functions must be a scalar 0 or 1');
   endif
-  options.translate_functions = logical (value);
+  % The default leaves the normalized struct (result.solver_options, saved
+  % files) exactly as in 1.1: the field is kept only when it is true.
+  if (value)
+    options.translate_functions = true;
+  else
+    options = rmfield (options, 'translate_functions');
+  endif
 endfunction

@@ -4,9 +4,11 @@ function test_ob_accelerate_translate ()
   % one-assignment scalar user Functions to C instead of calling Octave.
   % Checks the option and its saving, the Mackey-Glass benchmark term
   % (bit-identical to the Octave call), silent fallback for everything
-  % outside the subset, cache keys after edits and shadowing in one session,
-  % Octave's precedence against Octave itself, and that standalone exports
-  % are unaffected.  Uses a temporary cache directory and temporary folders
+  % outside the subset (including a @double method and a command-line
+  % function), cache keys after edits, shadowing and moves in one session,
+  % Octave's precedence against Octave itself, that standalone exports are
+  % unaffected, and that NaN, Inf and C domain errors end exactly as with
+  % the Octave call.  Uses a temporary cache directory and temporary folders
   % of test Functions, and removes them afterwards.
   root = fileparts (fileparts (mfilename ('fullpath')));
   private_path = ob_test_private_path ();  % ob_function_translate is in inst/private
@@ -34,7 +36,7 @@ function test_ob_accelerate_translate ()
              'a * -b', 'a - -b', '+a - b', '(a + b) ./ c .* a', ...
              'max (a, b) - min (b, c) + sign (c) + floor (a) + round (-a)', ...
              '1e-3 * a + 1.5e+2 / b - .5 + 2.*c', '0.2 * a ./ (1 + a.^10)'};
-    powers = {'-2^2', '2^3^2', '2^-1', '-a^2', 'a^b^2', 'a .^ -b', ...
+    powers = {'-2^2', '2^3^2', '2^-1', '-a^2', 'a^b^2', 'a .^ -b', 'c^3 - c^2 + power (c, -2)', ...
               'atan2 (a, c) + hypot (b, c) - sqrt (abs (c)) * exp (-b)'};
     bodies = [exact powers];
     precedence_names = arrayfun (@(k) sprintf ('ob_tr_precedence_%d', k), 1:numel (bodies), ...
@@ -46,13 +48,17 @@ function test_ob_accelerate_translate ()
     rehash ();
 
     % (1) The option: default false; 0/1 and logical values; anything else
-    % raises octave_blocks:InvalidOption.  Saved files keep the six earlier
-    % options unless it is true.
-    assert (isequal (ob_solver_options ().translate_functions, false));
+    % raises octave_blocks:InvalidOption.  The normalized options, and so
+    % result.solver_options and saved files, keep the six fields of 1.1
+    % unless it is true.
+    earlier = {'solver', 'reltol', 'abstol', 'maxstep', 'zero_crossings', 'accelerate'};
+    assert (isequal (fieldnames (ob_solver_options ())', earlier));
+    assert (isequal (fieldnames (ob_solver_options (struct ('translate_functions', false)))', earlier));
+    assert (isequal (fieldnames (ob_solver_options (struct ('translate_functions', 0)))', earlier));
     assert (isequal (ob_solver_options (struct ('translate_functions', 1)).translate_functions, true));
     assert (isequal (ob_solver_options (on).translate_functions, true));
-    assert (isequal (fieldnames (ob_solver_options ())', {'solver', 'reltol', 'abstol', 'maxstep', ...
-                                                          'zero_crossings', 'accelerate', 'translate_functions'}));
+    assert (isequal (fieldnames (ob_solver_options (on))', [earlier {'translate_functions'}]));
+    assert (isequal (fieldnames (ob_run (ob_example (), 0:0.5:1).solver_options)', earlier));
     for bad = {'yes', 2, [1 1], NaN, 1i}
       expect_id (@() ob_run (ob_example (), 0:0.5:1, struct ('translate_functions', bad{1})), ...
                  'octave_blocks:InvalidOption');
@@ -63,10 +69,9 @@ function test_ob_accelerate_translate ()
     unwind_protect
       ob_save_model (saved, ob_example (), [0 1 0.5]);
       stored = load (saved);
-      assert (isequal (fieldnames (stored.options)', {'solver', 'reltol', 'abstol', 'maxstep', ...
-                                                      'zero_crossings', 'accelerate'}));
+      assert (isequal (fieldnames (stored.options)', earlier));
       [~, ~, loaded] = ob_load_model (saved);
-      assert (isequal (loaded.translate_functions, false));
+      assert (isequal (fieldnames (loaded)', earlier));
       ob_save_model (saved, ob_example (), [0 1 0.5], on);
       stored = load (saved);
       assert (isequal (stored.options.translate_functions, true));
@@ -87,8 +92,19 @@ function test_ob_accelerate_translate ()
       [off, off_info] = ob_accelerate (item.model, t, item.options);
       assert (isequal (off_info.external_functions, {'ob_bench_mackey_term'}), name{1});
       assert (isempty (off_info.translated_functions), name{1});
-      assert (isequal (off.solver_options.translate_functions, false));
-      assert (isempty (strfind (fileread (off_info.source), 'ob_in[')), name{1});
+      assert (! isfield (off.solver_options, 'translate_functions'));
+      off_source = fileread (off_info.source);
+      assert (isempty (strfind (off_source, 'ob_in[')) && isempty (strfind (off_source, 'ob_tr_')), name{1});
+      % An explicit false is the default: same fingerprint, and, after the
+      % session's exports are forgotten, the same generated source and MEX.
+      explicit = setfield (item.options, 'translate_functions', false);
+      [~, explicit_info] = ob_accelerate (item.model, t, explicit);
+      assert (explicit_info.reused_export && strcmp (explicit_info.mex, off_info.mex), name{1});
+      clear ob_accelerate;
+      [explicit_off, explicit_info] = ob_accelerate (item.model, t, explicit);
+      assert (! explicit_info.reused_export && strcmp (explicit_info.mex, off_info.mex), name{1});
+      assert (strcmp (fileread (explicit_info.source), off_source), name{1});
+      assert (isequal (explicit_off.flat_values, off.flat_values), name{1});
       options = setfield (item.options, 'translate_functions', true);
       [translated, info] = ob_accelerate (item.model, t, options);
       assert (isequal (info.translated_functions, {'ob_bench_mackey_term'}), name{1});
@@ -96,8 +112,12 @@ function test_ob_accelerate_translate ()
       assert (! strcmp (info.mex, off_info.mex), name{1});
       source = fileread (info.source);
       assert (! isempty (strfind (source, ['((0.20000000000000001 * ob_in[0]) / ' ...
-                                           '(1.0 + pow(ob_in[0], 10.0)))'])), name{1});
-      assert (isempty (strfind (source, 'ob_external_call')), name{1});
+                                           '(1.0 + ob_tr_pow(ob_in[0], 10.0)))'])), name{1});
+      % The Octave call remains only for a NaN or Inf C value; only the
+      % helper that the expression uses is defined.
+      assert (! isempty (strfind (source, 'if (isfinite(ob_r))')), name{1});
+      assert (! isempty (strfind (source, 'static double ob_tr_pow(')), name{1});
+      assert (isempty (strfind (source, 'static double ob_tr_max(')), name{1});
       assert (isequal (translated.flat_values, off.flat_values), [name{1} ': translated values differ']);
       assert (translated.integration_steps == off.integration_steps, [name{1} ': integration steps']);
       assert (isequal (translated.solver_options.translate_functions, true));
@@ -120,16 +140,23 @@ function test_ob_accelerate_translate ()
     % an error, and the results equal ob_run's.  One compile covers two
     % statements, persistent, a matrix input, an unknown function, a
     % shadowed builtin, a private function next to the file, nargin, a
-    % string literal and fewer block inputs than declared inputs.
+    % string literal, fewer block inputs than declared inputs and a plain
+    % file whose name also has a @double method (which feval with a double
+    % input calls instead).
     shadow = tempname (); mkdir (shadow);
     beside = tempname (); mkdir (beside); mkdir (fullfile (beside, 'private'));
+    mkdir (fullfile (beside, '@double'));
     write_function (shadow, 'tanh', 'y = 2 * builtin (''tanh'', x);');
     write_function (beside, 'ob_tr_private_cos', 'y = cos (x);');
     write_function (fullfile (beside, 'private'), 'cos', 'y = 3 * x;');
+    write_function (beside, 'ob_tr_method', 'y = 2 * x;');
+    write_function (fullfile (beside, '@double'), 'ob_tr_method', 'y = 5 * x;');
     quiet = warning ('off', 'Octave:shadowed-function');
     addpath (shadow); addpath (beside); rehash ();
     unwind_protect
-      names = [fallback_names {'ob_tr_private_cos'}];
+      [unused, reason] = ob_function_source ('ob_tr_method');
+      assert (! isempty (strfind (reason, 'class method')), reason);
+      names = [fallback_names {'ob_tr_private_cos', 'ob_tr_method'}];
       fallback.blocks = [B('Constant', 0.25, 'Scalar') B('Constant', [1 2], 'Row')];
       fallback.edges = zeros (0, 4);
       for k = 1:numel (names)
@@ -148,6 +175,8 @@ function test_ob_accelerate_translate ()
       assert (isequal (accelerated.flat_values, reference.flat_values));
       shadowed_id = find (strcmp ({fallback.blocks.name}, 'ob_tr_shadowed'));
       assert (isequal (accelerated.flat_values{end, shadowed_id}, 2 * builtin ('tanh', 0.25) + 1));
+      method_id = find (strcmp ({fallback.blocks.name}, 'ob_tr_method'));
+      assert (isequal (accelerated.flat_values{end, method_id}, feval ('ob_tr_method', 0.25)));
       % The reasons, through the private translator and resolver.
       file = @(name) fullfile (functions, [name '.m']);
       translate = @(name) ob_function_translate (name, file (name), fileread (file (name)));
@@ -167,10 +196,22 @@ function test_ob_accelerate_translate ()
     unwind_protect_cleanup
       rmpath (shadow); rmpath (beside);
       remove_folder (shadow); remove_folder (beside);
-      rehash (); clear tanh cos;
+      rehash (); clear tanh cos ob_tr_method;
       warning (quiet);
     end_unwind_protect
     unit = @(varargin) translate_text (functions, varargin{:});
+    % A command-line function that shadows a builtin the body calls.
+    quiet = warning ('off', 'Octave:shadowed-function');
+    eval ("function y = tanh (x)\n  y = 7;\nendfunction");
+    unwind_protect
+      assert (exist ('tanh') == 103);
+      expect_reason (unit ('y = tanh (x) + 1;'), 'shadowed');
+    unwind_protect_cleanup
+      clear tanh;
+      warning (quiet);
+    end_unwind_protect
+    unshadowed = unit ('y = tanh (x) + 1;');
+    assert (unshadowed.ok, unshadowed.reason);
     expect_reason (unit ('y = 2 * x'), 'semicolon');
     expect_reason (ob_function_translate ('ob_tr_unit', fullfile (functions, 'ob_tr_unit.m'), ...
                                           sprintf (['function y = ob_tr_unit (x)\n  y = helper (x);\nendfunction\n' ...
@@ -213,16 +254,19 @@ function test_ob_accelerate_translate ()
     assert (! isempty (mackey_file) && isempty (reason), reason);
     mackey = ob_function_translate ('ob_bench_mackey_term', mackey_file, fileread (mackey_file));
     assert (mackey.ok && mackey.inputs == 1, mackey.reason);
-    assert (strcmp (mackey.expression, '((0.20000000000000001 * ob_in[0]) / (1.0 + pow(ob_in[0], 10.0)))'), ...
+    assert (strcmp (mackey.expression, '((0.20000000000000001 * ob_in[0]) / (1.0 + ob_tr_pow(ob_in[0], 10.0)))'), ...
             mackey.expression);
-    % Exact C text of the precedence rules.
-    expected = {'-2^2', '(-pow(2.0, 2.0))'; '2^3^2', 'pow(pow(2.0, 3.0), 2.0)'; ...
-                '2^-1', 'pow(2.0, (-1.0))'; 'x - x - 1', '((ob_in[0] - ob_in[0]) - 1.0)'; ...
+    % Exact C text of the precedence rules.  Powers, power, two-argument
+    % min and max and hypot use the export's NaN-propagating helpers.
+    expected = {'-2^2', '(-ob_tr_pow(2.0, 2.0))'; '2^3^2', 'ob_tr_pow(ob_tr_pow(2.0, 3.0), 2.0)'; ...
+                '2^-1', 'ob_tr_pow(2.0, (-1.0))'; 'x - x - 1', '((ob_in[0] - ob_in[0]) - 1.0)'; ...
                 'x / 2 / 3', '((ob_in[0] / 2.0) / 3.0)'; '-x * 2', '((-ob_in[0]) * 2.0)'; ...
-                '2.^x', 'pow(2.0, ob_in[0])'; '2./x', '(2.0 / ob_in[0])'; '+x', 'ob_in[0]'; ...
-                '-x^2', '(-pow(ob_in[0], 2.0))'; 'x .^ -2 * 3', '(pow(ob_in[0], (-2.0)) * 3.0)'; ...
-                'max (x, 1)', '(1.0 > ob_in[0] ? 1.0 : ob_in[0])'; '1.5e-3', '0.0015'; ...
-                '2; % a comment; with ''quotes''', '2.0'; '(((x)))', 'ob_in[0]'};
+                '2.^x', 'ob_tr_pow(2.0, ob_in[0])'; '2./x', '(2.0 / ob_in[0])'; '+x', 'ob_in[0]'; ...
+                '-x^2', '(-ob_tr_pow(ob_in[0], 2.0))'; 'x .^ -2 * 3', '(ob_tr_pow(ob_in[0], (-2.0)) * 3.0)'; ...
+                'max (x, 1)', 'ob_tr_max(ob_in[0], 1.0)'; 'min (x, 1)', 'ob_tr_min(ob_in[0], 1.0)'; ...
+                'max (1, sqrt (x))', 'ob_tr_max(1.0, sqrt(ob_in[0]))'; 'power (x, 3)', 'ob_tr_pow(ob_in[0], 3.0)'; ...
+                'hypot (x, 1)', 'ob_tr_hypot(ob_in[0], 1.0)'; 'abs (sqrt (x))', 'fabs(sqrt(ob_in[0]))'; ...
+                '1.5e-3', '0.0015'; '2; % a comment; with ''quotes''', '2.0'; '(((x)))', 'ob_in[0]'};
     for k = 1:rows (expected)
       text = ['y = ' expected{k, 1}];
       if (isempty (strfind (text, ';'))), text = [text ';']; endif
@@ -264,6 +308,35 @@ function test_ob_accelerate_translate ()
       rehash (); clear ob_tr_edit;
       [fourth, fourth_info] = ob_accelerate (model, [0 1], on);
       assert (strcmp (fourth_info.mex, info.mex) && isequal (fourth.flat_values{end, 2}, 2));
+      % Another ob_tr_edit.m earlier on the path takes over, and removing it
+      % brings the first build back; the same text in another folder (the
+      % file moved) is a new build too, since the path is part of the key.
+      front = tempname (); mkdir (front);
+      moved = tempname (); mkdir (moved);
+      unwind_protect
+        write_function (front, 'ob_tr_edit', 'y = 4 * u + 1;', 'y', 'u');
+        addpath (front); rehash (); clear ob_tr_edit;
+        [fifth, fifth_info] = ob_accelerate (model, [0 1], on);
+        assert (! fifth_info.reused_export && ! strcmp (fifth_info.mex, info.mex));
+        assert (isequal (fifth_info.translated_functions, {'ob_tr_edit'}));
+        assert (isequal (fifth.flat_values{end, 2}, 3));
+        assert (isequal (fifth.flat_values, ob_run (model, [0 1]).flat_values));
+        rmpath (front); rehash (); clear ob_tr_edit;
+        [sixth, sixth_info] = ob_accelerate (model, [0 1], on);
+        assert (strcmp (sixth_info.mex, info.mex) && isequal (sixth.flat_values{end, 2}, 2));
+        copyfile (fullfile (edited, 'ob_tr_edit.m'), fullfile (moved, 'ob_tr_edit.m'));
+        delete (fullfile (edited, 'ob_tr_edit.m'));
+        addpath (moved); rehash (); clear ob_tr_edit;
+        [seventh, seventh_info] = ob_accelerate (model, [0 1], on);
+        assert (! seventh_info.reused_export && ! strcmp (seventh_info.mex, info.mex));
+        assert (isequal (seventh_info.translated_functions, {'ob_tr_edit'}));
+        assert (isequal (seventh.flat_values{end, 2}, 2));
+      unwind_protect_cleanup
+        if (any (strcmp (strsplit (path (), pathsep ()), front))), rmpath (front); endif
+        if (any (strcmp (strsplit (path (), pathsep ()), moved))), rmpath (moved); endif
+        remove_folder (front); remove_folder (moved);
+        rehash (); clear ob_tr_edit;
+      end_unwind_protect
 
       model.blocks(2).name = 'ob_tr_tanh_user';
       [plain, info] = ob_accelerate (model, [0 1], on);
@@ -335,6 +408,56 @@ function test_ob_accelerate_translate ()
       if (exist (exported, 'file')), delete (exported); endif
     end_unwind_protect
     cases += 1;
+
+    % (7) NaN, Inf and C domain errors: an evaluation whose C value is not
+    % finite calls the Octave function, so it ends exactly as without the
+    % option.  abs (sqrt (x)) at x = -4 is Octave's 2 (C: NaN), max (x ./ x,
+    % 0) at x = 0 is Octave's 0 (Octave's max ignores the NaN); max (1, sqrt
+    % (x)) at x = -4 is complex in Octave and 1 ./ x at x = 0 is Inf, which
+    % both raise accelerate_unsupported, and 'auto' falls back, as with the
+    % option off.  The inputs switch at t = 0.5, after the interpreted
+    % initialization that fixes the output shapes.
+    write_function (functions, 'ob_tr_abs_sqrt', 'y = abs (sqrt (x));');
+    write_function (functions, 'ob_tr_max_ratio', 'y = max (x ./ x, 0);');
+    write_function (functions, 'ob_tr_max_sqrt', 'y = max (1, sqrt (x));');
+    write_function (functions, 'ob_tr_reciprocal', 'y = 1 ./ x;');
+    rehash ();
+    steps = 0:0.25:1;
+    domain.blocks = [B('Step', [0.5 4 -4], 'Negative') B('Step', [0.5 4 0], 'Zero') ...
+                     B('Function', [], 'ob_tr_abs_sqrt') B('Function', [], 'ob_tr_max_ratio') ...
+                     B('Scope', [], 'S1') B('Scope', [], 'S2')];
+    domain.edges = [1 1 3 1; 2 1 4 1; 3 1 5 1; 4 1 6 1];
+    [accelerated, info] = ob_accelerate (domain, steps, on);
+    assert (isequal (sort (info.translated_functions), {'ob_tr_abs_sqrt', 'ob_tr_max_ratio'}), ...
+            strjoin (info.external_functions, ', '));
+    assert (isempty (info.external_functions));
+    source = fileread (info.source);
+    assert (! isempty (strfind (source, 'fabs(sqrt(ob_in[0]))')) ...
+            && ! isempty (strfind (source, 'ob_tr_max((ob_in[0] / ob_in[0]), 0.0)')));
+    reference = ob_run (domain, steps);
+    assert (isequal (accelerated.flat_values, reference.flat_values));
+    assert (isequal (accelerated.flat_values{end, 3}, 2) && isequal (accelerated.flat_values{end, 4}, 0));
+    assert (isequal (accelerated.flat_values{1, 3}, 2) && isequal (accelerated.flat_values{1, 4}, 1));
+    failing = {'ob_tr_max_sqrt', [0.5 4 -4]; 'ob_tr_reciprocal', [0.5 4 0]};
+    for k = 1:rows (failing)
+      translation = ob_function_translate (failing{k, 1}, file (failing{k, 1}), fileread (file (failing{k, 1})));
+      assert (translation.ok, translation.reason);
+      lone.blocks = [B('Step', failing{k, 2}, 'Input') B('Function', [], failing{k, 1}) B('Scope', [], 'S')];
+      lone.edges = [1 1 2 1; 2 1 3 1];
+      off_outcome = outcome (@() ob_accelerate (lone, steps));
+      on_outcome = outcome (@() ob_accelerate (lone, steps, on));
+      assert (strcmp (off_outcome.id, 'octave_blocks:accelerate_unsupported'), [failing{k, 1} ': ' off_outcome.id]);
+      assert (strcmp (on_outcome.id, off_outcome.id), [failing{k, 1} ': ' on_outcome.id]);
+      off_auto = outcome (@() ob_run (lone, steps, struct ('accelerate', 'auto')));
+      on_auto = outcome (@() ob_run (lone, steps, struct ('accelerate', 'auto', 'translate_functions', true)));
+      assert (strcmp (on_auto.id, off_auto.id), [failing{k, 1} ': ' on_auto.id]);
+      if (isempty (on_auto.id))
+        assert (! on_auto.result.accelerated && ! off_auto.result.accelerated, failing{k, 1});
+        assert (strcmp (on_auto.result.accelerate_fallback.identifier, 'octave_blocks:accelerate_unsupported'));
+        assert (isequal (on_auto.result.flat_values, off_auto.result.flat_values), failing{k, 1});
+      endif
+    endfor
+    cases += 1;
     printf ('Accelerator translation: %d cases passed\n', cases);
   unwind_protect_cleanup
     setenv ('OB_ACCELERATOR_CACHE', previous);
@@ -377,6 +500,16 @@ function worst = scaled_error (actual, expected)
     e = double (e);
     worst = max ([worst; abs(a(:) - e(:)) ./ max(1, abs(e(:)))]);
   endfor
+endfunction
+
+function out = outcome (callback)
+  % The result of callback (), or the identifier of the error it raised.
+  out = struct ('id', '', 'result', []);
+  try
+    out.result = callback ();
+  catch err
+    out.id = err.identifier;
+  end_try_catch
 endfunction
 
 function expect_id (callback, identifier)

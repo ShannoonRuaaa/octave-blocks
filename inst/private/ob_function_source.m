@@ -10,8 +10,9 @@ function [file, reason] = ob_function_source (name)
   % file deliberately has no subfunctions, so that no subfunction can win
   % that resolution.  Builtins, command-line functions, compiled (.oct,
   % .mex) functions, private functions, class methods and constructors,
-  % package functions and the package's own files give '' and a short
-  % reason.  Never raises an error.
+  % names with a @double method on the path (which feval with double inputs
+  % would call instead of the plain file), package functions and the
+  % package's own files give '' and a short reason.  Never raises an error.
   file = ''; reason = '';
   if (! ischar (name) || rows (name) != 1 || ! isvarname (name))
     reason = 'not a user .m file (invalid name)';
@@ -59,5 +60,13 @@ function [file, reason] = ob_function_source (name)
     reason = 'not a user .m file (exist does not report a file)';
     return;
   endif
+  % feval (name, <double inputs>) dispatches to a @double method ahead of
+  % the plain file that str2func, which sees no arguments, resolves.
+  for extension = {'.m', '.oct', '.mex', '.p', ['.' mexext()]}
+    if (! isempty (file_in_loadpath (['@double/' name extension{1}])))
+      reason = 'class method (a @double method of this name)';
+      return;
+    endif
+  endfor
   file = resolved;
 endfunction

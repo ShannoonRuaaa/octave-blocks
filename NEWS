@@ -4,31 +4,32 @@ Octave Blocks 1.2.0 (unreleased)
     accelerated run (ob_accelerate, or ob_run with accelerate true or
     'auto') compiles simple user Functions to C instead of calling Octave
     for every evaluation, which dominates models such as the Mackey-Glass
-    benchmark. A Function block is translated when its name resolves to a
-    user .m file outside the package whose only code is one assignment
-    'OUT = EXPR;' of a flat model, EXPR uses decimal numbers, the inputs,
-    + - * / .* ./ ^ .^, unary minus and plus, parentheses and the
-    unshadowed builtins that Function blocks map to C, and every input and
-    the output are scalars; Octave's precedence is kept (-2^2 is -4,
-    2^3^2 is 64). Any other Function silently keeps the Octave call.
-    info.translated_functions lists the translated blocks and
-    info.external_functions now lists only the Functions Octave still
-    evaluates. Results may differ from Octave in the last bits where the C
-    library's pow and math functions round differently, as for builtin
-    Functions mapped to C, and a translated Function that gives NaN, Inf
-    or a complex value stops with octave_blocks:accelerate_runtime
-    (OB_NONFINITE) instead of falling back under accelerate='auto'. The
-    session's remembered exports and the compiled files are keyed by the
-    path and text of each translated file and by how the builtins it calls
-    resolve, so an edited or shadowed function is never served stale. A
-    value other than a scalar 0 or 1 raises the new identifier
-    octave_blocks:InvalidOption. The solver_options of every result gain
-    the field (seven instead of six); ob_save_model writes it only when it
-    is true, so files saved with the default still load in 1.0 and 1.1.
-    Standalone ob_codegen exports, the command API (sim, set_param) and the
-    editor's settings are unaffected. With the default, nothing is read or
-    translated and the generated C, the compiled files and all results are
-    unchanged.
+    benchmark. A Function block of a flat model is translated when its
+    name resolves to a user .m file outside the package (with no @double
+    method of that name) whose only code is one assignment 'OUT = EXPR;',
+    EXPR uses decimal numbers, the inputs, + - * / .* ./ ^ .^, unary minus
+    and plus, parentheses and the unshadowed builtins that Function blocks
+    map to C, and every input and the output are scalars; Octave's
+    precedence is kept (-2^2 is -4, 2^3^2 is 64). Any other Function
+    silently keeps the Octave call. info.translated_functions lists the
+    translated blocks and info.external_functions now lists only the
+    Functions Octave evaluates at every evaluation. Results may differ
+    from Octave in the last bits where the C library's pow and math
+    functions round differently, as for builtin Functions mapped to C. An
+    evaluation whose C value is NaN or Inf, including every C domain error
+    where Octave's value would be complex (such as sqrt of a negative
+    number), calls the Octave function instead, so it ends exactly as
+    without the option. The session's remembered exports and the compiled
+    files are keyed by the path and text of each translated file and by
+    how the builtins it calls resolve, so an edited or shadowed function
+    is never served stale. A value other than a scalar 0 or 1 raises the
+    new identifier octave_blocks:InvalidOption. The normalized options
+    (result.solver_options, saved files) hold the field only when it is
+    true, so with the default they keep the six fields of 1.1 and files
+    still load in 1.0 and 1.1. Standalone ob_codegen exports, the command
+    API (sim, set_param) and the editor's settings are unaffected. With the
+    default, nothing is read or translated and the generated C, the
+    compiled files and all results are unchanged.
 
 Octave Blocks 1.1.0
 
