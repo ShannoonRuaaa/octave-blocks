@@ -253,15 +253,22 @@ that still misses the new file.
 
 mkoctfile is used, exactly as before, whenever the direct commands are not
 available: `OB_ACCELERATOR_DIRECT=0` in the environment, a cache path
-containing `%` on Windows, a toolchain whose echoed commands are not exactly
-those three (`info.compiler_note` says why), a mkoctfile that deletes its MEX
-version object and source (on Windows it leaves the object behind; where it
-deletes both, as expected on Linux, builds stay on mkoctfile, whose process
-starts are cheap there), or a recorded command that fails (mkoctfile then
-builds the file and the record is dropped). Its errors and messages
+containing `%` or `!` on Windows, a toolchain whose echoed commands are not
+exactly those three (`info.compiler_note` says why), a mkoctfile that deletes
+its MEX version object and source (on Windows it leaves the object behind;
+where it deletes both, as expected on Linux, builds stay on mkoctfile, whose
+process starts are cheap there), or a recorded command that fails (mkoctfile
+then builds the file, and the record and its MEX version object are dropped
+and recorded again in the next session; the compiler's messages from the
+failed commands are discarded, mkoctfile's build shows them). The first
+build's mkoctfile run also retries without `-lsundials_core` for SUNDIALS 6,
+as the mkoctfile path always has. Its errors
 (`octave_blocks:accelerate_unavailable`) are unchanged. The record holds
 commands that the shell runs; like the compiled files beside it, the cache
-must only be writable by its user. On the 7700X (Windows), the mkoctfile
+must only be writable by its user. On Linux and macOS a record is therefore
+used, or written, only when the cache folder and the record are owned by the
+user and writable by no other user (group write only for the user's own
+group); otherwise builds stay on mkoctfile. On the 7700X (Windows), the mkoctfile
 path spent 0.2-0.7 s of a 0.53-0.96 s first-call compile outside the
 compiler (process starts, `cd` and `rehash`); a direct build runs only the
 source compile, the link and one shell.

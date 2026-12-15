@@ -75,9 +75,10 @@ Octave Blocks 1.2.0 (unreleased)
     another session stored first, and the C exports of ob_codegen and of
     the accelerator are moved into place with the builtin rename when the
     target does not exist yet (movefile otherwise, as before). mkoctfile
-    still builds, with unchanged errors and messages, whenever the
-    recorded commands are unavailable (for example where mkoctfile deletes
-    its MEX version object) or fail, and always with the environment
+    still builds, with unchanged errors, whenever the recorded commands are
+    unavailable (for example where mkoctfile deletes its MEX version
+    object, or on Linux and macOS where the cache folder or record is
+    writable by another user) or fail, and always with the environment
     variable OB_ACCELERATOR_DIRECT=0. ob_accelerate's info gains the fields
     compiler ('direct', 'mkoctfile', or '' when cached) and compiler_note.
 

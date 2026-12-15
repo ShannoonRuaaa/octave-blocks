@@ -790,7 +790,7 @@ function [compiler, note] = build (entry, cache)
   % compiler, flags, libraries and link order are mkoctfile's, so the
   % compiled code is the same.  Whenever the commands are unknown, cannot be
   % recorded or fail, compile builds with mkoctfile as before (its errors
-  % and messages unchanged).  OB_ACCELERATOR_DIRECT=0 always uses compile.
+  % unchanged).  OB_ACCELERATOR_DIRECT=0 always uses compile.
   flags = compile_flags ();
   libraries = entry.link_flags;
   compiler = 'mkoctfile';
@@ -819,8 +819,9 @@ function [compiler, note] = build (entry, cache)
       note = chain.note;
       if (! built)
         compile (entry.source, entry.binary, entry.text, flags, libraries);
-        % The verbose build failed where the plain one succeeded: do not
-        % try again in this session.
+        % The verbose build (with compile's SUNDIALS 6 retry) failed where
+        % the plain one succeeded: do not try again in this session; the
+        % next one records again.
         chain.state = 'none';
         toolchain_memo (chain.slot, chain);
       endif
@@ -845,15 +846,32 @@ function chain = toolchain (cache, flags, libraries)
   chain = struct ('state', 'unknown', 'key', key, 'slot', slot, 'cache', cache, ...
                   'record', fullfile (cache, [name '.txt']), 'object', [name '.o'], ...
                   'compile', '', 'link', '', 'note', '');
-  if (ispc () && any (cache == '%'))
-    % cmd.exe expands %...% even inside double quotes.
+  if (ispc () && any (cache == '%' | cache == '!'))
+    % cmd.exe expands %...% even inside double quotes, and !...! where
+    % delayed expansion is turned on.
     chain.state = 'none';
-    chain.note = 'the cache path contains %, which cmd.exe expands';
+    chain.note = 'the cache path contains % or !, which cmd.exe can expand';
     toolchain_memo (slot, chain);
     return;
   endif
-  [unused, err] = stat (chain.record);
+  % The record holds commands that the shell runs: on POSIX use it only in a
+  % folder that no other user can write to (not, say, a folder that another
+  % user created under /tmp).
+  [details, err] = stat (cache);
+  if (! ispc () && (err != 0 || ! private_to_user (details)))
+    chain.state = 'none';
+    chain.note = 'the cache folder is not private to this user';
+    toolchain_memo (slot, chain);
+    return;
+  endif
+  [details, err] = stat (chain.record);
   if (err != 0), return; endif
+  if (! ispc () && ! private_to_user (details))
+    chain.state = 'none';
+    chain.note = 'the toolchain record is not private to this user';
+    toolchain_memo (slot, chain);
+    return;
+  endif
   try
     lines = regexp (fileread (chain.record), '\r?\n', 'split');
   catch
@@ -874,6 +892,14 @@ function chain = toolchain (cache, flags, libraries)
     return;
   endif
   toolchain_memo (slot, chain);
+endfunction
+
+function yes = private_to_user (details)
+  % A file or folder (stat details) owned by this user that no other user
+  % can write to; group write only for the user's own group (user private
+  % groups with umask 002).
+  yes = details.uid == geteuid () && bitand (details.mode, 2) == 0 ...
+        && (bitand (details.mode, 16) == 0 || details.gid == getegid ());
 endfunction
 
 function chain = toolchain_memo (slot, chain)
@@ -949,6 +975,13 @@ function [built, chain] = record_toolchain (entry, cache, chain, flags, librarie
     for variable = variables(3:end), setenv (variable{1}, probe); endfor
     try
       [output, status] = mkoctfile ('--mex', '--verbose', '-o', target, source, libraries{:});
+      if (status != 0 && any (strcmp (libraries, '-lsundials_core')))
+        % As in compile: SUNDIALS 6 provides the core routines in the
+        % component libraries.  The commands that linked are recorded, under
+        % the key of the requested libraries, as compile links them there.
+        libraries(strcmp (libraries, '-lsundials_core')) = [];
+        [output, status] = mkoctfile ('--mex', '--verbose', '-o', target, source, libraries{:});
+      endif
     catch err
       chain.note = ['mkoctfile --verbose failed: ' err.message];
       return;
@@ -962,29 +995,40 @@ function [built, chain] = record_toolchain (entry, cache, chain, flags, librarie
     commands = ob_accelerate_commands (output, probe, source, target, chain.object);
     chain.state = 'none';
     chain.note = commands.note;
+    transient = false;
     if (commands.ok)
-      chain = keep_version_object (chain, commands, cache);
+      [chain, transient] = keep_version_object (chain, commands, cache);
     endif
-    save_toolchain (chain);
+    if (transient)
+      % For example a file held by a virus scanner: mkoctfile for the rest
+      % of this session, and record again in the next one.
+      toolchain_memo (chain.slot, chain);
+    else
+      save_toolchain (chain);
+    endif
   unwind_protect_cleanup
     cd (previous_directory);
     restore_environment (variables, previous);
-    if (exist (fullfile (cache, target), 'file')), unlink (fullfile (cache, target)); endif
+    if (exist (fullfile (cache, target), 'file'))
+      [unused, unused_message] = unlink (fullfile (cache, target));
+    endif
     confirm = confirm_recursive_rmdir (false);
     [unused, unused_message] = rmdir (fullfile (cache, probe), 's');
     confirm_recursive_rmdir (confirm);
   end_unwind_protect
 endfunction
 
-function chain = keep_version_object (chain, commands, cache)
+function [chain, transient] = keep_version_object (chain, commands, cache)
   % Keep mkoctfile's compiled MEX version object (it stays in the probe
   % folder where mkoctfile cannot delete it, as on Windows); if only its
   % source is left, compile that with mkoctfile's own command.  Without
-  % either the commands cannot link a loadable MEX file.
+  % either the commands cannot link a loadable MEX file.  transient is true
+  % when the object exists but cannot be kept now (not saved as a record).
+  transient = false;
   object = fullfile (cache, commands.version_object);
   if (! exist (object, 'file') && exist (fullfile (cache, commands.version_source), 'file'))
     [status, unused] = system (commands.version_compile);
-    if (status != 0 && exist (object, 'file')), unlink (object); endif
+    if (status != 0 && exist (object, 'file')), [unused, unused_message] = unlink (object); endif
   endif
   [details, err] = stat (object);
   if (err != 0 || details.size == 0)
@@ -996,6 +1040,7 @@ function chain = keep_version_object (chain, commands, cache)
     [err, message] = rename (object, kept);
     if (err != 0 && ! exist (kept, 'file'))
       chain.note = ['cannot keep the MEX version object: ' message];
+      transient = true;
       return;
     endif
   endif
@@ -1018,10 +1063,15 @@ function save_toolchain (chain)
 endfunction
 
 function forget_toolchain (chain, note)
+  % Drop the record and the kept MEX version object (which may be what
+  % failed); the next session records both again.  A file that cannot be
+  % deleted now (in use by another session) is left as it is.
   chain.state = 'none';
   chain.note = note;
   toolchain_memo (chain.slot, chain);
-  if (exist (chain.record, 'file')), unlink (chain.record); endif
+  for file = {chain.record, fullfile(chain.cache, chain.object)}
+    if (exist (file{1}, 'file')), [unused, unused_message] = unlink (file{1}); endif
+  endfor
 endfunction
 
 function ok = direct_build (entry, cache, chain)
@@ -1038,10 +1088,14 @@ function ok = direct_build (entry, cache, chain)
   if (! store_source (entry.source, entry.text)), return; endif
   compile_line = strrep (strrep (chain.compile, '@SRC@', [base '.c']), '@OBJ@', object);
   link_line = strrep (strrep (chain.link, '@OUT@', target), '@OBJ@', object);
+  % gcc's messages are discarded: when a command fails, mkoctfile builds
+  % the file again and shows them.
   if (ispc ())
     directory = ['cd /d "' cache '"'];
+    quiet = ' 2>NUL';
   else
     directory = ['cd ''' strrep(cache, '''', '''\''''') ''''];
+    quiet = ' 2>/dev/null';
   endif
   variables = {'TMPDIR', 'TMP', 'TEMP'};
   previous_temporary = cellfun (@getenv, variables, 'uniformoutput', false);
@@ -1050,13 +1104,13 @@ function ok = direct_build (entry, cache, chain)
     if (ispc ())
       for variable = variables, setenv (variable{1}, '.'); endfor
     endif
-    [status, unused] = system ([directory ' && ' compile_line ' && ' link_line]);
+    [status, unused] = system ([directory quiet ' && ' compile_line quiet ' && ' link_line quiet]);
     ok = status == 0 && exist (built, 'file') != 0;
     if (ok), publish (built, entry.binary); endif
   unwind_protect_cleanup
     if (ispc ()), restore_environment (variables, previous_temporary); endif
     for file = {built, fullfile(cache, object)}
-      if (exist (file{1}, 'file')), unlink (file{1}); endif
+      if (exist (file{1}, 'file')), [unused, unused_message] = unlink (file{1}); endif
     endfor
   end_unwind_protect
 endfunction
@@ -1076,8 +1130,8 @@ endfunction
 function publish (built, binary)
   % Give the new build its cache name without ever replacing a file there
   % (another session may have stored, and loaded, it first): a hard link
-  % fails when the name exists.  Where links are unavailable, compile's
-  % check and movefile are used.
+  % fails when the name exists.  Where links are unavailable, an existence
+  % check and movefile (as in earlier versions) are used.
   if (exist (binary, 'file')), return; endif
   try
     [err, unused] = link (built, binary);
@@ -1145,12 +1199,7 @@ function compile (file, binary, text, flags, libraries)
     if (status != 0)
       unavailable ('mkoctfile --mex failed for %s:\n%s', file, output);
     endif
-    if (! exist (binary, 'file'))
-      [ok, message] = movefile ([temporary '.' mexext()], binary);
-      if (! ok && ! exist (binary, 'file'))
-        unavailable ('cannot store %s: %s', binary, message);
-      endif
-    endif
+    publish ([temporary '.' mexext()], binary);
   unwind_protect_cleanup
     cd (previous_directory);
     for index = 1:numel(temporary_variables)
