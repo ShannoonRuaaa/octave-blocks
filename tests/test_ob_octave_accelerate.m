@@ -1,0 +1,380 @@
+function test_ob_octave_accelerate ()
+  test_path_cleanup = ob_test_setup ();
+  % ob_run with accelerate = 'octave' (1.2.0, opt-in): a generated,
+  % session-cached Octave loop whose results are bit-identical to the
+  % interpreted run.  Checks the option, every benchmark model and model
+  % fixture against the interpreter with a bitwise comparison of every
+  % result field, extra models for each supported block and path (Step and
+  % delayed boundaries, inputs, controls, multiple-output Functions, models
+  % without integrators, vector states), Function call counts, handoffs to
+  % the interpreter, errors raised inside the generated loop, and the
+  % session cache (reuse, misses after model and Function edits, a cleared
+  % function, the LRU bound).  Uses a temporary folder of test Functions
+  % and removes it afterwards.
+  functions = tempname (); mkdir (functions);
+  write_function (functions, 'ob_oct_counter', ['persistent count' "\n" ...
+                  '  if (isempty (count)), count = 0; endif' "\n" ...
+                  '  if (nargin == 0), y = count; count = 0; return; endif' "\n" ...
+                  '  count += 1;' "\n" '  y = -u;']);
+  write_function (functions, 'ob_oct_late_single', ...
+                  'if (a > 0.45), y = single (-b); else y = -b; endif', 'y', 'a, b');
+  write_function (functions, 'ob_oct_fail_id', ...
+                  ['if (u > 0.55), error (''ob_oct:too_large'', ''ob_oct_fail_id: input %g is too large'', u); endif' ...
+                   "\n" '  y = 1 - u;']);
+  write_function (functions, 'ob_oct_fail_plain', ...
+                  ['if (u > 0.55), error (''ob_oct_fail_plain: input %g is too large'', u); endif' ...
+                   "\n" '  y = 1 - u;']);
+  write_function (functions, 'ob_oct_inf_late', 'y = u; if (u > 0.45), y = Inf; endif');
+  write_function (functions, 'ob_oct_pair', ['a = 2 * u;' "\n" '  b = -u;'], '[a, b]');
+  write_function (functions, 'ob_oct_edit', 'y = -u;');
+  addpath (functions);
+  rehash ();
+  B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  octave = struct ('accelerate', 'octave');
+  checked = 0; generated = 0;
+  unwind_protect
+    % (1) The option: 'octave' (single- or double-quoted, case-sensitive)
+    % is kept as given; anything else raises octave_blocks:InvalidOption.
+    assert (strcmp (ob_solver_options (octave).accelerate, 'octave'));
+    assert (strcmp (ob_solver_options (struct ('accelerate', "octave")).accelerate, 'octave'));
+    for bad = {'Octave', 'octave ', 'yes', 2, [1 1], ['oc'; 'ta']}
+      [id, message] = failure (@() ob_solver_options (struct ('accelerate', bad{1})));
+      assert (strcmp (id, 'octave_blocks:InvalidOption') && ! isempty (strfind (message, 'accelerate must be')), ...
+              'bad accelerate value: %s %s', id, message);
+    endfor
+    [result, info] = ob_run (ob_oscillator (), 0:0.5:2, octave);
+    assert (strcmp (result.solver_options.accelerate, 'octave') && ! result.accelerated);
+    assert (isempty (result.accelerate_fallback) && strcmp (info.mode, 'octave'));
+    assert (all (isfield (info, {'mode', 'function', 'reused', 'defined', 'generate_time', ...
+                                 'run_time', 'handoff', 'reason'})));
+    [~, info] = ob_run (ob_oscillator (), 0:0.5:2);
+    assert (strcmp (info.mode, 'interpreted') && isempty (info.handoff));
+    saved = [tempname() '.mat'];
+    unwind_protect
+      ob_save_model (saved, ob_oscillator (), [0 1 0.5], octave);
+      [~, ~, loaded] = ob_load_model (saved);
+      assert (strcmp (loaded.accelerate, 'octave'));
+    unwind_protect_cleanup
+      if (exist (saved, 'file')), unlink (saved); endif
+    end_unwind_protect
+
+    % (2) Every benchmark model: the seven flat ones run generated code to
+    % the end; the zero-crossing and conditional ones are interpreted.
+    supported = {'oscillator_rk4', 'oscillator_ode45', 'dde_rk4', 'dde_ode45', 'mackey_rk4', ...
+                 'mackey_ode45', 'linear10_rk4'};
+    for item = ob_benchmark_models ()
+      info = compare (['benchmark ' item.name], item.model, item.t, item.options);
+      checked += 1;
+      if (any (strcmp (item.name, supported)))
+        assert (strcmp (info.mode, 'octave') && isempty (info.handoff), ...
+                '%s: expected a generated run (%s)', item.name, info.reason);
+        generated += 1;
+      else
+        assert (strcmp (info.mode, 'interpreted') && ! isempty (info.reason), ...
+                '%s: expected an interpreted fallback', item.name);
+      endif
+    endfor
+
+    % (3) Every model fixture of every release (ode15s ones need IDA).
+    root = fileparts (mfilename ('fullpath'));
+    folder = fullfile (root, 'fixtures', 'models');
+    releases = dir (folder);
+    releases = releases([releases.isdir] & ! ismember ({releases.name}, {'.', '..'}));
+    for r = 1:numel (releases)
+      files = dir (fullfile (folder, releases(r).name, '*.expected.mat'));
+      for f = 1:numel (files)
+        name = strrep (files(f).name, '.expected.mat', '');
+        expected = load (fullfile (folder, releases(r).name, files(f).name)).expected;
+        if (strcmp (expected.solver, 'ode15s') && ! ob_ode15s_available ())
+          continue;
+        endif
+        [model, ~, options] = ob_load_model (fullfile (folder, releases(r).name, [name '.mat']));
+        info = compare (['fixture ' releases(r).name '/' name], model, expected.t, options);
+        checked += 1;
+        generated += strcmp (info.mode, 'octave');
+      endfor
+    endfor
+
+    % (4) Extra models, each with rk4 and ode45.
+    models = struct ('name', {}, 'model', {}, 't', {});
+    step.blocks = [B('Step', [0.25 0 1], 'Step') B('Integrator', 0, 'x') B('Scope', [], 'Scope')];
+    step.edges = [1 2; 2 3];
+    models(end+1) = struct ('name', 'step inside an interval', 'model', step, 't', 0:0.1:1);
+    stepdelay.blocks = [B('Step', [0.25 0 1], 'Step') B('Transport Delay', [0.3 0], 'Delay') ...
+                        B('Integrator', 0, 'x') B('Scope', [], 'Scope')];
+    stepdelay.edges = [1 2; 2 3; 3 4];
+    models(end+1) = struct ('name', 'step into a delay', 'model', stepdelay, 't', 0:0.1:2);
+    models(end+1) = struct ('name', 'zoh input', 'model', ob_input_example (), 't', 0:0.1:1.5);
+    linear = ob_input_example ();
+    linear.inputs = {ob_input_signal([0; 0.35; 1], [0; 1; 0.5], [1 1], 'linear')};
+    models(end+1) = struct ('name', 'linear input', 'model', linear, 't', 0:0.1:1.5);
+    models(end+1) = struct ('name', 'controls', 'model', ob_control_example (), 't', 0:0.05:5);
+    loop.blocks = [B('Time', [], 'Time') B('Saturation', [0 0.5], 'Clamp') B('Integrator', 0, 'x') ...
+                   B('Dead Zone', [-0.1 0.1], 'Dead zone') B('Scope', [], 'Scope') ...
+                   B('Constant', -1, 'Low') B('Switch', 0.2, 'Switch') B('Scope', [], 'Switched')];
+    loop.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 4 1 5 1; 3 1 7 1; 1 1 7 2; 6 1 7 3; 7 1 8 1];
+    models(end+1) = struct ('name', 'controls in a loop', 'model', loop, 't', 0:0.1:2);
+    matrix.blocks = [B('Constant', [1 5], 'Pair') B('Saturation', [0 3], 'Clamp') B('Scope', [], 'Scope')];
+    matrix.edges = [1 2; 2 3];
+    models(end+1) = struct ('name', 'control of a matrix', 'model', matrix, 't', 0:0.5:1);
+    product.blocks = [B('Constant', -2, 'Rate') B('Integrator', 1, 'x') B('Product', [], 'Product') ...
+                      B('Scope', [], 'Scope')];
+    product.edges = [2 1 3 1; 1 1 3 2; 3 1 2 1; 2 1 4 1];
+    models(end+1) = struct ('name', 'product and constant', 'model', product, 't', 0:0.1:1);
+    models(end+1) = struct ('name', 'multiple outputs', 'model', ob_multioutput_example (), 't', 0:0.5:2);
+    pair.blocks = [B('Time', [], 'Time') B('Function', [], 'ob_oct_pair') B('Scope', [], 'Doubled') ...
+                   B('Integrator', 1, 'x') B('Scope', [], 'Scope')];
+    [pair.blocks.outputs] = deal ([]);
+    pair.blocks(2).outputs = 2;
+    pair.edges = [1 1 2 1; 2 1 3 1; 2 2 4 1; 4 1 5 1];
+    models(end+1) = struct ('name', 'Function outputs', 'model', pair, 't', 0:0.1:1);
+    models(end+1) = struct ('name', 'no integrators', 'model', ob_example (), 't', 0:0.1:1);
+    models(end+1) = struct ('name', 'Function only', 'model', ob_function_example (), 't', 0:0.1:2);
+    delayonly.blocks = [B('Time', [], 'Time') B('Transport Delay', [0.3 -1], 'Delay') B('Scope', [], 'Scope')];
+    delayonly.edges = [1 2; 2 3];
+    models(end+1) = struct ('name', 'delay only', 'model', delayonly, 't', 0:0.1:1);
+    stepped = delayonly; stepped.blocks(1) = B('Step', [0.25 0 1], 'Step');
+    models(end+1) = struct ('name', 'step through a delay only', 'model', stepped, 't', 0:0.1:1);
+    vector.blocks = [B('Integrator', [1; 2], 'x') B('Transport Delay', [0.2 0], 'Delay') ...
+                     B('Gain', -1, 'Gain') B('Scope', [], 'Scope')];
+    vector.edges = [1 2; 2 3; 3 1; 1 4];
+    models(end+1) = struct ('name', 'vector delay', 'model', vector, 't', 0:0.05:1);
+    counter.blocks = [B('Integrator', 1, 'x') B('Function', [], 'ob_oct_counter') B('Scope', [], 'Scope')];
+    counter.edges = [1 2; 2 1; 1 3];
+    models(end+1) = struct ('name', 'Function feedback', 'model', counter, 't', 0:0.1:2);
+    for k = 1:numel (models)
+      for solver = {'rk4', 'ode45'}
+        if (strcmp (models(k).name, 'vector delay') && strcmp (solver{1}, 'ode45'))
+          info = compare (['extra ' models(k).name ' ' solver{1}], models(k).model, models(k).t, ...
+                          struct ('solver', solver{1}));
+          assert (strcmp (info.mode, 'interpreted'), 'vector ode45 states are interpreted');
+        else
+          info = compare (['extra ' models(k).name ' ' solver{1}], models(k).model, models(k).t, ...
+                          struct ('solver', solver{1}));
+          assert (strcmp (info.mode, 'octave') && isempty (info.handoff), ...
+                  '%s %s: expected a generated run (%s)', models(k).name, solver{1}, info.reason);
+          generated += 1;
+        endif
+        checked += 1;
+      endfor
+    endfor
+
+    % (5) User Functions are called as often as by the interpreter.
+    for solver = {'rk4', 'ode45'}
+      options = struct ('solver', solver{1});
+      ob_oct_counter ();
+      ob_run (counter, 0:0.1:2, options);
+      calls = ob_oct_counter ();
+      options.accelerate = 'octave';
+      [~, info] = ob_run (counter, 0:0.1:2, options);
+      assert (strcmp (info.mode, 'octave'));
+      assert (ob_oct_counter () == calls && calls > 0, 'Function call counts differ (%s)', solver{1});
+    endfor
+
+    % (6) Handoffs: a Function that starts returning single precision into
+    % an Integrator (the interpreter's cell arithmetic) and a blow-up
+    % (the interpreter's nonfinite-derivative error) are interpreted from
+    % that interval on, with identical results and errors.
+    late.blocks = [B('Time', [], 'Time') B('Integrator', 1, 'x') B('Function', [], 'ob_oct_late_single') ...
+                   B('Scope', [], 'Scope')];
+    late.edges = [1 1 3 1; 2 1 3 2; 3 1 2 1; 2 1 4 1];
+    for solver = {'rk4', 'ode45'}
+      info = compare (['handoff ' solver{1}], late, 0:0.1:1, struct ('solver', solver{1}));
+      assert (strcmp (info.mode, 'octave') && ! isempty (info.handoff) && info.handoff > 2, ...
+              'single-precision Function: expected a later handoff');
+      [result, ~] = ob_run (late, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave'));
+      assert (strcmp (result.accelerate_fallback.identifier, 'octave_blocks:accelerate_octave_handoff'));
+    endfor
+    square.blocks = [B('Integrator', 1, 'x') B('Product', [], 'Square') B('Scope', [], 'Scope')];
+    square.edges = [1 1 2 1; 1 1 2 2; 2 1 1 1; 1 1 3 1];
+    same_failure ('blow-up rk4', @() ob_run (square, 0:0.1:3), ...
+                  @() ob_run (square, 0:0.1:3, octave));
+
+    % (7) Errors raised by Functions inside the generated loop.
+    for name = {'ob_oct_fail_id', 'ob_oct_fail_plain'}
+      failing.blocks = [B('Time', [], 'Time') B('Function', [], name{1}) B('Integrator', 0, 'x') ...
+                        B('Scope', [], 'Scope')];
+      failing.edges = [1 2; 2 3; 3 4];
+      for solver = {'rk4', 'ode45'}
+        id = same_failure ([name{1} ' ' solver{1}], @() ob_run (failing, 0:0.1:1, struct ('solver', solver{1})), ...
+                           @() ob_run (failing, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave')));
+        assert (strcmp (id, ifelse_text (strcmp (name{1}, 'ob_oct_fail_id'), 'ob_oct:too_large', '')));
+      endfor
+    endfor
+    inf_input.blocks = [B('Time', [], 'Time') B('Function', [], 'ob_oct_inf_late') ...
+                        B('Saturation', [0 3], 'Clamp') B('Scope', [], 'Scope')];
+    inf_input.edges = [1 2; 2 3; 3 4];
+    same_failure ('Inf into a control', @() ob_run (inf_input, 0:0.1:1), @() ob_run (inf_input, 0:0.1:1, octave));
+
+    % (8) The session cache.
+    model = ob_oscillator (); model.blocks(3).value = -1.25;
+    t = 0:0.01:2;
+    [first, one] = ob_run (model, t, octave);
+    [second, two] = ob_run (model, t, octave);
+    assert (two.reused && strcmp (two.function, one.function) && ! two.defined);
+    assert (isempty (difference (first, second, 'repeat')));
+    model.blocks(3).value = -1.5;
+    [~, three] = ob_run (model, t, octave);
+    assert (! three.reused && strcmp (three.function, one.function), 'a new gain is a new entry with the same code');
+    compare ('cache: new gain', model, t, struct ());
+    clear ('-f', one.function);
+    [~, four] = ob_run (model, t, octave);
+    assert (four.reused && four.defined, 'a cleared generated function is defined again');
+    edit.blocks = [B('Integrator', 1, 'x') B('Function', [], 'ob_oct_edit') B('Scope', [], 'Scope')];
+    edit.edges = [1 2; 2 1; 1 3];
+    [~, before] = ob_run (edit, t, octave);
+    pause (1.1);   % a new modification time, so that Octave reloads the file
+    write_function (functions, 'ob_oct_edit', 'y = -2 * u;');
+    rehash (); clear ob_oct_edit;
+    [edited, after] = ob_run (edit, t, octave);
+    assert (! after.reused && strcmp (after.mode, 'octave'), 'an edited Function file is a new entry');
+    compare ('cache: edited Function', edit, t, struct ());
+    assert (abs (ob_scope_data (edited, 3)(end) - exp (-4)) < 1e-6, 'the edited Function was not used');
+    % The memo keeps the 64 most recently used entries.
+    tiny = ob_example ();
+    tiny.blocks(2).value = 1001;
+    [~, oldest] = ob_run (tiny, [0 1], octave);
+    for k = 1:64
+      tiny.blocks(2).value = 1001 + k;
+      ob_run (tiny, [0 1], octave);
+    endfor
+    tiny.blocks(2).value = 1001;
+    [~, again] = ob_run (tiny, [0 1], octave);
+    assert (! oldest.reused && ! again.reused, 'the least recently used entry is forgotten');
+  unwind_protect_cleanup
+    rmpath (functions);
+    confirm = confirm_recursive_rmdir ();
+    confirm_recursive_rmdir (false);
+    rmdir (functions, 's');
+    confirm_recursive_rmdir (confirm);
+    clear ob_oct_counter ob_oct_late_single ob_oct_fail_id ob_oct_fail_plain ob_oct_inf_late ob_oct_pair ob_oct_edit;
+  end_unwind_protect
+  printf ('Generated Octave runs: %d models bit-identical to the interpreter (%d ran generated code)\n', ...
+          checked, generated);
+endfunction
+
+function info = compare (label, model, t, options)
+  % Interpreted and accelerate = 'octave' runs of one model: every result
+  % field bitwise equal (solver_options apart from accelerate), and the
+  % fallback consistent with info.
+  options.accelerate = false;
+  interpreted = ob_run (model, t, options);
+  options.accelerate = 'octave';
+  [octave, info] = ob_run (model, t, options);
+  assert (isequal (fieldnames (octave), fieldnames (interpreted)), '%s: result fields differ', label);
+  for field = reshape (fieldnames (interpreted), 1, [])
+    name = field{1};
+    if (strcmp (name, 'accelerate_fallback')), continue; endif
+    a = interpreted.(name); b = octave.(name);
+    if (strcmp (name, 'solver_options'))
+      assert (isequal (a.accelerate, false) && strcmp (b.accelerate, 'octave'), '%s: solver_options.accelerate', label);
+      a = rmfield (a, 'accelerate'); b = rmfield (b, 'accelerate');
+    endif
+    text = difference (a, b, name);
+    assert (isempty (text), '%s: %s', label, text);
+  endfor
+  assert (isempty (interpreted.accelerate_fallback), '%s: interpreted fallback', label);
+  fallback = octave.accelerate_fallback;
+  switch (info.mode)
+    case 'octave'
+      if (isempty (info.handoff))
+        assert (isempty (fallback), '%s: fallback without a handoff', label);
+      else
+        assert (strcmp (fallback.identifier, 'octave_blocks:accelerate_octave_handoff'), '%s: handoff identifier', label);
+      endif
+    case 'interpreted'
+      assert (strcmp (fallback.identifier, 'octave_blocks:accelerate_octave_unsupported') ...
+              && ! isempty (info.reason), '%s: fallback identifier', label);
+    otherwise
+      error ('test_ob_octave_accelerate: %s: unexpected mode %s', label, info.mode);
+  endswitch
+  printf ('  %-48s %-11s %s\n', label, info.mode, info.reason);
+endfunction
+
+function text = difference (a, b, where)
+  % '' when A and B are bitwise equal (class, size, sparsity, complexity,
+  % field names in order and the bits of every float, so -0 and NaN
+  % payloads count), otherwise where they first differ.
+  text = '';
+  if (! strcmp (class (a), class (b)))
+    text = sprintf ('%s: class %s, %s', where, class (a), class (b)); return;
+  endif
+  if (! isequal (size (a), size (b)))
+    text = sprintf ('%s: sizes differ', where); return;
+  endif
+  if (isstruct (a))
+    names = fieldnames (a);
+    if (! isequal (names, fieldnames (b)))
+      text = sprintf ('%s: field names differ', where); return;
+    endif
+    for k = 1:numel (a)
+      for f = 1:numel (names)
+        text = difference (a(k).(names{f}), b(k).(names{f}), sprintf ('%s(%d).%s', where, k, names{f}));
+        if (! isempty (text)), return; endif
+      endfor
+    endfor
+  elseif (iscell (a))
+    if (scalar_doubles (a) && scalar_doubles (b))
+      if (! isequal (bits ([a{:}]), bits ([b{:}])))
+        text = sprintf ('%s: values differ', where);
+      endif
+      return;
+    endif
+    for k = 1:numel (a)
+      text = difference (a{k}, b{k}, sprintf ('%s{%d}', where, k));
+      if (! isempty (text)), return; endif
+    endfor
+  elseif (isfloat (a))
+    if (issparse (a) != issparse (b) || iscomplex (a) != iscomplex (b))
+      text = sprintf ('%s: sparsity or complexity differs', where); return;
+    endif
+    a = full (a); b = full (b);
+    if (! isequal (bits (real (a)), bits (real (b))) || ! isequal (bits (imag (a)), bits (imag (b))))
+      text = sprintf ('%s: values differ', where);
+    endif
+  elseif (is_function_handle (a))
+    if (! strcmp (func2str (a), func2str (b)))
+      text = sprintf ('%s: function handles differ', where);
+    endif
+  elseif (! isequal (a, b))
+    text = sprintf ('%s: values differ', where);
+  endif
+endfunction
+
+function yes = scalar_doubles (c)
+  yes = ! isempty (c) && all (cellfun ('isclass', c(:), 'double')) && all (cellfun ('prodofsize', c(:)) == 1) ...
+        && all (cellfun ('isreal', c(:))) && ! any (cellfun (@issparse, c(:)));
+endfunction
+
+function b = bits (x)
+  b = typecast (x(:), 'uint8');
+endfunction
+
+function id = same_failure (label, interpreted, octave)
+  % Both calls fail with the same identifier and message.
+  [id, message] = failure (interpreted);
+  [other, text] = failure (octave);
+  assert (! isempty (message), '%s: the interpreted run did not fail', label);
+  assert (strcmp (id, other) && strcmp (message, text), ...
+          '%s: interpreted %s "%s", generated %s "%s"', label, id, message, other, text);
+  printf ('  %-48s same error: %s\n', label, message);
+endfunction
+
+function [id, message] = failure (callback)
+  id = ''; message = '';
+  try
+    callback ();
+  catch err
+    id = err.identifier; message = err.message;
+  end_try_catch
+endfunction
+
+function write_function (folder, name, body, outputs = 'y', inputs = 'u')
+  fid = fopen (fullfile (folder, [name '.m']), 'w');
+  fprintf (fid, "function %s = %s (%s)\n  %s\nendfunction\n", outputs, name, inputs, body);
+  fclose (fid);
+endfunction
+
+function text = ifelse_text (condition, yes, no)
+  if (condition), text = yes; else text = no; endif
+endfunction
