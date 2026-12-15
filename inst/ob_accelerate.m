@@ -5,10 +5,17 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   [result, info] = ob_accelerate (...)
   %
   % The model is exported with ob_codegen, a MEX gateway is appended, and
-  % the source is compiled with mkoctfile --mex into a per-user cache
-  % directory, keyed by a hash of the generated source, the gateway, the
-  % compiler flags and the Octave version.  Later runs of the same model and
-  % settings reuse the compiled file.  The C code advances through the
+  % the source is compiled as mkoctfile --mex compiles it into a per-user
+  % cache directory, keyed by a hash of the generated source, the gateway,
+  % the compiler flags and the Octave version.  Later runs of the same model
+  % and settings reuse the compiled file.  The first build with a toolchain
+  % runs mkoctfile --mex --verbose and records the compile and link commands
+  % it runs (ob_toolchain_<key>.txt, with mkoctfile's MEX version object
+  % ob_toolchain_<key>.o, in the cache); later builds run those commands
+  % directly in one shell call (same compiler, flags and libraries, so the
+  % same compiled code), and fall back to mkoctfile whenever they are not
+  % available or fail.  Set the environment variable OB_ACCELERATOR_DIRECT
+  % to 0 to always build with mkoctfile.  The C code advances through the
   % output times t exactly as ob_run does, and result has the same fields
   % and value shapes as an interpreted ob_run result.
   %
@@ -93,10 +100,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % translated_functions (names of the Function blocks compiled to C by
   % translate_functions, one per block, which call Octave only for a NaN or
   % Inf C value; empty by default), generate_time (export and hashing),
-  % compile_time (mkoctfile, 0 when cached), run_time (the compiled
+  % compile_time (the build, 0 when cached), run_time (the compiled
   % simulation), assemble_time (result struct), delay_capacity (history
-  % samples per Transport Delay) and capacity_retries (regenerations after
-  % OB_DELAY_OVERFLOW in this call).
+  % samples per Transport Delay), capacity_retries (regenerations after
+  % OB_DELAY_OVERFLOW in this call), compiler ('direct' when the recorded
+  % commands built the file, 'mkoctfile' when mkoctfile did, '' when cached)
+  % and compiler_note (why a build was not direct, otherwise empty).
   %
   % The cache directory is $OB_ACCELERATOR_CACHE when set, otherwise
   % %LOCALAPPDATA%\octave-blocks\accelerator\<version>-<platform> on Windows
@@ -127,7 +136,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', '', 'external_functions', {{}}, ...
                  'translated_functions', {{}}, 'generate_time', 0, 'compile_time', 0, ...
-                 'run_time', 0, 'assemble_time', 0, 'delay_capacity', [], 'capacity_retries', 0);
+                 'run_time', 0, 'assemble_time', 0, 'delay_capacity', [], 'capacity_retries', 0, ...
+                 'compiler', '', 'compiler_note', '');
   clock = tic ();
   % User Function files that translate_functions may compile to C (none
   % when the option is off), read again on every call: their paths, texts
@@ -158,8 +168,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     clock = tic ();
     cache_hit = known || exist (entry.binary, 'file') != 0;
     known = false;
+    info.compiler = ''; info.compiler_note = '';
     if (! cache_hit)
-      compile (entry.source, entry.binary, entry.text, compile_flags (), entry.link_flags);
+      [info.compiler, info.compiler_note] = build (entry, cache);
     endif
     on_path = ostrsplit (path (), pathsep ());
     if (! any (same_folder (on_path, cache)))
@@ -752,6 +763,337 @@ function flags = compile_flags ()
   % No FMA contraction, so arithmetic rounds as in Octave on any target.
   flags = '-O2 -ffp-contract=off';
   if (! ispc ()), flags = [flags ' -pthread -DOB_ACCEL_PTHREAD']; endif
+endfunction
+
+function [compiler, note] = build (entry, cache)
+  % Compile entry.text into entry.binary.  compiler is 'direct' when the
+  % recorded compile and link commands built it in one shell call, and
+  % 'mkoctfile' when mkoctfile did; note says why it was not direct.
+  %
+  % The first build with a toolchain (record_toolchain) runs mkoctfile
+  % --verbose and records the commands it echoes, with its MEX version
+  % object, in the cache.  Later builds run exactly those commands with
+  % their own file names (direct_build), which skips mkoctfile's process,
+  % its MEX version compile, and Octave's cd and movefile calls.  The
+  % compiler, flags, libraries and link order are mkoctfile's, so the
+  % compiled code is the same.  Whenever the commands are unknown, cannot be
+  % recorded or fail, compile builds with mkoctfile as before (its errors
+  % and messages unchanged).  OB_ACCELERATOR_DIRECT=0 always uses compile.
+  flags = compile_flags ();
+  libraries = entry.link_flags;
+  compiler = 'mkoctfile';
+  if (strcmp (getenv ('OB_ACCELERATOR_DIRECT'), '0'))
+    compile (entry.source, entry.binary, entry.text, flags, libraries);
+    note = 'OB_ACCELERATOR_DIRECT is 0';
+    return;
+  endif
+  chain = toolchain (cache, flags, libraries);
+  note = chain.note;
+  switch (chain.state)
+    case 'direct'
+      if (direct_build (entry, cache, chain))
+        compiler = 'direct';
+        note = '';
+        return;
+      endif
+      compile (entry.source, entry.binary, entry.text, flags, libraries);
+      % mkoctfile succeeded where the recorded commands failed: use
+      % mkoctfile for the rest of the session and record them again in the
+      % next one.
+      note = 'the recorded commands failed where mkoctfile succeeded';
+      forget_toolchain (chain, note);
+    case 'unknown'
+      [built, chain] = record_toolchain (entry, cache, chain, flags, libraries);
+      note = chain.note;
+      if (! built)
+        compile (entry.source, entry.binary, entry.text, flags, libraries);
+        % The verbose build failed where the plain one succeeded: do not
+        % try again in this session.
+        chain.state = 'none';
+        toolchain_memo (chain.slot, chain);
+      endif
+    otherwise
+      compile (entry.source, entry.binary, entry.text, flags, libraries);
+  endswitch
+endfunction
+
+function chain = toolchain (cache, flags, libraries)
+  % The recorded commands for this toolchain and cache: from this session
+  % or the cache's record file.  state is 'direct' (commands known),
+  % 'none' (mkoctfile only, see note) or 'unknown' (not recorded yet).
+  key = toolchain_key (flags, libraries);
+  slot = [key '|' cache];
+  chain = toolchain_memo (slot);
+  if (! isempty (chain))
+    if (! strcmp (chain.state, 'direct') || exist (fullfile (cache, chain.object), 'file'))
+      return;
+    endif
+  endif
+  name = ['ob_toolchain_' key(1:16)];
+  chain = struct ('state', 'unknown', 'key', key, 'slot', slot, 'cache', cache, ...
+                  'record', fullfile (cache, [name '.txt']), 'object', [name '.o'], ...
+                  'compile', '', 'link', '', 'note', '');
+  if (ispc () && any (cache == '%'))
+    % cmd.exe expands %...% even inside double quotes.
+    chain.state = 'none';
+    chain.note = 'the cache path contains %, which cmd.exe expands';
+    toolchain_memo (slot, chain);
+    return;
+  endif
+  [unused, err] = stat (chain.record);
+  if (err != 0), return; endif
+  try
+    lines = regexp (fileread (chain.record), '\r?\n', 'split');
+  catch
+    return;
+  end_try_catch
+  if (numel (lines) < 4 || ! strcmp (lines{1}, 'ob-toolchain-v1') || ! strcmp (lines{2}, key))
+    return;
+  endif
+  if (strcmp (lines{3}, 'none'))
+    chain.state = 'none';
+    chain.note = lines{4};
+  elseif (strcmp (lines{3}, 'direct') && numel (lines) >= 5 && ! isempty (lines{4}) ...
+          && ! isempty (lines{5}) && exist (fullfile (cache, chain.object), 'file'))
+    chain.state = 'direct';
+    chain.compile = lines{4};
+    chain.link = lines{5};
+  else
+    return;
+  endif
+  toolchain_memo (slot, chain);
+endfunction
+
+function chain = toolchain_memo (slot, chain)
+  % Toolchains known in this session, by key and cache folder.
+  persistent memo
+  if (isempty (memo)), memo = containers.Map (); endif
+  if (nargin > 1)
+    memo(slot) = chain;
+  elseif (isKey (memo, slot))
+    chain = memo(slot);
+  else
+    chain = [];
+  endif
+endfunction
+
+function key = toolchain_key (flags, libraries)
+  % Everything that decides mkoctfile's commands: the Octave build, the
+  % mkoctfile function and driver, the libraries, and the environment the
+  % driver reads (its variables, with CFLAGS and LDFLAGS as compile sets
+  % them, and PATH, which finds the compiler).
+  bindir = __octave_config_info__ ('bindir');
+  driver = fullfile (bindir, sprintf ('mkoctfile-%s%s', OCTAVE_VERSION, __octave_config_info__ ('EXEEXT')));
+  [stamp, err] = stat (driver);
+  if (err == 0), stamp = sprintf ('%.17g %.17g', stamp.mtime, stamp.size); else stamp = ''; endif
+  names = {'PATH', 'OCTAVE_HOME', 'OCTAVE_EXEC_HOME', 'CC', 'CXX', 'CPP', 'F77', 'CPPFLAGS', ...
+           'CPICFLAG', 'CXXPICFLAG', 'FPICFLAG', 'CFLAGS', 'CXXFLAGS', 'FFLAGS', 'XTRA_CFLAGS', ...
+           'XTRA_CXXFLAGS', 'ALL_CFLAGS', 'ALL_CXXFLAGS', 'ALL_FFLAGS', 'INCFLAGS', 'INCLUDEDIR', ...
+           'OCTINCLUDEDIR', 'LIBDIR', 'OCTLIBDIR', 'LDFLAGS', 'ALL_LDFLAGS', 'DL_LD', 'DL_LDFLAGS', ...
+           'LD_CXX', 'CXXLD', 'LD_STATIC_FLAG', 'RDYNAMIC_FLAG', 'LFLAGS', 'LIBS', 'FLIBS', ...
+           'LIBOCTAVE', 'LIBOCTINTERP', 'LIBOCTMEX', 'OCTAVE_LIBS', 'OCTAVE_LINK_DEPS', ...
+           'OCTAVE_LINK_OPTS', 'OCT_LINK_DEPS', 'OCT_LINK_OPTS', 'BLAS_LIBS', 'LAPACK_LIBS', ...
+           'FFTW3_LDFLAGS', 'FFTW3_LIBS', 'FFTW3F_LDFLAGS', 'FFTW3F_LIBS', 'FFTW_LIBS', ...
+           'READLINE_LIBS', 'SPECIAL_MATH_LIB', 'F77_INTEGER8_FLAG', 'DEPEND_FLAGS', ...
+           'DEPEND_EXTRA_SED_PATTERN', 'RANLIB'};
+  values = cellfun (@getenv, names, 'uniformoutput', false);
+  values{strcmp (names, 'CFLAGS')} = flags;
+  if (! ispc ()), values{strcmp (names, 'LDFLAGS')} = [getenv('LDFLAGS') ' -pthread']; endif
+  settings = cellfun (@(name, value) [name '=' value], names, values, 'uniformoutput', false);
+  key = hash ('sha1', strjoin ([{'ob-toolchain-v1', OCTAVE_VERSION, computer(), mexext(), ...
+                                 which('mkoctfile'), driver, stamp, sprintf('%s ', libraries{:})}, ...
+                                settings], char (10)));
+endfunction
+
+function [built, chain] = record_toolchain (entry, cache, chain, flags, libraries)
+  % Build entry with mkoctfile --verbose, as compile does on Windows (in
+  % the cache folder, with relative file names), but with mkoctfile's
+  % temporary files in a private subfolder, and record the echoed commands
+  % (ob_accelerate_commands) and mkoctfile's MEX version object for direct
+  % builds.  built is false when this build failed (compile then builds).
+  built = false;
+  [unused, base] = fileparts (entry.binary);
+  number = floor (rand () * 1e9);
+  temporary = sprintf ('%s_%d_%d', base, getpid (), number);
+  probe = sprintf ('ob_probe_%d_%d', getpid (), number);
+  target = [temporary '.' mexext()];
+  source = [base '.c'];
+  if (! store_source (entry.source, entry.text))
+    chain.note = 'cannot write the source without a shell';
+    return;
+  endif
+  [ok, unused] = mkdir (cache, probe);
+  if (! ok)
+    chain.note = 'cannot create a folder for mkoctfile''s temporary files';
+    return;
+  endif
+  previous_directory = pwd ();
+  variables = {'CFLAGS', 'LDFLAGS', 'TMPDIR', 'TMP', 'TEMP'};
+  previous = cellfun (@getenv, variables, 'uniformoutput', false);
+  unwind_protect
+    setenv ('CFLAGS', flags);
+    if (! ispc ()), setenv ('LDFLAGS', [previous{2} ' -pthread']); endif
+    cd (cache);
+    for variable = variables(3:end), setenv (variable{1}, probe); endfor
+    try
+      [output, status] = mkoctfile ('--mex', '--verbose', '-o', target, source, libraries{:});
+    catch err
+      chain.note = ['mkoctfile --verbose failed: ' err.message];
+      return;
+    end_try_catch
+    if (status != 0 || ! exist (fullfile (cache, target), 'file'))
+      chain.note = 'mkoctfile --verbose failed';
+      return;
+    endif
+    publish (fullfile (cache, target), entry.binary);
+    built = true;
+    commands = ob_accelerate_commands (output, probe, source, target, chain.object);
+    chain.state = 'none';
+    chain.note = commands.note;
+    if (commands.ok)
+      chain = keep_version_object (chain, commands, cache);
+    endif
+    save_toolchain (chain);
+  unwind_protect_cleanup
+    cd (previous_directory);
+    restore_environment (variables, previous);
+    if (exist (fullfile (cache, target), 'file')), unlink (fullfile (cache, target)); endif
+    confirm = confirm_recursive_rmdir (false);
+    [unused, unused_message] = rmdir (fullfile (cache, probe), 's');
+    confirm_recursive_rmdir (confirm);
+  end_unwind_protect
+endfunction
+
+function chain = keep_version_object (chain, commands, cache)
+  % Keep mkoctfile's compiled MEX version object (it stays in the probe
+  % folder where mkoctfile cannot delete it, as on Windows); if only its
+  % source is left, compile that with mkoctfile's own command.  Without
+  % either the commands cannot link a loadable MEX file.
+  object = fullfile (cache, commands.version_object);
+  if (! exist (object, 'file') && exist (fullfile (cache, commands.version_source), 'file'))
+    [status, unused] = system (commands.version_compile);
+    if (status != 0 && exist (object, 'file')), unlink (object); endif
+  endif
+  [details, err] = stat (object);
+  if (err != 0 || details.size == 0)
+    chain.note = 'mkoctfile deleted its MEX version object and source';
+    return;
+  endif
+  kept = fullfile (cache, chain.object);
+  if (! exist (kept, 'file'))
+    [err, message] = rename (object, kept);
+    if (err != 0 && ! exist (kept, 'file'))
+      chain.note = ['cannot keep the MEX version object: ' message];
+      return;
+    endif
+  endif
+  chain.state = 'direct';
+  chain.compile = commands.compile;
+  chain.link = commands.link;
+  chain.note = 'mkoctfile --verbose built the file; its commands are recorded for direct builds';
+endfunction
+
+function save_toolchain (chain)
+  % Remember the toolchain in this session and in the cache's record file
+  % (best effort: without the file the next session records it again).
+  toolchain_memo (chain.slot, chain);
+  if (strcmp (chain.state, 'direct'))
+    lines = {'ob-toolchain-v1', chain.key, 'direct', chain.compile, chain.link};
+  else
+    lines = {'ob-toolchain-v1', chain.key, 'none', strrep (chain.note, char (10), ' ')};
+  endif
+  store_source (chain.record, [strjoin(lines, char (10)) char(10)]);
+endfunction
+
+function forget_toolchain (chain, note)
+  chain.state = 'none';
+  chain.note = note;
+  toolchain_memo (chain.slot, chain);
+  if (exist (chain.record, 'file')), unlink (chain.record); endif
+endfunction
+
+function ok = direct_build (entry, cache, chain)
+  % One shell call in the cache folder runs the recorded compile and link
+  % commands on this build's files (relative names, as mkoctfile got
+  % them); the result is published like compile's.  False when the commands
+  % fail (compile then builds with mkoctfile).
+  ok = false;
+  [unused, base] = fileparts (entry.binary);
+  temporary = sprintf ('%s_%d_%d', base, getpid (), floor (rand () * 1e9));
+  object = [temporary '.o'];
+  target = [temporary '.' mexext()];
+  built = fullfile (cache, target);
+  if (! store_source (entry.source, entry.text)), return; endif
+  compile_line = strrep (strrep (chain.compile, '@SRC@', [base '.c']), '@OBJ@', object);
+  link_line = strrep (strrep (chain.link, '@OUT@', target), '@OBJ@', object);
+  if (ispc ())
+    directory = ['cd /d "' cache '"'];
+  else
+    directory = ['cd ''' strrep(cache, '''', '''\''''') ''''];
+  endif
+  variables = {'TMPDIR', 'TMP', 'TEMP'};
+  previous_temporary = cellfun (@getenv, variables, 'uniformoutput', false);
+  unwind_protect
+    % mkoctfile's builds on Windows ran with temporary files in the cache.
+    if (ispc ())
+      for variable = variables, setenv (variable{1}, '.'); endfor
+    endif
+    [status, unused] = system ([directory ' && ' compile_line ' && ' link_line]);
+    ok = status == 0 && exist (built, 'file') != 0;
+    if (ok), publish (built, entry.binary); endif
+  unwind_protect_cleanup
+    if (ispc ()), restore_environment (variables, previous_temporary); endif
+    for file = {built, fullfile(cache, object)}
+      if (exist (file{1}, 'file')), unlink (file{1}); endif
+    endfor
+  end_unwind_protect
+endfunction
+
+function restore_environment (names, values)
+  % Set each variable back to its value before a build; one that was empty
+  % (or unset) is unset again.
+  for index = 1:numel (names)
+    if (isempty (values{index}))
+      unsetenv (names{index});
+    else
+      setenv (names{index}, values{index});
+    endif
+  endfor
+endfunction
+
+function publish (built, binary)
+  % Give the new build its cache name without ever replacing a file there
+  % (another session may have stored, and loaded, it first): a hard link
+  % fails when the name exists.  Where links are unavailable, compile's
+  % check and movefile are used.
+  if (exist (binary, 'file')), return; endif
+  try
+    [err, unused] = link (built, binary);
+  catch
+    err = -1;
+  end_try_catch
+  if (err == 0 || exist (binary, 'file')), return; endif
+  [ok, message] = movefile (built, binary);
+  if (! ok && ! exist (binary, 'file'))
+    unavailable ('cannot store %s: %s', binary, message);
+  endif
+endfunction
+
+function ok = store_source (file, text)
+  % write_file without a shell where possible (ob_store_file renames the
+  % new file in place unless the name exists); false instead of an error
+  % when it fails.
+  ok = false;
+  temporary = [file '.tmp' sprintf('%d', getpid ())];
+  fid = fopen (temporary, 'wb');
+  if (fid < 0), return; endif
+  count = fwrite (fid, text, 'char');
+  if (fclose (fid) != 0 || count != numel (text))
+    unlink (temporary);
+    return;
+  endif
+  ok = ob_store_file (temporary, file);
+  if (! ok && exist (temporary, 'file')), unlink (temporary); endif
 endfunction
 
 function compile (file, binary, text, flags, libraries)
