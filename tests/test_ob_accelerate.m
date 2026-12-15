@@ -286,7 +286,9 @@ function test_ob_accelerate ()
     end_unwind_protect
     cases += 1;
 
-    % Outside the subset: rejected before anything is compiled.
+    % Outside the subset: rejected before anything is compiled (the
+    % builds above added files, so count them again first).
+    files = dir (fullfile (cache, ['*.' mexext()]));
     % Adaptive integration requires double settings; the typed
     % exporter rejects user Functions and Transport Delays.
     inner = ob_conditional_example ();
