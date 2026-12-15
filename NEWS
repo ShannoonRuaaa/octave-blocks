@@ -31,6 +31,12 @@ Octave Blocks 1.2.0 (unreleased)
     default, nothing is read or translated and the generated C, the
     compiled files and all results are unchanged.
 
+ ** The first accelerated run of a model on Windows compiles about 0.3 s
+    faster: the MEX gateway declares the few kernel32 functions it uses
+    instead of including <windows.h>. The gateway is part of the cache
+    key, so on every platform each model is compiled once more after the
+    update (older builds stay in the cache); results are unchanged.
+
 Octave Blocks 1.1.0
 
 A minor release of the 1.x line. It adds grouped Multiport Switch

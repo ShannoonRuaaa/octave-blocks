@@ -422,7 +422,12 @@ in the measurement below),
 `capacity_retries`. The context is heap-allocated (`mxMalloc`) and the
 simulation runs on a worker thread with a 64 MB reserved stack, because
 evaluation and the integrators keep value-sized arrays on the stack (small
-models with user Functions run on the main thread, see above). The MEX gateway
+models with user Functions run on the main thread, see above). On Windows the
+gateway declares the few kernel32 thread and event functions it calls
+(`CreateThread`, `CreateEventA`, `SetEvent`, `WaitForSingleObject`,
+`WaitForMultipleObjects`, `CloseHandle`) with their types and constants,
+copied exactly from the mingw-w64 headers, instead of including
+`<windows.h>`, whose parsing took about 0.3 s of a first compile. The MEX gateway
 is verified with the Octave 11.3.0 MinGW toolchain on Windows and, through
 POSIX threads, with gcc on Linux (Octave 11.1.0 and 11.3.0; the accelerator
 stage and the release smoke test, [VALIDATION.md](VALIDATION.md)).

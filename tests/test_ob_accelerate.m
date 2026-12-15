@@ -124,6 +124,15 @@ function test_ob_accelerate ()
     assert (isequal (via_run.flat_values, first.flat_values));
     assert (via_run.solver_options.accelerate == true);
     files = dir (fullfile (cache, ['*.' mexext()]));
+    % The gateway declares its Win32 functions instead of including the
+    % slow-to-parse <windows.h>, in every variant and in the stored source.
+    for variant = {{false, false}, {true, false}, {false, true}}
+      gateway = ob_accelerate_gateway (variant{1}{:});
+      assert (isempty (regexp (gateway, '(?m)^\s*#\s*include\s*<windows', 'once')));
+      assert (! isempty (strfind (gateway, 'HANDLE WINAPI CreateThread (')));
+    endfor
+    assert (isempty (strfind (ob_accelerate_gateway (true, false), 'CreateEvent(')));
+    assert (isempty (regexp (fileread (info.source), '(?m)^\s*#\s*include\s*<windows', 'once')));
     cases += 1;
 
     % Outside the subset: rejected before anything is compiled.
