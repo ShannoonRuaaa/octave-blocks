@@ -274,10 +274,21 @@ function key = fingerprint (model, options, t1)
         digest = 'unreadable';
       end_try_catch
     endif
-    % Whether the file may be inlined also depends on @double methods of
-    % the name elsewhere on the path (ob_function_source's reason).
-    [~, why] = ob_function_source (names{k});
-    resolution{k} = {exist(names{k}), file, digest, why};
+    % The file inline_candidate reads and its text, and whether it may be
+    % inlined (ob_function_source's reason: a @double method of the name
+    % elsewhere on the path, say).  function_file above resolves the name
+    % from this file, where a subfunction of the same name wins;
+    % ob_function_source has no subfunctions and resolves it as feval does.
+    [source, why] = ob_function_source (names{k});
+    source_digest = '';
+    if (! isempty (source))
+      try
+        source_digest = hash ('sha1', [source char(10) fileread(source)]);
+      catch
+        source_digest = 'unreadable';
+      end_try_catch
+    endif
+    resolution{k} = {exist(names{k}), file, digest, source, source_digest, why};
   endfor
   data = {'ob-octave-v3', OCTAVE_VERSION(), mfilename('fullpath'), source_stamps(), ...
           model, options, t1, names, resolution};

@@ -50,7 +50,10 @@ function translation = ob_function_translate (name, file, text)
   % the same order, since the subset has no transpose, brackets or command
   % syntax), calls (the number of builtin calls) and integer_powers (true
   % when every ^ and .^ has a decimal literal exponent with an integer
-  % value, possibly signed, so that real inputs give a real result).
+  % value of magnitude below 2^31 - 1, possibly signed, so that real inputs
+  % give a real result: Octave's power gives a complex result for a
+  % negative base when the exponent is not an integer inside the int
+  % range).
   translation = struct ('ok', false, 'reason', '', 'expression', '', 'inputs', 0, ...
                         'octave', '', 'calls', 0, 'integer_powers', false);
   persistent parses
@@ -210,7 +213,10 @@ function [text, integer_powers] = octave_text (s)
   % them), with input K written @K@.  INTEGER_POWERS: the operand of every
   % power operator is a number token with an integer value after optional
   % unary signs (an exponent is a primary or a signed operand, so that
-  % number is the whole exponent).
+  % number is the whole exponent) and a magnitude below 2^31 - 1: Octave's
+  % power takes an exponent as an integer only strictly between INT_MIN and
+  % INT_MAX (xisint), and gives a negative base and any other exponent a
+  % complex result.
   parts = s.texts;
   for p = 1:numel (parts)
     if (strcmp (s.kinds{p}, 'name'))
@@ -225,7 +231,8 @@ function [text, integer_powers] = octave_text (s)
     while (q <= numel (s.kinds) && strcmp (s.kinds{q}, 'op') && any (strcmp (s.texts{q}, {'+', '-'})))
       q += 1;
     endwhile
-    if (q > numel (s.kinds) || ! strcmp (s.kinds{q}, 'number') || s.values(q) != fix (s.values(q)))
+    if (q > numel (s.kinds) || ! strcmp (s.kinds{q}, 'number') || s.values(q) != fix (s.values(q)) ...
+        || ! (abs (s.values(q)) < 2147483647))
       integer_powers = false;
     endif
   endfor

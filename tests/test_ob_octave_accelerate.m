@@ -397,6 +397,22 @@ function test_ob_octave_accelerate ()
     assert (! after.reused && strcmp (after.mode, 'octave'), 'a shadowing Function file is a new entry');
     assert (abs (ob_scope_data (result, 3)(end) - exp (-6)) < 1e-6, 'the shadowing Function was not used');
     compare ('cache: shadowed Function', shadowed, t, struct ());
+    % An inlined Function named like a subfunction of ob_octave_codegen:
+    % the key holds the text of the user's file, which an edit changes.
+    write_function (functions, 'slope_lines', 'y = -u;');
+    rehash ();
+    homonym = edit; homonym.blocks(2).name = 'slope_lines';
+    [result, before] = ob_run (homonym, t, octave);
+    assert (strcmp (before.mode, 'octave') && numel (before.inlined_functions) == 1, ...
+            'slope_lines: expected an inlined Function (%s)', before.reason);
+    assert (abs (ob_scope_data (result, 3)(end) - exp (-2)) < 1e-6, 'slope_lines: wrong result');
+    pause (1.1);
+    write_function (functions, 'slope_lines', 'y = -2 * u;');
+    rehash (); clear slope_lines;
+    [result, after] = ob_run (homonym, t, octave);
+    assert (! after.reused && strcmp (after.mode, 'octave'), 'an edited Function named like a subfunction is a new entry');
+    assert (abs (ob_scope_data (result, 3)(end) - exp (-4)) < 1e-6, 'the edited slope_lines was not used');
+    compare ('cache: edited Function named like a subfunction', homonym, t, struct ());
     % The memo keeps the 64 most recently used entries.
     tiny = ob_example ();
     tiny.blocks(2).value = 1001;
@@ -418,7 +434,7 @@ function test_ob_octave_accelerate ()
     confirm_recursive_rmdir (confirm);
     clear ob_oct_counter ob_oct_late_single ob_oct_fail_id ob_oct_fail_plain ob_oct_inf_late ob_oct_pair ob_oct_edit;
     clear ob_oct_late_count ob_oct_complex_late ob_oct_shadow;
-    clear ob_oct_pure ob_oct_root ob_oct_mix ob_oct_pole ob_oct_sine;
+    clear ob_oct_pure ob_oct_root ob_oct_mix ob_oct_pole ob_oct_sine slope_lines;
   end_unwind_protect
   printf ('Generated Octave runs: %d models bit-identical to the interpreter (%d ran generated code)\n', ...
           checked, generated);
