@@ -310,8 +310,12 @@ Octave (GUI) Start menu entry), not `octave-cli`, and check that
 command API work without it.
 
 **C export compiles, but the accelerator says no compiler.** The
-accelerator calls `mkoctfile --mex`. On Windows it uses Octave's bundled
-`gcc`; on Linux install `mkoctfile` (`liboctave-dev`) and `gcc`. With
+accelerator calls `mkoctfile --mex` (after the first build in a cache it
+runs the compiler commands mkoctfile used directly, and falls back to
+mkoctfile when they fail; `OB_ACCELERATOR_DIRECT=0` always uses
+mkoctfile, see [CODEGEN.md](CODEGEN.md#accelerated-simulation)). On
+Windows it uses Octave's bundled `gcc`; on Linux install `mkoctfile`
+(`liboctave-dev`) and `gcc`. With
 `accelerate` `'auto'` the run falls back to the interpreter; `sim` in an
 accelerator mode explains the fallback in
 `SimulationMetadata.ExecutionInfo`.

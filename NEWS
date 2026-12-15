@@ -72,6 +72,25 @@ Octave Blocks 1.2.0 (unreleased)
     key, so on every platform each model is compiled once more after the
     update (older builds stay in the cache); results are unchanged.
 
+ ** New accelerator builds start fewer processes. The first build with a
+    toolchain in a cache runs mkoctfile --mex --verbose and records the
+    compile and link commands it runs, with mkoctfile's MEX version
+    object, in the cache (ob_toolchain_<key>.txt and .o); later builds,
+    also in later sessions, run those commands directly in one shell call
+    instead of mkoctfile, and the mkoctfile path's cd, movefile and rehash
+    are gone from them. The compiler, flags, libraries and link order are
+    mkoctfile's, so compiled code and results are unchanged. A new build
+    takes its cache name through a hard link, which never replaces a file
+    another session stored first, and the C exports of ob_codegen and of
+    the accelerator are moved into place with the builtin rename when the
+    target does not exist yet (movefile otherwise, as before). mkoctfile
+    still builds, with unchanged errors, whenever the recorded commands are
+    unavailable (for example where mkoctfile deletes its MEX version
+    object, or on Linux and macOS where the cache folder or record is
+    writable by another user) or fail, and always with the environment
+    variable OB_ACCELERATOR_DIRECT=0. ob_accelerate's info gains the fields
+    compiler ('direct', 'mkoctfile', or '' when cached) and compiler_note.
+
 Octave Blocks 1.1.0
 
 A minor release of the 1.x line. It adds grouped Multiport Switch

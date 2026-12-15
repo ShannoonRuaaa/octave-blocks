@@ -576,7 +576,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (fid < 0), error ('ob_codegen:WriteFailed', 'ob_codegen: cannot write the output directory'); endif
     written = fwrite (fid, text, 'char'); status = fclose (fid); fid = -1;
     if (written != numel (text) || status != 0), error ('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
-    [ok, message] = movefile (temporary, file, 'f');
+    [ok, message] = ob_store_file (temporary, file);
     if (! ok), error ('ob_codegen:WriteFailed', 'ob_codegen: %s', message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose (fid); endif
