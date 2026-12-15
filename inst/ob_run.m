@@ -76,8 +76,12 @@ function [result, info] = ob_run (model, t, options = struct ())
   %   info    (optional) How the run was made: mode ('interpreted', 'c' or
   %           'octave'), function (generated function or MEX name), reused
   %           (session cache hit), defined (the generated function was
-  %           defined by this call), generate_time and run_time (seconds)
-  %           and reason (why the run was not accelerated, or '').
+  %           defined by this call), generate_time and run_time (seconds),
+  %           reason (why the run was not accelerated, or ''), and, for
+  %           accelerate = 'octave', inlined_functions and inlined_delays
+  %           (indices into result.compiled_model.blocks of the Function
+  %           blocks evaluated inline and of the Transport Delays whose
+  %           histories the generated code holds itself; empty otherwise).
   %   Read signals with ob_scope_data (numeric traces) or ob_signal_values
   %   (cell samples of any output port and hierarchy path).
   %
@@ -102,7 +106,8 @@ function [result, info] = ob_run (model, t, options = struct ())
   fallback = [];
   octave = ischar (options.accelerate) && strcmp (options.accelerate, 'octave');
   info = struct ('mode', 'interpreted', 'function', '', 'reused', false, 'defined', false, ...
-                 'generate_time', 0, 'run_time', 0, 'reason', '');
+                 'generate_time', 0, 'run_time', 0, 'reason', '', ...
+                 'inlined_functions', zeros (1, 0), 'inlined_delays', zeros (1, 0));
   if (! isequal (options.accelerate, false) && ! octave)
     % Compiled C through a cached MEX build (ob_accelerate).  'auto' falls
     % back to interpretation only when the model is outside the C subset, no

@@ -15,8 +15,10 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % is 2 when the model is outside the subset below and ob_run interprets
   % it from the start.  INFO: mode ('octave' or 'interpreted'), function
   % (the generated function's name), reused (session cache hit), defined
-  % (the function was defined in this call), generate_time, run_time and
-  % reason (why the model was interpreted, or '').
+  % (the function was defined in this call), generate_time, run_time,
+  % reason (why the model was interpreted, or ''), inlined_functions and
+  % inlined_delays (compiled block ids of the Function blocks evaluated
+  % inline and of the Transport Delays whose histories are local arrays).
   %
   % Identity.  The generated loop performs the interpreter's operations
   % for this model (ob_runtime_engine advance's single-hit branch,
@@ -24,21 +26,47 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % boundaries, delay records and adaptive segments with
   % ob_dormand_prince's own text, and ob_program_eval's block expressions)
   % with the same operands, in the same order and with the same operators,
-  % so every value is bit-identical.  Transport Delay outputs, records and
-  % jumps, saturating controls with other than finite double scalar inputs
-  % and Inport shape checks call the interpreter's own helpers (passed as
+  % so every value is bit-identical.  A Transport Delay with a learned
+  % scalar shape whose input is statically a real double scalar keeps its
+  % history in local arrays and runs ob_delay_output and
+  % ob_transport_delay's record, jumps and shape_input as inline code with
+  % their expressions (Inline Transport Delays below); other delays,
+  % saturating controls with other than finite double scalar inputs and
+  % Inport shape checks call the interpreter's own helpers (passed as
   % function handles, since the generated function cannot see this private
-  % folder), and every Function block is called with feval at every
-  % evaluation the interpreter makes, in the same order.  Derivatives are
-  % checked as flat_derivatives checks them, with its error for the first
-  % failing Integrator, and ode45 right-hand sides pack derivatives that
-  % are not double scalars as pack_states does.  RK4 keeps scalar double
-  % states packed only when every derivative is statically a double
-  % scalar; otherwise it uses the flat branch's per-integrator arithmetic,
-  % which gives the same bits for double scalars and follows the
-  % interpreter's cell arithmetic when a Function returns single or integer
-  % values.  The generated loop therefore never gives an interval back to
-  % the interpreter and never calls user code twice.
+  % folder).  A Function whose file is one arithmetic assignment of its
+  % inputs (ob_function_translate's subset without builtin calls) and whose
+  % inputs are all statically real double scalars is evaluated inline as
+  % the file's own expression text, which performs the same operations and
+  % cannot fail on such inputs; every other Function block is called with
+  % feval at every evaluation the interpreter makes, in the same order.
+  % Derivatives are checked as flat_derivatives checks them, with its error
+  % for the first failing Integrator, and ode45 right-hand sides pack
+  % derivatives that are not double scalars as pack_states does.  RK4 keeps
+  % scalar double states packed only when every derivative is statically a
+  % double scalar; otherwise it uses the flat branch's per-integrator
+  % arithmetic, which gives the same bits for double scalars and follows
+  % the interpreter's cell arithmetic when a Function returns single or
+  % integer values.  The generated loop therefore never gives an interval
+  % back to the interpreter and never calls user code twice.
+  %
+  % Checks are merged only where nothing between a check and the merged
+  % test can raise an error or call user code: packed derivatives are
+  % tested with one isfinite of their sum (finite only when every term is)
+  % per stage, or once per RK4 step when the later stages evaluate only
+  % ops that cannot fail, and the per-integrator tests then raise the
+  % error of the first failing Integrator in the interpreter's order.
+  %
+  % Inline Transport Delays.  The visible history t(lo:hi), u(lo:hi),
+  % left(lo:hi) sits in column buffers (G_ht, G_hu, G_hl and the indices
+  % G_ha, G_hz): pruning the front moves lo instead of deleting, the
+  % buffer is compacted or grown when hi reaches its end, and times past
+  % hi are Inf, so lookup over the whole buffer, which is sorted, gives
+  % the interpreter's lookup and find (t <= horizon, 1, 'last') on the
+  % visible samples as absolute indices.  Every index and neighbour test
+  % is the interpreter's, shifted by lo - 1.  start is G_hs (Inf while the
+  % history has none; entry_check requires a start once samples exist).
+  % The histories are written back into their structs when the run ends.
   %
   % Subset (otherwise the run is interpreted from the start and the reason
   % is reported): a model with an evaluation program (no algebraic loop,
@@ -59,7 +87,8 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % the 64 most recently used fingerprints of model, options, t(1), the
   % package's install folder, the time stamps and sizes of the interpreter
   % sources the generated code mirrors (source_stamps), the Octave version
-  % and every Function name's resolution and file text.  The function is
+  % and every Function name's resolution, file text and ob_function_source
+  % answer (inlining depends on it).  The function is
   % defined without a file (eval of its text; the name is ob_octave_ plus a
   % digest of the text), so nothing depends on the load path or file times.
   % clear all, or clear of the function, is safe: it is defined again when
@@ -67,7 +96,8 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   persistent memo recent active
   if (isempty (memo)), memo = containers.Map (); recent = {}; active = 0; endif
   info = struct ('mode', 'octave', 'function', '', 'reused', false, 'defined', false, ...
-                 'generate_time', 0, 'run_time', 0, 'reason', '');
+                 'generate_time', 0, 'run_time', 0, 'reason', '', ...
+                 'inlined_functions', zeros (1, 0), 'inlined_delays', zeros (1, 0));
   clock = tic ();
   % A value the fingerprint cannot serialize (a classdef object, say) leaves
   % the run to the interpreter, without the cache, so the caller sees the
@@ -123,6 +153,8 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   endif
   meta = entry.meta;
   info.function = entry.name;
+  info.inlined_functions = meta.fn_ids;
+  info.inlined_delays = reshape (meta.delays(meta.dinline), 1, []);
   info.generate_time = toc (clock);
   clock = tic ();
   helpers = struct ('TD', @ob_transport_delay, 'DO', @ob_delay_output, ...
@@ -171,9 +203,10 @@ endfunction
 
 function [memo, recent] = remember (memo, recent, key, entry, active)
   % A bounded LRU, as ob_accelerate's memo: a full memo forgets the entry
-  % used longest ago, and its generated functions (the loop and the ode45
-  % norm) unless another entry uses the same name (the same text) or a
-  % generated run is in progress (ACTIVE > 0; it may be one of them).
+  % used longest ago, and its generated functions (the loop, the ode45
+  % norm, the delay slope) unless another entry uses the same name (the
+  % same text) or a generated run is in progress (ACTIVE > 0; it may be
+  % one of them).
   if (memo.Count >= 64 && ! isKey (memo, key))
     if (isempty (recent)), recent = keys (memo); endif
     old = memo(recent{1});
@@ -241,9 +274,12 @@ function key = fingerprint (model, options, t1)
         digest = 'unreadable';
       end_try_catch
     endif
-    resolution{k} = {exist(names{k}), file, digest};
+    % Whether the file may be inlined also depends on @double methods of
+    % the name elsewhere on the path (ob_function_source's reason).
+    [~, why] = ob_function_source (names{k});
+    resolution{k} = {exist(names{k}), file, digest, why};
   endfor
-  data = {'ob-octave-v2', OCTAVE_VERSION(), mfilename('fullpath'), source_stamps(), ...
+  data = {'ob-octave-v3', OCTAVE_VERSION(), mfilename('fullpath'), source_stamps(), ...
           model, options, t1, names, resolution};
   [text, ok] = encode (data);
   if (ok)
@@ -263,6 +299,8 @@ function stamps = source_stamps ()
   folder = fileparts (mfilename ('fullpath'));
   files = {fullfile(folder, 'ob_dormand_prince.m'), fullfile(folder, 'ob_program_eval.m'), ...
            fullfile(folder, 'ob_runtime_integrate.m'), fullfile(folder, 'ob_runtime_engine.m'), ...
+           fullfile(folder, 'ob_delay_output.m'), fullfile(folder, 'ob_transport_delay.m'), ...
+           fullfile(folder, 'ob_function_source.m'), fullfile(folder, 'ob_function_translate.m'), ...
            fullfile(fileparts (folder), 'ob_run.m')};
   stamps = -ones (numel (files), 2);
   for k = 1:numel (files)
@@ -383,6 +421,10 @@ function reason = entry_check (runtime, meta, t)
       reason = sprintf ('the input shape of Transport Delay block %d differs from the generated code''s', ...
                         meta.delays(k));
       return;
+    elseif (meta.dinline(k) && ! history_ok (runtime.states{meta.delays(k)}))
+      reason = sprintf ('the history of Transport Delay block %d does not have the layout the generated code reads', ...
+                        meta.delays(k));
+      return;
     endif
   endfor
   % ob_run checks the times in their own class; as doubles (int64 times
@@ -392,6 +434,21 @@ function reason = entry_check (runtime, meta, t)
   if (! all (gaps > 0 & isfinite (gaps)))
     reason = 'the output times are not strictly increasing finite doubles';
   endif
+endfunction
+
+function ok = history_ok (h)
+  % A scalar history as ob_transport_delay builds it, which the inline
+  % code holds in its buffers: finite nondecreasing double times, a
+  % double column of values and a logical column of sides, one per time,
+  % and a finite double start once there are samples (none before).
+  ok = isstruct (h) && isscalar (h) && all (isfield (h, {'t', 'u', 'left', 'start'}));
+  if (! ok), return; endif
+  t = h.t; n = numel (t);
+  ok = isa (t, 'double') && isreal (t) && ! issparse (t) && isequal (size (t), [n 1]) ...
+       && all (isfinite (t)) && all (diff (t) >= 0) ...
+       && isa (h.u, 'double') && isreal (h.u) && ! issparse (h.u) && isequal (size (h.u), [n 1]) ...
+       && islogical (h.left) && ! issparse (h.left) && isequal (size (h.left), [n 1]) ...
+       && ((n == 0 && isempty (h.start)) || (is_ds (h.start) && isfinite (h.start)));
 endfunction
 
 %% Analysis
@@ -544,6 +601,16 @@ function [reason, m] = analyze (runtime, options)
   routes = zeros (1, numel (ints));
   for j = 1:numel (ints), routes(j) = plan.sources{ints(j)}; endfor
 
+  % Function blocks whose file is one arithmetic expression of its inputs:
+  % its Octave text (inputs written @K@), inlined below when every input is
+  % statically a double scalar, and whether it then gives a real double
+  % scalar (integer powers only).
+  inline_text = repmat ({''}, 1, nslots); integer_powers = false (1, nslots);
+  for k = find (ops == 11)
+    [inline_text{k}, integer_powers(k)] = inline_candidate (blocks(slots(k)).name, ...
+                                                            numel (program.inputs{k}));
+  endfor
+
   % Static types: ds marks values that are always real full double scalars.
   % Held states count as such in packed mode.  RK4 stages add derivatives
   % to the states, so a derivative that is not statically a double scalar
@@ -572,6 +639,10 @@ function [reason, m] = analyze (runtime, options)
           signal = model.inputs{blocks(id).value};
           ds(id) = isa (signal.values, 'double') && isreal (signal.values) && ! issparse (signal.values) ...
                    && columns (signal.values) == 1 && isequal (signal.shape, [1 1]);
+        case 11
+          % + - * / and integer powers of real double scalars.
+          ds(id) = ! isempty (inline_text{k}) && integer_powers(k) ...
+                   && all (ds(root(program.inputs{k})));
       endswitch
     endfor
     for id = find (kind == 5), ds(id) = ds(root(id)); endfor
@@ -582,13 +653,21 @@ function [reason, m] = analyze (runtime, options)
     endif
   endfor
 
+  % Inlined Functions: real double scalar inputs, so the expression (+ - *
+  % / and powers) can neither fail nor dispatch to a class method.
+  for k = find (ops == 11)
+    if (! all (ds(root(program.inputs{k})))), inline_text{k} = ''; endif
+  endfor
+  inlined = ! cellfun ('isempty', inline_text);
+
   % Ops kept at every evaluation (they can fail or call user code) and
   % the inputs of each op.
   kept = false (1, nslots);
   deps = cell (1, nslots);
   for k = 1:nslots
     id = slots(k); op = ops(k);
-    kept(k) = any (op == [8 9 10 11 13 14 21]) || (any (op == [1 5 6 7]) && ! ds(id));
+    kept(k) = any (op == [8 9 10 13 14 21]) || (op == 11 && ! inlined(k)) ...
+              || (any (op == [1 5 6 7]) && ! ds(id));
     switch (op)
       case {5, 12, 14, 21}, deps{k} = program.first(k);
       case {6, 7}, deps{k} = [program.first(k) program.second(k)];
@@ -604,6 +683,13 @@ function [reason, m] = analyze (runtime, options)
   m.ints = ints; m.nint = numel (ints); m.mode = mode; m.ode45 = strcmp (solver, 'ode45');
   m.routes = routes;
   m.delays = delays; m.dsrc = dsrc; m.shapes = shapes;
+  m.inline_text = inline_text; m.fn_ids = reshape (slots(inlined), 1, []);
+  % Inline delay histories: a scalar shape and an input that is always a
+  % real double scalar, for which shape_input reduces to an isfinite test.
+  m.dinline = false (1, numel (delays));
+  for k = 1:numel (delays)
+    m.dinline(k) = isequal (shapes{k}, [1 1]) && ds(root(dsrc(k)));
+  endfor
   m.steps = plan.boundary_blocks;
   m.has_inputs = ! isempty (model.inputs);
   m.reuse = isempty (model.inputs) && isempty (delays) && ! any (ismember (ops, [1 11 13 20]));
@@ -624,7 +710,7 @@ function [reason, m] = analyze (runtime, options)
   m.hoist.P = ids(kind == 2 | ismember (slot_op, [4 5 8 9 10 13 14 21]));
   m.hoist.R = delays;
   m.hoist.B = ids(ismember (slot_op, [8 9 10]));
-  m.hoist.N = ids(ismember (slot_op, [11 13]));
+  m.hoist.N = setdiff (ids(ismember (slot_op, [11 13])), m.fn_ids);
   m.hoist.I = ids(slot_op == 1);
   W = struct ();
   W.P = cell (1, count); W.R = W.P; W.B = W.P; W.N = W.P; W.I = W.P;
@@ -642,6 +728,30 @@ endfunction
 function yes = is_ds (value)
   yes = isa (value, 'double') && ! isobject (value) && isreal (value) && ! issparse (value) ...
         && numel (value) == 1;
+endfunction
+
+function [text, integer_powers] = inline_candidate (name, count)
+  % The Octave text (inputs written @K@) of a Function block's expression
+  % when it may be evaluated inline instead of by feval: the name resolves,
+  % as ob_program_eval's feval resolves it, to a plain user file
+  % (ob_function_source: no builtin, command-line, compiled, private,
+  % class or package function, no @double method of the name), the file
+  % is one assignment of an expression of its inputs
+  % (ob_function_translate) that calls no builtin, and it declares as many
+  % inputs as the block passes.  Otherwise '' (feval at every evaluation).
+  % The fingerprint holds the file's text and ob_function_source's answer.
+  text = ''; integer_powers = false;
+  [file, ~] = ob_function_source (name);
+  if (isempty (file)), return; endif
+  try
+    translation = ob_function_translate (name, file, fileread (file));
+  catch
+    return;
+  end_try_catch
+  if (translation.ok && translation.calls == 0 && translation.inputs == count)
+    text = translation.octave;
+    integer_powers = translation.integer_powers;
+  endif
 endfunction
 
 function live = live_set (m, needed)
@@ -699,6 +809,17 @@ function [reason, name, texts, names] = generate (m)
   endif
   for j = 1:m.nint, c = put (c, 1, sprintf ('S%d = X0{%d};', j, j)); endfor
   for k = 1:numel (m.delays), c = put (c, 1, sprintf ('D%d = D0{%d};', m.delays(k), k)); endfor
+  for id = m.delays(m.dinline)
+    % The inline history's buffers (entry_check verified the layout).
+    v = history_names (id);
+    c = put (c, 1, sprintf ('%s = R%d.delay; %s = R%d.initial;', v.d, id, v.i, id));
+    c = put (c, 1, sprintf ('%s = [D%d.t; Inf(64, 1)];', v.t, id));
+    c = put (c, 1, sprintf ('%s = [D%d.u; zeros(64, 1)];', v.u, id));
+    c = put (c, 1, sprintf ('%s = [D%d.left; false(64, 1)];', v.l, id));
+    c = put (c, 1, sprintf ('%s = 1; %s = numel (D%d.t);', v.a, v.z, id));
+    c = put (c, 1, sprintf ('%s = Inf;', v.s));
+    c = put (c, 1, sprintf ('if (! isempty (D%d.start)), %s = D%d.start; endif', id, v.s, id));
+  endfor
   c = put (c, 1, sprintf ('current = cell (1, %d);', m.count));
   c = put (c, 1, 'G_N = numel (t);');
   c = put (c, 1, sprintf ('L = zeros (G_N, %d);', numel (m.lcols)));
@@ -728,16 +849,34 @@ function [reason, name, texts, names] = generate (m)
   endif
   c = records (c, 2, m, site, 'G_b1', 'right');
   c = put (c, 1, 'endfor');
+  for id = m.delays(m.dinline)
+    % The interpreter's history struct: the visible samples (records never
+    % empty a history, so an empty one was never touched) and the start.
+    v = history_names (id);
+    c = put (c, 1, sprintf ('if (%s >= %s)', v.z, v.a));
+    c = put (c, 2, sprintf ('D%d.t = %s(%s:%s);', id, v.t, v.a, v.z));
+    c = put (c, 2, sprintf ('D%d.u = %s(%s:%s);', id, v.u, v.a, v.z));
+    c = put (c, 2, sprintf ('D%d.left = %s(%s:%s);', id, v.l, v.a, v.z));
+    c = put (c, 1, 'endif');
+    c = put (c, 1, sprintf ('if (%s != Inf), D%d.start = %s; endif', v.s, id, v.s));
+  endfor
   c = put (c, 1, ['X = {' strjoin(state_names ('S', m.nint), ', ') '};']);
   c = put (c, 1, ['D = {' strjoin(arrayfun (@(d) sprintf ('D%d', d), m.delays, 'UniformOutput', false), ', ') '};']);
   head = 'function [L, C, X, D, G_steps] = @@NAME@@ (t, W, X0, D0, G_steps, H)';
   template = strjoin ([{head} c {'endfunction'}], "\n");
-  if (! isempty (dp))
+  if (! isempty (dp) && ! isempty (dp.norm))
     norm_template = dp.norm;
     norm_name = ['ob_octave_n_' digest24(norm_template)];
     norm_text = strrep (norm_template, '@@NORM@@', norm_name);
     template = strrep (template, '@@NORM@@', norm_name);
     texts{end+1} = norm_text; names{end+1} = norm_name;
+  endif
+  if (any (m.dinline))
+    slope_template = strjoin (slope_lines (), "\n");
+    slope_name = ['ob_octave_s_' digest24(slope_template)];
+    template = strrep (template, '@@SLOPE@@', slope_name);
+    texts{end+1} = strrep (slope_template, '@@SLOPE@@', slope_name);
+    names{end+1} = slope_name;
   endif
   name = ['ob_octave_' digest24(template)];
   texts{end+1} = strrep (template, '@@NAME@@', name);
@@ -753,6 +892,18 @@ function c = integration (c, d, m, dp)
   % advance's lite step from G_b0 to G_b1 (ob_runtime_integrate).
   % Boundaries: the interval, Step times strictly inside (enabled_boundaries),
   % input knots, unique, and delay_boundaries.
+  if (isempty (m.steps) && ! m.has_inputs && isempty (m.delays))
+    % The boundaries are [G_b0 G_b1]: the segment loop's single pass,
+    % without the loop (integrators only, so G_seg would always be 1).
+    c = put (c, d, 'G_beg = G_b0;');
+    c = put (c, d, 'G_fin = G_b1;');
+    if (! m.ode45)
+      c = rk4_segment (c, d, m, true);
+    else
+      c = ode45_segment (c, d, m, dp);
+    endif
+    return;
+  endif
   c = put (c, d, 'G_b = [G_b0 G_b1];');
   for id = m.steps
     c = put (c, d, sprintf ('G_ev = P%d(1);', id));
@@ -775,10 +926,15 @@ function c = integration (c, d, m, dp)
   if (! isempty (m.delays))
     c = put (c, d, 'G_bg = G_b(1); G_fn = G_b(end);');
     c = put (c, d, 'G_add = false;');
-    for id = m.delays
-      c = put (c, d, sprintf ('G_j = TD (''jumps'', R%d, D%d, G_bg, G_fn, G_b);', id, id));
-      c = put (c, d, 'G_add = G_add || ! isempty (G_j);');
-      c = put (c, d, 'G_b = [G_b G_j];');
+    for k = 1:numel (m.delays)
+      id = m.delays(k);
+      if (m.dinline(k))
+        c = delay_jumps (c, d, history_names (id));
+      else
+        c = put (c, d, sprintf ('G_j = TD (''jumps'', R%d, D%d, G_bg, G_fn, G_b);', id, id));
+        c = put (c, d, 'G_add = G_add || ! isempty (G_j);');
+        c = put (c, d, 'G_b = [G_b G_j];');
+      endif
     endfor
     c = put (c, d, 'if (G_add), G_b = unique (G_b); endif');
     c = put (c, d, 'G_ref = G_b(1);');
@@ -810,7 +966,7 @@ function c = integration (c, d, m, dp)
       c = put (c, d+1, 'endif');
     endif
   elseif (! m.ode45)
-    c = rk4_segment (c, d+1, m);
+    c = rk4_segment (c, d+1, m, false);
   else
     c = ode45_segment (c, d+1, m, dp);
   endif
@@ -828,12 +984,19 @@ function c = integration (c, d, m, dp)
   c = put (c, d, 'endfor');
 endfunction
 
-function c = rk4_segment (c, d, m)
+function c = rk4_segment (c, d, m, single)
   % packed_rk4 (scalar double states) or the flat branch (other states),
   % with the stage-1 evaluation from the segment start, the right-limit
   % record evaluation (interior boundary with delays) or ob_run's fresh
-  % output evaluation (first segment, reuse allowed).
+  % output evaluation (first segment, reuse allowed).  SINGLE: emitted
+  % without the segment loop (G_seg is 1).
   packed = strcmp (m.mode, 'packed');
+  % Packed derivatives are tested once per step when stages 2 to 4
+  % evaluate only ops that cannot fail or call user code: if a stage's
+  % derivative is not finite, the interpreter raises its error before the
+  % next stage, and here the later stages' pure arithmetic runs first and
+  % changes nothing the error leaves visible.
+  per_step = packed && ! any (m.kept & m.live_r);
   S = state_names ('S', m.nint); Z = state_names ('Z', m.nint);
   none = false (1, m.count);
   c = put (c, d, 'G_h = G_fin - G_beg;');
@@ -849,7 +1012,11 @@ function c = rk4_segment (c, d, m)
     c = capture (c, d+1, m, k1, 'Ka');
     c = put (c, d, 'endif');
   elseif (m.reuse)
-    c = put (c, d, 'if (G_seg == 1 && G_s > 2)');
+    if (single)
+      c = put (c, d, 'if (G_s > 2)');
+    else
+      c = put (c, d, 'if (G_seg == 1 && G_s > 2)');
+    endif
     for j = 1:m.nint, c = put (c, d+1, sprintf ('Ka%d = F%d;', j, j)); endfor
     c = put (c, d, 'else');
     c = emit_site (c, d+1, m, k1);
@@ -859,25 +1026,31 @@ function c = rk4_segment (c, d, m)
     c = emit_site (c, d, m, k1);
     c = capture (c, d, m, k1, 'Ka');
   endif
-  c = check (c, d, m, 'Ka', S, packed);
+  if (! per_step), c = check (c, d, m, 'Ka', S, packed); endif
   for j = 1:m.nint, c = put (c, d, sprintf ('Z%d = S%d + G_h / 2 * Ka%d;', j, j, j)); endfor
   c = put (c, d, 'G_tm = G_beg + G_h / 2;');
   k2 = make_site ('G_tm', 'false', Z, m.live_r, none);
   c = emit_site (c, d, m, k2);
   c = capture (c, d, m, k2, 'Kb');
-  c = check (c, d, m, 'Kb', Z, packed);
+  if (! per_step), c = check (c, d, m, 'Kb', Z, packed); endif
   for j = 1:m.nint, c = put (c, d, sprintf ('Z%d = S%d + G_h / 2 * Kb%d;', j, j, j)); endfor
   % k3 reuses k2's delay outputs (packed_rk4's shared argument; the same
   % pure values in the flat branch).
   k3 = make_site ('G_tm', 'false', Z, m.live_r, shared_delays (m, m.live_r));
   c = emit_site (c, d, m, k3);
   c = capture (c, d, m, k3, 'Kc');
-  c = check (c, d, m, 'Kc', Z, packed);
+  if (! per_step), c = check (c, d, m, 'Kc', Z, packed); endif
   for j = 1:m.nint, c = put (c, d, sprintf ('Z%d = S%d + G_h * Kc%d;', j, j, j)); endfor
   k4 = make_site ('G_fin', 'true', Z, m.live_r, none);
   c = emit_site (c, d, m, k4);
   c = capture (c, d, m, k4, 'Kd');
-  c = check (c, d, m, 'Kd', Z, packed);
+  if (per_step)
+    K = [state_names('Ka', m.nint) state_names('Kb', m.nint) state_names('Kc', m.nint) ...
+         state_names('Kd', m.nint)];
+    c = finite_guard (c, d, K, repmat (m.ints, 1, 4));
+  else
+    c = check (c, d, m, 'Kd', Z, packed);
+  endif
   for j = 1:m.nint
     if (packed)
       c = put (c, d, sprintf ('S%d = S%d + G_h / 6 * (Ka%d + 2*Kb%d + 2*Kc%d + Kd%d);', j, j, j, j, j, j));
@@ -922,8 +1095,7 @@ function c = ode45_segment (c, d, m, dp)
     site = make_site ('G_rt', 'G_lt', Y, m.live_r, none);
     c = emit_site (c, e, m, site);
     c = capture (c, e, m, site, 'Ka');
-    c = rhs_value (c, e, m, 'Ka', Y);
-    c = put (c, e, [call.lhs ' = G_rf;']);
+    c = rhs_value (c, e, m, 'Ka', Y, call.lhs);
   endfor
   c = put (c, d, 'G_tol = 8 * eps (1) * max ([realmin() abs(G_beg) abs(G_fin)]);');
   c = put (c, d, ['if (numel (times) < 2 || ! isfinite (times(end)) || times(end) <= G_beg ' ...
@@ -961,21 +1133,42 @@ function c = check (c, d, m, prefix, held, packed)
   % when it is not finite; the generic mode emits the test itself.  No
   % other branch is possible, so the stage arithmetic that follows is the
   % interpreter's whichever branch it took.
+  if (packed)
+    c = finite_guard (c, d, state_names (prefix, m.nint), m.ints);
+    return;
+  endif
   for j = 1:m.nint
     k = sprintf ('%s%d', prefix, j);
-    if (packed)
-      test = ['isfinite (' k ')'];
-    else
-      test = full_test (k, held{j});
-    endif
-    c = put (c, d, ['if (! (' test '))']);
+    c = put (c, d, ['if (! (' full_test(k, held{j}) '))']);
     c = put (c, d+1, derivative_error (m.ints(j)));
     c = put (c, d, 'endif');
   endfor
 endfunction
 
-function c = rhs_value (c, d, m, prefix, held)
-  % adaptive_rhs's value (G_rf) from the captured derivatives:
+function c = finite_guard (c, d, K, ids)
+  % Raise flat_derivatives' error for the first of the double scalars K
+  % (derivatives of Integrators IDS, in the interpreter's checking order)
+  % that is not finite.  One test of their sum guards the per-derivative
+  % tests: a sum of doubles is finite only when every term is (a NaN or
+  % an infinity makes it NaN or infinite), and when finite terms overflow
+  % the per-derivative tests all pass, as without the guard.
+  if (numel (K) == 1)
+    c = put (c, d, ['if (! isfinite (' K{1} '))']);
+    c = put (c, d+1, derivative_error (ids(1)));
+    c = put (c, d, 'endif');
+    return;
+  endif
+  c = put (c, d, ['if (! isfinite (' strjoin(K, ' + ') '))']);
+  for j = 1:numel (K)
+    c = put (c, d+1, ['if (! isfinite (' K{j} '))']);
+    c = put (c, d+2, derivative_error (ids(j)));
+    c = put (c, d+1, 'endif');
+  endfor
+  c = put (c, d, 'endif');
+endfunction
+
+function c = rhs_value (c, d, m, prefix, held, lhs)
+  % adaptive_rhs's value, assigned to LHS, from the captured derivatives:
   % flat_derivatives' row when its fast test passes, otherwise its
   % per-integrator test (raising its error for the first failing
   % Integrator) and pack_states, which concatenates double scalars as they
@@ -994,12 +1187,8 @@ function c = rhs_value (c, d, m, prefix, held)
     endif
   endfor
   if (all (typed))
-    for j = 1:m.nint
-      c = put (c, d, ['if (! (' fast{j} '))']);
-      c = put (c, d+1, derivative_error (m.ints(j)));
-      c = put (c, d, 'endif');
-    endfor
-    c = put (c, d, ['G_rf = [' strjoin(K, '; ') '];']);
+    c = finite_guard (c, d, K, m.ints);
+    c = put (c, d, [lhs ' = [' strjoin(K, '; ') '];']);
     return;
   endif
   c = put (c, d, ['if (' strjoin(cellfun (@(x) ['(' x ')'], fast, 'UniformOutput', false), ' && ') ')']);
@@ -1018,6 +1207,7 @@ function c = rhs_value (c, d, m, prefix, held)
   c = put (c, d+2, ['G_rf = vertcat (' strjoin(cellfun (@(x) ['double (' x '(:))'], K, 'UniformOutput', false), ', ') ');']);
   c = put (c, d+1, 'endif');
   c = put (c, d, 'endif');
+  c = put (c, d, [lhs ' = G_rf;']);
 endfunction
 
 function test = full_test (k, held)
@@ -1044,8 +1234,12 @@ function c = records (c, d, m, site, time, side)
   % record_delays: every delay in plan order, from the evaluation's values.
   for k = 1:numel (m.delays)
     id = m.delays(k);
-    c = put (c, d, sprintf ('D%d = TD (''record'', R%d, D%d, %s, %s, ''%s'', %d);', ...
-                            id, id, id, time, expr (m, site, m.dsrc(k)), side, id));
+    if (m.dinline(k))
+      c = delay_record (c, d, history_names (id), id, time, expr (m, site, m.dsrc(k)), strcmp (side, 'left'));
+    else
+      c = put (c, d, sprintf ('D%d = TD (''record'', R%d, D%d, %s, %s, ''%s'', %d);', ...
+                              id, id, id, time, expr (m, site, m.dsrc(k)), side, id));
+    endif
   endfor
 endfunction
 
@@ -1117,9 +1311,19 @@ function c = emit_op (c, d, m, site, k, id, op)
     case {8, 9, 10}
       c = emit_control (c, d, id, op, args);
     case 11
-      % Function
-      c = put (c, d, sprintf ('current{%d} = feval (N%d, %s);', id, id, args));
-      c = put (c, d, sprintf ('%s = current{%d};', O, id));
+      % Function: its file's expression with the inputs substituted, or
+      % feval.
+      if (! isempty (m.inline_text{k}))
+        text = m.inline_text{k};
+        inputs = reshape (m.inputs{k}, 1, []);
+        for p = 1:numel (inputs)
+          text = strrep (text, sprintf ('@%d@', p), expr (m, site, inputs(p)));
+        endfor
+        c = put (c, d, sprintf ('%s = %s;', O, text));
+      else
+        c = put (c, d, sprintf ('current{%d} = feval (N%d, %s);', id, id, args));
+        c = put (c, d, sprintf ('%s = current{%d};', O, id));
+      endif
     case 13
       % Multiple Function
       c = put (c, d, ['returned = cell (1, ' P ');']);
@@ -1134,7 +1338,12 @@ function c = emit_op (c, d, m, site, k, id, op)
       c = put (c, d, sprintf ('%s = current{%d};', O, id));
     case 20
       % Transport Delay
-      c = put (c, d, sprintf ('%s = DO (R%d, D%d, %s, %s);', O, id, id, site.T, site.LL));
+      j = find (m.delays == id, 1);
+      if (m.dinline(j))
+        c = delay_output (c, d, history_names (id), O, site.T, site.LL);
+      else
+        c = put (c, d, sprintf ('%s = DO (R%d, D%d, %s, %s);', O, id, id, site.T, site.LL));
+      endif
     case 21
       % Checked Inport: a copy and ob_check_port_shape.
       c = put (c, d, ['CHK (' P '(1), ' P '(2:3), size (' expr(m, site, m.first(k)) '));']);
@@ -1207,6 +1416,254 @@ function c = emit_input (c, d, site, id)
   c = put (c, d+1, 'endif');
   c = put (c, d, 'endif');
   c = put (c, d, [O ' = reshape (G_row, G_sig.shape);']);
+endfunction
+
+%% Inline Transport Delays (scalar histories in local buffers)
+
+function v = history_names (id)
+  % Variables of delay ID's inline history: times t, values u, sides l
+  % (column buffers), first and last visible index a and z, start s (Inf
+  % when none), and the hoisted delay d and initial output i.
+  v = struct ('t', sprintf ('G_ht%d', id), 'u', sprintf ('G_hu%d', id), 'l', sprintf ('G_hl%d', id), ...
+              'a', sprintf ('G_ha%d', id), 'z', sprintf ('G_hz%d', id), 's', sprintf ('G_hs%d', id), ...
+              'd', sprintf ('G_rd%d', id), 'i', sprintf ('G_ri%d', id));
+endfunction
+
+function text = near (a, b, delay)
+  % same_instant (A, B, DELAY), the expression of ob_transport_delay and
+  % ob_delay_output.
+  text = sprintf ('abs (%s - %s) <= min (%s / 16, 8 * eps * max (max (abs (%s), abs (%s)), realmin ()))', ...
+                  a, b, delay, a, b);
+endfunction
+
+function text = with_left (LL, test)
+  % (LEFT_LIMIT && TEST) for a left-limit expression LL: '' when LL is
+  % 'false' (the test never holds).
+  switch (LL)
+    case 'false', text = '';
+    case 'true', text = test;
+    otherwise, text = [LL ' && ' test];
+  endswitch
+endfunction
+
+function c = delay_output (c, d, v, O, T, LL)
+  % ob_delay_output (params, history, T, LL) into O for a scalar history:
+  % its tests and expressions in its order, with indices into the buffers
+  % (the interpreter's k is G_dk - lo + 1, so k > 0 is G_dk >= lo, k > 1
+  % is G_dk > lo and n is hi).  The initial output is used as it is (a
+  % scalar shape needs no broadcast); slope () is the generated
+  % @@SLOPE@@.
+  t = v.t; u = v.u; lo = v.a; hi = v.z;
+  c = put (c, d, sprintf ('if (%s < %s)', hi, lo));
+  c = put (c, d+1, sprintf ('%s = %s;', O, v.i));
+  c = put (c, d, 'else');
+  e = d + 1;
+  c = put (c, e, sprintf ('G_dbd = %s + %s;', v.s, v.d));
+  c = put (c, e, ['G_dat = ' near(T, 'G_dbd', v.d) ';']);
+  test = sprintf ('(%s < G_dbd && ! G_dat)', T);
+  left = with_left (LL, 'G_dat');
+  if (! isempty (left)), test = [test ' || (' left ')']; endif
+  c = put (c, e, ['if (' test ')']);
+  c = put (c, e+1, sprintf ('%s = %s;', O, v.i));
+  c = put (c, e, 'else');
+  e += 1;
+  c = put (c, e, sprintf ('G_dtau = max (%s - %s, %s);', T, v.d, v.s));
+  c = put (c, e, sprintf ('if (G_dat), G_dtau = %s; endif', v.s));
+  c = put (c, e, sprintf ('G_dk = max (lookup (%s, G_dtau), %s - 1);', t, lo));
+  c = put (c, e, 'G_dsn = false;');
+  c = put (c, e, sprintf ('if (G_dk < %s)', hi));
+  c = put (c, e+1, sprintf ('G_dsf = %s(G_dk+1) + %s;', t, v.d));
+  c = put (c, e+1, ['if (' near('G_dsf', T, v.d) ')']);
+  c = put (c, e+2, sprintf ('G_dtau = %s(G_dk+1); G_dk += 1;', t));
+  c = put (c, e+2, sprintf ('while (G_dk < %s && %s(G_dk+1) == G_dtau), G_dk += 1; endwhile', hi, t));
+  c = put (c, e+2, 'G_dsn = true;');
+  c = put (c, e+1, 'endif');
+  c = put (c, e, 'endif');
+  c = put (c, e, sprintf ('if (! G_dsn && G_dk >= %s && %s(G_dk) != G_dtau)', lo, t));
+  c = put (c, e+1, sprintf ('G_dsf = %s(G_dk) + %s;', t, v.d));
+  c = put (c, e+1, ['if (' near('G_dsf', T, v.d) sprintf('), G_dtau = %s(G_dk); endif', t)]);
+  c = put (c, e, 'endif');
+  c = put (c, e, sprintf ('if (G_dtau >= %s(%s))', t, hi));
+  c = put (c, e+1, sprintf ('G_dk = %s;', hi));
+  left = with_left (LL, sprintf ('G_dtau == %s(%s) && G_dk > %s && %s(G_dk-1) == %s(G_dk)', t, hi, lo, t, t));
+  if (! isempty (left))
+    c = put (c, e+1, ['if (' left '), G_dk -= 1; endif']);
+  endif
+  c = put (c, e+1, sprintf ('%s = %s(G_dk);', O, u));
+  c = put (c, e, 'else');
+  c = put (c, e+1, sprintf ('G_dk = max (%s, G_dk);', lo));
+  left = with_left (LL, sprintf ('%s(G_dk) == G_dtau', t));
+  if (isempty (left))
+    c = hermite (c, e+1, v, O);
+  else
+    c = put (c, e+1, ['if (' left ')']);
+    c = put (c, e+2, sprintf ('while (G_dk > %s && %s(G_dk-1) == G_dtau), G_dk -= 1; endwhile', lo, t));
+    c = put (c, e+2, sprintf ('%s = %s(G_dk);', O, u));
+    c = put (c, e+1, 'else');
+    c = hermite (c, e+2, v, O);
+    c = put (c, e+1, 'endif');
+  endif
+  c = put (c, e, 'endif');
+  c = put (c, d+1, 'endif');
+  c = put (c, d, 'endif');
+endfunction
+
+function c = hermite (c, d, v, O)
+  % ob_delay_output's interpolation between samples G_dk and G_dk + 1:
+  % the right sample at a stored jump, otherwise cubic Hermite with the
+  % interior slopes inline and slope () otherwise, and its h00 to h11
+  % products (parenthesized, so each is computed before it multiplies).
+  t = v.t; u = v.u; lo = v.a; hi = v.z;
+  c = put (c, d, sprintf ('G_da = %s(G_dk); G_db = %s(G_dk+1);', t, t));
+  c = put (c, d, 'if (G_db == G_da)');
+  c = put (c, d+1, sprintf ('%s = %s(G_dk+1);', O, u));
+  c = put (c, d, 'else');
+  c = put (c, d+1, 'G_dh = G_db - G_da; G_dw = (G_dtau - G_da) / G_dh;');
+  c = put (c, d+1, sprintf ('if (G_dk > %s && G_dk + 2 <= %s && %s(G_dk-1) < G_da && %s(G_dk+2) > G_db)', ...
+                            lo, hi, t, t));
+  c = put (c, d+2, sprintf ('G_dh0 = G_da - %s(G_dk-1); G_dh2 = %s(G_dk+2) - G_db;', t, t));
+  c = put (c, d+2, sprintf ('G_ds0 = (%s(G_dk) - %s(G_dk-1)) / G_dh0;', u, u));
+  c = put (c, d+2, sprintf ('G_ds1 = (%s(G_dk+1) - %s(G_dk)) / G_dh;', u, u));
+  c = put (c, d+2, sprintf ('G_ds2 = (%s(G_dk+2) - %s(G_dk+1)) / G_dh2;', u, u));
+  c = put (c, d+2, 'G_dsa = (G_dh * G_ds0 + G_dh0 * G_ds1) / (G_dh0 + G_dh);');
+  c = put (c, d+2, 'G_dsb = (G_dh2 * G_ds1 + G_dh * G_ds2) / (G_dh + G_dh2);');
+  c = put (c, d+1, 'else');
+  c = put (c, d+2, sprintf ('G_dsa = @@SLOPE@@ (%s, %s, G_dk, %s, %s);', t, u, lo, hi));
+  c = put (c, d+2, sprintf ('G_dsb = @@SLOPE@@ (%s, %s, G_dk+1, %s, %s);', t, u, lo, hi));
+  c = put (c, d+1, 'endif');
+  c = put (c, d+1, sprintf (['%s = ((1 + 2*G_dw) * (1 - G_dw)^2) * %s(G_dk) + (G_dw * (1 - G_dw)^2) * G_dh * G_dsa ' ...
+                             '+ (G_dw^2 * (3 - 2*G_dw)) * %s(G_dk+1) + (G_dw^2 * (G_dw - 1)) * G_dh * G_dsb;'], O, u, u));
+  c = put (c, d, 'endif');
+endfunction
+
+function lines = slope_lines ()
+  % ob_delay_output's slope () for a scalar history in a buffer whose
+  % visible samples are lo to n: its tests (i > 1 is i > lo, i > 2 is
+  % i > lo + 1) and expressions.  zeros (1, columns (u)) is 0 here.
+  lines = {'function d = @@SLOPE@@ (t, u, i, lo, n)'
+           '  left = i > lo && t(i-1) < t(i);'
+           '  right = i < n && t(i+1) > t(i);'
+           '  if (left && right)'
+           '    h0 = t(i) - t(i-1); h1 = t(i+1) - t(i);'
+           '    s0 = (u(i) - u(i-1)) / h0; s1 = (u(i+1) - u(i)) / h1;'
+           '    d = (h1 * s0 + h0 * s1) / (h0 + h1);'
+           '  elseif (right)'
+           '    h0 = t(i+1) - t(i); s0 = (u(i+1) - u(i)) / h0;'
+           '    if (i + 2 <= n && t(i+2) > t(i+1))'
+           '      h1 = t(i+2) - t(i+1); s1 = (u(i+2) - u(i+1)) / h1;'
+           '      d = s0 * (2*h0 + h1) / (h0 + h1) - s1 * h0 / (h0 + h1);'
+           '    else'
+           '      d = s0;'
+           '    endif'
+           '  elseif (left)'
+           '    h1 = t(i) - t(i-1); s1 = (u(i) - u(i-1)) / h1;'
+           '    if (i > lo + 1 && t(i-2) < t(i-1))'
+           '      h0 = t(i-1) - t(i-2); s0 = (u(i-1) - u(i-2)) / h0;'
+           '      d = s1 * (2*h1 + h0) / (h0 + h1) - s0 * h1 / (h0 + h1);'
+           '    else'
+           '      d = s1;'
+           '    endif'
+           '  else'
+           '    d = 0;'
+           '  endif'
+           'endfunction'};
+endfunction
+
+function c = delay_record (c, d, v, id, T, V, left)
+  % ob_transport_delay ('record', params, history, T, V, side, id) for a
+  % scalar history and an input V that is a real double scalar:
+  % shape_input's test reduces to isfinite (same error), row is V, and
+  % same_row is ==.  Then record's branches (backward time, the first
+  % start, same-instant merging, a stored jump, a repeated time) and its
+  % pruning, with LEFT (side 'left') static.  Deleting the last sample
+  % puts Inf back in its slot; pruning moves lo to the interpreter's new
+  % first sample.
+  t = v.t; u = v.u; l = v.l; lo = v.a; hi = v.z;
+  if (left), flag = 'true'; else flag = 'false'; endif
+  c = put (c, d, sprintf ('if (! isfinite (%s))', V));
+  c = put (c, d+1, sprintf ('error (''ob_run: Transport Delay block %%d input must be a finite real matrix'', %d);', id));
+  c = put (c, d, 'endif');
+  c = put (c, d, sprintf ('if (%s >= %s)', hi, lo));
+  e = d + 1;
+  c = put (c, e, sprintf ('if (%s < %s(%s))', T, t, hi));
+  c = put (c, e+1, sprintf ('error (''ob_run: Transport Delay block %%d history cannot move backward in time'', %d);', id));
+  c = put (c, e, 'endif');
+  c = put (c, e, sprintf ('if (%s > %s(%s) && %s)', T, t, hi, near (T, sprintf ('%s(%s)', t, hi), v.d)));
+  c = put (c, e+1, sprintf ('if (! (%s(%s) == %s))', u, hi, V));
+  c = put (c, e+2, sprintf ('if (%s > %s && %s(%s-1) == %s(%s))', hi, lo, t, hi, t, hi));
+  c = put (c, e+3, sprintf ('%s(%s) = %s;', u, hi, V));
+  c = put (c, e+2, 'else');
+  c = put (c, e+3, sprintf ('%s(%s) = true;', l, hi));
+  c = delay_append (c, e+3, v, sprintf ('%s(%s)', t, hi), V, 'false');
+  c = put (c, e+2, 'endif');
+  c = put (c, e+1, 'endif');
+  c = put (c, e, sprintf ('elseif (%s == %s(%s))', T, t, hi));
+  if (left)
+    c = put (c, e+1, sprintf ('if (%s > %s && %s(%s-1) == %s)', hi, lo, t, hi, T));
+    c = put (c, e+2, sprintf ('%s(%s) = Inf; %s -= 1;', t, hi, hi));
+    c = put (c, e+1, 'endif');
+    c = put (c, e+1, sprintf ('%s(%s) = %s; %s(%s) = true;', u, hi, V, l, hi));
+  else
+    c = put (c, e+1, sprintf ('if (%s(%s) && ! (%s(%s) == %s))', l, hi, u, hi, V));
+    c = delay_append (c, e+2, v, T, V, 'false');
+    c = put (c, e+1, 'else');
+    c = put (c, e+2, sprintf ('%s(%s) = %s; %s(%s) = false;', u, hi, V, l, hi));
+    c = put (c, e+1, 'endif');
+  endif
+  c = put (c, e, 'else');
+  c = delay_append (c, e+1, v, T, V, flag);
+  c = put (c, e, 'endif');
+  c = put (c, d, 'else');
+  c = put (c, d+1, sprintf ('if (%s == Inf), %s = %s; endif', v.s, v.s, T));
+  c = delay_append (c, d+1, v, T, V, flag);
+  c = put (c, d, 'endif');
+  % Pruning: find (t <= T - delay, 1, 'last') is lookup on the sorted
+  % buffer, a visible sample when it is at least lo.
+  c = put (c, d, sprintf ('G_dk = lookup (%s, %s - %s);', t, T, v.d));
+  c = put (c, d, sprintf ('if (G_dk >= %s)', lo));
+  c = put (c, d+1, sprintf ('while (G_dk > %s && %s(G_dk-1) == %s(G_dk)), G_dk -= 1; endwhile', lo, t, t));
+  c = put (c, d+1, sprintf ('%s = max (%s, G_dk - 1);', lo, lo));
+  c = put (c, d, 'endif');
+endfunction
+
+function c = delay_append (c, d, v, T, V, L)
+  % history.t(end+1) = T, u(end+1, :) = V, left(end+1) = L.  T is read
+  % after a compaction, which keeps every visible sample's value: a full
+  % buffer keeps its visible samples at the front, with room for as many
+  % again plus 64.
+  t = v.t; u = v.u; l = v.l; lo = v.a; hi = v.z;
+  c = put (c, d, sprintf ('if (%s == numel (%s))', hi, t));
+  c = put (c, d+1, sprintf ('G_dm = %s - %s + 1;', hi, lo));
+  c = put (c, d+1, sprintf ('%s = [%s(%s:%s); Inf(G_dm + 64, 1)];', t, t, lo, hi));
+  c = put (c, d+1, sprintf ('%s = [%s(%s:%s); zeros(G_dm + 64, 1)];', u, u, lo, hi));
+  c = put (c, d+1, sprintf ('%s = [%s(%s:%s); false(G_dm + 64, 1)];', l, l, lo, hi));
+  c = put (c, d+1, sprintf ('%s = 1; %s = G_dm;', lo, hi));
+  c = put (c, d, 'endif');
+  c = put (c, d, sprintf ('%s(%s+1) = %s; %s(%s+1) = %s; %s(%s+1) = %s; %s += 1;', ...
+                          t, hi, T, u, hi, V, l, hi, L, hi));
+endfunction
+
+function c = delay_jumps (c, d, v)
+  % ob_transport_delay ('jumps', params, history, G_bg, G_fn, G_b) for a
+  % scalar history: stored jumps (equal neighbouring times) shifted by
+  % the delay, then start + delay, those inside (G_bg, G_fn), each kept
+  % unless it is the same instant as a boundary so far.  Kept times are
+  % appended to G_b as they are kept, which is the generated loop's
+  % G_b = [G_b G_j] with jumps ()'s growing EXISTING.
+  t = v.t; lo = v.a; hi = v.z;
+  c = put (c, d, 'G_jt = [];');
+  c = put (c, d, sprintf ('if (%s > %s)', hi, lo));
+  c = put (c, d+1, sprintf ('G_jt = %s(%s - 1 + find (%s(%s:%s-1) == %s(%s+1:%s)))'' + %s;', ...
+                            t, lo, t, lo, hi, t, lo, hi, v.d));
+  c = put (c, d, 'endif');
+  c = put (c, d, sprintf ('if (isfinite (%s)), G_jt(end+1) = %s + %s; endif', v.s, v.s, v.d));
+  c = put (c, d, 'G_jt = G_jt(G_jt > G_bg & G_jt < G_fn);');
+  c = put (c, d, 'for G_jq = 1:numel (G_jt)');
+  c = put (c, d+1, 'G_jv = G_jt(G_jq);');
+  c = put (c, d+1, ['if (! any (' near('G_b', 'G_jv', v.d) '))']);
+  c = put (c, d+2, 'G_b(end+1) = G_jv; G_add = true;');
+  c = put (c, d+1, 'endif');
+  c = put (c, d, 'endfor');
 endfunction
 
 function c = put (c, depth, text)
@@ -1300,8 +1757,101 @@ function [dp, reason] = dormand_prince_parts ()
   endif
   norm_lines = lines(norm:norm_end);
   norm_lines{1} = regexprep (norm_lines{1}, '(?<!\w)abs_rel_norm(?!\w)', '@@NORM@@');
-  dp = struct ('constants', {constants}, 'body', {body}, 'calls', {calls}, ...
-               'norm', strjoin (norm_lines, "\n"));
+  [body, calls, left] = inline_norm (body, calls, norm_lines);
+  norm_text = '';
+  if (left), norm_text = strjoin (norm_lines, "\n"); endif
+  dp = struct ('constants', {constants}, 'body', {body}, 'calls', {calls}, 'norm', norm_text);
+endfunction
+
+function [body, calls, left] = inline_norm (body, calls, norm_lines)
+  % abs_rel_norm's statements in place of its calls in the copied body,
+  % which saves a function call per step: arguments that are not plain
+  % names are first assigned to G_n<parameter>, in order, plain names are
+  % used as they are (nothing assigns them before the statements read
+  % them), the norm's own variables become G_n<name>, and the call
+  % becomes G_n<output>.  The statements are the norm's, so every value
+  % is the same.  A call in another kind of line, or a norm with another
+  % layout, keeps the call (LEFT is then true: the norm function is still
+  % needed).
+  left = any (! cellfun ('isempty', strfind (body, '@@NORM@@')));
+  header = regexp (norm_lines{1}, '^\s*function\s+([A-Za-z]\w*)\s*=\s*@@NORM@@\s*\(([^)]*)\)\s*$', ...
+                   'tokens', 'once');
+  if (isempty (header) || isempty (regexp (norm_lines{end}, '^\s*endfunction\s*$', 'once')))
+    return;
+  endif
+  output = header{1};
+  params = strtrim (strsplit (header{2}, ','));
+  statements = {}; locals = {};
+  for k = 2:numel (norm_lines) - 1
+    line = strtrim (norm_lines{k});
+    if (isempty (line) || any (line(1) == '%#')), continue; endif
+    tokens = regexp (line, '^([A-Za-z]\w*)\s*=(?!=)\s*([^%#''"]*;)$', 'tokens', 'once');
+    if (isempty (tokens) || ! isempty (strfind (line, '...'))), return; endif
+    statements{end+1} = line;
+    locals{end+1} = tokens{1};
+  endfor
+  if (! all (cellfun (@isvarname, params)) || ! any (strcmp (locals, output)) ...
+      || any (ismember (params, locals)))
+    return;
+  endif
+  % Names the statements read that are neither parameters nor their own
+  % variables (the builtins max and abs): a plain-name argument must not
+  % be one of them.
+  used = regexp (strjoin (statements, ' '), '(?<![\w.])[A-Za-z_]\w*', 'match');
+  others = setdiff (used, [params locals]);
+  new_body = {}; new_calls = {};
+  for k = 1:numel (body)
+    line = body{k};
+    at = strfind (line, '@@NORM@@ (');
+    if (numel (at) != 1 || isempty (regexp (line, '^\s*[A-Za-z]\w*\s*=', 'once')))
+      new_body{end+1} = line; new_calls{end+1} = calls{k};
+      continue;
+    endif
+    a1 = at + numel ('@@NORM@@ (');
+    depth = 1; a2 = 0;
+    for q = a1:numel (line)
+      if (any (line(q) == '([{')), depth += 1;
+      elseif (any (line(q) == ')]}')), depth -= 1;
+      endif
+      if (depth == 0), a2 = q; break; endif
+    endfor
+    arguments = {};
+    if (a2 > 0), arguments = strtrim (split_arguments (line(a1:a2-1))); endif
+    if (numel (arguments) != numel (params))
+      new_body{end+1} = line; new_calls{end+1} = calls{k};
+      continue;
+    endif
+    pad = regexp (line, '^\s*', 'match', 'once');
+    from = [params locals]; to = cell (size (from));
+    for p = 1:numel (params)
+      if (isvarname (arguments{p}) && ! any (strcmp (arguments{p}, others)))
+        to{p} = arguments{p};
+      else
+        to{p} = ['G_n' params{p}];
+        new_body{end+1} = [pad to{p} ' = ' arguments{p} ';']; new_calls{end+1} = [];
+      endif
+    endfor
+    for p = 1:numel (locals)
+      to{numel (params) + p} = ['G_n' locals{p}];
+    endfor
+    for s = 1:numel (statements)
+      new_body{end+1} = [pad rename(statements{s}, from, to)]; new_calls{end+1} = [];
+    endfor
+    new_body{end+1} = [line(1:at-1) 'G_n' output line(a2+1:end)]; new_calls{end+1} = [];
+  endfor
+  body = new_body; calls = new_calls;
+  left = any (! cellfun ('isempty', strfind (body, '@@NORM@@')));
+endfunction
+
+function text = rename (text, from, to)
+  % Replace whole names (not field names) FROM{k} by TO{k}, in one pass.
+  [names, parts] = regexp (text, '(?<![\w.])[A-Za-z_]\w*', 'match', 'split');
+  for k = 1:numel (names)
+    p = find (strcmp (from, names{k}), 1);
+    if (! isempty (p)), names{k} = to{p}; endif
+  endfor
+  text = [parts; [names, {''}]];
+  text = [text{:}];
 endfunction
 
 function parts = split_arguments (text)
