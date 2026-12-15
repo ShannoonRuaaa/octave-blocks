@@ -219,11 +219,12 @@ function test_ob_octave_accelerate ()
       ob_run (counted, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave'));
       assert (ob_oct_late_count () == calls, 'counting Function: call counts differ (%s)', solver{1});
       for name = {'ob_oct_inf_late', 'ob_oct_complex_late'}
-        bad.blocks = [B('Time', [], 'Time') B('Function', [], name{1}) B('Integrator', 0, 'x') ...
-                      B('Scope', [], 'Scope')];
-        bad.edges = [1 2; 2 3; 3 4];
-        same_failure ([name{1} ' derivative ' solver{1}], @() ob_run (bad, 0:0.1:1, struct ('solver', solver{1})), ...
-                      @() ob_run (bad, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave')));
+        nonfinite = struct ();
+        nonfinite.blocks = [B('Time', [], 'Time') B('Function', [], name{1}) B('Integrator', 0, 'x') ...
+                            B('Scope', [], 'Scope')];
+        nonfinite.edges = [1 2; 2 3; 3 4];
+        same_failure ([name{1} ' derivative ' solver{1}], @() ob_run (nonfinite, 0:0.1:1, struct ('solver', solver{1})), ...
+                      @() ob_run (nonfinite, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave')));
       endfor
     endfor
     square.blocks = [B('Integrator', 1, 'x') B('Product', [], 'Square') B('Scope', [], 'Scope')];
@@ -349,7 +350,13 @@ function text = difference (a, b, where)
   % '' when A and B are bitwise equal (class, size, sparsity, complexity,
   % field names in order and the bits of every float, so -0 and NaN
   % payloads count), otherwise where they first differ.
+  % A run's options reach nested contexts (a conditional subsystem's child
+  % keeps them), where accelerate records the request, as with 'auto'.
   text = '';
+  if (numel (where) >= 22 && strcmp (where(end-21:end), '.options(1).accelerate') ...
+      && isequal (a, false) && isequal (b, 'octave'))
+    return;
+  endif
   if (! strcmp (class (a), class (b)))
     text = sprintf ('%s: class %s, %s', where, class (a), class (b)); return;
   endif

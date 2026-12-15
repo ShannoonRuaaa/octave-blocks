@@ -243,7 +243,7 @@ function key = fingerprint (model, options, t1)
     endif
     resolution{k} = {exist(names{k}), file, digest};
   endfor
-  data = {'ob-octave-v2', OCTAVE_VERSION (), mfilename ('fullpath'), source_stamps (), ...
+  data = {'ob-octave-v2', OCTAVE_VERSION(), mfilename('fullpath'), source_stamps(), ...
           model, options, t1, names, resolution};
   [text, ok] = encode (data);
   if (ok)
