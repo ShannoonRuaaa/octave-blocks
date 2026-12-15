@@ -159,7 +159,10 @@ as well as the Octave test suites.
 
 ## Accelerated simulation
 
-Like Simulink's Accelerator mode, a model can run as compiled C from Octave:
+Like Simulink's Accelerator mode, a model can run as compiled C from Octave
+(`accelerate = 'octave'` instead generates Octave code with bit-identical
+results and no compiler; see
+[RUNTIME.md](RUNTIME.md#generated-octave-runs)):
 
 ```octave
 result = ob_run (model, 0:0.01:10, struct ('solver', 'rk4', 'accelerate', true));
@@ -485,8 +488,8 @@ and do not establish a speed guarantee elsewhere.
 C export and the accelerator refuse what they cannot run with an identified
 error instead of substituting another computation.
 `test_ob_error_identifiers` fails on any unidentified `error` call in
-`ob_codegen`, its subset checks, `ob_accelerate` and the runtime support
-check, and on any identifier missing from this table or from
+`ob_codegen`, its subset checks, `ob_accelerate`, the generated Octave
+runs (`ob_octave_codegen`) and the runtime support check, and on any identifier missing from this table or from
 [SIMULINK_API.md](SIMULINK_API.md#error-identifiers).
 
 | Identifier | Raised when |
@@ -504,7 +507,9 @@ check, and on any identifier missing from this table or from
 | `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
 | `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
-| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1 (`ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`; 1.2.0) |
+| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'` or `'octave'` (`ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`; 1.2.0) |
+| `octave_blocks:accelerate_octave_unsupported` | `accelerate = 'octave'` met a model outside the generated Octave subset, which `ob_run` interpreted (reported in `accelerate_fallback`, never raised; 1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs)) |
+| `octave_blocks:accelerate_octave_handoff` | the generated Octave loop handed the rest of the run to the interpreter at an output interval (reported in `accelerate_fallback`, never raised by `ob_run`; 1.2.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 

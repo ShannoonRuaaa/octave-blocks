@@ -52,7 +52,7 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `flat_values` | cell array of every compiled (flattened) block's first output, one row per time |
 | `order` | execution order of the compiled blocks |
 | `solver` | name of the solver used |
-| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate`; from 1.2.0 also `translate_functions`, only when it is true) |
+| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, or from 1.2.0 `'octave'`); from 1.2.0 also `translate_functions`, only when it is true) |
 | `integration_steps` | integration intervals, summed across solver restarts |
 | `signal_map` | struct array mapping hierarchy paths to `flat_values` columns |
 | `block_paths` | hierarchy path of each compiled block |
@@ -62,7 +62,17 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `sample_times` | `[period offset]` of each compiled block |
 | `events` | located zero-crossing events (empty unless `zero_crossings`) |
 | `accelerated` | true when compiled C produced the result |
-| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model |
+| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; with `accelerate = 'octave'` (1.2.0), `octave_blocks:accelerate_octave_unsupported` (interpreted from the start) or `octave_blocks:accelerate_octave_handoff` (the interpreter finished the run) |
+
+From 1.2.0, `[result, info] = ob_run (...)` also returns how the run was
+made: `mode` (`'interpreted'`, `'c'` or `'octave'`), `function` (the
+generated function or MEX name), `reused` (session cache hit), `defined`
+(the generated Octave function was defined by this call), `generate_time`,
+`run_time` (seconds), `handoff` (the sample where the interpreter took
+over, or `[]`) and `reason` (why the run was not, or not entirely,
+accelerated). `accelerate = 'octave'` is described in
+[RUNTIME.md](RUNTIME.md#generated-octave-runs); its results are
+bit-identical to interpreted runs.
 
 `ob_scope_data (result, path, port)` returns a numeric matrix with one row
 per output time; a matrix signal's elements become columns in Octave column
@@ -253,7 +263,9 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_unavailable` | Compiler, build, cache or MEX loading is unavailable. |
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
-| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1 (1.2.0). |
+| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'` or `'octave'` (1.2.0). |
+| `octave_blocks:accelerate_octave_unsupported` | `accelerate = 'octave'` interpreted a model outside the generated subset (in `accelerate_fallback`; 1.2.0). |
+| `octave_blocks:accelerate_octave_handoff` | The generated Octave loop handed the run to the interpreter (in `accelerate_fallback`; 1.2.0). |
 | `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
 | `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen` or `ob_accelerate` compiles an unprotected Rate Transition subsystem that feeds an Integrator or continuous arithmetic but whose block list or wiring differs from what `ob_rate_transition` built, or whose internal hold has no positive output clock (1.1.0). |
 | `ob_multiport_switch:InvalidIndices` | `ob_multiport_switch` `indices` are invalid for `'Specify indices'`, or given with a contiguous order (1.1.0). |
