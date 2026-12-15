@@ -68,8 +68,11 @@ From 1.2.0, `[result, info] = ob_run (...)` also returns how the run was
 made: `mode` (`'interpreted'`, `'c'` or `'octave'`), `function` (the
 generated function or MEX name), `reused` (session cache hit), `defined`
 (the generated Octave function was defined by this call), `generate_time`,
-`run_time` (seconds) and `reason` (why the run was not accelerated, or
-`''`). `accelerate = 'octave'` is described in
+`run_time` (seconds), `reason` (why the run was not accelerated, or
+`''`), and `inlined_functions` and `inlined_delays` (indices into
+`result.compiled_model.blocks` of the Function blocks and Transport Delays a
+generated Octave run evaluated inline; empty otherwise).
+`accelerate = 'octave'` is described in
 [RUNTIME.md](RUNTIME.md#generated-octave-runs); its results are
 bit-identical to interpreted runs.
 

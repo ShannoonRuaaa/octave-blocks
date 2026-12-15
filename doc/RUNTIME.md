@@ -131,11 +131,42 @@ model: the single-hit step of `ob_runtime_engine`, the packed and flat RK4
 branches and the adaptive segments of `ob_runtime_integrate` (with the text of
 the package's Dormand-Prince stepper), the boundaries of Step blocks, input
 knots and delayed discontinuities, and the block expressions of the
-evaluation program, with the same operands in the same order. Transport Delay
-histories, controls with other than finite double scalar inputs and Inport
-shape checks call the interpreter's helpers, and every Function block is
-called exactly as often as by the interpreter, in the same order, so user
-Functions with side effects or persistent state see the same calls.
+evaluation program, with the same operands in the same order. Controls with
+other than finite double scalar inputs, Inport shape checks and Transport
+Delays outside the case below call the interpreter's helpers.
+
+- **Inline delay histories.** A Transport Delay whose learned input shape is
+  scalar and whose input is always a real double scalar (an Integrator state
+  of a scalar model, a Step, Time, a Gain or Sum of such values, an inlined
+  Function below) keeps its history in arrays of the generated function and
+  runs the interpreter's output interpolation, recording (including the
+  merging of samples a few ulps apart and stored jumps), pruning and delayed
+  discontinuities as inline code with the same expressions. Pruning moves a
+  start index instead of deleting samples, so the samples visible to every
+  test are the interpreter's. The history is handed back in the interpreter's
+  form when the run ends, and a delay input that is not finite raises the
+  interpreter's error at the same record.
+- **Inline Function expressions.** A Function block whose file (a plain user
+  `.m` file, resolved as the interpreter resolves it, with no `@double`
+  method of that name) holds only `OUT = EXPR;`, where `EXPR` uses decimal
+  numbers, its declared inputs, `+ - * / .* ./ ^ .^`, unary minus and plus and
+  parentheses (the subset `translate_functions` compiles to C, without
+  builtin calls), and whose inputs are all statically real double scalars, is
+  evaluated as the file's own expression text with the inputs substituted:
+  Octave performs the same operations, and on such inputs they cannot fail.
+  The Mackey-Glass benchmark's `ob_bench_mackey_term` is evaluated this way.
+  Every other Function block is called exactly as often as by the
+  interpreter, in the same order, so user Functions with side effects or
+  persistent state (which are never a single expression) see the same calls.
+
+`info.inlined_functions` and `info.inlined_delays` list the inlined blocks
+(indices into `result.compiled_model.blocks`). Checks are merged only where
+nothing between them can fail or call user code: the derivatives of
+scalar double states are tested once per RK4 step (or per stage, when a
+later stage can fail) and per `ode45` right-hand side, and a failure still
+raises the error of the first failing Integrator in the interpreter's order.
+Models without Step blocks, inputs and delays skip the segment loop, and the
+Dormand-Prince error norm is inlined into the stepper.
 Integrator derivatives are checked as the interpreter checks them: a
 nonfinite, complex or wrongly shaped derivative raises the interpreter's
 error at the same evaluation, and a Function that returns single or integer
@@ -170,14 +201,18 @@ The analysis and generated text are cached for the session, for the 64 most
 recently used combinations of model, options, start time, the package's
 install folder, the time stamps and sizes of the interpreter sources the
 generated code mirrors (`ob_dormand_prince`, `ob_program_eval`,
-`ob_runtime_integrate`, `ob_runtime_engine`, `ob_run`), the Octave version,
-and the resolution and file text of every Function name, so an edited model,
-Function file or reinstalled package is never served stale. The function is
-defined without a file (`ob_octave_` and a digest of its text); models that
-differ only in parameter values share one function. The optional second
-output of `ob_run` reports `mode` (`'interpreted'`, `'c'` or `'octave'`),
-`function`, `reused` (cache hit), `defined` (the function was defined by this
-call), `generate_time`, `run_time` and `reason`.
+`ob_runtime_integrate`, `ob_runtime_engine`, `ob_delay_output`,
+`ob_transport_delay`, `ob_function_source`, `ob_function_translate`,
+`ob_run`), the Octave version, and the resolution, file text and
+`@double`-method check of every Function name, so an edited model, Function
+file or reinstalled package is never served stale. The function is defined
+without a file (`ob_octave_` and a digest of its text, with helper functions
+for the error norm and delay slopes when needed); models that differ only in
+parameter values share one function. The optional second output of `ob_run`
+reports `mode` (`'interpreted'`, `'c'` or `'octave'`), `function`, `reused`
+(cache hit), `defined` (the function was defined by this call),
+`generate_time`, `run_time`, `reason`, `inlined_functions` and
+`inlined_delays` (empty except for generated runs).
 
 `ob_save_model` saves `accelerate = 'octave'` as given, and such files do not
 load in 1.0 or 1.1. The command API (`sim`, `SimulationMode`) does not expose

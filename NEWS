@@ -7,7 +7,15 @@ Octave Blocks 1.2.0 (unreleased)
     of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone,
     Switch, Function (also multiple-output), Transport Delay, Integrator,
     External Input, Scope, Inport and Outport blocks with solver rk4, or
-    ode45 with double tolerances and scalar double states. Every user
+    ode45 with double tolerances and scalar double states. Scalar Transport
+    Delays with real double scalar inputs keep their histories inside the
+    generated function (inline interpolation, recording and pruning with
+    the interpreter's expressions), and a Function whose file is a single
+    arithmetic assignment OUT = EXPR (numbers, its inputs, + - * / .* ./ ^
+    .^, unary signs, parentheses) with real double scalar inputs is
+    evaluated as that expression inline, which performs the same
+    operations; this removes the helper and Function calls that dominated
+    the delay benchmarks (dde, Mackey-Glass). Every other user
     Function is called exactly as often as by the interpreter, and
     derivative errors and type changes follow the interpreter, so the
     generated loop never hands part of a run back. Other models are
@@ -16,8 +24,9 @@ Octave Blocks 1.2.0 (unreleased)
     Generated functions are cached for the session and keyed by the model,
     the options, the mirrored interpreter sources and every Function file's
     text. ob_run gains an optional second output, info (mode, function,
-    reused, defined, generate_time, run_time, reason), for every mode,
-    which says whether the generated loop ran and, if not, why. An
+    reused, defined, generate_time, run_time, reason, inlined_functions,
+    inlined_delays), for every mode, which says whether the generated loop
+    ran and, if not, why, and which blocks it evaluated inline. An
     accelerate value other than false, true, 'auto' or 'octave' now raises
     octave_blocks:InvalidOption (it had no identifier before), with the
     message "accelerate must be false, true, 'auto', or 'octave'" (before:
