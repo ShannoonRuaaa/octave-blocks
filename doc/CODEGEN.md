@@ -171,9 +171,10 @@ result = ob_run (model, 0:0.01:10, struct ('solver', 'rk4', 'accelerate', true))
 
 `ob_accelerate` exports the model with `ob_codegen` (without the CSV runner,
 with Transport Delay histories sized for the requested times), appends a MEX
-gateway and compiles it with `mkoctfile --mex` (flags `-O2
--ffp-contract=off`). The C code initializes at `t(1)`, steps through every
-requested time exactly as `ob_run` does, and returns all values at once. The
+gateway and compiles it as `mkoctfile --mex` does (flags `-O2
+-ffp-contract=off`; see Builds below). The C code initializes at `t(1)`,
+steps through every requested time exactly as `ob_run` does, and returns all
+values at once. The
 result has the same fields, field order and value shapes as an interpreted
 run: `t`, root `values`, `flat_values`, `integration_steps`, `sample_hits`
 and `events`, plus the static fields (`order`, `signal_map`, `block_paths`,
@@ -211,9 +212,13 @@ elsewhere. Each build is named `ob_accel_<key>`, where the key is a SHA-1 of
 the generated source, the gateway, the compiler flags and the Octave version,
 so any change to the model, its parameters, inputs or settings, or to the
 generator gives a new build, and repeated runs reuse it. The source is kept
-next to the binary. Builds are compiled under a private name and renamed, so
-concurrent sessions can share the cache. The cache directory is appended to
-the end of the Octave path. Within a session, exports are also remembered by
+next to the binary. Builds are compiled under a private name and then given
+their cache name with a hard link, which fails instead of replacing a file
+that another session stored (and may have loaded) first; where links are
+unavailable, the existence check and `movefile` of earlier versions are
+used. So concurrent sessions can share the cache. The cache directory is
+appended to the end of the Octave path. Within a session, exports are also
+remembered by
 a digest of the model, options, times and how each Function name currently
 resolves (builtin or file), so a repeated run skips export and interpreted
 initialization (`info.reused_export`; `clear ob_accelerate` forgets them).
@@ -224,6 +229,42 @@ builtins it calls resolve (see translated user Functions below). A
 remembered export fixes the output shapes of user Functions; if an edited
 function returns another shape, the export is regenerated once. Delete the
 cache directory to remove all builds.
+
+**Builds.** The first build with a toolchain in a cache runs `mkoctfile
+--mex --verbose` in the cache folder, with mkoctfile's temporary files in a
+private subfolder, and records the commands it echoes: the compile of the
+source, the compile of mkoctfile's MEX version source (which defines
+`__octave_mex_soversion__`) and the link. The record
+(`ob_toolchain_<key>.txt`) and mkoctfile's compiled MEX version object
+(`ob_toolchain_<key>.o`) are kept in the cache. Later builds, also in later
+sessions, run the recorded compile and link commands with their own file
+names in one shell call in the cache folder (`info.compiler` is `'direct'`),
+which skips the mkoctfile process, its MEX version compile, the `cd`,
+`movefile` and `rehash` calls of the mkoctfile path and their process
+starts. The compiler, flags, include and library options and link order are
+mkoctfile's own, so the compiled code and the results are the same. The key
+is a SHA-1 of the Octave version and platform, the `mkoctfile` function and
+driver (path, time stamp and size), the libraries and every environment
+variable mkoctfile reads (with `PATH`, which finds the compiler), so a
+changed toolchain is recorded again. A new build is found without a
+`rehash`: Octave rescans a load-path folder whose time stamp changed when a
+name is not found, and `ob_accelerate` calls `rehash` and retries only if
+that still misses the new file.
+
+mkoctfile is used, exactly as before, whenever the direct commands are not
+available: `OB_ACCELERATOR_DIRECT=0` in the environment, a cache path
+containing `%` on Windows, a toolchain whose echoed commands are not exactly
+those three (`info.compiler_note` says why), a mkoctfile that deletes its MEX
+version object and source (on Windows it leaves the object behind; where it
+deletes both, as expected on Linux, builds stay on mkoctfile, whose process
+starts are cheap there), or a recorded command that fails (mkoctfile then
+builds the file and the record is dropped). Its errors and messages
+(`octave_blocks:accelerate_unavailable`) are unchanged. The record holds
+commands that the shell runs; like the compiled files beside it, the cache
+must only be writable by its user. On the 7700X (Windows), the mkoctfile
+path spent 0.2-0.7 s of a 0.53-0.96 s first-call compile outside the
+compiler (process starts, `cd` and `rehash`); a direct build runs only the
+source compile, the link and one shell.
 
 **Supported subset.**
 
@@ -419,14 +460,16 @@ evaluated by Octave at every evaluation, one name per block),
 `translated_functions` (those compiled to C by `translate_functions`, one
 name per block, which call Octave only for a NaN or Inf C value; empty by
 default), `generate_time`
-(export and hashing), `compile_time` (mkoctfile on the first call, 1.3-1.5 s
-in the measurement below),
-`run_time` (the compiled simulation), `assemble_time`, `delay_capacity` and
-`capacity_retries`. The context is heap-allocated (`mxMalloc`) and the
-simulation runs on a worker thread with a 64 MB reserved stack, because
-evaluation and the integrators keep value-sized arrays on the stack (small
-models with user Functions run on the main thread, see above). On Windows the
-gateway declares the few kernel32 thread and event functions it calls
+(export and hashing), `compile_time` (the build on the first call, 1.3-1.5 s
+with mkoctfile in the measurement below),
+`run_time` (the compiled simulation), `assemble_time`, `delay_capacity`,
+`capacity_retries`, `compiler` (`'direct'` or `'mkoctfile'` for a new build,
+empty when cached) and `compiler_note` (why a build was not direct). The
+context is heap-allocated (`mxMalloc`) and the simulation runs on a worker
+thread with a 64 MB reserved stack, because evaluation and the integrators
+keep value-sized arrays on the stack (small models with user Functions run
+on the main thread, see above). On Windows the gateway declares the few
+kernel32 thread and event functions it calls
 (`CreateThread`, `CreateEventA`, `SetEvent`, `WaitForSingleObject`,
 `WaitForMultipleObjects`, `CloseHandle`) with their types and constants,
 copied exactly from the mingw-w64 headers, instead of including
