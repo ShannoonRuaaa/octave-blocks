@@ -43,7 +43,16 @@ function translation = ob_function_translate (name, file, text)
   % builtin is still the unshadowed builtin (on the path, as a command-line
   % function, in a private folder next to the file, or as a @double method)
   % is checked again on every call.  This function never raises an error.
-  translation = struct ('ok', false, 'reason', '', 'expression', '', 'inputs', 0);
+  %
+  % For generated Octave runs (ob_octave_codegen) the result also has
+  % octave (the expression's own tokens joined by spaces, input K written
+  % @K@: with inputs substituted, Octave reads it as the same operations in
+  % the same order, since the subset has no transpose, brackets or command
+  % syntax), calls (the number of builtin calls) and integer_powers (true
+  % when every ^ and .^ has a decimal literal exponent with an integer
+  % value, possibly signed, so that real inputs give a real result).
+  translation = struct ('ok', false, 'reason', '', 'expression', '', 'inputs', 0, ...
+                        'octave', '', 'calls', 0, 'integer_powers', false);
   persistent parses
   if (isempty (parses)), parses = containers.Map (); endif
   if (! ischar (name) || ! ischar (file) || ! ischar (text) || rows (name) != 1 ...
@@ -74,11 +83,13 @@ function translation = ob_function_translate (name, file, text)
     return;
   endif
   translation = struct ('ok', true, 'reason', '', 'expression', parsed.expression, ...
-                        'inputs', parsed.inputs);
+                        'inputs', parsed.inputs, 'octave', parsed.octave, ...
+                        'calls', rows (parsed.calls), 'integer_powers', parsed.integer_powers);
 endfunction
 
 function [parsed, reason] = parse_file (name, text)
-  parsed = struct ('expression', '', 'inputs', 0, 'calls', {cell(0, 2)});
+  parsed = struct ('expression', '', 'inputs', 0, 'calls', {cell(0, 2)}, 'octave', '', ...
+                   'integer_powers', false);
   reason = '';
   % Code lines without comments.
   lines = strsplit (strrep (text, "\r", ''), "\n");
@@ -188,7 +199,36 @@ function [parsed, reason] = parse_file (name, text)
     reason = 'too complex (the C expression is too long)';
     return;
   endif
-  parsed = struct ('expression', expression, 'inputs', numel (inputs), 'calls', {calls});
+  [octave, integer_powers] = octave_text (s);
+  parsed = struct ('expression', expression, 'inputs', numel (inputs), 'calls', {calls}, ...
+                   'octave', octave, 'integer_powers', integer_powers);
+endfunction
+
+function [text, integer_powers] = octave_text (s)
+  % The parsed expression as Octave text: its tokens, unchanged, joined by
+  % spaces (outside brackets whitespace never changes how Octave reads
+  % them), with input K written @K@.  INTEGER_POWERS: the operand of every
+  % power operator is a number token with an integer value after optional
+  % unary signs (an exponent is a primary or a signed operand, so that
+  % number is the whole exponent).
+  parts = s.texts;
+  for p = 1:numel (parts)
+    if (strcmp (s.kinds{p}, 'name'))
+      k = find (strcmp (s.inputs, parts{p}), 1);
+      if (! isempty (k)), parts{p} = sprintf ('@%d@', k); endif
+    endif
+  endfor
+  text = strjoin (parts, ' ');
+  integer_powers = true;
+  for p = find (strcmp (s.texts, '^') | strcmp (s.texts, '.^'))
+    q = p + 1;
+    while (q <= numel (s.kinds) && strcmp (s.kinds{q}, 'op') && any (strcmp (s.texts{q}, {'+', '-'})))
+      q += 1;
+    endwhile
+    if (q > numel (s.kinds) || ! strcmp (s.kinds{q}, 'number') || s.values(q) != fix (s.values(q)))
+      integer_powers = false;
+    endif
+  endfor
 endfunction
 
 function [tokens, reason] = tokenize (text)
