@@ -507,9 +507,7 @@ runs (`ob_octave_codegen`) and the runtime support check, and on any identifier 
 | `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
 | `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
-| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'` or `'octave'` (`ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`; 1.2.0) |
-| `octave_blocks:accelerate_octave_unsupported` | `accelerate = 'octave'` met a model outside the generated Octave subset, which `ob_run` interpreted (reported in `accelerate_fallback`, never raised; 1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs)) |
-| `octave_blocks:accelerate_octave_handoff` | the generated Octave loop handed the rest of the run to the interpreter at an output interval (reported in `accelerate_fallback`, never raised by `ob_run`; 1.2.0) |
+| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'` or `'octave'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.2.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 

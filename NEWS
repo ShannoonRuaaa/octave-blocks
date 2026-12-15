@@ -7,21 +7,24 @@ Octave Blocks 1.2.0 (unreleased)
     of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone,
     Switch, Function (also multiple-output), Transport Delay, Integrator,
     External Input, Scope, Inport and Outport blocks with solver rk4, or
-    ode45 with double tolerances and scalar double states; every user
-    Function is still called at every evaluation the interpreter makes.
-    Other models are interpreted from the start, and an output interval
-    where the interpreter would take another branch hands the rest of the
-    run to the interpreter; result.accelerate_fallback reports either case
-    (new identifiers octave_blocks:accelerate_octave_unsupported and
-    octave_blocks:accelerate_octave_handoff), so nothing is substituted
-    silently. Generated functions are cached for the session and keyed by
-    the model, the options and every Function file's text. ob_run gains
-    an optional second output, info (mode, function, reused, defined,
-    generate_time, run_time, handoff, reason), for every mode. Any other
-    accelerate value now raises octave_blocks:InvalidOption. ob_save_model
-    saves 'octave' as given, so such files need 1.2.0; the command API
-    (sim, SimulationMode) does not expose the option. Defaults and the
-    results of the existing modes are unchanged (doc/RUNTIME.md).
+    ode45 with double tolerances and scalar double states. Every user
+    Function is called exactly as often as by the interpreter, and
+    derivative errors and type changes follow the interpreter, so the
+    generated loop never hands part of a run back. Other models are
+    interpreted from the start, with the interpreted result;
+    result.accelerate_fallback stays empty, as in interpreted runs.
+    Generated functions are cached for the session and keyed by the model,
+    the options, the mirrored interpreter sources and every Function file's
+    text. ob_run gains an optional second output, info (mode, function,
+    reused, defined, generate_time, run_time, reason), for every mode,
+    which says whether the generated loop ran and, if not, why. An
+    accelerate value other than false, true, 'auto' or 'octave' now raises
+    octave_blocks:InvalidOption (it had no identifier before), with the
+    message "accelerate must be false, true, 'auto', or 'octave'" (before:
+    "false, true, or 'auto'"). ob_save_model saves 'octave' as given, so
+    such files need 1.2.0; the command API (sim, SimulationMode) does not
+    expose the option and loads such a file in normal mode. Defaults and
+    the results of the existing modes are unchanged (doc/RUNTIME.md).
 
  ** New opt-in solver option translate_functions (default false): an
     accelerated run (ob_accelerate, or ob_run with accelerate true or

@@ -1,26 +1,22 @@
-function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (model, t, options)
+function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, options)
   % ob_run with accelerate = 'octave' (1.2.0, opt-in): run the model's
   % simulation loop in a generated, model-specific Octave function whose
   % results are bit-identical to the interpreted run.
   %
-  % [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (model, t, options)
+  % [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, options)
   %
   % MODEL, T (a double row of output times, as ob_run checked it) and
   % OPTIONS (normalized by ob_solver_options) are ob_run's.  The outputs are
   % the state of ob_run's own loop: RUNTIME is the context after sample
   % FIRST - 1, VALUES holds rows 1 to FIRST - 1 of the flat values, and
   % FRESH is the loop's reuse flag for sample FIRST (ob_runtime_engine
-  % 'owned-step').  ob_run continues its unchanged loop from FIRST (none is
-  % left when the generated loop ran every sample) and assembles the result.
-  % FALLBACK is [] when the generated loop ran every sample, otherwise a
-  % struct (identifier, message): octave_blocks:accelerate_octave_unsupported
-  % when the model is outside the subset below and ob_run interprets it
-  % from the start, or octave_blocks:accelerate_octave_handoff when the
-  % generated loop handed an output interval over to the interpreter.
-  % INFO: mode ('octave' or 'interpreted'), function (the generated
-  % function's name), reused (session cache hit), defined (the function was
-  % defined in this call), generate_time, run_time, handoff (sample index or
-  % []) and reason.
+  % 'owned-step').  ob_run continues its unchanged loop from FIRST: no
+  % sample is left after a generated run (FIRST = numel (T) + 1), and FIRST
+  % is 2 when the model is outside the subset below and ob_run interprets
+  % it from the start.  INFO: mode ('octave' or 'interpreted'), function
+  % (the generated function's name), reused (session cache hit), defined
+  % (the function was defined in this call), generate_time, run_time and
+  % reason (why the model was interpreted, or '').
   %
   % Identity.  The generated loop performs the interpreter's operations
   % for this model (ob_runtime_engine advance's single-hit branch,
@@ -33,12 +29,16 @@ function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (mo
   % and Inport shape checks call the interpreter's own helpers (passed as
   % function handles, since the generated function cannot see this private
   % folder), and every Function block is called with feval at every
-  % evaluation the interpreter makes, in the same order.  Where the
-  % interpreter would take another branch (a derivative that is not a
-  % finite real double scalar in the packed RK4 path, for example), the
-  % generated loop restores the states of the interval's start and hands
-  % the interval to the interpreter, which then reports the error or takes
-  % that branch itself.  Such an interval calls user Functions again.
+  % evaluation the interpreter makes, in the same order.  Derivatives are
+  % checked as flat_derivatives checks them, with its error for the first
+  % failing Integrator, and ode45 right-hand sides pack derivatives that
+  % are not double scalars as pack_states does.  RK4 keeps scalar double
+  % states packed only when every derivative is statically a double
+  % scalar; otherwise it uses the flat branch's per-integrator arithmetic,
+  % which gives the same bits for double scalars and follows the
+  % interpreter's cell arithmetic when a Function returns single or integer
+  % values.  The generated loop therefore never gives an interval back to
+  % the interpreter and never calls user code twice.
   %
   % Subset (otherwise the run is interpreted from the start and the reason
   % is reported): a model with an evaluation program (no algebraic loop,
@@ -50,36 +50,48 @@ function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (mo
   % states all real full double scalars, or (rk4 only) at least one
   % non-scalar; Step values real full double triples; External Inputs
   % without repeat_step or zero_after; no Function named like a file in
-  % this private folder.  See RUNTIME.md (Generated Octave runs).
+  % this private folder; output times strictly increasing as doubles; a
+  % model the fingerprint below can serialize.  See RUNTIME.md (Generated
+  % Octave runs).
   %
   % Session cache: the compiled context before its first hit (ob_runtime_engine
   % 'init-static'), the analysis and the generated text are remembered for
-  % the 64 most recently used fingerprints of model, options, t(1), this
-  % package and every Function name's resolution and file text.  The
-  % function is defined without a file (eval of its text; the name is
-  % ob_octave_ plus a digest of the text), so nothing depends on the load
-  % path or file times.  clear all, or clear of the function, is safe: it
-  % is defined again when needed.
-  persistent memo recent
-  if (isempty (memo)), memo = containers.Map (); recent = {}; endif
+  % the 64 most recently used fingerprints of model, options, t(1), the
+  % package's install folder, the time stamps and sizes of the interpreter
+  % sources the generated code mirrors (source_stamps), the Octave version
+  % and every Function name's resolution and file text.  The function is
+  % defined without a file (eval of its text; the name is ob_octave_ plus a
+  % digest of the text), so nothing depends on the load path or file times.
+  % clear all, or clear of the function, is safe: it is defined again when
+  % needed.
+  persistent memo recent active
+  if (isempty (memo)), memo = containers.Map (); recent = {}; active = 0; endif
   info = struct ('mode', 'octave', 'function', '', 'reused', false, 'defined', false, ...
-                 'generate_time', 0, 'run_time', 0, 'handoff', [], 'reason', '');
+                 'generate_time', 0, 'run_time', 0, 'reason', '');
   clock = tic ();
-  key = fingerprint (model, options, t(1));
-  if (isKey (memo, key))
+  % A value the fingerprint cannot serialize (a classdef object, say) leaves
+  % the run to the interpreter, without the cache, so the caller sees the
+  % interpreter's own result or error.
+  key = ''; unkeyed = '';
+  try
+    key = fingerprint (model, options, t(1));
+  catch err
+    unkeyed = ['the model cannot be fingerprinted: ' err.message];
+  end_try_catch
+  if (! isempty (key) && isKey (memo, key))
     entry = memo(key);
     info.reused = true;
     recent = [recent(! strcmp (recent, key)) {key}];
   else
     % Errors here are exactly ob_runtime_init's (the same code).
     entry = struct ('static', ob_runtime_engine ('init-static', model, t(1), options), ...
-                    'reason', '', 'meta', [], 'name', '', 'texts', {{}}, 'names', {{}});
+                    'reason', unkeyed, 'meta', [], 'name', '', 'texts', {{}}, 'names', {{}});
   endif
   runtime = ob_runtime_engine ('init-hit', entry.static);
   values = cell (numel (t), numel (runtime.model.blocks));
   values(1, :) = runtime.current;
-  first = 2; fresh = false; fallback = [];
-  if (! info.reused)
+  first = 2; fresh = false;
+  if (! info.reused && ! isempty (key))
     try
       [entry.reason, entry.meta] = analyze (runtime, options);
       if (isempty (entry.reason))
@@ -88,7 +100,7 @@ function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (mo
     catch err
       entry.reason = ['the generator failed: ' err.message];
     end_try_catch
-    [memo, recent] = remember (memo, recent, key, entry);
+    [memo, recent] = remember (memo, recent, key, entry, active);
   endif
   reason = entry.reason;
   if (isempty (reason))
@@ -97,12 +109,15 @@ function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (mo
   if (isempty (reason) && ! all (cellfun (@(name) exist (name) == 103, entry.names)))
     reason = define (entry.texts, entry.names);
     info.defined = isempty (reason);
+    if (! isempty (reason) && isKey (memo, key))
+      % Decided once: later calls with this key interpret at once.
+      entry.reason = reason;
+      memo(key) = entry;
+    endif
   endif
   if (! isempty (reason))
     info.mode = 'interpreted';
     info.reason = reason;
-    fallback = struct ('identifier', 'octave_blocks:accelerate_octave_unsupported', ...
-                       'message', ['ob_run: accelerate = ''octave'' interpreted this model: ' reason]);
     info.generate_time = toc (clock);
     return;
   endif
@@ -112,13 +127,21 @@ function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (mo
   clock = tic ();
   helpers = struct ('TD', @ob_transport_delay, 'DO', @ob_delay_output, ...
                     'CO', @ob_control_output, 'CHK', @ob_check_port_shape);
-  [L, C, X, D, steps, stop, why] = feval (entry.name, t, meta.W, runtime.states(meta.ints), ...
-                                          runtime.states(meta.delays), runtime.integration_steps, helpers);
+  % ACTIVE counts generated runs in progress (a Function block may start a
+  % nested ob_run), so that an eviction never clears a running function.
+  active += 1;
+  unwind_protect
+    [L, C, X, D, steps] = feval (entry.name, t, meta.W, runtime.states(meta.ints), ...
+                                 runtime.states(meta.delays), runtime.integration_steps, helpers);
+  unwind_protect_cleanup
+    active -= 1;
+  end_unwind_protect
   info.run_time = toc (clock);
-  % Rows 2 to stop - 1, exactly as the interpreter's runtime.current at
-  % each output time: logged values, the constants' value objects, the
-  % output times, and the copies (Scope, Inport, Outport) of their sources.
-  rows = 2:stop-1;
+  % Rows 2 to N, exactly as the interpreter's runtime.current at each
+  % output time: logged values, the constants' value objects, the output
+  % times, and the copies (Scope, Inport, Outport) of their sources.
+  n = numel (t);
+  rows = 2:n;
   if (! isempty (rows))
     for k = 1:numel (meta.lcols)
       values(rows, meta.lcols(k)) = num2cell (L(rows, k));
@@ -138,40 +161,33 @@ function [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (mo
   endif
   runtime.states(meta.ints) = X;
   runtime.states(meta.delays) = D;
-  runtime.current = values(stop-1, :);
-  runtime.time = t(stop-1);
+  runtime.current = values(n, :);
+  runtime.time = t(n);
   runtime.integration_steps = steps;
-  first = stop;
-  if (stop <= numel (t))
-    % ob_run's loop goes on at sample stop, as after its own sample
-    % stop - 1 (advance returned fresh = no delays; nothing before the
-    % first step).
-    fresh = stop > 2 && isempty (meta.delays);
-    info.handoff = stop;
-    info.reason = why;
-    fallback = struct ('identifier', 'octave_blocks:accelerate_octave_handoff', ...
-                       'message', sprintf ('ob_run: accelerate = ''octave'' handed the interval to t = %.17g (sample %d) to the interpreter: %s', ...
-                                           t(stop), stop, why));
-  endif
+  first = n + 1;
 endfunction
 
 %% Session cache
 
-function [memo, recent] = remember (memo, recent, key, entry)
+function [memo, recent] = remember (memo, recent, key, entry, active)
   % A bounded LRU, as ob_accelerate's memo: a full memo forgets the entry
-  % used longest ago, and its generated function unless another entry has
-  % the same text (hence the same name).
+  % used longest ago, and its generated functions (the loop and the ode45
+  % norm) unless another entry uses the same name (the same text) or a
+  % generated run is in progress (ACTIVE > 0; it may be one of them).
   if (memo.Count >= 64 && ! isKey (memo, key))
     if (isempty (recent)), recent = keys (memo); endif
     old = memo(recent{1});
     remove (memo, recent{1});
     recent(1) = [];
-    if (! isempty (old.name))
-      used = false;
-      for other = values (memo)
-        used = used || strcmp (other{1}.name, old.name);
+    if (active == 0 && ! isempty (old.names))
+      others = values (memo);
+      for name = reshape (old.names, 1, [])
+        used = false;
+        for other = others
+          used = used || any (strcmp (other{1}.names, name{1}));
+        endfor
+        if (! used && exist (name{1}) == 103), clear ('-f', name{1}); endif
       endfor
-      if (! used && exist (old.name) == 103), clear ('-f', old.name); endif
     endif
   endif
   memo(key) = entry;
@@ -209,9 +225,10 @@ endfunction
 
 function key = fingerprint (model, options, t1)
   % sha1 of a byte-exact serialization of everything the cached entry
-  % depends on: the model, the options, the start time, this package, the
-  % Octave version and, for every Function and Multiple Function name, how
-  % it resolves and its file's text.
+  % depends on: the model, the options, the start time, this package's
+  % folder and mirrored sources, the Octave version and, for every
+  % Function and Multiple Function name, how it resolves and its file's
+  % text.
   names = reshape (unique (function_names (model)), 1, []);
   resolution = cell (size (names));
   for k = 1:numel (names)
@@ -226,35 +243,64 @@ function key = fingerprint (model, options, t1)
     endif
     resolution{k} = {exist(names{k}), file, digest};
   endfor
-  data = {'ob-octave-v1', OCTAVE_VERSION (), mfilename ('fullpath'), model, options, t1, names, resolution};
-  [parts, ok] = encode (data, {}, true);
+  data = {'ob-octave-v2', OCTAVE_VERSION (), mfilename ('fullpath'), source_stamps (), ...
+          model, options, t1, names, resolution};
+  [text, ok] = encode (data);
   if (ok)
-    key = hash ('sha1', [parts{:}]);
+    key = hash ('sha1', text);
   else
     key = ['save:' saved_digest(data)];
   endif
 endfunction
 
-function [parts, ok] = encode (value, parts, ok)
-  % Class, size, complexity, sparsity, field names in order and the data's
-  % bytes (so -0 and NaN payloads count); objects are not encoded (ok false).
-  if (! ok), return; endif
+function stamps = source_stamps ()
+  % Modification time and size of each interpreter source whose semantics
+  % the generated text copies or hard-codes.  Octave reloads an edited
+  % function file by its time stamp, so a key with the same stamps means
+  % the interpreter runs the code the entry was generated from; a
+  % reinstall or an edit is a new key (this file's own edit also clears
+  % the memo, which is persistent here).
+  folder = fileparts (mfilename ('fullpath'));
+  files = {fullfile(folder, 'ob_dormand_prince.m'), fullfile(folder, 'ob_program_eval.m'), ...
+           fullfile(folder, 'ob_runtime_integrate.m'), fullfile(folder, 'ob_runtime_engine.m'), ...
+           fullfile(fileparts (folder), 'ob_run.m')};
+  stamps = -ones (numel (files), 2);
+  for k = 1:numel (files)
+    [s, err] = stat (files{k});
+    if (! err), stamps(k, :) = [s.mtime s.size]; endif
+  endfor
+endfunction
+
+function [text, ok] = encode (value)
+  % Class, size, complexity, sparsity, field names in order, text lengths
+  % and the data's bytes (so -0 and NaN payloads count); objects are not
+  % encoded (ok false).  Each level concatenates its children's texts
+  % once, so the cost grows with the data times the nesting depth.
+  text = ''; ok = true;
   head = [class(value) '|' sprintf('%d,', size (value)) '|'];
   if (isstruct (value))
     names = fieldnames (value);
-    parts{end+1} = ['S' head strjoin(reshape (names, 1, []), ',') '|'];
+    parts = cell (1, 1 + numel (value) * numel (names));
+    parts{1} = ['S' head sprintf('%d|', numel (names)) strjoin(reshape (names, 1, []), ',') '|'];
+    n = 1;
     for k = 1:numel (value)
       for f = 1:numel (names)
-        [parts, ok] = encode (value(k).(names{f}), parts, ok);
+        n += 1;
+        [parts{n}, ok] = encode (value(k).(names{f}));
+        if (! ok), return; endif
       endfor
     endfor
+    text = [parts{:}];
   elseif (iscell (value))
-    parts{end+1} = ['C' head];
+    parts = cell (1, 1 + numel (value));
+    parts{1} = ['C' head];
     for k = 1:numel (value)
-      [parts, ok] = encode (value{k}, parts, ok);
+      [parts{k+1}, ok] = encode (value{k});
+      if (! ok), return; endif
     endfor
+    text = [parts{:}];
   elseif (ischar (value))
-    parts{end+1} = ['A' head reshape(value, 1, [])];
+    text = ['A' head reshape(value, 1, [])];
   elseif (isobject (value))
     ok = false;
   elseif (islogical (value) || isnumeric (value))
@@ -267,10 +313,12 @@ function [parts, ok] = encode (value, parts, ok)
     else
       data = bytes_of (value);
     endif
-    parts{end+1} = ['N' head flags data];
+    text = ['N' head flags data];
   elseif (is_function_handle (value))
-    parts{end+1} = ['F' head func2str(value) '|'];
-    [parts, ok] = encode (functions (value), parts, ok);
+    name = func2str (value);
+    [inner, ok] = encode (functions (value));
+    if (! ok), return; endif
+    text = ['F' head sprintf('%d|', numel (name)) name inner];
   else
     ok = false;
   endif
@@ -337,8 +385,12 @@ function reason = entry_check (runtime, meta, t)
       return;
     endif
   endfor
-  if (numel (t) > 1 && ! all (isfinite (diff (t))))
-    reason = 'an output interval is not finite';
+  % ob_run checks the times in their own class; as doubles (int64 times
+  % beyond 2^53, say) two samples can coincide, which the interpreter
+  % rejects at that sample (ob_runtime_step's next_time check).
+  gaps = diff (t);
+  if (! all (gaps > 0 & isfinite (gaps)))
+    reason = 'the output times are not strictly increasing finite doubles';
   endif
 endfunction
 
@@ -489,29 +541,46 @@ function [reason, m] = analyze (runtime, options)
   jof = zeros (1, count); jof(ints) = 1:numel (ints);
   if (any (kind(ints) != 1)), reason = 'an Integrator is not a held block'; return; endif
 
+  routes = zeros (1, numel (ints));
+  for j = 1:numel (ints), routes(j) = plan.sources{ints(j)}; endfor
+
   % Static types: ds marks values that are always real full double scalars.
-  ds = false (1, count);
-  ds(program.held) = strcmp (mode, 'packed');
-  for id = program.constants, ds(id) = is_ds (blocks(id).value); endfor
-  ds(program.times) = true;
-  for k = 1:nslots
-    id = slots(k); f = program.first(k); s = program.second(k);
-    switch (ops(k))
-      case 5
-        ds(id) = is_ds (blocks(id).value) && ds(root(f));
-      case {6, 7}
-        ds(id) = ds(root(f)) && ds(root(s));
-      case 4
-        ds(id) = true;
-      case 20
-        ds(id) = is_ds (plan.parameters{id}.initial) && isequal (runtime.states{id}.shape, [1 1]);
-      case 1
-        signal = model.inputs{blocks(id).value};
-        ds(id) = isa (signal.values, 'double') && isreal (signal.values) && ! issparse (signal.values) ...
-                 && columns (signal.values) == 1 && isequal (signal.shape, [1 1]);
-    endswitch
+  % Held states count as such in packed mode.  RK4 stages add derivatives
+  % to the states, so a derivative that is not statically a double scalar
+  % (a Function's, say, which may return single) could change a state's
+  % class: such models take the per-integrator (generic) RK4 code, whose
+  % arithmetic is the flat branch's (bitwise the packed one's for double
+  % scalars) and which types nothing held.  ode45 states always come from
+  % its double solution vector (pack_states converts), so they stay packed.
+  for pass = 1:2
+    ds = false (1, count);
+    ds(program.held) = strcmp (mode, 'packed');
+    for id = program.constants, ds(id) = is_ds (blocks(id).value); endfor
+    ds(program.times) = true;
+    for k = 1:nslots
+      id = slots(k); f = program.first(k); s = program.second(k);
+      switch (ops(k))
+        case 5
+          ds(id) = is_ds (blocks(id).value) && ds(root(f));
+        case {6, 7}
+          ds(id) = ds(root(f)) && ds(root(s));
+        case 4
+          ds(id) = true;
+        case 20
+          ds(id) = is_ds (plan.parameters{id}.initial) && isequal (runtime.states{id}.shape, [1 1]);
+        case 1
+          signal = model.inputs{blocks(id).value};
+          ds(id) = isa (signal.values, 'double') && isreal (signal.values) && ! issparse (signal.values) ...
+                   && columns (signal.values) == 1 && isequal (signal.shape, [1 1]);
+      endswitch
+    endfor
+    for id = find (kind == 5), ds(id) = ds(root(id)); endfor
+    if (strcmp (mode, 'packed') && strcmp (solver, 'rk4') && ! all (ds(root(routes))))
+      mode = 'generic';
+    else
+      break;
+    endif
   endfor
-  for id = find (kind == 5), ds(id) = ds(root(id)); endfor
 
   % Ops kept at every evaluation (they can fail or call user code) and
   % the inputs of each op.
@@ -533,8 +602,7 @@ function [reason, m] = analyze (runtime, options)
   m.inputs = program.inputs; m.deps = deps; m.kind = kind; m.root = root; m.slot_of = slot_of;
   m.jof = jof; m.ds = ds; m.kept = kept;
   m.ints = ints; m.nint = numel (ints); m.mode = mode; m.ode45 = strcmp (solver, 'ode45');
-  m.routes = zeros (1, numel (ints));
-  for j = 1:numel (ints), m.routes(j) = plan.sources{ints(j)}; endfor
+  m.routes = routes;
   m.delays = delays; m.dsrc = dsrc; m.shapes = shapes;
   m.steps = plan.boundary_blocks;
   m.has_inputs = ! isempty (model.inputs);
@@ -635,9 +703,6 @@ function [reason, name, texts, names] = generate (m)
   c = put (c, 1, 'G_N = numel (t);');
   c = put (c, 1, sprintf ('L = zeros (G_N, %d);', numel (m.lcols)));
   c = put (c, 1, sprintf ('C = cell (G_N, %d);', numel (m.ccols)));
-  c = put (c, 1, 'G_stop = G_N + 1;');
-  c = put (c, 1, 'G_ho = false;');
-  c = put (c, 1, 'G_why = '''';');
   c = put (c, 1, 'for G_s = 2:G_N');
   c = put (c, 2, 'G_b0 = t(G_s - 1);');
   c = put (c, 2, 'G_b1 = t(G_s);');
@@ -665,7 +730,7 @@ function [reason, name, texts, names] = generate (m)
   c = put (c, 1, 'endfor');
   c = put (c, 1, ['X = {' strjoin(state_names ('S', m.nint), ', ') '};']);
   c = put (c, 1, ['D = {' strjoin(arrayfun (@(d) sprintf ('D%d', d), m.delays, 'UniformOutput', false), ', ') '};']);
-  head = 'function [L, C, X, D, G_steps, G_stop, G_why] = @@NAME@@ (t, W, X0, D0, G_steps, H)';
+  head = 'function [L, C, X, D, G_steps] = @@NAME@@ (t, W, X0, D0, G_steps, H)';
   template = strjoin ([{head} c {'endfunction'}], "\n");
   if (! isempty (dp))
     norm_template = dp.norm;
@@ -685,11 +750,7 @@ function text = digest24 (template)
 endfunction
 
 function c = integration (c, d, m, dp)
-  % advance's lite step from G_b0 to G_b1 (ob_runtime_integrate), after a
-  % snapshot for a handoff.
-  for j = 1:m.nint, c = put (c, d, sprintf ('Q%d = S%d;', j, j)); endfor
-  for id = m.delays, c = put (c, d, sprintf ('E%d = D%d;', id, id)); endfor
-  c = put (c, d, 'G_st0 = G_steps;');
+  % advance's lite step from G_b0 to G_b1 (ob_runtime_integrate).
   % Boundaries: the interval, Step times strictly inside (enabled_boundaries),
   % input knots, unique, and delay_boundaries.
   c = put (c, d, 'G_b = [G_b0 G_b1];');
@@ -765,13 +826,6 @@ function c = integration (c, d, m, dp)
     c = records (c, d+1, m, site, 'G_fin', 'left');
   endif
   c = put (c, d, 'endfor');
-  c = put (c, d, 'if (G_ho)');
-  for j = 1:m.nint, c = put (c, d+1, sprintf ('S%d = Q%d;', j, j)); endfor
-  for id = m.delays, c = put (c, d+1, sprintf ('D%d = E%d;', id, id)); endfor
-  c = put (c, d+1, 'G_steps = G_st0;');
-  c = put (c, d+1, 'G_stop = G_s;');
-  c = put (c, d+1, 'break;');
-  c = put (c, d, 'endif');
 endfunction
 
 function c = rk4_segment (c, d, m)
@@ -805,25 +859,25 @@ function c = rk4_segment (c, d, m)
     c = emit_site (c, d, m, k1);
     c = capture (c, d, m, k1, 'Ka');
   endif
-  c = check (c, d, m, 'Ka', S, packed, 'break');
+  c = check (c, d, m, 'Ka', S, packed);
   for j = 1:m.nint, c = put (c, d, sprintf ('Z%d = S%d + G_h / 2 * Ka%d;', j, j, j)); endfor
   c = put (c, d, 'G_tm = G_beg + G_h / 2;');
   k2 = make_site ('G_tm', 'false', Z, m.live_r, none);
   c = emit_site (c, d, m, k2);
   c = capture (c, d, m, k2, 'Kb');
-  c = check (c, d, m, 'Kb', Z, packed, 'break');
+  c = check (c, d, m, 'Kb', Z, packed);
   for j = 1:m.nint, c = put (c, d, sprintf ('Z%d = S%d + G_h / 2 * Kb%d;', j, j, j)); endfor
   % k3 reuses k2's delay outputs (packed_rk4's shared argument; the same
   % pure values in the flat branch).
   k3 = make_site ('G_tm', 'false', Z, m.live_r, shared_delays (m, m.live_r));
   c = emit_site (c, d, m, k3);
   c = capture (c, d, m, k3, 'Kc');
-  c = check (c, d, m, 'Kc', Z, packed, 'break');
+  c = check (c, d, m, 'Kc', Z, packed);
   for j = 1:m.nint, c = put (c, d, sprintf ('Z%d = S%d + G_h * Kc%d;', j, j, j)); endfor
   k4 = make_site ('G_fin', 'true', Z, m.live_r, none);
   c = emit_site (c, d, m, k4);
   c = capture (c, d, m, k4, 'Kd');
-  c = check (c, d, m, 'Kd', Z, packed, 'break');
+  c = check (c, d, m, 'Kd', Z, packed);
   for j = 1:m.nint
     if (packed)
       c = put (c, d, sprintf ('S%d = S%d + G_h / 6 * (Ka%d + 2*Kb%d + 2*Kc%d + Kd%d);', j, j, j, j, j, j));
@@ -852,15 +906,14 @@ function c = ode45_segment (c, d, m, dp)
   c = put (c, d, ['x0 = [' strjoin(S, '; ') '];']);
   c = put (c, d, 'maxstep = min (G_mx, G_fin - G_beg);');
   c = put (c, d, 'monitor = [];');
-  c = put (c, d, 'try');
-  pad = repmat (' ', 1, 2 * (d+1));
+  pad = repmat (' ', 1, 2 * d);
   for k = 1:numel (dp.body)
     call = dp.calls{k};
     if (isempty (call))
       c{end+1} = [pad dp.body{k}];
       continue;
     endif
-    e = d + 1 + call.depth;
+    e = d + call.depth;
     c = put (c, e, ['G_rt = ' call.time ';']);
     c = put (c, e, ['G_rx = ' call.state ';']);
     c = put (c, e, 'G_lt = G_rt >= G_fin;');
@@ -869,18 +922,9 @@ function c = ode45_segment (c, d, m, dp)
     site = make_site ('G_rt', 'G_lt', Y, m.live_r, none);
     c = emit_site (c, e, m, site);
     c = capture (c, e, m, site, 'Ka');
-    c = check (c, e, m, 'Ka', Y, true, 'error');
-    c = put (c, e, ['G_rf = [' strjoin(state_names ('Ka', m.nint), '; ') '];']);
+    c = rhs_value (c, e, m, 'Ka', Y);
     c = put (c, e, [call.lhs ' = G_rf;']);
   endfor
-  c = put (c, d, 'catch G_err');
-  c = put (c, d+1, 'if (! strcmp (G_err.identifier, ''octave_blocks:accelerate_octave_handoff''))');
-  c = put (c, d+2, 'rethrow (G_err);');
-  c = put (c, d+1, 'endif');
-  c = put (c, d+1, 'G_ho = true;');
-  c = put (c, d+1, 'G_why = G_err.message;');
-  c = put (c, d, 'end_try_catch');
-  c = put (c, d, 'if (G_ho), break; endif');
   c = put (c, d, 'G_tol = 8 * eps (1) * max ([realmin() abs(G_beg) abs(G_fin)]);');
   c = put (c, d, ['if (numel (times) < 2 || ! isfinite (times(end)) || times(end) <= G_beg ' ...
                   '|| abs (times(end) - G_fin) > G_tol || any (! isfinite (solution(end, :))))']);
@@ -907,34 +951,84 @@ function c = capture (c, d, m, site, prefix)
   endfor
 endfunction
 
-function c = check (c, d, m, prefix, held, packed, action)
-  % packed_rk4's and adaptive_rhs' test (all finite real full double
-  % scalars; a statically typed derivative only needs isfinite), or
-  % flat_derivatives' per-integrator test.  A failure hands the interval
-  % to the interpreter, which then fails or takes its other branch.
+function c = check (c, d, m, prefix, held, packed)
+  % RK4 stage derivatives, checked as the interpreter checks them.  Every
+  % path (packed_rk4's fast test, flat_derivatives' row test, derivatives)
+  % ends in flat_derivatives' per-integrator test when its fast test fails,
+  % which raises its error for the first failing Integrator, and passes
+  % whenever the fast test passes.  Packed mode only runs when every
+  % derivative is statically a double scalar, which fails that test only
+  % when it is not finite; the generic mode emits the test itself.  No
+  % other branch is possible, so the stage arithmetic that follows is the
+  % interpreter's whichever branch it took.
   for j = 1:m.nint
     k = sprintf ('%s%d', prefix, j);
-    if (! packed)
-      test = ['isnumeric (' k ') && isreal (' k ') && size_equal (' k ', ' held{j} ') && ! any (! isfinite (' k '(:)))'];
-    elseif (m.ds(m.root(m.routes(j))))
+    if (packed)
       test = ['isfinite (' k ')'];
     else
-      test = ['isa (' k ', ''double'') && ! isobject (' k ') && numel (' k ') == 1 && ! issparse (' k ...
-              ') && isreal (' k ') && isfinite (' k ')'];
-    endif
-    why = sprintf ('the derivative of Integrator block %d is not a finite real double scalar', m.ints(j));
-    if (! packed)
-      why = sprintf ('the derivative of Integrator block %d is not finite, real and of its state''s shape', m.ints(j));
+      test = full_test (k, held{j});
     endif
     c = put (c, d, ['if (! (' test '))']);
-    if (strcmp (action, 'break'))
-      c = put (c, d+1, ['G_ho = true; G_why = ''' strrep(why, '''', '''''') ''';']);
-      c = put (c, d+1, 'break;');
-    else
-      c = put (c, d+1, ['error (''octave_blocks:accelerate_octave_handoff'', ''' strrep(why, '''', '''''') ''');']);
-    endif
+    c = put (c, d+1, derivative_error (m.ints(j)));
     c = put (c, d, 'endif');
   endfor
+endfunction
+
+function c = rhs_value (c, d, m, prefix, held)
+  % adaptive_rhs's value (G_rf) from the captured derivatives:
+  % flat_derivatives' row when its fast test passes, otherwise its
+  % per-integrator test (raising its error for the first failing
+  % Integrator) and pack_states, which concatenates double scalars as they
+  % are and converts anything else with double (s(:)).  States always come
+  % from the solver's double vectors, so statically double scalar
+  % derivatives only need isfinite.
+  K = state_names (prefix, m.nint);
+  typed = m.ds(m.root(m.routes));
+  fast = cell (1, m.nint);
+  for j = 1:m.nint
+    if (typed(j))
+      fast{j} = ['isfinite (' K{j} ')'];
+    else
+      fast{j} = ['isa (' K{j} ', ''double'') && ! isobject (' K{j} ') && numel (' K{j} ') == 1 && ! issparse (' ...
+                 K{j} ') && isreal (' K{j} ') && isfinite (' K{j} ')'];
+    endif
+  endfor
+  if (all (typed))
+    for j = 1:m.nint
+      c = put (c, d, ['if (! (' fast{j} '))']);
+      c = put (c, d+1, derivative_error (m.ints(j)));
+      c = put (c, d, 'endif');
+    endfor
+    c = put (c, d, ['G_rf = [' strjoin(K, '; ') '];']);
+    return;
+  endif
+  c = put (c, d, ['if (' strjoin(cellfun (@(x) ['(' x ')'], fast, 'UniformOutput', false), ' && ') ')']);
+  c = put (c, d+1, ['G_rf = [' strjoin(K, '; ') '];']);
+  c = put (c, d, 'else');
+  for j = 1:m.nint
+    c = put (c, d+1, ['if (! (' full_test(K{j}, held{j}) '))']);
+    c = put (c, d+2, derivative_error (m.ints(j)));
+    c = put (c, d+1, 'endif');
+  endfor
+  doubles = strjoin (cellfun (@(x) ['strcmp (class (' x '), ''double'') && numel (' x ') == 1'], K, ...
+                              'UniformOutput', false), ' && ');
+  c = put (c, d+1, ['if (' doubles ')']);
+  c = put (c, d+2, ['G_rf = [' strjoin(K, ', ') '].'';']);
+  c = put (c, d+1, 'else');
+  c = put (c, d+2, ['G_rf = vertcat (' strjoin(cellfun (@(x) ['double (' x '(:))'], K, 'UniformOutput', false), ', ') ');']);
+  c = put (c, d+1, 'endif');
+  c = put (c, d, 'endif');
+endfunction
+
+function test = full_test (k, held)
+  % flat_derivatives' (and derivatives') per-integrator condition.
+  test = ['isnumeric (' k ') && isreal (' k ') && size_equal (' k ', ' held ') && ! any (! isfinite (' k '(:)))'];
+endfunction
+
+function line = derivative_error (id)
+  % flat_derivatives' error, with its arguments (the id as text).
+  line = sprintf (['error (''ob_run: Integrator block %%s derivative must be finite, real, ' ...
+                   'and match its state shape'', ''%d'');'], id);
 endfunction
 
 function shared = shared_delays (m, live)

@@ -30,9 +30,9 @@ function [result, info] = ob_run (model, t, options = struct ())
   %                     'octave' (1.2.0, opt-in) runs the model in a
   %                     generated, cached model-specific Octave function
   %                     whose result is bit-identical to the interpreted
-  %                     run (no compiler); models outside its subset, or
-  %                     intervals it cannot take, are interpreted (see
-  %                     accelerate_fallback and RUNTIME.md).  Other values
+  %                     run (no compiler); models outside its subset are
+  %                     interpreted, with the same result, and the second
+  %                     output says why (see RUNTIME.md).  Other values
   %                     raise octave_blocks:InvalidOption.
   %     translate_functions  true lets accelerated runs compile simple user
   %                     Functions to C instead of calling Octave (false);
@@ -70,18 +70,14 @@ function [result, info] = ob_run (model, t, options = struct ())
   %     accelerate_fallback  Empty, or, after accelerate = 'auto' fell back
   %                          to interpretation, a struct with the
   %                          identifier and message of the accelerator
-  %                          error.  With accelerate = 'octave', empty when
-  %                          the generated loop ran every sample, otherwise
-  %                          identifier octave_blocks:accelerate_octave_unsupported
-  %                          (interpreted from the start) or
-  %                          octave_blocks:accelerate_octave_handoff (the
-  %                          interpreter took over at an output interval).
+  %                          error.  Always empty with accelerate =
+  %                          'octave', whose results equal the interpreted
+  %                          ones field for field (info reports the mode).
   %   info    (optional) How the run was made: mode ('interpreted', 'c' or
   %           'octave'), function (generated function or MEX name), reused
   %           (session cache hit), defined (the generated function was
-  %           defined by this call), generate_time and run_time (seconds),
-  %           handoff (sample the interpreter took over at, or []) and
-  %           reason (why not all of the run was accelerated, or '').
+  %           defined by this call), generate_time and run_time (seconds)
+  %           and reason (why the run was not accelerated, or '').
   %   Read signals with ob_scope_data (numeric traces) or ob_signal_values
   %   (cell samples of any output port and hierarchy path).
   %
@@ -106,7 +102,7 @@ function [result, info] = ob_run (model, t, options = struct ())
   fallback = [];
   octave = ischar (options.accelerate) && strcmp (options.accelerate, 'octave');
   info = struct ('mode', 'interpreted', 'function', '', 'reused', false, 'defined', false, ...
-                 'generate_time', 0, 'run_time', 0, 'handoff', [], 'reason', '');
+                 'generate_time', 0, 'run_time', 0, 'reason', '');
   if (! isequal (options.accelerate, false) && ! octave)
     % Compiled C through a cached MEX build (ob_accelerate).  'auto' falls
     % back to interpretation only when the model is outside the C subset, no
@@ -137,11 +133,12 @@ function [result, info] = ob_run (model, t, options = struct ())
     end_try_catch
   endif
   if (octave)
-    % A generated Octave loop (private/ob_octave_codegen) runs the samples
-    % it supports with bit-identical results and hands back the context,
-    % the values so far and the sample to continue from (none, or a later
-    % one after a handoff, or the second when the model is unsupported).
-    [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (model, t, options);
+    % A generated Octave loop (private/ob_octave_codegen) runs a supported
+    % model with bit-identical results and hands back the context, the
+    % values and the sample to continue from (none after a generated run,
+    % the second when the model is unsupported and interpreted).
+    % accelerate_fallback stays empty, as in the interpreted run.
+    [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, options);
   else
     runtime = ob_runtime_init (model, t(1), options);
     values = cell (numel (t), numel (runtime.model.blocks));

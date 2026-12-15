@@ -429,7 +429,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   settings and `OctaveMultiportDiagnostics` but not `SaveFormat` or
   `ReturnWorkspaceOutputs`, and
   `SimulationMode` `rapid-accelerator` comes back as `accelerator` (both
-  run the same accelerator). Commands
+  run the same accelerator). A file saved by `ob_save_model` with
+  `accelerate = 'octave'` (1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
+  loads as `normal` mode, since the generated Octave loop has no
+  `SimulationMode`, so `save_system` writes it back with
+  `accelerate = false`. Commands
   return paths rather than numeric handles. The files keep each
   conditional subsystem's execution settings but not its Enable, Trigger
   and Reset blocks. `load_system` rebuilds those blocks from the settings,

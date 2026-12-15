@@ -117,12 +117,13 @@ From 1.2.0, `ob_run` option `accelerate = 'octave'` (opt-in) runs the whole
 simulation loop in a generated, model-specific Octave function instead of the
 scheduler. No compiler is involved, and every result field is bit-identical to
 the interpreted run (`isequaln` on every field, including `values`,
-`flat_values`, `integration_steps` and `compiled_model`); only
-`solver_options.accelerate` and `accelerate_fallback` show which way it ran.
+`flat_values`, `integration_steps`, `compiled_model` and an empty
+`accelerate_fallback`); only `solver_options.accelerate` shows which option
+was given. The optional second output says how the run was made.
 
 ```octave
 [result, info] = ob_run (ob_oscillator (), 0:0.01:20, struct ('accelerate', 'octave'));
-info.mode       % 'octave', or 'interpreted' after an unsupported model
+info.mode       % 'octave', or 'interpreted' for an unsupported model
 ```
 
 The generated function performs the interpreter's own operations for this
@@ -133,8 +134,19 @@ knots and delayed discontinuities, and the block expressions of the
 evaluation program, with the same operands in the same order. Transport Delay
 histories, controls with other than finite double scalar inputs and Inport
 shape checks call the interpreter's helpers, and every Function block is
-called at every evaluation the interpreter makes, in the same order, so user
-Functions with side effects see the same calls.
+called exactly as often as by the interpreter, in the same order, so user
+Functions with side effects or persistent state see the same calls.
+Integrator derivatives are checked as the interpreter checks them: a
+nonfinite, complex or wrongly shaped derivative raises the interpreter's
+error at the same evaluation, and a Function that returns single or integer
+values into an Integrator gets the interpreter's arithmetic for them (RK4
+models whose derivatives are not statically double scalars use the
+per-integrator code throughout; `ode45` converts them to double as the
+interpreter does). The generated loop never hands part of a run back to the
+interpreter. Errors raised inside it (a Function error, a control block's
+nonfinite output, an `ode45` segment that does not reach its end, a
+Transport Delay that needs more than 1e6 segments) have the interpreter's
+identifier and message.
 
 Supported models are flat models that the scheduler steps without sample
 hits: Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone, Switch,
@@ -145,37 +157,33 @@ with double tolerances and `maxstep`. Integrator states must be real full
 double scalars, or, with `rk4` only, include a non-scalar state. Anything else
 (algebraic loops, conditional subsystems, Unit Delay, Discrete Integrator,
 Limited or resettable Integrators, Rate Transitions, sample clocks,
-`zero_crossings = true`, `ode15s`, more than 2000 evaluated blocks, or a
-Function named like a package-private function) is interpreted from the
-start: `result.accelerate_fallback` then has identifier
-`octave_blocks:accelerate_octave_unsupported` and a message with the reason,
-which `info.reason` repeats. The result is the interpreted one.
-
-Where the interpreter would take another branch during the run, for example
-when a Function starts returning a value that is not a finite real double
-scalar into an Integrator, or a derivative becomes nonfinite, the generated
-loop restores the states of that output interval's start and hands the rest
-of the run to the interpreter, which then takes that branch or raises its own
-error. The result is still the interpreted one; `accelerate_fallback` has
-identifier `octave_blocks:accelerate_octave_handoff` and `info.handoff` is the
-sample where the interpreter took over. The handed-over interval calls user
-Functions once more. Errors that the generated loop raises itself (a Function
-error, a control block's nonfinite output, an `ode45` segment that does not
-reach its end, a Transport Delay that needs more than 1e6 segments) have the
-interpreter's identifier and message.
+`zero_crossings = true`, `ode15s`, more than 2000 evaluated blocks, a
+Function named like a package-private function, output times that coincide
+once converted to double, or a model holding values the cache key cannot
+serialize, such as classdef objects) is interpreted from the start, with the
+interpreted result or error; `info.mode` is then `'interpreted'` and
+`info.reason` gives the reason. Of the benchmark models, `control_zc_ode45`
+(zero crossings) and `conditional_rk4` (a conditional subsystem) are
+interpreted this way.
 
 The analysis and generated text are cached for the session, for the 64 most
-recently used combinations of model, options, start time, package version and
-the resolution and file text of every Function name, so an edited model or
-Function file is never served stale. The function is defined without a file
-(`ob_octave_` and a digest of its text); models that differ only in parameter
-values share one function. The optional second output of `ob_run` reports
-`mode` (`'interpreted'`, `'c'` or `'octave'`), `function`, `reused` (cache
-hit), `defined` (the function was defined by this call), `generate_time`,
-`run_time`, `handoff` and `reason`.
+recently used combinations of model, options, start time, the package's
+install folder, the time stamps and sizes of the interpreter sources the
+generated code mirrors (`ob_dormand_prince`, `ob_program_eval`,
+`ob_runtime_integrate`, `ob_runtime_engine`, `ob_run`), the Octave version,
+and the resolution and file text of every Function name, so an edited model,
+Function file or reinstalled package is never served stale. The function is
+defined without a file (`ob_octave_` and a digest of its text); models that
+differ only in parameter values share one function. The optional second
+output of `ob_run` reports `mode` (`'interpreted'`, `'c'` or `'octave'`),
+`function`, `reused` (cache hit), `defined` (the function was defined by this
+call), `generate_time`, `run_time` and `reason`.
 
 `ob_save_model` saves `accelerate = 'octave'` as given, and such files do not
 load in 1.0 or 1.1. The command API (`sim`, `SimulationMode`) does not expose
 the option: a model configured through `set_param` runs in `normal` or an
-accelerator mode as before. C export ([CODEGEN.md](CODEGEN.md#accelerated-simulation))
-remains the faster route for models in its subset.
+accelerator mode as before, and a file saved with `accelerate = 'octave'`
+loads into the command API as `normal` mode, so `save_system` writes it back
+with `accelerate = false` ([SIMULINK_API.md](SIMULINK_API.md)). C export
+([CODEGEN.md](CODEGEN.md#accelerated-simulation)) remains the faster route
+for models in its subset.

@@ -6,11 +6,12 @@ function test_ob_octave_accelerate ()
   % fixture against the interpreter with a bitwise comparison of every
   % result field, extra models for each supported block and path (Step and
   % delayed boundaries, inputs, controls, multiple-output Functions, models
-  % without integrators, vector states), Function call counts, handoffs to
-  % the interpreter, errors raised inside the generated loop, and the
-  % session cache (reuse, misses after model and Function edits, a cleared
-  % function, the LRU bound).  Uses a temporary folder of test Functions
-  % and removes it afterwards.
+  % without integrators, vector states), Function call counts, Functions
+  % whose values change type or carry state, derivative errors and errors
+  % raised inside the generated loop, unsupported models and times, and
+  % the session cache (reuse, misses after model, start time, Function and
+  % shadowing edits, a cleared function, the LRU bound).  Uses temporary
+  % folders of test Functions and removes them afterwards.
   functions = tempname (); mkdir (functions);
   write_function (functions, 'ob_oct_counter', ['persistent count' "\n" ...
                   '  if (isempty (count)), count = 0; endif' "\n" ...
@@ -27,6 +28,14 @@ function test_ob_octave_accelerate ()
   write_function (functions, 'ob_oct_inf_late', 'y = u; if (u > 0.45), y = Inf; endif');
   write_function (functions, 'ob_oct_pair', ['a = 2 * u;' "\n" '  b = -u;'], '[a, b]');
   write_function (functions, 'ob_oct_edit', 'y = -u;');
+  write_function (functions, 'ob_oct_late_count', ['persistent n' "\n" ...
+                  '  if (isempty (n)), n = 0; endif' "\n" ...
+                  '  if (nargin == 0), y = n; n = 0; return; endif' "\n" ...
+                  '  n += 1;' "\n" '  y = -b + 1e-6 * n;' "\n" ...
+                  '  if (a > 0.45), y = single (y); endif'], 'y', 'a, b');
+  write_function (functions, 'ob_oct_complex_late', 'y = -u; if (u > 0.45), y = complex (y, 1); endif');
+  write_function (functions, 'ob_oct_shadow', 'y = -u;');
+  shadow = tempname (); mkdir (shadow);
   addpath (functions);
   rehash ();
   B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
@@ -45,10 +54,25 @@ function test_ob_octave_accelerate ()
     [result, info] = ob_run (ob_oscillator (), 0:0.5:2, octave);
     assert (strcmp (result.solver_options.accelerate, 'octave') && ! result.accelerated);
     assert (isempty (result.accelerate_fallback) && strcmp (info.mode, 'octave'));
-    assert (all (isfield (info, {'mode', 'function', 'reused', 'defined', 'generate_time', ...
-                                 'run_time', 'handoff', 'reason'})));
+    assert (isequal (fieldnames (info), {'mode'; 'function'; 'reused'; 'defined'; 'generate_time'; ...
+                                         'run_time'; 'reason'}));
     [~, info] = ob_run (ob_oscillator (), 0:0.5:2);
-    assert (strcmp (info.mode, 'interpreted') && isempty (info.handoff));
+    assert (strcmp (info.mode, 'interpreted') && isempty (info.reason));
+    if (isempty (getenv ('OB_SKIP_ACCELERATOR')))
+      % The second output of a C run, or of its 'auto' fallback.
+      [result, info] = ob_run (ob_oscillator (), 0:0.5:2, struct ('accelerate', 'auto'));
+      if (strcmp (info.mode, 'c'))
+        assert (result.accelerated && ! isempty (info.function) && isempty (result.accelerate_fallback));
+        assert (info.generate_time >= 0 && info.run_time >= 0 && islogical (info.reused));
+      else
+        assert (strcmp (info.mode, 'interpreted') && ! isempty (info.reason) && ! result.accelerated);
+        assert (strcmp (info.reason, result.accelerate_fallback.message));
+      endif
+    endif
+    % Output times that coincide as doubles (int64 beyond 2^53) are left to
+    % the interpreter, which rejects them.
+    same_failure ('int64 times', @() ob_run (ob_oscillator (), int64 ([9007199254740992 9007199254740993])), ...
+                  @() ob_run (ob_oscillator (), int64 ([9007199254740992 9007199254740993]), octave));
     saved = [tempname() '.mat'];
     unwind_protect
       ob_save_model (saved, ob_oscillator (), [0 1 0.5], octave);
@@ -66,8 +90,7 @@ function test_ob_octave_accelerate ()
       info = compare (['benchmark ' item.name], item.model, item.t, item.options);
       checked += 1;
       if (any (strcmp (item.name, supported)))
-        assert (strcmp (info.mode, 'octave') && isempty (info.handoff), ...
-                '%s: expected a generated run (%s)', item.name, info.reason);
+        assert (strcmp (info.mode, 'octave'), '%s: expected a generated run (%s)', item.name, info.reason);
         generated += 1;
       else
         assert (strcmp (info.mode, 'interpreted') && ! isempty (info.reason), ...
@@ -142,6 +165,9 @@ function test_ob_octave_accelerate ()
     counter.blocks = [B('Integrator', 1, 'x') B('Function', [], 'ob_oct_counter') B('Scope', [], 'Scope')];
     counter.edges = [1 2; 2 1; 1 3];
     models(end+1) = struct ('name', 'Function feedback', 'model', counter, 't', 0:0.1:2);
+    single_rate.blocks = [B('Constant', single (-0.5), 'Rate') B('Integrator', 1, 'x') B('Scope', [], 'Scope')];
+    single_rate.edges = [1 2; 2 3];
+    models(end+1) = struct ('name', 'single derivative', 'model', single_rate, 't', 0:0.1:1);
     for k = 1:numel (models)
       for solver = {'rk4', 'ode45'}
         if (strcmp (models(k).name, 'vector delay') && strcmp (solver{1}, 'ode45'))
@@ -151,8 +177,8 @@ function test_ob_octave_accelerate ()
         else
           info = compare (['extra ' models(k).name ' ' solver{1}], models(k).model, models(k).t, ...
                           struct ('solver', solver{1}));
-          assert (strcmp (info.mode, 'octave') && isempty (info.handoff), ...
-                  '%s %s: expected a generated run (%s)', models(k).name, solver{1}, info.reason);
+          assert (strcmp (info.mode, 'octave'), '%s %s: expected a generated run (%s)', ...
+                  models(k).name, solver{1}, info.reason);
           generated += 1;
         endif
         checked += 1;
@@ -171,19 +197,34 @@ function test_ob_octave_accelerate ()
       assert (ob_oct_counter () == calls && calls > 0, 'Function call counts differ (%s)', solver{1});
     endfor
 
-    % (6) Handoffs: a Function that starts returning single precision into
-    % an Integrator (the interpreter's cell arithmetic) and a blow-up
-    % (the interpreter's nonfinite-derivative error) are interpreted from
-    % that interval on, with identical results and errors.
+    % (6) A Function that starts returning single precision into an
+    % Integrator mid-interval (the interpreter's cell arithmetic, single
+    % states afterwards), also with a call counter in its value, so that
+    % any extra or missing call changes every later value; and derivatives
+    % the interpreter rejects (nonfinite, complex), raised with its error
+    % at the same evaluation.
     late.blocks = [B('Time', [], 'Time') B('Integrator', 1, 'x') B('Function', [], 'ob_oct_late_single') ...
                    B('Scope', [], 'Scope')];
     late.edges = [1 1 3 1; 2 1 3 2; 3 1 2 1; 2 1 4 1];
+    counted = late; counted.blocks(3).name = 'ob_oct_late_count';
     for solver = {'rk4', 'ode45'}
-      info = compare (['handoff ' solver{1}], late, 0:0.1:1, struct ('solver', solver{1}));
-      assert (strcmp (info.mode, 'octave') && ! isempty (info.handoff) && info.handoff > 2, ...
-              'single-precision Function: expected a later handoff');
-      [result, ~] = ob_run (late, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave'));
-      assert (strcmp (result.accelerate_fallback.identifier, 'octave_blocks:accelerate_octave_handoff'));
+      info = compare (['single Function ' solver{1}], late, 0:0.1:1, struct ('solver', solver{1}));
+      assert (strcmp (info.mode, 'octave'), 'single-precision Function: expected a generated run');
+      info = compare (['counting single Function ' solver{1}], counted, 0:0.1:1, struct ('solver', solver{1}), ...
+                      @() ob_oct_late_count ());
+      assert (strcmp (info.mode, 'octave'), 'counting Function: expected a generated run');
+      ob_oct_late_count ();
+      ob_run (counted, 0:0.1:1, struct ('solver', solver{1}));
+      calls = ob_oct_late_count ();
+      ob_run (counted, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave'));
+      assert (ob_oct_late_count () == calls, 'counting Function: call counts differ (%s)', solver{1});
+      for name = {'ob_oct_inf_late', 'ob_oct_complex_late'}
+        bad.blocks = [B('Time', [], 'Time') B('Function', [], name{1}) B('Integrator', 0, 'x') ...
+                      B('Scope', [], 'Scope')];
+        bad.edges = [1 2; 2 3; 3 4];
+        same_failure ([name{1} ' derivative ' solver{1}], @() ob_run (bad, 0:0.1:1, struct ('solver', solver{1})), ...
+                      @() ob_run (bad, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave')));
+      endfor
     endfor
     square.blocks = [B('Integrator', 1, 'x') B('Product', [], 'Square') B('Scope', [], 'Scope')];
     square.edges = [1 1 2 1; 1 1 2 2; 2 1 1 1; 1 1 3 1];
@@ -217,6 +258,9 @@ function test_ob_octave_accelerate ()
     [~, three] = ob_run (model, t, octave);
     assert (! three.reused && strcmp (three.function, one.function), 'a new gain is a new entry with the same code');
     compare ('cache: new gain', model, t, struct ());
+    [~, later] = ob_run (model, 1 + t, octave);
+    assert (! later.reused && strcmp (later.mode, 'octave'), 'a new start time is a new entry');
+    compare ('cache: new start time', model, 1 + t, struct ());
     clear ('-f', one.function);
     [~, four] = ob_run (model, t, octave);
     assert (four.reused && four.defined, 'a cleared generated function is defined again');
@@ -230,6 +274,16 @@ function test_ob_octave_accelerate ()
     assert (! after.reused && strcmp (after.mode, 'octave'), 'an edited Function file is a new entry');
     compare ('cache: edited Function', edit, t, struct ());
     assert (abs (ob_scope_data (edited, 3)(end) - exp (-4)) < 1e-6, 'the edited Function was not used');
+    % A file of the same name earlier on the path shadows the Function.
+    shadowed = edit; shadowed.blocks(2).name = 'ob_oct_shadow';
+    [~, before] = ob_run (shadowed, t, octave);
+    write_function (shadow, 'ob_oct_shadow', 'y = -3 * u;');
+    addpath (shadow);
+    rehash ();
+    [result, after] = ob_run (shadowed, t, octave);
+    assert (! after.reused && strcmp (after.mode, 'octave'), 'a shadowing Function file is a new entry');
+    assert (abs (ob_scope_data (result, 3)(end) - exp (-6)) < 1e-6, 'the shadowing Function was not used');
+    compare ('cache: shadowed Function', shadowed, t, struct ());
     % The memo keeps the 64 most recently used entries.
     tiny = ob_example ();
     tiny.blocks(2).value = 1001;
@@ -243,28 +297,33 @@ function test_ob_octave_accelerate ()
     assert (! oldest.reused && ! again.reused, 'the least recently used entry is forgotten');
   unwind_protect_cleanup
     rmpath (functions);
+    if (any (strcmp (strsplit (path (), pathsep ()), shadow))), rmpath (shadow); endif
     confirm = confirm_recursive_rmdir ();
     confirm_recursive_rmdir (false);
     rmdir (functions, 's');
+    rmdir (shadow, 's');
     confirm_recursive_rmdir (confirm);
     clear ob_oct_counter ob_oct_late_single ob_oct_fail_id ob_oct_fail_plain ob_oct_inf_late ob_oct_pair ob_oct_edit;
+    clear ob_oct_late_count ob_oct_complex_late ob_oct_shadow;
   end_unwind_protect
   printf ('Generated Octave runs: %d models bit-identical to the interpreter (%d ran generated code)\n', ...
           checked, generated);
 endfunction
 
-function info = compare (label, model, t, options)
+function info = compare (label, model, t, options, reset = [])
   % Interpreted and accelerate = 'octave' runs of one model: every result
-  % field bitwise equal (solver_options apart from accelerate), and the
-  % fallback consistent with info.
+  % field bitwise equal (solver_options apart from accelerate), including
+  % an empty accelerate_fallback, and info consistent with the mode.  RESET
+  % (a handle, if any) runs before each run, to restart Function state.
   options.accelerate = false;
+  if (! isempty (reset)), reset (); endif
   interpreted = ob_run (model, t, options);
   options.accelerate = 'octave';
+  if (! isempty (reset)), reset (); endif
   [octave, info] = ob_run (model, t, options);
   assert (isequal (fieldnames (octave), fieldnames (interpreted)), '%s: result fields differ', label);
   for field = reshape (fieldnames (interpreted), 1, [])
     name = field{1};
-    if (strcmp (name, 'accelerate_fallback')), continue; endif
     a = interpreted.(name); b = octave.(name);
     if (strcmp (name, 'solver_options'))
       assert (isequal (a.accelerate, false) && strcmp (b.accelerate, 'octave'), '%s: solver_options.accelerate', label);
@@ -273,18 +332,13 @@ function info = compare (label, model, t, options)
     text = difference (a, b, name);
     assert (isempty (text), '%s: %s', label, text);
   endfor
-  assert (isempty (interpreted.accelerate_fallback), '%s: interpreted fallback', label);
-  fallback = octave.accelerate_fallback;
+  assert (isempty (interpreted.accelerate_fallback) && isempty (octave.accelerate_fallback), ...
+          '%s: accelerate_fallback', label);
   switch (info.mode)
     case 'octave'
-      if (isempty (info.handoff))
-        assert (isempty (fallback), '%s: fallback without a handoff', label);
-      else
-        assert (strcmp (fallback.identifier, 'octave_blocks:accelerate_octave_handoff'), '%s: handoff identifier', label);
-      endif
+      assert (isempty (info.reason) && ! isempty (info.function), '%s: generated run info', label);
     case 'interpreted'
-      assert (strcmp (fallback.identifier, 'octave_blocks:accelerate_octave_unsupported') ...
-              && ! isempty (info.reason), '%s: fallback identifier', label);
+      assert (! isempty (info.reason) && isempty (info.function), '%s: interpreted run info', label);
     otherwise
       error ('test_ob_octave_accelerate: %s: unexpected mode %s', label, info.mode);
   endswitch
