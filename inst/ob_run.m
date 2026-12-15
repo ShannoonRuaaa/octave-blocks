@@ -1,13 +1,15 @@
-function result = ob_run (model, t, options = struct ())
+function [result, info] = ob_run (model, t, options = struct ())
   % Simulate a model and collect its outputs at the requested times.
   %
   %   result = ob_run (model, t, options)
   %   result = ob_run (model, t)
   %   result = ob_run (model)
+  %   [result, info] = ob_run (...)
   %
   % The run uses the same resumable scheduler exposed to host code
   % (ob_runtime_init, ob_runtime_step, ob_runtime_outputs), or, when
-  % options.accelerate asks for it, compiled C through ob_accelerate.
+  % options.accelerate asks for it, compiled C through ob_accelerate or a
+  % generated Octave loop with bit-identical results.
   %
   % Inputs:
   %   model    Octave Blocks model struct (blocks, edges, optional inputs).
@@ -25,6 +27,13 @@ function result = ob_run (model, t, options = struct ())
   %                     as compiled C (ob_accelerate) and raises an error if
   %                     that is impossible; 'auto' compiles when supported
   %                     and otherwise falls back to interpretation.
+  %                     'octave' (1.2.0, opt-in) runs the model in a
+  %                     generated, cached model-specific Octave function
+  %                     whose result is bit-identical to the interpreted
+  %                     run (no compiler); models outside its subset, or
+  %                     intervals it cannot take, are interpreted (see
+  %                     accelerate_fallback and RUNTIME.md).  Other values
+  %                     raise octave_blocks:InvalidOption.
   %     translate_functions  true lets accelerated runs compile simple user
   %                     Functions to C instead of calling Octave (false);
   %                     see ob_accelerate.  No effect on interpreted runs;
@@ -61,7 +70,18 @@ function result = ob_run (model, t, options = struct ())
   %     accelerate_fallback  Empty, or, after accelerate = 'auto' fell back
   %                          to interpretation, a struct with the
   %                          identifier and message of the accelerator
-  %                          error.
+  %                          error.  With accelerate = 'octave', empty when
+  %                          the generated loop ran every sample, otherwise
+  %                          identifier octave_blocks:accelerate_octave_unsupported
+  %                          (interpreted from the start) or
+  %                          octave_blocks:accelerate_octave_handoff (the
+  %                          interpreter took over at an output interval).
+  %   info    (optional) How the run was made: mode ('interpreted', 'c' or
+  %           'octave'), function (generated function or MEX name), reused
+  %           (session cache hit), defined (the generated function was
+  %           defined by this call), generate_time and run_time (seconds),
+  %           handoff (sample the interpreter took over at, or []) and
+  %           reason (why not all of the run was accelerated, or '').
   %   Read signals with ob_scope_data (numeric traces) or ob_signal_values
   %   (cell samples of any output port and hierarchy path).
   %
@@ -71,6 +91,8 @@ function result = ob_run (model, t, options = struct ())
   %
   %   options = struct ('solver', 'ode45', 'reltol', 1e-8, 'maxstep', 0.2);
   %   result = ob_run (ob_oscillator (), [0 0.5 4 10], options);
+  %
+  %   [result, info] = ob_run (ob_oscillator (), 0:0.01:20, struct ('accelerate', 'octave'));
   %
   % See also: ob_scope_data, ob_signal_values, ob_runtime_init,
   % ob_accelerate, ob_save_model.
@@ -82,7 +104,10 @@ function result = ob_run (model, t, options = struct ())
   endif
   t = double (t(:)');
   fallback = [];
-  if (! isequal (options.accelerate, false))
+  octave = ischar (options.accelerate) && strcmp (options.accelerate, 'octave');
+  info = struct ('mode', 'interpreted', 'function', '', 'reused', false, 'defined', false, ...
+                 'generate_time', 0, 'run_time', 0, 'handoff', [], 'reason', '');
+  if (! isequal (options.accelerate, false) && ! octave)
     % Compiled C through a cached MEX build (ob_accelerate).  'auto' falls
     % back to interpretation only when the model is outside the C subset, no
     % compiler is available, or a Transport Delay history outgrows every
@@ -91,7 +116,14 @@ function result = ob_run (model, t, options = struct ())
     % whether it was accelerated and, after a fallback, why not
     % (accelerated, accelerate_fallback), so nothing is substituted silently.
     try
-      result = ob_accelerate (model, t, options);
+      if (nargout > 1)
+        [result, built] = ob_accelerate (model, t, options);
+        info.mode = 'c'; info.function = built.mex; info.reused = built.reused_export;
+        info.generate_time = built.generate_time + built.compile_time;
+        info.run_time = built.run_time;
+      else
+        result = ob_accelerate (model, t, options);
+      endif
       return;
     catch err
       if (! strcmp (options.accelerate, 'auto') ...
@@ -101,20 +133,32 @@ function result = ob_run (model, t, options = struct ())
         rethrow (err);
       endif
       fallback = struct ('identifier', err.identifier, 'message', err.message);
+      info.reason = err.message;
     end_try_catch
   endif
-  runtime = ob_runtime_init (model, t(1), options);
-  values = cell (numel (t), numel (runtime.model.blocks));
-  values(1, :) = runtime.current;
+  if (octave)
+    % A generated Octave loop (private/ob_octave_codegen) runs the samples
+    % it supports with bit-identical results and hands back the context,
+    % the values so far and the sample to continue from (none, or a later
+    % one after a handoff, or the second when the model is unsupported).
+    [runtime, values, first, fresh, fallback, info] = ob_octave_codegen (model, t, options);
+  else
+    runtime = ob_runtime_init (model, t(1), options);
+    values = cell (numel (t), numel (runtime.model.blocks));
+    values(1, :) = runtime.current;
+    first = 2; fresh = false;
+  endif
   % ob_runtime_step's engine call, with this loop's guarantee that nothing
   % changes the context between steps: a step may then reuse the previous
   % output evaluation as its first RK4 stage, and the loop also passes back
   % an opaque memo of the step invariants (ob_runtime_engine advance).
-  fresh = false; memo = [];
-  for sample = 2:numel (t)
+  memo = [];
+  clock = tic ();
+  for sample = first:numel (t)
     [runtime, fresh, memo] = ob_runtime_engine ('owned-step', runtime, t(sample), fresh, memo);
     values(sample, :) = runtime.current;
   endfor
+  info.run_time += toc (clock);
   result = struct ('t', t(:), 'values', {values}, 'order', runtime.order, ...
                   'solver', options.solver, 'solver_options', options, ...
                   'integration_steps', runtime.integration_steps);
