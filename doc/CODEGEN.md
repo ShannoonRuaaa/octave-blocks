@@ -215,9 +215,12 @@ a digest of the model, options, times and how each Function name currently
 resolves (builtin or file), so a repeated run skips export and interpreted
 initialization (`info.reused_export`; `clear ob_accelerate` forgets them).
 Shadowing a C-mapped builtin with a user file, or removing that file, gives a
-new export. A remembered export fixes the output shapes of user Functions; if
-an edited function returns another shape, the export is regenerated once.
-Delete the cache directory to remove all builds.
+new export. With `translate_functions = true` the remembered exports are also
+keyed by the path and text of every user Function file and by how the
+builtins it calls resolve (see translated user Functions below). A
+remembered export fixes the output shapes of user Functions; if an edited
+function returns another shape, the export is regenerated once. Delete the
+cache directory to remove all builds.
 
 **Supported subset.**
 
@@ -228,6 +231,7 @@ Delete the cache directory to remove all builds.
 | Continuous states in sampled conditional hierarchies without events | typed `ob_codegen_conditional` | `rk4`, `ode45`, `ode15s` |
 | `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4`, `ode45`, `ode15s` |
 | Function blocks whose function has no C mapping (user `.m` functions, shadowed builtins), in flat models only | flat, through `ob_external_call` | `rk4`, `ode45`, `ode15s` |
+| One-assignment scalar user Functions with `translate_functions = true` ([translated](#accelerated-simulation)), in flat models only | flat, compiled to C | `rk4`, `ode45`, `ode15s` |
 
 Adaptive integration with `reltol`, `abstol` or `maxstep` of a class
 other than double (`ob_run` then runs Octave's `ode45` in that class), user
@@ -295,6 +299,79 @@ in a model that needs it is unsupported. An interrupt (Ctrl-C) inside the functi
 unwinds out of the MEX file; on the simulation-thread path the waiting
 thread then stays blocked, harmlessly, until Octave exits.
 
+**Translated user Functions (opt-in).** With the solver option
+`translate_functions = true` (default `false`; 1.2.0), an accelerated run
+compiles simple user Functions to C instead of calling Octave, which removes
+the per-call cost that dominates models such as Mackey-Glass:
+
+```octave
+[result, info] = ob_accelerate (model, t, struct ('translate_functions', true));
+info.translated_functions   % Function blocks computed in C
+info.external_functions     % Function blocks still evaluated by Octave
+```
+
+A Function block is translated when all of the following hold; otherwise it
+silently keeps the Octave call described above, so the option never makes a
+model fail to build:
+
+- its name resolves (as `ob_runtime_eval` resolves it: by name, from
+  `inst/private`) to a user `.m` file outside the package: not a builtin,
+  command-line, compiled (`.oct`, `.mex`), private, class or package
+  function;
+- the file's only code is the header with one output and at least one plain
+  input name (no `varargin`, `varargout`, `~` or defaults) and one
+  assignment `OUT = EXPR;` ending with a semicolon, optionally followed by
+  `end` or `endfunction`; comments, block comments and blank lines are
+  allowed, while subfunctions, `persistent`, `global`, control flow,
+  further statements, strings, transposes and `...` continuations are not;
+- `EXPR` uses only decimal literals (no imaginary, hexadecimal, binary or
+  `d` exponent forms), the input names (not indexed), binary `+ - * / .*
+  ./ ^ .^`, unary `-` and `+`, parentheses and calls of the builtins that
+  Function blocks map to C (the unary and binary names above, `min` and
+  `max` with two arguments) with matching arity, each of them the builtin
+  itself: not shadowed by a file on the path, by a `private` function next
+  to the user file, or by a `@double` method; `nargin`, `pi`, `Inf` and
+  other names are not translated;
+- the block has as many inputs as the function declares, and every input and
+  the output are 1x1 in the compiled model (checked in the export), so matrix
+  and element operators are the same operation.
+
+The C expression follows Octave's precedence and associativity
+(`oct-parse.yy`): `+ -` below `* / .* ./`, below unary minus and plus,
+below `^ .^`, every binary operator left-associative. So `-2^2` is -4,
+`2^3^2` is 64, `a/b/c` is `(a/b)/c` and `2^-1` is 0.5; a signed
+exponent followed by another power (`2^-1^2`) is not translated. The C is
+fully parenthesized in Octave's evaluation order, literals round-trip
+(`%.17g`), powers become `pow(a, b)` and calls use the mapped C
+functions. `ob_bench_mackey_term` (`y = 0.2 * z ./ (1 + z.^10);`) becomes
+`((0.20000000000000001 * ob_in[0]) / (1.0 + pow(ob_in[0], 10.0)))`.
+Arithmetic is the same IEEE double arithmetic, but the C library's `pow`,
+`exp`, `atan2` and other functions may round differently from Octave in
+the last bits, exactly as for builtin Function blocks mapped to C (the
+compiler may also evaluate `pow(x, 2.0)` as `x*x`). Generated code
+rejects nonfinite signals, so a translated Function that gives NaN, Inf or,
+in Octave, a complex value (a negative base with a non-integer power) stops
+the run with `OB_NONFINITE` (`octave_blocks:accelerate_runtime`, also
+under `'auto'`), like a mapped builtin, where the Octave call would have
+raised `octave_blocks:accelerate_unsupported` and let `'auto'` fall back.
+The interpreted initialization still runs as before (static result fields
+and Function output shapes). Each translated block's C carries a comment
+with the SHA-1 of the file's path and text, so the compiled file's key
+changes with them (an edit of a comment recompiles once), and the
+session's remembered exports are keyed by the same digests and by whether
+each translation succeeded, so editing, moving or shadowing a function, or
+shadowing a builtin it calls, is never served a stale translation.
+`test_ob_accelerate_translate` checks the Mackey-Glass term (bit-identical
+to the Octave call), the fallbacks, these keys and the precedence rules
+against Octave's own evaluation. The option applies to flat models only
+(user Functions remain unsupported in typed models), has no effect on interpreted runs or on standalone
+`ob_codegen` exports (which have no host, so user Functions remain
+`ob_codegen:Unsupported`), and is not exposed by the command API (`sim`,
+`set_param`) or the editor's settings dialog, which rebuild the options
+without it. `ob_save_model` writes it only when it is true. With the
+default `false` nothing is read or translated and the generated source,
+the build keys and the results are those of earlier releases.
+
 Transport Delay histories have a fixed compiled capacity (see below). If a
 run fills one (`OB_DELAY_OVERFLOW`), typically because delayed
 discontinuities keep multiplying through feedback, `ob_accelerate` rebuilds
@@ -312,7 +389,7 @@ the compiled model (`OB_NONFINITE`, `OB_DELAY_SEGMENTS`, `OB_STEP_FAILED`,
 whose C-mapped blocks produce complex or infinite values (`sqrt(-1)`,
 `log(0)`), which an interpreted run may pass to a Scope, fails when
 accelerated, also with `'auto'`. Only nonfinite results of user Functions
-fall back (see above).
+called in Octave fall back (see above), not those of translated ones.
 
 A fallback is never silent. Every `ob_run` result has `accelerated` (true
 when the compiled model produced it) and `accelerate_fallback`: empty, or,
@@ -321,7 +398,10 @@ after `'auto'` interpreted the model, a struct with the `identifier` and
 the fallback in `SimulationMetadata.ExecutionInfo`.
 
 `info` reports `mex`, `source`, `cache`, `cache_hit`, `reused_export`,
-`exporter` (`flat` or `typed`), `external_functions`, `generate_time`
+`exporter` (`flat` or `typed`), `external_functions` (the Function blocks
+still evaluated by Octave, one name per block), `translated_functions`
+(those compiled to C by `translate_functions`, one name per block; empty
+by default), `generate_time`
 (export and hashing), `compile_time` (mkoctfile on the first call, 1.3-1.5 s
 in the measurement below),
 `run_time` (the compiled simulation), `assemble_time`, `delay_capacity` and
@@ -405,6 +485,7 @@ check, and on any identifier missing from this table or from
 | `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
 | `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
+| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1 (`ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`; 1.2.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 

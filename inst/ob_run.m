@@ -25,6 +25,11 @@ function result = ob_run (model, t, options = struct ())
   %                     as compiled C (ob_accelerate) and raises an error if
   %                     that is impossible; 'auto' compiles when supported
   %                     and otherwise falls back to interpretation.
+  %     translate_functions  true lets accelerated runs compile simple user
+  %                     Functions to C instead of calling Octave (false);
+  %                     see ob_accelerate.  No effect on interpreted runs;
+  %                     anything but a scalar 0 or 1 raises
+  %                     octave_blocks:InvalidOption.
   %
   % Outputs:
   %   result  Struct with these fields:
@@ -33,7 +38,7 @@ function result = ob_run (model, t, options = struct ())
   %                          output of each root block at each time.
   %     order                Execution order of the compiled (flat) blocks.
   %     solver               Name of the solver used.
-  %     solver_options       Normalized options struct (all six fields).
+  %     solver_options       Normalized options struct (all seven fields).
   %     integration_steps    Integration intervals taken, summed across
   %                          solver restarts.
   %     flat_values          Cell array of every compiled block's first

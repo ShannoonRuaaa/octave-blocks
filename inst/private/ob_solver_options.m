@@ -6,8 +6,11 @@ function options = ob_solver_options (input = struct ())
   % accelerate: false (interpreted), true (compiled C through ob_accelerate;
   % an error if the model is outside the C subset) or 'auto' (compiled when
   % supported, otherwise interpreted).  See CODEGEN.md.
+  % translate_functions (1.2.0, opt-in): true lets accelerated runs compile
+  % simple user Functions to C instead of calling Octave (ob_accelerate).
+  % It comes last, so the fields of earlier releases keep their order.
   options = struct ("solver", "rk4", "reltol", 1e-6, "abstol", 1e-9, "maxstep", Inf, ...
-                    'zero_crossings', false, 'accelerate', false);
+                    'zero_crossings', false, 'accelerate', false, 'translate_functions', false);
   fields = fieldnames (input);
   for k = 1:numel (fields)
     name = fields{k};
@@ -43,4 +46,10 @@ function options = ob_solver_options (input = struct ())
   else
     error ("ob_solver_options: accelerate must be false, true, or 'auto'");
   endif
+  value = options.translate_functions;
+  if ((! islogical (value) && ! isnumeric (value)) || ! isreal (value) || ! isscalar (value) ...
+      || ! any (value == [0 1]))
+    error ('octave_blocks:InvalidOption', 'ob_solver_options: translate_functions must be a scalar 0 or 1');
+  endif
+  options.translate_functions = logical (value);
 endfunction

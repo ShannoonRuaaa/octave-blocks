@@ -48,6 +48,17 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 source does not compile without that host function
   %   event_inventory true adds info.event_inventory, the typed exporter's
   %                 event guard inventory (default false)
+  %   function_translations struct array (id, expression, inputs, note) of
+  %                 external_shapes blocks that ob_accelerate translated to a
+  %                 C expression of ob_in[0..inputs-1] (translate_functions;
+  %                 flat exports only, default none); a block whose inputs
+  %                 and output are all 1x1 in the export is computed by that
+  %                 expression, with note as a C comment, instead of
+  %                 ob_external_call, and others keep the call.  When it is
+  %                 nonempty, info.translated_functions lists the flat ids
+  %                 translated.  The solver option translate_functions has no
+  %                 effect on ob_codegen itself: a standalone export has no
+  %                 host, so user Functions stay ob_codegen:Unsupported.
   %
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
@@ -107,6 +118,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (n == 0), error ('ob_codegen:EmptyModel', "ob_codegen: add at least one block before export"); endif
   sources_by_block = ob_c_adjacency (n, edges);
   [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources_by_block, external);
+  [external, translated] = split_translations (build.function_translations, external, shapes, sources_by_block);
   sizes = cellfun (@prod, shapes);
   offsets = cumsum ([0 sizes(1:end-1)]);
   state_offsets = zeros (1, n); state_size = 0;
@@ -303,6 +315,17 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         add (sprintf ('  ob_multiply(v + %d, %s, %d, %d, v + %d, %d, %d);', ...
                       o, a, ashape(1), ashape(2), offsets(bsource), bshape(1), bshape(2)));
       case {'Sum', 'Function'}
+        slot = find (translated.ids == id, 1);
+        if (! isempty (slot))
+          % A user Function translated to C by ob_accelerate (scalar inputs
+          % and output; see split_translations).
+          add ('  {', ['    /* ' translated.notes{slot} ' */'], ...
+               sprintf ('    const double ob_in[%d] = {%s};', numel (sources), ...
+                        strjoin (arrayfun (@(s) sprintf ('v[%d]', offsets(s)), sources, 'uniformoutput', false), ', ')));
+          if (isempty (strfind (translated.expressions{slot}, 'ob_in['))), add ('    (void)ob_in;'); endif
+          add (sprintf ('    v[%d] = %s;', o, translated.expressions{slot}), '  }');
+          continue;
+        endif
         host = find (external.ids == id, 1);
         if (! isempty (host))
           % No C mapping: the host evaluates the Octave function (accelerated
@@ -555,6 +578,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'continuous_state_count', sum(sizes(continuous)), ...
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
+  if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -591,7 +615,7 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', [], 'event_inventory', false);
+                     'external_shapes', [], 'event_inventory', false, 'function_translations', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
@@ -649,6 +673,43 @@ function external = build_externals (shapes, flat, types)
     external.ids(end+1) = item.id;
     external.shapes{end+1} = double (item.shape);
   endfor
+endfunction
+
+function [external, translated] = split_translations (translations, external, shapes, sources)
+  % Blocks of build.function_translations whose inputs and output are all
+  % 1x1 in this export leave the ob_external_call list (external, whose
+  % remaining order is the host's call order) for translated; any other
+  % block keeps calling the host, silently.
+  translated = struct ('ids', zeros (1, 0), 'expressions', {{}}, 'notes', {{}});
+  if (isempty (translations)), return; endif
+  if (! isstruct (translations) || ! all (isfield (translations, {'id', 'expression', 'inputs', 'note'})))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: function_translations must be a struct array with id, expression, inputs and note');
+  endif
+  keep = true (1, numel (external.ids));
+  for item = reshape (translations, 1, [])
+    host = [];
+    if (isnumeric (item.id) && isscalar (item.id)), host = find (external.ids == item.id, 1); endif
+    if (isempty (host) || any (translated.ids == item.id) ...
+        || ! isnumeric (item.inputs) || ! isscalar (item.inputs) || item.inputs < 1 ...
+        || item.inputs != numel (sources{item.id}) ...
+        || ! ischar (item.expression) || rows (item.expression) != 1 || isempty (item.expression) ...
+        || any (item.expression < 32) ...
+        || ! ischar (item.note) || rows (item.note) != 1 || any (item.note < 32) ...
+        || ! isempty (strfind (item.note, '*/')))
+      error ('ob_codegen:InvalidOption', ['ob_codegen: function_translations entries must name ' ...
+             'external_shapes blocks once, with their input count, a C expression and a comment']);
+    endif
+    if (! isequal (external.shapes{host}, [1 1]) ...
+        || ! all (cellfun (@(shape) isequal (shape, [1 1]), shapes(sources{item.id}))))
+      continue;
+    endif
+    keep(host) = false;
+    translated.ids(end+1) = item.id;
+    translated.expressions{end+1} = item.expression;
+    translated.notes{end+1} = item.note;
+  endfor
+  external.ids = external.ids(keep);
+  external.shapes = external.shapes(keep);
 endfunction
 
 function d = delay_info (delays, parameters, shapes, sources, offsets, flat, ...

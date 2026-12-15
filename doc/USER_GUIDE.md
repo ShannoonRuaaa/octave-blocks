@@ -245,6 +245,22 @@ and shapes as an interpreted run. In the command API, `SimulationMode`
 diagnostics are described in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
 and below.
 
+A Function block that calls your own `.m` file is evaluated by Octave at
+every call, which dominates the run time of models such as Mackey-Glass.
+The opt-in option `translate_functions` compiles such a function to C when
+its file holds a single scalar assignment (`y = 0.2 * z ./ (1 + z.^10);`)
+using arithmetic, powers and the math builtins that Function blocks support;
+any other function keeps the Octave call. Results may differ from Octave in
+the last bits, as for builtin Functions:
+
+```octave
+[result, info] = ob_accelerate (model, t, struct ('translate_functions', true));
+info.translated_functions   % Functions compiled to C
+```
+
+The rules are in [CODEGEN.md](CODEGEN.md#accelerated-simulation) (translated
+user Functions).
+
 ## Upgrade and uninstall
 
 **Upgrade.** Install the new release over the old one; `pkg install`
@@ -394,8 +410,8 @@ export rejects algebraic loops. See [ALGEBRAIC.md](ALGEBRAIC.md) and try
 ### Solvers
 
 Supported solver options are `solver` (`rk4` by default), `reltol` (1e-6),
-`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false) and `accelerate`
-(false). Tolerances must be positive finite scalars; `maxstep` may also be
+`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false), `accelerate`
+(false) and `translate_functions` (false; see [the accelerator](#the-accelerator)). Tolerances must be positive finite scalars; `maxstep` may also be
 Inf. Tolerances apply to adaptive solvers. Maximum step also bounds
 zero-crossing search segments, including event-enabled RK4. RK4 subdivides
 output intervals at scheduled discrete hits and known source transitions.

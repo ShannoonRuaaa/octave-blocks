@@ -18,7 +18,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %            vector.
   %   options  Optional solver settings struct, the same fields as for
   %            ob_run (solver, reltol, abstol, maxstep, zero_crossings,
-  %            accelerate); this function always compiles.
+  %            accelerate, translate_functions); this function always
+  %            compiles.  translate_functions = true (default false)
+  %            compiles simple user Functions to C (see below).
   %   retries  Internal: capacity regenerations allowed (default 8, below).
   %
   % Outputs:
@@ -61,13 +63,34 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % are keyed also by how each Function name resolves (a builtin shadowed by
   % a user file is then called in Octave).
   %
+  % Translated user Functions (opt-in, options.translate_functions = true,
+  % flat models only): a Function block whose name resolves to a user .m
+  % file outside the package (not a builtin, private, class or package
+  % function) whose only code is one assignment 'OUT = EXPR;' is compiled
+  % to C instead of calling Octave, when EXPR uses only decimal numbers,
+  % the inputs, + - * / .* ./ ^ .^, unary - and +, parentheses and the
+  % builtins that Function blocks map to C (unshadowed, with matching
+  % arity), and every input and the output are 1x1 in the compiled model.
+  % Octave's precedence is kept (-2^2 is -4, 2^3^2 is 64) and powers become
+  % C pow, so results may differ from Octave in the last bits, as for
+  % builtin Functions mapped to C; a NaN, Inf or complex result stops the
+  % run with octave_blocks:accelerate_runtime (OB_NONFINITE), also under
+  % accelerate='auto'.  Anything else silently keeps the Octave call.  The
+  % remembered exports and the compiled file are keyed by the path and text
+  % of each translated file and by how the builtins it calls resolve, so an
+  % edited or newly shadowed function is never served stale.  The default
+  % (false) builds and runs exactly as without the option.
+  %
   % info reports mex (function name), source, cache, cache_hit, reused_export
   % (the export was reused from this session, skipping regeneration),
-  % exporter ('flat' or 'typed'), external_functions (names evaluated by
-  % Octave), generate_time (export and hashing), compile_time (mkoctfile, 0
-  % when cached), run_time (the compiled simulation), assemble_time (result
-  % struct), delay_capacity (history samples per Transport Delay) and
-  % capacity_retries (regenerations after OB_DELAY_OVERFLOW in this call).
+  % exporter ('flat' or 'typed'), external_functions (names of the Function
+  % blocks still evaluated by Octave, one per block), translated_functions
+  % (names of the Function blocks compiled to C by translate_functions, one
+  % per block; empty by default), generate_time (export and hashing),
+  % compile_time (mkoctfile, 0 when cached), run_time (the compiled
+  % simulation), assemble_time (result struct), delay_capacity (history
+  % samples per Transport Delay) and capacity_retries (regenerations after
+  % OB_DELAY_OVERFLOW in this call).
   %
   % The cache directory is $OB_ACCELERATOR_CACHE when set, otherwise
   % %LOCALAPPDATA%\octave-blocks\accelerator\<version>-<platform> on Windows
@@ -97,10 +120,14 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   cache = cache_directory ();
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', '', 'external_functions', {{}}, ...
-                 'generate_time', 0, 'compile_time', 0, ...
+                 'translated_functions', {{}}, 'generate_time', 0, 'compile_time', 0, ...
                  'run_time', 0, 'assemble_time', 0, 'delay_capacity', [], 'capacity_retries', 0);
   clock = tic ();
-  fingerprint = export_fingerprint (model, options, t, cache);
+  % User Function files that translate_functions may compile to C (none
+  % when the option is off), read again on every call: their paths, texts
+  % and translations are part of the export key.
+  translations = function_translations (model, options);
+  fingerprint = export_fingerprint (model, options, t, cache, translations);
   entry = [];
   % known: the memo entry's binary was just found, so the first pass of the
   % loop below need not look it up again.
@@ -111,7 +138,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   if (isempty (entry))
-    plan = require_subset (model, options);
+    plan = require_subset (model, options, translations);
     entry = generate (model, options, t, cache, 1, plan, []);
   else
     info.reused_export = true;
@@ -120,7 +147,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
 
   while (true)
     info.mex = entry.name; info.source = entry.source; info.delay_capacity = entry.delay_capacity;
-    info.exporter = entry.plan.exporter; info.external_functions = entry.plan.names;
+    info.exporter = entry.plan.exporter; info.external_functions = entry.calls.names;
+    info.translated_functions = entry.translated;
     clock = tic ();
     cache_hit = known || exist (entry.binary, 'file') != 0;
     known = false;
@@ -139,7 +167,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     inputs = {t};
     % The private helper is reachable from here; the MEX file calls it
     % through this handle.
-    if (! isempty (entry.plan.names)), inputs{2} = @ob_accelerate_call; endif
+    if (! isempty (entry.calls.names)), inputs{2} = @ob_accelerate_call; endif
     try
       [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
     catch err
@@ -159,7 +187,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       recent(strcmp (recent, fingerprint)) = [];
       clock = tic ();
       entry = generate (model, options, t, cache, entry.capacity_scale, ...
-                        require_subset (model, options), []);
+                        require_subset (model, options, translations), []);
       info.reused_export = false;
       info.generate_time += toc (clock);
       continue;
@@ -186,7 +214,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   elseif (status == 9 || status == 10)
     % OB_EXTERNAL_SHAPE, OB_EXTERNAL_NONFINITE: the compiled model cannot
     % hold the new value, but ob_run can; 'auto' falls back to it.
-    unsupported ('Function ''%s'' %s (at t = %.17g, sample %d)', entry.plan.names{call}, ...
+    unsupported ('Function ''%s'' %s (at t = %.17g, sample %d)', entry.calls.names{call}, ...
                  message, t(max (1, failed)), failed);
   elseif (status != 0)
     error ('octave_blocks:accelerate_runtime', ...
@@ -253,6 +281,19 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
       build.external_shapes(end+1) = struct ('id', id, 'shape', size (value));
     endfor
   endif
+  if (! isempty (plan.translations))
+    % Candidates for C translation (translate_functions).  They stay in
+    % external_shapes: ob_codegen translates a block only when its inputs and
+    % output are 1x1 in the compiled model, and otherwise keeps the Octave
+    % call.  The note puts the digest of the file's path and text into the
+    % source, and so into the compiled file's key.
+    notes = arrayfun (@(item) sprintf ('%s: translated from its Octave file, sha1 %s', ...
+                                       item.name, item.digest), ...
+                      plan.translations, 'uniformoutput', false);
+    build.function_translations = struct ('id', {plan.translations.id}, ...
+                                          'expression', {plan.translations.expression}, ...
+                                          'inputs', {plan.translations.inputs}, 'note', notes);
+  endif
   scratch = [tempname(cache, 'ob_gen_') '.c'];
   unwind_protect
     try
@@ -282,7 +323,13 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
       endif
     endif
   endif
-  gateway = ob_accelerate_gateway (! isempty (plan.ids), events);
+  % Function blocks that still call Octave through ob_external_call (the
+  % export's call index k is the k-th of them), and those compiled to C.
+  translated = zeros (1, 0);
+  if (isfield (generated, 'translated_functions')), translated = generated.translated_functions; endif
+  called = ! ismember (plan.ids, translated);
+  calls = struct ('ids', plan.ids(called), 'names', {plan.names(called)});
+  gateway = ob_accelerate_gateway (! isempty (calls.ids), events);
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() 'ob-accelerate-v3']);
   name = ['ob_accel_' key(1:32)];
@@ -292,7 +339,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
                   'delay_shortest', delay_shortest (source), 'capacity_scale', scale, ...
                   'generated', struct ('shapes', {generated.shapes}, 'offsets', generated.offsets, ...
                                        'sample_times', generated.sample_times), ...
-                  'plan', plan, 'statics', statics, 'events', events, 'guards', guards);
+                  'plan', plan, 'calls', calls, 'translated', {plan.names(! called)}, ...
+                  'statics', statics, 'events', events, 'guards', guards);
 endfunction
 
 function source = hide_export_symbols (source, link_flags)
@@ -428,13 +476,17 @@ function capacity_error (t, failed, capacity, retries, detail)
          t(max (1, failed)), failed, capacity_text (capacity), retries, detail);
 endfunction
 
-function key = export_fingerprint (model, options, t, cache)
+function key = export_fingerprint (model, options, t, cache, translations)
   % Byte-exact digest of the export inputs through Octave's binary format.
   % That format records whether a string was single- or double-quoted, so
   % the normalized solver name is hashed as character codes ('rk4' and the
   % default "rk4" are the same setting).
   options.accelerate = true;
   options.solver = double (options.solver);
+  % With translate_functions off the digest covers exactly what it did
+  % before the option existed.
+  translate = options.translate_functions;
+  if (! translate), options = rmfield (options, 'translate_functions'); endif
   % How each Function name resolves now: whether a builtin is shadowed
   % decides between C math and an Octave call (ob_c_function), so an export
   % made before a user file appeared (or disappeared) is not reused.
@@ -445,6 +497,12 @@ function key = export_fingerprint (model, options, t, cache)
   endfor
   data = struct ('model', model, 'options', options, 't', t, 'cache', cache, ...
                  'functions', {[names; resolution]}, 'version', 'ob-accelerate-v2');
+  if (translate)
+    % Path, text digest and translation (or the reason there is none) of
+    % every user Function file, so an edit, a move, or a builtin it calls
+    % becoming shadowed gives a new export.
+    data.translations = translations;
+  endif
   file = [tempname() '.ob-fingerprint'];
   unwind_protect
     save ('-binary', file, 'data');
@@ -476,6 +534,33 @@ function names = function_names (model)
   endfor
 endfunction
 
+function translations = function_translations (model, options)
+  % For translate_functions: each Function name's user file (path, text
+  % digest) and its C translation, or why there is none.  Empty when the
+  % option is off, so that nothing is read.
+  translations = struct ('name', {}, 'file', {}, 'digest', {}, 'ok', {}, 'reason', {}, ...
+                         'expression', {}, 'inputs', {});
+  if (! options.translate_functions), return; endif
+  names = reshape (unique (function_names (model)), 1, []);
+  for k = 1:numel (names)
+    [file, reason] = ob_function_source (names{k});
+    digest = '';
+    translation = struct ('ok', false, 'reason', reason, 'expression', '', 'inputs', 0);
+    if (! isempty (file))
+      try
+        text = fileread (file);
+        digest = hash ('sha1', [file char(10) text]);
+        translation = ob_function_translate (names{k}, file, text);
+      catch err
+        translation.reason = ['cannot read the file: ' err.message];
+      end_try_catch
+    endif
+    translations(end+1) = struct ('name', names{k}, 'file', file, 'digest', digest, ...
+                                  'ok', translation.ok, 'reason', translation.reason, ...
+                                  'expression', translation.expression, 'inputs', translation.inputs);
+  endfor
+endfunction
+
 function file = function_file (name)
   try
     file = functions (str2func (name)).file;
@@ -492,9 +577,11 @@ function yes = same_folder (folders, folder)
   endif
 endfunction
 
-function plan = require_subset (model, options)
+function plan = require_subset (model, options, translations)
   % Reject what the exporters or this gateway do not cover before
-  % generating or compiling anything, and choose the exporter.
+  % generating or compiling anything, and choose the exporter.  translations
+  % (function_translations) marks the Functions without a C mapping that
+  % translate_functions may compile to C (plan.translations).
   if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
@@ -506,7 +593,9 @@ function plan = require_subset (model, options)
   endif
   typed = any (ismember (types, {'Conditional Subsystem', 'Multiple Function', 'Function Output'})) ...
           || ob_has_continuous_control (model) || options.zero_crossings;
-  plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
+  plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}, ...
+                 'translations', struct ('id', {}, 'name', {}, 'expression', {}, ...
+                                         'inputs', {}, 'digest', {}));
   if (typed)
     plan.exporter = 'typed';
     return;
@@ -529,6 +618,13 @@ function plan = require_subset (model, options)
       endif
       plan.ids(end+1) = id;
       plan.names{end+1} = name;
+      % A translation whose declared inputs match the block's.
+      k = find (strcmp ({translations.name}, name), 1);
+      if (! isempty (k) && translations(k).ok && translations(k).inputs == counts(id))
+        plan.translations(end+1) = struct ('id', id, 'name', name, ...
+                                           'expression', translations(k).expression, ...
+                                           'inputs', counts(id), 'digest', translations(k).digest);
+      endif
     end_try_catch
   endfor
 endfunction
@@ -638,7 +734,7 @@ function text = status_text (status, entry, options, message, call)
       text = sprintf (['%s failed to reach the end of an integration segment with finite ' ...
                        'states (OB_STEP_FAILED)'], options.solver);
     case 8
-      text = sprintf ('Function ''%s'' failed (OB_EXTERNAL_ERROR): %s', entry.plan.names{call}, message);
+      text = sprintf ('Function ''%s'' failed (OB_EXTERNAL_ERROR): %s', entry.calls.names{call}, message);
     case -1, text = 'out of memory or no worker thread';
     otherwise, text = sprintf ('error code %d', status);
   endswitch

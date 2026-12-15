@@ -52,7 +52,7 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `flat_values` | cell array of every compiled (flattened) block's first output, one row per time |
 | `order` | execution order of the compiled blocks |
 | `solver` | name of the solver used |
-| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate`) |
+| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate`, `translate_functions`; the last is new in 1.2.0, opt-in, default false) |
 | `integration_steps` | integration intervals, summed across solver restarts |
 | `signal_map` | struct array mapping hierarchy paths to `flat_values` columns |
 | `block_paths` | hierarchy path of each compiled block |
@@ -253,6 +253,7 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_unavailable` | Compiler, build, cache or MEX loading is unavailable. |
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
+| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1 (1.2.0). |
 | `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
 | `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen` or `ob_accelerate` compiles an unprotected Rate Transition subsystem that feeds an Integrator or continuous arithmetic but whose block list or wiring differs from what `ob_rate_transition` built, or whose internal hold has no positive output clock (1.1.0). |
 | `ob_multiport_switch:InvalidIndices` | `ob_multiport_switch` `indices` are invalid for `'Specify indices'`, or given with a contiguous order (1.1.0). |
