@@ -16,6 +16,16 @@ function [value, fresh, memo] = ob_runtime_engine (action, varargin)
       [value, fresh, memo] = advance (varargin{:});
     case 'init'
       value = initialize (varargin{:});
+    case 'init-static'
+      % 'init' (model, start_time, options) in two parts, for
+      % ob_octave_codegen: 'init-static' is everything before the first
+      % hit (compile, order, plan, states, clocks), which depends only on
+      % its three arguments and calls no Function block, and 'init-hit'
+      % (context) is that first hit, exactly as initialize ends a root
+      % context.  'init-hit' ('init-static' (m, t, o)) equals 'init' (m, t, o).
+      value = initialize (varargin{1:3}, [], false, true, struct (), [], false);
+    case 'init-hit'
+      value = process_hits (varargin{1}, varargin{1}.time, true, [], struct ());
     case 'outputs'
       validate_context (varargin{1});
       value = outputs (varargin{:});
@@ -40,7 +50,8 @@ function [value, fresh, memo] = ob_runtime_engine (action, varargin)
   endswitch
 endfunction
 
-function runtime = initialize (model, start_time, options, origin = [], embedded = false, major = true, events = struct (), reset_source = [])
+function runtime = initialize (model, start_time, options, origin = [], embedded = false, major = true, events = struct (), reset_source = [], first_hit = true)
+  % FIRST_HIT false ('init-static') returns before the first hit.
   if (! valid_time (start_time))
     error ('ob_runtime_init: start_time must be a finite real numeric scalar');
   endif
@@ -139,6 +150,7 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
   if (!isempty(reset_source))
     runtime = ob_restore_reset_children (runtime, reset_source, ob_is_resettable_mode (ob_execution_mode (model)));
   endif
+  if (! first_hit), return; endif
   runtime = process_hits (runtime, runtime.time, major, [], events);
   if (embedded), runtime.major_current = runtime.current; endif
 endfunction
