@@ -140,6 +140,45 @@ For new or changed behavior:
    Simulink agreement. C and Octave agreeing shows that two implementations
    agree, not that they match Simulink.
 
+## Rerun the live Simulink comparison
+
+The "Simulink accuracy" workflow reruns every producer in live MATLAB and
+compares Octave Blocks against the fresh files
+([REFERENCE_EVIDENCE.md](doc/REFERENCE_EVIDENCE.md#live-simulink-ci)). To
+repeat its steps locally:
+
+1. In MATLAB with Simulink, write fresh references into a new folder. The
+   scratch folder receives `slprj/` and compiled code:
+
+   ```matlab
+   addpath ('tests/reference');
+   run_reference_producers ('/abs/path/live', '/abs/path/scratch');
+   run_reference_producers ('/abs/path/live', '/abs/path/scratch', 'reference_ob_dde reference_ob_analysis');
+   ```
+
+2. In Octave, compare them with the recorded files. This writes `drift.md`
+   and `drift.json`, and `r.ok` is false on DRIFT or MISSING:
+
+   ```octave
+   ob_setup ('tests');
+   r = ob_reference_drift ('tests/reference', '/abs/path/live', '/abs/path/drift', 'auto');
+   ```
+
+3. On Linux, run the reference stages against the recorded files, or
+   against the fresh ones:
+
+   ```bash
+   bash tests/run-reference-accuracy.sh REPO OUT          # recorded references
+   bash tests/run-reference-accuracy.sh REPO OUT REFDIR   # fresh references
+   ```
+
+   The script uses `OB_REFERENCE_DIR`, which a single suite also honours:
+   set it to a folder of reference JSON before starting Octave.
+
+The policy does not change: reference JSON comes only from its producer run
+in licensed MATLAB. Workflow artifacts and local reruns are evidence, not
+committed references.
+
 ## Good first contributions
 
 - **Documentation and examples.** Fix whatever confused you.

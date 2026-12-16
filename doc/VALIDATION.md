@@ -8,6 +8,74 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Live Simulink accuracy check
+
+The "Simulink accuracy" workflow
+([simulink-accuracy.yml](../.github/workflows/simulink-accuracy.yml);
+details in [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-ci))
+installs MATLAB R2026b Update 1 with Simulink on a GitHub-hosted Linux
+runner and reruns every reference producer. It then checks three things:
+
+- `reference-drift`: whether the fresh files still match the recorded ones
+  (exact on the same OS and release; otherwise within the drift tolerances
+  in REFERENCE_EVIDENCE.md).
+- `octave-fresh`: whether Octave Blocks passes every reference stage against
+  the fresh files, through the opt-in `OB_REFERENCE_DIR` override.
+- `octave-recorded`: whether it passes the same stages against the recorded
+  files, which needs no MATLAB.
+
+Package behaviour does not change. A difference the check finds is recorded
+as a documented difference; it is not fixed silently. The suites apply this
+tolerance policy, and new cases follow it:
+
+| Case type | Tolerance |
+| --- | --- |
+| Algebraic, discrete or routing | Exact, with NaN-equality and signbit |
+| ode4 with identical stepping | 1e-12 absolute |
+| Step or reset inside an RK4 step | Documented difference, asserted where the traces differ |
+| ode45/ode15s at RelTol 1e-8..1e-10 | <= 2e-7, or max(10*RelTol*abs(y), 10*AbsTol) |
+| Located crossing times | 1e-9 |
+| Stiff ode15s (NDF vs IDA BDF) | 1e-6 relative |
+| Chaotic cases | Only before divergence (the suites' pending tables) |
+| Default-settings cases | 1e-3 relative |
+| Timings | Never gated |
+
+**Not a required check yet.** It depends on MathWorks' hosted installer and
+licensing service and a download of several gigabytes, so an outage outside
+the project would block merges. The tolerances between the Windows-recorded
+files and the Linux runner are unproven until several runs have passed. Its
+`paths` filters would leave a required check waiting as "expected" on pull
+requests that skip it. Fork pull requests need maintainer approval before
+they run. Revisit after 4 consecutive green weekly runs plus green pull
+request runs. Then make only `octave-fresh` required, after removing the
+`paths` filters or adding a job that reports success when the check is
+skipped.
+
+Local checks of the plumbing on 2026-12-16 (Octave 11.3.0):
+
+- `test_ob_reference_tools`, `test_ob_docs` and `test_ob_error_identifiers`
+  pass on Windows.
+- With `OB_REFERENCE_DIR` pointing at a copy of `tests/reference`,
+  `test_ob_delay_matlab`, `test_ob_matlab_numeric` and
+  `test_ob_simulink_api_reference` (199 checks) pass. After one dde23
+  value in the copy is changed by 1, `test_ob_delay_matlab` fails. With
+  the variable unset it passes again.
+- In WSL (Ubuntu 26.04, Octave 11.3.0 with SUNDIALS),
+  `run-reference-accuracy.sh` passed all 10 stages against the recorded
+  references and again against a full overlay copy. `environment.txt`
+  showed `OB_REFERENCE_DIR`. The slowest stage, `c-combined`, took about
+  3.5 minutes, and each run took about 3.5 minutes on 16 cores.
+- `ob_reference_drift` on the full recorded set took about 3 s. It found
+  an identical copy identical in exact mode. On a perturbed copy marked as
+  Linux it chose tolerant mode and reported:
+  - a timing change as identical;
+  - a 1e-9 relative change in a variable-step case as within tolerance;
+  - a changed fixed-step value and a flipped `ok` flag as DRIFT;
+  - a deleted file as MISSING.
+- The live MATLAB run on the maintainer's desktop stopped at the MathWorks
+  sign-in window before running any producer, so the first live comparison
+  is the workflow's first pull request run.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development

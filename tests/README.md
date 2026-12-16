@@ -47,6 +47,27 @@ where compiled MEX files cannot load, such as under Windows Smart App
 Control). The suite prints each skipped case and counts fewer checks; a full
 gate run must leave the variable unset.
 
+Set `OB_REFERENCE_DIR` to a folder of reference JSON to make every suite that
+resolves its reference through `ob_test_reference` read that folder instead
+of `reference/`. The value is made absolute, and a file missing from the
+folder fails in the suite that reads it. `run-tests-linux.sh` writes the
+value to `environment.txt` and `Run-Tests.ps1` records it as
+`ReferenceDirectory` in its manifest. Release gates leave it unset. The
+"Simulink accuracy" workflow
+([REFERENCE_EVIDENCE.md](../doc/REFERENCE_EVIDENCE.md#live-simulink-ci))
+uses these files:
+
+- `reference/run_reference_producers.m` (MATLAB only) reruns every producer
+  into a folder and writes `run-manifest.json`.
+- `ob_reference_drift.m` compares those files with `reference/` and writes
+  `drift.md` and `drift.json`.
+- `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read
+  reference JSON, through `run-tests-linux.sh`, against the recorded files
+  or against an overlay of fresh ones (`OUTDIR/overlay.txt`).
+
+`test_ob_reference_tools` (in `audit`) checks the override and the drift
+classifications without MATLAB.
+
 ## Contributor quick check
 
 `ob_quick_check` runs headless suites in one Octave process on any

@@ -137,6 +137,83 @@ The following results describe the 2026-11-22 gate.
 Only the recorded scenarios are covered; see
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) for the remaining evidence gaps.
 
+## Live Simulink CI
+
+The workflow
+[simulink-accuracy.yml](../.github/workflows/simulink-accuracy.yml)
+("Simulink accuracy") reruns the producers above in live MATLAB and Simulink
+and checks Octave Blocks against both the fresh and the recorded files. It
+runs on pull requests to `main` and pushes to `main` that touch `inst/`,
+`tests/`, `tools/`, `ob_setup.m` or the workflow itself, weekly (Monday
+04:23 UTC), and by hand (Actions tab, inputs `release`, default `R2026bU1`,
+and `producers`, default all). It is not a required check; see
+[VALIDATION.md](VALIDATION.md#live-simulink-accuracy-check).
+
+| Job | What it does |
+| --- | --- |
+| `simulink-producers` | Installs MATLAB R2026b Update 1 with Simulink only (`matlab-actions/setup-matlab`, `ubuntu-24.04`) and runs [run_reference_producers.m](../tests/reference/run_reference_producers.m) through `matlab-actions/run-command`, which licenses MATLAB for a public repository. Every producer writes its file into `live/`, from a scratch working folder that holds `slprj/` and compiled code. `live/run-manifest.json` records the MATLAB and Simulink versions, the computer, the selected C compiler, the commit and, per producer, the file, success, wall time and error message. The job fails when a producer throws. The folder is uploaded as the artifact `simulink-live-references`. |
+| `reference-drift` | Compares `live/` with `tests/reference/` using [ob_reference_drift.m](../tests/ob_reference_drift.m) and writes `drift.md` to the job summary (artifact `reference-drift`). |
+| `octave-recorded` | Runs [run-reference-accuracy.sh](../tests/run-reference-accuracy.sh) against the recorded references. It needs no MATLAB, so it runs even when MathWorks' service is down. |
+| `octave-fresh` | Runs the same stages against the fresh references: an overlay of `live/*.json` on a copy of `tests/reference/*.json`, selected through `OB_REFERENCE_DIR`; `overlay.txt` names the files that are fresh and the ones that fell back to the recorded copy. |
+
+The Octave jobs run the stages that read reference JSON: `systems`, `api`,
+`builders`, `reference-conditional`, `reference-extended`,
+`reference-benchmarks`, `events`, `c-combined`, `c-codegen` and `c-event`.
+They use [run-tests-linux.sh](../tests/run-tests-linux.sh) in the Octave
+container of the release preparation checks, with `OB_REQUIRE_IDA=1`.
+`environment.txt` records `OB_REFERENCE_DIR`. A suite that passes against the
+recorded file and fails against the fresh one means Simulink's answer
+changed (new release, other platform) or a producer is not reproducible;
+the drift table shows which.
+
+Drift statuses, per recorded file:
+
+| Status | Meaning | Fails the job |
+| --- | --- | --- |
+| identical | Every compared value is equal (NaN equal to NaN). | no |
+| within-tolerance | Numeric values differ, all within the tolerance below. | no |
+| DRIFT | A key set, array size, class, logical value, `ok` flag or string differs, or a number differs by more than its tolerance. The first 25 differing paths are listed with both values, for example `cases.delay_s1_ode4.y(12)`. | yes |
+| MISSING | The producer ran but its file is absent. | yes |
+| not-run | Absent, and `run-manifest.json` shows its producer was not selected. | no |
+| extra | Only in the fresh folder. | no |
+| environment-only | `matlab-environment.json`: its values are reported for both sides. | no |
+
+Mode `auto` compares exactly when both folders were recorded by the same
+MATLAB version on the same computer type, and with tolerances otherwise.
+The recorded files come from Windows (`PCWIN64`), so the Linux CI run is
+tolerant. Volatile fields are never compared, but their presence is: keys
+named `seconds` or ending in `seconds`, keys starting with `fast_restart`,
+and `computer`, `cores`, `c_compiler`, `matlab_version` and
+`simulink_version` (string or struct). Differences in the analysis file's
+`toolboxes` and the benchmark file's `runs` are reported without failing.
+Strings are compared after replacing temporary model names derived from
+`tempname` (`tp` followed by hexadecimal digits); the recorded files hold
+none.
+
+| Numeric leaves (tolerant mode) | rtol | atol |
+| --- | --- | --- |
+| Default | 1e-12 | 1e-12 |
+| Subtree of a case whose `solver`/`Solver` is variable-step (not `ode1`...`ode8`, `ode14x`, `ode1be`, `FixedStepDiscrete`, `FixedStepAuto` or `fixed`) | 1e-6 | 1e-6 |
+| `matlab-dde-reference.json`, `simulink-analysis-reference.json`, `simulink-benchmark-reference.json` | 1e-6 | 1e-6 |
+| `matlab-numeric-reference.json` | 4*eps | 0 |
+
+A value passes when |fresh - recorded| <= atol + rtol*|recorded|. Timings are
+never gated. The tables are declared at the top of `ob_reference_drift.m`
+and are widened only with a comment naming the evidence.
+
+The artifacts are evidence. They are never committed automatically; a
+reference file changes only through its producer run in licensed MATLAB, as
+[CONTRIBUTING.md](../CONTRIBUTING.md#work-without-matlab) describes. To
+rerun the same steps locally, see
+[CONTRIBUTING.md](../CONTRIBUTING.md#rerun-the-live-simulink-comparison).
+
+On 2026-12-16 the driver was started on the maintainer's desktop (MATLAB
+R2026b Update 1, Windows). MATLAB stopped before running any code, at the
+MathWorks sign-in window, so no producer times were measured that day. The
+drift tool was checked there and in `test_ob_reference_tools` on perturbed
+copies of the recorded files. The first live run is therefore the workflow's
+first pull request run.
+
 ## Verification artifacts
 
 Historical artifact names in the roadmap and performance report use

@@ -43,7 +43,7 @@ if [ -n "$REF" ]; then
   cp "$R"/tests/reference/*.json "$O"/ || exit 2
   {
     echo "OB_REFERENCE_DIR $O"
-    echo "fresh references from $REF over the recorded $R/tests/reference"
+    echo "overlay: references from $REF over a copy of $R/tests/reference"
     for f in "$R"/tests/reference/*.json; do
       n=$(basename "$f")
       if [ -f "$REF/$n" ]; then echo "fresh $n"; else echo "recorded $n"; fi
