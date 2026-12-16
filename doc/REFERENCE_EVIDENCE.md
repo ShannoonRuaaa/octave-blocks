@@ -80,6 +80,7 @@ because its timings need a quiet machine.
 | [reference_ob_simulink_api.m](../tests/reference/reference_ob_simulink_api.m) | [simulink-api-reference.json](../tests/reference/simulink-api-reference.json) | `test_ob_simulink_api_reference` |
 | [reference_ob_dde.m](../tests/reference/reference_ob_dde.m) | [matlab-dde-reference.json](../tests/reference/matlab-dde-reference.json) (MATLAB `dde23`) | `test_ob_delay_matlab` |
 | [reference_ob_simulink_benchmarks.m](../tests/reference/reference_ob_simulink_benchmarks.m) | [simulink-benchmark-reference.json](../tests/reference/simulink-benchmark-reference.json) (the nine shared benchmark cases: outputs and timings) | `test_ob_simulink_benchmarks` |
+| [reference_ob_simulink_edge_cases.m](../tests/reference/reference_ob_simulink_edge_cases.m) | [simulink-edge-cases-reference.json](../tests/reference/simulink-edge-cases-reference.json) (175 edge cases and five library blocks; recorded on Linux by the live CI, see [below](#edge-case-producer)) | `test_ob_simulink_edge_cases` |
 
 The inner-clock producer was rerun on 2026-12-14 with ten more cases
 covering arithmetic downstream of unprotected transfers. The original
@@ -250,7 +251,7 @@ drift tool was checked there and in `test_ob_reference_tools` on perturbed
 copies of the recorded files. The first live run is therefore the workflow's
 first pull request run.
 
-### Edge-case producer (not yet recorded)
+### Edge-case producer
 
 [reference_ob_simulink_edge_cases.m](../tests/reference/reference_ob_simulink_edge_cases.m)
 is the eighteenth producer of the driver. It writes
@@ -293,19 +294,29 @@ it in `stiff_ss_ode15s` and `vdp_ode15s`. A case run with default solver
 settings records the solver Simulink chose (`solver`), so the drift check
 applies the variable-step tolerance to it.
 
-**Status: not recorded.** The JSON has not been committed. On 2026-12-16 the
-desktop MATLAB stopped at the MathWorks sign-in window again, before running
-any code. Until a recorded file exists, the workflow's `simulink-producers`
-job writes it into the `simulink-live-references` artifact, `reference-drift`
-lists it as `extra`, and the overlay of `octave-fresh` lists it as
-`fresh-only`. The suite
+**Status: recorded.** The committed
+[simulink-edge-cases-reference.json](../tests/reference/simulink-edge-cases-reference.json)
+is the `simulink-live-references` artifact of the workflow's first live run,
+copied unchanged: GitHub Actions run 49829098467 on 2026-12-16, commit
+9760bd82732404475add2d44bf04f4f005398609 (GitHub's merge of this branch's commit
+01f431e into `main`),
+MATLAB 26.2.0.3433840 (R2026b) Update 1 with Simulink 26.2 on `GLNXA64`
+(`ubuntu-24.04`, C compiler gcc), from `run_reference_producers.m` with all
+18 producers selected (`run-manifest.json`: `complete` true, every producer
+ok). In the same run the 16 other recorded Simulink and MATLAB files were
+reproduced identically (drift `identical`; `matlab-environment.json` is
+environment-only), so the Linux runner's Simulink output is used as
+reference evidence like the Windows recordings. Desktop MATLAB could not
+record it: on 2026-12-16 it stopped at the MathWorks sign-in window again,
+before running any code. Because this file was recorded on `GLNXA64` by the
+same MATLAB release as the CI, the drift check compares it exactly with each
+fresh Linux run (mode `auto`).
+
+The suite
 [test_ob_simulink_edge_cases.m](../tests/test_ob_simulink_edge_cases.m)
 (stage `reference-edge`) holds one expectation per case. It always checks
-Octave Blocks against analytic or pinned values and, when the Simulink file
-is readable, compares each case with it: provisionally (disagreements are
-printed, not failed) while the file is only in the `octave-fresh` overlay,
-strictly once it is recorded. Cases whose Simulink outcome is uncertain are
-`pending` until the recorded file classifies them
+Octave Blocks against analytic or pinned values and compares each case with
+the Simulink file strictly: a disagreement fails the suite
 ([VALIDATION.md](VALIDATION.md#live-simulink-accuracy-check)).
 
 ## Verification artifacts
