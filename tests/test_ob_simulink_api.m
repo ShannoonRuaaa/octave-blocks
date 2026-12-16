@@ -953,13 +953,31 @@ function run_command_cases ()
   assert (get_param ('lib/Fcn', 'Expr'), 'sin(u)');
   % Math Function 'square' is Simulink's u.^2, not an Octave function of
   % that name (the signal package's square wave): refused whether or not
-  % such a function is on the path (1.2.0 bug fix).
-  assert_error_id (@() add_block ('simulink/Math Operations/Math Function', 'lib/Sq', 'Operator', 'square'), ...
+  % such a function is on the path (1.2.0 bug fix).  A square.m that is
+  % not u.^2 (as the signal package's square wave) is put on the path, so
+  % the test covers the bug itself: before 1.2.0 the block called it.
+  square_folder = tempname (); mkdir (square_folder);
+  fid = fopen (fullfile (square_folder, 'square.m'), 'w');
+  fprintf (fid, 'function y = square (u)\n  y = sign (sin (u));\nendfunction\n');
+  fclose (fid);
+  addpath (square_folder); rehash ();
+  unwind_protect
+    assert (square (-1), -1);    % this square.m shadows any other
+    assert_error_id (@() add_block ('simulink/Math Operations/Math Function', 'lib/Sq', 'Operator', 'square'), ...
+                     'ob_simulink:InvalidParameter', 'Math operator ''square'' (u.^2) is not supported');
+    add_block ('simulink/Math Operations/Math Function', 'lib/Sq');
+    assert_error_id (@() set_param ('lib/Sq', 'Operator', 'square'), 'ob_simulink:InvalidParameter', ...
+                     'Math operator ''square''');
+    assert (get_param ('lib/Sq', 'Operator'), 'exp');
+  unwind_protect_cleanup
+    rmpath (square_folder);
+    delete (fullfile (square_folder, 'square.m'));
+    rmdir (square_folder);
+    rehash ();
+  end_unwind_protect
+  % With the folder removed again it is refused the same way.
+  assert_error_id (@() add_block ('simulink/Math Operations/Math Function', 'lib/Sq2', 'Operator', 'square'), ...
                    'ob_simulink:InvalidParameter', 'Math operator ''square'' (u.^2) is not supported');
-  add_block ('simulink/Math Operations/Math Function', 'lib/Sq');
-  assert_error_id (@() set_param ('lib/Sq', 'Operator', 'square'), 'ob_simulink:InvalidParameter', ...
-                   'Math operator ''square''');
-  assert (get_param ('lib/Sq', 'Operator'), 'exp');
   add_block ('simulink/Math Operations/Gain', 'lib/Gain');
   assert (get_param ('lib/Gain', 'Multiplication'), 'Element-wise(K.*u)');
   cases += 2;
