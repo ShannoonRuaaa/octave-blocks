@@ -435,8 +435,12 @@ function meta = library_block (source)
       kind = 'ZeroOrderHold'; params = P('SampleTime', '-1');
     case {'simulink/Discrete/Memory', 'built-in/Memory'}
       kind = 'Memory'; params = P('InitialCondition', '0');
-    case {'simulink/Discrete/Delay', 'simulink/Commonly Used Blocks/Delay', 'built-in/Delay'}
+    case {'simulink/Discrete/Delay', 'built-in/Delay'}
       kind = 'Delay'; params = P('DelayLength', '2', 'InitialCondition', '0.0', 'SampleTime', '-1');
+    case 'simulink/Commonly Used Blocks/Delay'
+      % Simulink R2026b's Commonly Used copy defaults to a one-step delay
+      % (simulink-edge-cases-reference.json, library CommonDelay).
+      kind = 'Delay'; params = P('DelayLength', '1', 'InitialCondition', '0', 'SampleTime', '-1');
     case {'simulink/Discrete/Discrete-Time Integrator', ...
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
@@ -925,6 +929,12 @@ function [type, value, extra] = realize (meta, name)
     case {'Sqrt', 'Math', 'Trigonometry'}
       operator = p.Operator;
       if (! isvarname (operator)), error ('ob_simulink:InvalidParameter', 'ob_simulink: unsupported %s operator ''%s''', bt, operator); endif
+      if (strcmp (bt, 'Math') && strcmp (operator, 'square'))
+        % Simulink's square is u.^2; an Octave function named square (the
+        % signal package's square wave) computes something else.
+        error ('ob_simulink:InvalidParameter', ['ob_simulink: Math operator ''square'' (u.^2) is not supported; ' ...
+               'use a Product block with the signal on both inputs']);
+      endif
       type = 'Function'; value = []; extra.name = operator;
     case 'MATLABFcn', type = 'Function'; value = []; extra.name = function_name (p.MATLABFcn, bt);
     case 'Fcn', type = 'Function'; value = []; extra.name = function_name (p.Expr, bt);

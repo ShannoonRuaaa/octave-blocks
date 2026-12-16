@@ -951,6 +951,15 @@ function run_command_cases ()
   assert_error (@() set_param ('lib/DPID', 'SampleTime', '-1'), 'explicit SampleTime');
   add_block ('simulink/User-Defined Functions/Fcn', 'lib/Fcn');
   assert (get_param ('lib/Fcn', 'Expr'), 'sin(u)');
+  % Math Function 'square' is Simulink's u.^2, not an Octave function of
+  % that name (the signal package's square wave): refused whether or not
+  % such a function is on the path (1.2.0 bug fix).
+  assert_error_id (@() add_block ('simulink/Math Operations/Math Function', 'lib/Sq', 'Operator', 'square'), ...
+                   'ob_simulink:InvalidParameter', 'Math operator ''square'' (u.^2) is not supported');
+  add_block ('simulink/Math Operations/Math Function', 'lib/Sq');
+  assert_error_id (@() set_param ('lib/Sq', 'Operator', 'square'), 'ob_simulink:InvalidParameter', ...
+                   'Math operator ''square''');
+  assert (get_param ('lib/Sq', 'Operator'), 'exp');
   add_block ('simulink/Math Operations/Gain', 'lib/Gain');
   assert (get_param ('lib/Gain', 'Multiplication'), 'Element-wise(K.*u)');
   cases += 2;
