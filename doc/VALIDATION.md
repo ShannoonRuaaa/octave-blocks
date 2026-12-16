@@ -174,6 +174,32 @@ Local checks of the accuracy log and report on 2026-12-16 (Octave 11.3.0):
   by at most 2.1e-3 of their tolerance (`cosh` in `test_ob_matlab_numeric`,
   a last-bit libm difference).
 
+Edge-case models on 2026-12-16 (Octave 11.3.0). The Simulink side is not
+recorded yet ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer-not-yet-recorded)),
+so nothing below is a comparison with Simulink, and no agreement is
+claimed:
+
+- `ob_edge_case_models` ran its 164 Octave-side cases on a Windows laptop
+  (243 s, a loaded machine), on a Windows desktop (37 s) and in WSL
+  (Ubuntu 26.04, 26 s). The Windows and Linux runs gave the same outputs to
+  17 significant digits, the same warnings and the same errors, and left no
+  system loaded.
+- Octave Blocks ran 128 cases and rejected 36. 28 of the rejections carry
+  no error identifier: they come from the model validator and the run-time
+  input checks (`ob_validate_model`, `ob_validate_config`, `ob_run`).
+- When the Simulink file is recorded, these Octave results need an
+  expectation each. Behaviours to classify: Saturation, Dead Zone, Switch,
+  MinMax and Multiport Switch stop on NaN or Inf inputs; non-finite,
+  inverted or vector Saturation limits, an inverted Dead Zone, a NaN
+  Threshold, a zero or negative Transport Delay, DelayLength 0, StartTime =
+  StopTime, a boolean Constant, a vector enable and a vector Switch control
+  with scalar data are refused; algebraic loops through a Saturation, and
+  a 2x2 loop without a matching `algebraic_initial`, are refused;
+  `sqrt(-1)`, `log(-1)` and `asin(1.5)` give complex outputs; int8 and
+  uint8 overflow saturates (127, 255); `min(-0, +0)` gives +0; output
+  times beyond StopTime extend the run to the last time; `reciprocal` and
+  the Rounding Function block are not available.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development

@@ -124,6 +124,10 @@ reproducible evidence; static inspection cannot substitute for runtime results.
 Live traces cover only the recorded scenarios. Unverified cases include
 function-call triggers, very short shared zero plateaus or large time
 offsets on Enable and Trigger, and generated C compared with Simulink Coder.
+The edge-case producer (`reference_ob_simulink_edge_cases.m`, 168 cases of
+limits, non-finite values, time grids, solvers, data types, algebraic loops
+and these conditional cases) is written but not yet recorded, so none of
+its Octave results is a verified agreement.
 Regenerate a reference with its `reference_ob_*.m` producer
 in MATLAB before making a new claim, and keep those evidence gaps distinct from
 missing runtime, editor or code-generation functionality.

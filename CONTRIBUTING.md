@@ -195,6 +195,15 @@ The policy does not change: reference JSON comes only from its producer run
 in licensed MATLAB. Workflow artifacts and local reruns are evidence, not
 committed references.
 
+To add an edge case, add a row to the table in
+`tests/reference/ob_edge_case_models.m`: an id, a group, a description,
+the expected outcome (`N(tol)`, `D` or `E`), the construction steps and the
+solver settings. Write it in syntax that MATLAB also accepts (no `#`
+comments, no `!`, `++` or `+=` operators, no double-quoted strings) and check it with
+`__parse_file__`. In Octave, `ob_edge_case_models ('run', id)` shows what
+Octave Blocks does; the Simulink value comes only from rerunning
+`reference_ob_simulink_edge_cases` in MATLAB.
+
 ## Good first contributions
 
 - **Documentation and examples.** Fix whatever confused you.

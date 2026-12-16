@@ -59,6 +59,10 @@ uses these files:
 
 - `reference/run_reference_producers.m` (MATLAB only) reruns every producer
   into a folder and writes `run-manifest.json`.
+- `reference/ob_edge_case_models.m` builds the edge-case models with the
+  same calls in MATLAB and Octave; `ob_edge_case_models ('run', id)`
+  runs one. `reference/reference_ob_simulink_edge_cases.m` records them
+  in Simulink. No suite reads that file until it is recorded.
 - `ob_reference_drift.m` compares those files with `reference/` and writes
   `drift.md` and `drift.json`.
 - `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read

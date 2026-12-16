@@ -231,6 +231,56 @@ drift tool was checked there and in `test_ob_reference_tools` on perturbed
 copies of the recorded files. The first live run is therefore the workflow's
 first pull request run.
 
+### Edge-case producer (not yet recorded)
+
+[reference_ob_simulink_edge_cases.m](../tests/reference/reference_ob_simulink_edge_cases.m)
+is the eighteenth producer of the driver. It writes
+`simulink-edge-cases-reference.json` from the models of
+[ob_edge_case_models.m](../tests/reference/ob_edge_case_models.m), a
+builder written in syntax that both MATLAB and Octave accept. The same
+`add_block`/`add_line`/`set_param` code builds each model in Simulink and,
+through the Simulink-style API, in Octave Blocks, so no model is transcribed
+by hand. Each model has a fixed name (`obedge_<id>`), so error messages are
+stable. The producer records, per case, whether Simulink ran or rejected it
+(message, identifier and causes), its warnings, `t`, the outputs (one column
+per element, with the positions of NaN and Inf and the sign of zeros, which
+JSON loses), the output classes, and for `linmod` the A/B/C/D matrices. It
+also records the dialog parameter values of five library blocks: Discrete
+and Commonly Used Delay, Memory, From Workspace and Discrete FIR Filter.
+
+| Group | Cases | Covers |
+| --- | --- | --- |
+| A | 54 | Saturation limits (equal, at the sample, non-finite, inverted, vector), Dead Zone edges, the Switch criteria grid (u2 in {-1, -0, 0, eps, 1}, Threshold 0 or 1, three criteria), NaN and Inf produced by 0/0, 1/0 and log(0) feeding Saturation, Dead Zone and Switch, zero crossings at a sample instant |
+| B | 13 | Step at the start, at the stop and outside the run; stop times off the step grid; step larger than the run; StartTime = StopTime; `sim(model, 2)`; FixedStep `auto` for discrete models; StartTime 1e6; output times beyond the stop time |
+| C | 6 | Transport Delay of 0, -1, longer than the run, equal to h and 3h, matrix InitialOutput |
+| D | 12 | Matrix initial conditions (Integrator under ode4 and ode45, Unit Delay), Integrator limits equal or infinite, sample-time offsets (Unit Delay, Discrete-Time Integrator), Delay length 3 and 0, Memory |
+| E | 18 | Stiff State-Space under ode15s and ode45, Van der Pol (mu = 100) under ode15s and ode45, every substituted solver and FixedStepAuto on 1/(s+1), RelTol 1e-15 and 1e-2, MaxStep 1e-6, default solver settings |
+| F | 15 | Root external input under ode4 and ode45, a single sample, extrapolation, repeated timestamps, a [2 2] structure, data without time, a timeseries; From Workspace interpolation, hold, zero, sampled with offset, cyclic, into an Integrator |
+| G | 4 | Unit Delays at 0.2 and 0.3 (separate and summed), offsets, a root Zero-Order Hold with offset |
+| H | 8 | Multiport Switch with a NaN control, a control just below an integer and -0; MinMax with NaN and with signed zeros |
+| I | 17 | sqrt, log, exp, reciprocal, asin, division and atan2 outside or at the edge of their domains; rounding ties with Fcn `round(u)` and the Rounding Function block |
+| J | 4 | int8 and uint8 overflow, a boolean Constant, single precision |
+| K | 5 | Algebraic loops: scalar, singular, through an inactive and an active Saturation, a 2x2 Gain |
+| L | 8 | Resettable Subsystem reset at the start time, Function-Call Subsystem, Enable and Trigger on a 1e-9 zero plateau, a vector enable |
+| M | 3 | `linmod` through a Transport Delay, a Unit Delay and a Switch at its threshold |
+
+Each case carries a hint of the outcome expected before recording: `N(tol)`
+agreement, `D` documented difference or `E` both reject. Four cases run in
+Simulink only: three are slow in Octave Blocks (`stiff_ss_ode45` took 59 s;
+`vdp_ode45` and `tol_maxstep_tiny` need many more steps) and Octave cannot
+express the fourth (`ext_timeseries`). The other 164 ran in Octave Blocks
+1.2.0 under Octave 11.3.0 on Windows in 243 s, 27 s of it in
+`stiff_ss_ode15s` and `vdp_ode15s`.
+
+**Status: not recorded.** The JSON has not been committed. On 2026-12-16 the
+desktop MATLAB stopped at the MathWorks sign-in window again, before running
+any code. Until a recorded file exists, the workflow's `simulink-producers`
+job writes it into the `simulink-live-references` artifact, `reference-drift`
+lists it as `extra`, and the overlay of `octave-fresh` lists it as
+`fresh-only`. No Octave suite reads it yet. The comparison suite
+`test_ob_simulink_edge_cases` and its stage `reference-edge` will be added
+with the recorded file, with one expectation per case.
+
 ## Verification artifacts
 
 Historical artifact names in the roadmap and performance report use
