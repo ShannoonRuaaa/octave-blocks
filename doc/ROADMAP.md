@@ -431,9 +431,8 @@ size (S/M/L/XL).
   `SHA256SUMS.txt`; the 0.9.0 candidate's README linked its archives. The
   1.0.0 archives were built from its release commit with their
   `SHA256SUMS.txt` (`tests/validation/v1.0.0/`). The README install
-  instructions now name `octave-blocks-1.1.0.tar.gz` at
-  `https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/`;
-  the links work once v1.1.0 is published with its archives.
+  instructions link to the published 1.0.0 archives.
+  Update the download links when the next archives are published.
 
   **S**
 
