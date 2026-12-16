@@ -1,4 +1,4 @@
-function ob_require_private (cache, item, kind)
+function ob_require_private (cache, item, kind, caller = 'Compiled execution')
   % Outside Windows: raise octave_blocks:accelerate_unavailable unless item
   % (the cache folder, kind 'folder', or a file in it) is private to this
   % user.  For the folder, every directory on its path, before and after
@@ -10,26 +10,26 @@ function ob_require_private (cache, item, kind)
   if (strcmp (kind, 'file'))
     [details, err] = stat (item);
     if (err != 0 || ! private_to_user (details))
-      refuse_cache (cache, item);
+      refuse_cache (caller, cache, item);
     endif
     return;
   endif
   absolute = make_absolute_filename (cache);
   resolved = canonicalize_file_name (absolute);
-  if (isempty (resolved)), refuse_cache (cache, absolute); endif
+  if (isempty (resolved)), refuse_cache (caller, cache, absolute); endif
   for folder = {absolute, resolved}
     current = folder{1};
     while (true)
       [details, err] = lstat (current);
       if (err != 0)
-        refuse_cache (cache, current);
+        refuse_cache (caller, cache, current);
       elseif (S_ISLNK (details.mode))
-        if (details.uid != geteuid () && details.uid != 0), refuse_cache (cache, current); endif
+        if (details.uid != geteuid () && details.uid != 0), refuse_cache (caller, cache, current); endif
       elseif (strcmp (current, absolute) || strcmp (current, resolved))
-        if (! private_to_user (details)), refuse_cache (cache, current); endif
+        if (! private_to_user (details)), refuse_cache (caller, cache, current); endif
       elseif (! private_to_user (details) && ! (any (details.uid == [0 geteuid()]) ...
               && (bitand (details.mode, 18) == 0 || bitand (details.mode, 512) != 0)))
-        refuse_cache (cache, current);
+        refuse_cache (caller, cache, current);
       endif
       parent = fileparts (current);
       if (isempty (parent) || strcmp (parent, current)), break; endif
@@ -38,10 +38,10 @@ function ob_require_private (cache, item, kind)
   endfor
 endfunction
 
-function refuse_cache (cache, item)
-  error ('octave_blocks:accelerate_unavailable', ['Compiled execution needs an accelerator cache private to this user, and ' ...
+function refuse_cache (caller, cache, item)
+  error ('octave_blocks:accelerate_unavailable', ['%s needs an accelerator cache private to this user, and ' ...
                 '%s is owned by another user or writable by other users (cache %s); set ' ...
-                'OB_ACCELERATOR_CACHE to a folder only you can write to'], item, cache);
+                'OB_ACCELERATOR_CACHE to a folder only you can write to'], caller, item, cache);
 endfunction
 
 function yes = private_to_user (details)
