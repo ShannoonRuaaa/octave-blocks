@@ -249,6 +249,18 @@ See [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds) and
 still differ. Several model validation and runtime errors still lack
 identifiers. The edge suite checks their messages.
 
+MinMax and signed zeros (checked on 2026-12-16 with `ob_minmax` in Octave
+11.3.0): the scalar expansion adds the sum of 0·u over all inputs, which
+is +0 whenever one input is +0 or positive, so every −0 input becomes +0
+before the comparison (`max(−1, −0)` and `max(−0, −0)` still give −0),
+and `max` keeps the earlier input on ties where Simulink returns the later
+one (`min` returns the later one). `minmax_zeros_max` and
+`minmax_zeros_min` agree only because the −0 is erased, and
+`minmax_zeros_max_rev` stays a documented difference. Making all three
+agree needs both a sign-preserving expansion and the later-input tie rule
+for `max`; the expansion alone would flip `minmax_zeros_max`. Whether that
+is a 1.x bug fix is left to the maintainer.
+
 Pinned rejections and measured tolerances, 2026-12-16 (Octave 11.3.0 on
 the Windows desktop and in WSL, identical gaps). The 7 error-parity cases
 pin Simulink's error identifier and, where it records one, its cause, as

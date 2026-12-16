@@ -974,11 +974,16 @@ function x = expectations ()
                 'doc', nonfinite_doc, 'st', t, 'sy', ones (3, 1));
   x{end+1} = R ('minmax_nan_min', 'input 1 must be a nonempty finite real numeric matrix', '', 'D', ...
                 'doc', nonfinite_doc, 'st', t, 'sy', ones (3, 1));
-  % Signed zeros: both give +0 for max(-0, +0) and min(-0, +0); for
-  % max(+0, -0) Simulink returns the later input, -0, and Octave Blocks +0
-  % (its scalar expansion adds +0, and max keeps the earlier input on ties).
-  x{end+1} = V ('minmax_zeros_max', t, zeros (3, 1), 0, 'N', 'note', 'both +0');
-  x{end+1} = V ('minmax_zeros_min', t, zeros (3, 1), 0, 'N', 'note', 'both +0');
+  % Signed zeros: Simulink returns the later input on ties (+0, +0, -0
+  % below).  Octave Blocks' scalar expansion adds the sum of 0*u over the
+  % inputs, +0 here because one input is +0, which turns -0 into +0 before
+  % the comparison (and its max keeps the earlier input on ties, min the
+  % later one), so it gives +0 for all three: the first two agree only
+  % because the -0 is erased.  Preserving -0 in the expansion alone would
+  % flip minmax_zeros_max; with the tie rule of max changed as well all
+  % three would agree (LIMITATIONS.md, Signed zeros).
+  x{end+1} = V ('minmax_zeros_max', t, zeros (3, 1), 0, 'N', 'note', 'both +0 (the expansion erases -0)');
+  x{end+1} = V ('minmax_zeros_min', t, zeros (3, 1), 0, 'N', 'note', 'both +0 (the expansion erases -0)');
   x{end+1} = V ('minmax_zeros_max_rev', t, zeros (3, 1), 0, 'D', 'note', 'pinned: +0', ...
                 'doc', signed_doc, 'sy', -zeros (3, 1));
 
