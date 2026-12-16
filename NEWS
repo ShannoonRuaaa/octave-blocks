@@ -33,8 +33,9 @@ Octave Blocks 1.2.0 (unreleased)
  ** Simulink edge-case reference: tests/reference now holds
     simulink-edge-cases-reference.json, recorded by the live workflow in
     Simulink R2026b (175 cases). test_ob_simulink_edge_cases compares it
-    strictly: 111 cases agree, 7 are rejected by both and 57 are documented
-    differences, with Simulink's recorded outcome pinned and the entry in
+    strictly: 111 cases agree, 7 are rejected by both (Simulink's error
+    identifier and cause pinned) and 57 are documented differences, with
+    Simulink's recorded outcome pinned and the entry in
     doc/LIMITATIONS.md, doc/SIMULINK_API.md, doc/CONDITIONAL.md,
     doc/ADVANCED_EXTENSIONS.md or doc/COMPATIBILITY_GAPS.md. The new
     entries document behaviour that 1.x already had (non-finite signals,

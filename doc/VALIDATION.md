@@ -200,11 +200,15 @@ default-settings grid), output classes, warnings and their identifiers,
 and the rejections with their messages. These rows are logged under
 `test_ob_simulink_edge_cases:analytic`. It then compares each case with
 `simulink-edge-cases-reference.json` by its class: `N` (agree within a
-tolerance), `E` (both reject), `D` (a documented difference: the doc
-entry, a file under `doc/` and a phrase in it, must exist, and Simulink's
-recorded outcome must equal its pin, a value within a tolerance, a
-rejection or linmod matrices; the measured gap is logged as
-`documented`), `default` (default solver settings, compared on
+tolerance set from the gap measured on Windows and Linux Octave 11.3.0:
+0, which also compares the sign of zero, where that gap is 0, otherwise
+no looser than the power of ten at or above 100 times it), `E` (both
+reject, Simulink with its pinned error identifier and, where it records
+one, cause), `D` (a documented difference: each doc entry named, a file
+under `doc/` and a phrase in it, must exist, and Simulink's recorded
+outcome must equal its pin, a value within such a tolerance, a rejection
+with its identifier and cause, or linmod matrices; the measured gap is
+logged as `documented`), `default` (default solver settings, compared on
 Simulink's time grid at 1e-3 relative) or, for the Simulink-only cases,
 `exact` and `vdp45`. The file is recorded in `tests/reference`, so the
 comparison is strict: a disagreement, a changed pin or an unclassified
@@ -274,6 +278,20 @@ reproduced on a Windows desktop (Octave 11.3.0):
   they come from the model validator and the run-time input checks
   (`ob_validate_model`, `ob_validate_config`, `ob_run`,
   `ob_execution_order`), which `test_ob_error_identifiers` does not cover.
+- Error-parity cases pin Simulink's error identifier and, where it gives
+  one, its cause, and each comparison tolerance was set from the gap
+  measured on Windows and in WSL (Octave 11.3.0, identical gaps): 0 for
+  16 cases and pins that had a nonzero tolerance although their gap is 0,
+  and elsewhere at most the power of ten at or above 100 times the gap
+  (for example 1e-13 for the ode45 zero-crossing cases, 1e-9 for
+  `solver_ode45`). Strict mode then failed on exactly the changed case for
+  each of seven altered copies of the recorded file (Windows desktop,
+  Octave 11.3.0): `sw_nan_threshold` rejected for an unrelated
+  model-load reason, `ext_untimed_struct` with another cause,
+  `loop_singular` with another identifier, `zc_sat_ode45` changed by
+  5e-10, `solver_ode23s` by 2e-6, `step_at_stop`'s 1/24 by one ulp and a
+  zero of `step_t0` turned into −0; an unaltered copy re-serialized by
+  another JSON writer passed.
 
 ## Rate Transition transfers — 2026-12-14
 

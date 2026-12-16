@@ -129,8 +129,8 @@ compared with Simulink Coder. The edge-case file
 values, time grids, solvers, data types, algebraic loops, sampled
 conditional plateaus and linearization, recorded on 2026-12-16 by the live
 workflow) is compared strictly by `test_ob_simulink_edge_cases`: 111 cases
-agree, 7 are rejected by both, and 57 are documented differences with
-Simulink's outcome pinned (most in [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds));
+agree, 7 are rejected by both (for the pinned Simulink reason), and 57 are
+documented differences with Simulink's outcome pinned (most in [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds));
 none is pending. The five library blocks it records (Discrete and Commonly
 Used Delay, Memory, From Workspace, Discrete FIR Filter) agree on every
 dialog value Octave Blocks exposes.
