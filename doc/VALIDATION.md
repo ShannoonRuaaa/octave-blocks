@@ -59,12 +59,22 @@ Local checks of the plumbing on 2026-12-16 (Octave 11.3.0):
   `test_ob_delay_matlab`, `test_ob_matlab_numeric` and
   `test_ob_simulink_api_reference` (199 checks) pass. After one dde23
   value in the copy is changed by 1, `test_ob_delay_matlab` fails. With
-  the variable unset it passes again.
+  the variable unset it passes again. On a second Windows machine, every
+  consuming suite passed with the variable pointing at a copy:
+  `test_ob_delay_matlab`, `test_ob_matlab_numeric`, `test_ob_analysis`,
+  `test_ob_simulink_api_reference`, `test_ob_simulink_delay_integrator`,
+  `test_ob_nonlinear_builders`, `test_ob_routing_builders`,
+  `test_ob_simulink_conditional`, `test_ob_simulink_extended` and
+  `test_ob_simulink_benchmarks`.
 - In WSL (Ubuntu 26.04, Octave 11.3.0 with SUNDIALS),
   `run-reference-accuracy.sh` passed all 10 stages against the recorded
   references and again against a full overlay copy. `environment.txt`
   showed `OB_REFERENCE_DIR`. The slowest stage, `c-combined`, took about
-  3.5 minutes, and each run took about 3.5 minutes on 16 cores.
+  3.5 minutes, and each run took about 3.5 minutes on 16 cores. With a
+  REFDIR holding only a copy of `matlab-dde-reference.json` with one value
+  changed by 1, `overlay.txt` listed 1 fresh file and 16 recorded
+  fallbacks. Only `systems` failed, at the `test_ob_delay_matlab`
+  assertion, and the script exited 1.
 - `ob_reference_drift` on the full recorded set took about 3 s. It found
   an identical copy identical in exact mode. On a perturbed copy marked as
   Linux it chose tolerant mode and reported:
