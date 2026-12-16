@@ -47,6 +47,58 @@ where compiled MEX files cannot load, such as under Windows Smart App
 Control). The suite prints each skipped case and counts fewer checks; a full
 gate run must leave the variable unset.
 
+Set `OB_REFERENCE_DIR` to a folder of reference JSON to make every suite that
+resolves its reference through `ob_test_reference` read that folder instead
+of `reference/`. The value is made absolute, and a file missing from the
+folder fails in the suite that reads it. `run-tests-linux.sh` writes the
+value to `environment.txt` and `Run-Tests.ps1` records it as
+`ReferenceDirectory` in its manifest. Release gates leave it unset. The
+"Simulink accuracy" workflow
+([REFERENCE_EVIDENCE.md](../doc/REFERENCE_EVIDENCE.md#live-simulink-ci))
+uses these files:
+
+- `reference/run_reference_producers.m` (MATLAB only) reruns every producer
+  into a folder and writes `run-manifest.json`.
+- `reference/ob_edge_case_models.m` builds the edge-case models with the
+  same calls in MATLAB and Octave; `ob_edge_case_models ('run', id)`
+  runs one. `reference/reference_ob_simulink_edge_cases.m` records them
+  in Simulink. `test_ob_simulink_edge_cases.m` (stage `reference-edge`)
+  checks every case against its expectation and, when
+  `simulink-edge-cases-reference.json` is readable, against Simulink:
+  strictly, since the file is recorded (N agreement, E error parity or a
+  D documented difference with Simulink's outcome pinned; no case may stay
+  pending), or provisionally for a file outside `reference/`
+  (`test_ob_simulink_edge_cases (file, strict)` overrides both).
+- `ob_reference_drift.m` compares those files with `reference/` and writes
+  `drift.md` and `drift.json`.
+- `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read
+  reference JSON, through `run-tests-linux.sh`, against the recorded files
+  or against an overlay of fresh ones (`OUTDIR/overlay.txt`). It sets
+  `OB_ACCURACY_LOG` to `OUTDIR/accuracy`, emptied first, and fails when a
+  stage leaves no result line in `OUTDIR/gate/summary.txt`.
+- `ob_test_accuracy.m` is the per-case accuracy log. Set `OB_ACCURACY_LOG`
+  to a folder, and every reference suite (`test_ob_simulink_conditional`,
+  `test_ob_continuous_controls`, `test_ob_simulink_extended`,
+  `test_ob_simulink_delay_integrator`, `test_ob_simulink_api_reference`,
+  `test_ob_nonlinear_builders`, `test_ob_routing_builders`,
+  `test_ob_analysis`, `test_ob_simulink_benchmarks`, `test_ob_delay_matlab`,
+  `test_ob_matlab_numeric` and `test_ob_simulink_edge_cases`) appends one line per compared case to
+  `<folder>/<suite>-<pid>.tsv`. The columns, separated by tabs, are suite,
+  id, kind, err, tol and note. The kind is `match` (an asserted agreement,
+  with the measured error and the asserted tolerance), `documented`,
+  `error-parity`, `pending` or `info`. Unset, the function returns at once.
+  It never changes an assertion and never throws: a failed write only
+  warns `ob_test_accuracy:cannotWrite`. `run-tests-linux.sh` writes the
+  value to `environment.txt`, and `Run-Tests.ps1` records it as
+  `AccuracyLog` in its manifest. Release gates leave it unset.
+- `ob_accuracy_report.m` combines the logs of a run against the recorded
+  files and a run against fresh ones with `drift.json` and both
+  `summary.txt` files. It writes `accuracy.md` and `accuracy.json`. Any
+  input may be missing.
+
+`test_ob_reference_tools` (in `audit`) checks the override, the drift
+classifications, the accuracy log and the report without MATLAB.
+
 ## Contributor quick check
 
 `ob_quick_check` runs headless suites in one Octave process on any

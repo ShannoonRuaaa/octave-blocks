@@ -22,7 +22,10 @@ R+1, adds only the gate evidence and carries the tag.
    `OB_REQUIRE_IDA=1`, so the `ode15s` checks fail instead of skipping where
    SUNDIALS IDA is missing; set `OB_REQUIRE_IDA=1` for the Linux gate too
    (a Linux Octave without IDA fails the stages with `ode15s` cases
-   anyway, seven of them in the last such run). No stage log may report a
+   anyway, seven of them in the last such run). Run both gates with
+   `OB_REFERENCE_DIR` unset, so the suites read the recorded
+   `tests/reference` files; the manifest (`ReferenceDirectory`) and
+   `environment.txt` record it. No stage log may report a
    skipped check (`SKIPPED`, `gcc not found` or `accelerator skipped`).
    After any fix, commit it, save the fixture set again from that commit
    (when the release saves one) and commit it as the new R; then rerun

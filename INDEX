@@ -7,6 +7,7 @@ Simulation
  ob_accelerate
 Programmatic modeling
  ob_simulink ob_simulink_setup
+ ob_simulink_atan2 ob_simulink_sqrt
 Simulink-style commands (opt in with ob_simulink_setup)
  new_system load_system open_system close_system save_system bdIsLoaded bdclose
  add_block delete_block add_line delete_line get_param set_param find_system sim

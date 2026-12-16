@@ -251,8 +251,9 @@ Integrator, Second-Order Limited, ...) report that they are
 not supported instead. `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
 defaults are Simulink's (checked by `test_ob_simulink_api_reference`; the
-Discrete FIR Filter path, added after 0.9.0, is not yet in that recorded
-reference).
+Discrete FIR Filter path, added after 0.9.0, and the Discrete and Commonly
+Used Delay, Memory and From Workspace defaults are checked against
+`simulink-edge-cases-reference.json` by `test_ob_simulink_edge_cases`).
 Parameter names are case-insensitive. The enumerated parameters of the
 0.3.0 blocks (MinMax `Function`, Logical and Relational `Operator`, Pulse
 Generator `PulseType`/`TimeSource`, Multiport Switch `DataPortOrder`,
@@ -271,20 +272,20 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Math Operations/Gain`, `Commonly Used Blocks/Gain` | Gain | `Gain` (1), `Multiplication` (`Element-wise(K.*u)`; also `Matrix(K*u)`, `Matrix(u*K)`, `Matrix(K*u) (u vector)`) | Gain for scalar K or `Matrix(K*u)`; otherwise a subsystem: Constant K into a `times` Function (K.*u), a Product (u*K), or a `vec` Function before the Gain (K*u(:)) |
 | `Math Operations/Sum`, `Commonly Used Blocks/Sum` (`|++`); `Math Operations/Add`, `built-in/Sum` (`++`); `Math Operations/Subtract` (`+-`) | Sum | `Inputs` (`'+-+'`, `'|++'`, or a count) | Sum, or a virtual subsystem of Gain(−1) and Sum blocks |
 | `Math Operations/Product`, `Commonly Used Blocks/Product`; `Math Operations/Divide` | Product | `Inputs` (2; `*/`), `Multiplication` (`Element-wise(.*)`) | Element-wise `times`/`rdivide` Functions; `Matrix(*)` with two inputs uses Product |
-| `Math Operations/Abs`, `Sqrt`, `Math Function`, `Trigonometric Function` | Abs, Sqrt, Math, Trigonometry | `Operator` | Function block calling the Octave function |
+| `Math Operations/Abs`, `Sqrt`, `Math Function`, `Trigonometric Function` | Abs, Sqrt, Math, Trigonometry | `Operator` | Function block calling the Octave function of that name; an operator without one (`reciprocal`, `pow`, `hermitian`, `10^u`, `magnitude^2`) is refused (`ob_simulink:InvalidParameter`), and so is Math `square` (Simulink's u.^2 is not the signal package's square wave). Domain and signed-zero results follow Octave ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)) |
 | `User-Defined Functions/MATLAB Fcn`, `Interpreted MATLAB Function`; `User-Defined Functions/Fcn` | MATLABFcn; Fcn | `MATLABFcn` (sin); `Expr` (`sin(u)`) | Function block; the expression must be `name` or `name(u)` |
 | `Continuous/Integrator`, `Commonly Used Blocks/Integrator`; `Continuous/Integrator Limited` | Integrator | `InitialCondition`, `LimitOutput`, `UpperSaturationLimit`, `LowerSaturationLimit`, `ExternalReset` (`none`, `rising`, `falling`, `either`, `level`, `level hold`) | Integrator, or Limited Integrator with limits/reset port |
 | `Continuous/Transport Delay` | TransportDelay | `DelayTime`, `InitialOutput` | Transport Delay |
 | `Discrete/Unit Delay`; `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | UnitDelay; DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1) | Unit Delay, forward-Euler Discrete Integrator |
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
 | `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
-| `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2), `InitialCondition` (0.0), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
+| `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2 for `Discrete/Delay`, 1 for `Commonly Used Blocks/Delay`, as in Simulink R2026b), `InitialCondition` (0.0; 0 for the Commonly Used copy), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
 | `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension: −1, a numeric input rate, or `auto`) | Native hold by default. A numeric input rate, or `auto` (1.1.0; inferred from the driving block's clock, see [MULTIRATE.md](MULTIRATE.md#rate-transition)), with a positive `OutPortSampleTime` selects the `ob_rate_transition` modes |
 | `Discontinuities/Saturation`, `Commonly Used Blocks/Saturation`; `Discontinuities/Dead Zone` | Saturate; DeadZone | `UpperLimit`/`LowerLimit`; `LowerValue`/`UpperValue` | Native blocks |
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
 | `Discrete/Discrete Transfer Fcn`, `Discrete State-Space` | DiscreteTransferFcn, DiscreteStateSpace | as above plus `SampleTime` (−1) | `ob_discrete_transfer_function`, `ob_discrete_state_space` |
-| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, the Octave-only `FrameSize` ([]; required for frames) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form, not yet recorded in `simulink-api-reference.json`) |
+| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, the Octave-only `FrameSize` ([]; required for frames) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form; defaults recorded in `simulink-edge-cases-reference.json`) |
 | `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits | `ob_pid_controller` |
 | `Lookup Tables/1-D Lookup Table` | Lookup_n-D | `BreakpointsForDimension1`, `Table`, `InterpMethod` (`Linear point-slope` or `Linear Lagrange`), `ExtrapMethod` (`Linear` default, or `Clip`) | `ob_lookup_table_1d` |
 | `Lookup Tables/Lookup Table` (legacy) | Lookup | `InputValues`, `Table`, `LookUpMeth` (`Interpolation-Extrapolation` or `Interpolation-Use End Values`) | `ob_lookup_table_1d` |
@@ -458,7 +459,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   start time, for a constant; a 0.2 s Unit Delay at 0.2 s). With `Array`,
   matrix-valued Out1 ports give a cell of per-port arrays, where Simulink
   stops with an error. `sim` rejects `OutputOption`/`OutputTimes`; pass an output-time
-  vector instead.
+  vector instead. Output times beyond StopTime extend the run to the last
+  time; Simulink's `OutputTimes` outside [StartTime StopTime] is an error
+  (`Simulink:ConfigSet:OutputTimesOutOfBounds`, edge case
+  `grid_output_times_beyond`).
 - Scope blocks are logged into `logsout` (Simulink logs a Scope only when
   its `DataLogging` is on, into `ScopeData`), so `who` also lists `logsout`.
   Line names, signal logging (`DataLogging` on ports) and
@@ -526,7 +530,16 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   input with 0 (with a warning).
 - Inherited (−1) sample times run on the output grid (`FixedStep`); this
   matches Simulink with fixed-step solvers but was not compared under
-  variable-step solvers.
+  variable-step solvers. Blocks without a clock of their own (Gain, Sum,
+  Product, ...) are evaluated at every output time and do not inherit an
+  offset rate from their inputs, so before that rate's first hit they
+  output their value from the inputs' initial values, where Simulink
+  outputs 0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)).
+- An Integrator with `LowerSaturationLimit` equal to `UpperSaturationLimit`
+  is accepted: the initial condition is clipped and the output stays at
+  the limit. Simulink rejects it (`SimulinkBlocks:Integrator:InvalidParameter`:
+  the lower limit must be strictly less than the upper one; edge case
+  `int_limit_equal`).
 - 0.3.0 blocks: Relational and Logical Operators output double 0/1 (Simulink
   outputs `boolean`; `OutDataTypeStr` and the other data-type parameters are
   not listed); Relational `isInf`, `isNaN` and `isFinite` are not available;
@@ -544,7 +557,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
-  controls must be finite. Single-port Index Vector mode is unsupported.
+  controls must be finite, and so must MinMax inputs: a NaN or ±Inf input
+  stops the run, where Simulink ignores NaN inputs unless all are NaN. On
+  ties between −0 and +0, MinMax `max` keeps the earlier input and its
+  scalar expansion adds +0, so `max(+0, −0)` is +0 where Simulink returns
+  the later input, −0 (edge cases `minmax_nan_max`, `minmax_zeros_max_rev`). Single-port Index Vector mode is unsupported.
   `DiagnosticForDefault` keeps Simulink's library default `Error`, but
   Simulink stops (or warns) when the control selects the default port,
   while 1.x by default routes it silently, as 1.0.0 did. Set the model
@@ -591,9 +608,17 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   nearest available solver rather than implemented; other Simulink solvers
   (ode1, ode2, ode3, ode5, ode8, ode14x, ode1be, ...) are rejected. With
   `FixedStepAuto` Octave Blocks runs RK4 (reported as `ode4` when the model
-  has continuous states), where Simulink would choose its own solver. When
+  has continuous states), where Simulink chooses its own solver (`ode3` at
+  the same step for 1/(s+1), edge case `solver_fixedstepauto`). When
   such a run integrates continuous states, `sim` raises the warning
   `ob_simulink:SolverSubstituted` naming the solver that ran.
+- Fixed-step runs end exactly at StopTime: when `FixedStep` does not divide
+  the interval, `sim` adds a shorter last step. Simulink ends at the last
+  multiple of `FixedStep` not after StopTime (StopTime 1.05 with h = 0.1:
+  Simulink ends at 1; h = 0.3 on [0 1]: at 0.9; h = 2 on [0 1]: only
+  t = 0). Common samples agree. `sim` also refuses StartTime equal to
+  StopTime, which Simulink runs as one sample at StartTime
+  ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)).
 - Variable-step runs report outputs on the `FixedStep` grid rather than at
   every solver step (Simulink's default `Refine` output). Output times are
   built with different rounding and can differ from Simulink's by about
@@ -607,13 +632,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   where an unprotected Rate Transition feeds a direct continuous consumer
   (1.1.0), so the results of other models stay as in 1.0. Set `MaxStep`
   explicitly to match Simulink's step bound in any model.
-- With `ode4`, a Step block transition that falls inside an RK4 step splits
-  the step at the transition, and a transition exactly on the grid is taken
-  as its left limit at the step's final stage. Simulink's ode4 does neither:
-  it samples the Step in each stage (a PID loop with a Step at t = 1 and
-  h = 0.02 differs by up to 1.7e-3; an integrated Step at 0.55 with h = 0.1
-  by h/6·(After − Before)). Octave Blocks' result is closer to the exact
-  solution. Ramp, built on a Step, behaves the same way.
+- With `ode4`, a Step transition exactly on the grid contributes the new
+  value to the fourth Runge–Kutta stage, as in Simulink. Native `ob_run`
+  uses the left limit by default. A transition inside the step still
+  splits the integration interval, unlike Simulink. This also affects Ramp.
 - An Integrator with `LimitOutput` on reaches a limit exactly at the RK4
   step that crosses it; Simulink's ode4 gates each stage and arrives one
   step later (0.7083 instead of 0.75 at t = 0.75 for a unit ramp limited to
@@ -644,7 +666,7 @@ MaskType, `Ports`, parameter names and default values, the
 `built-in/<BlockType>` paths and their defaults, parameter and error probes, the legacy `sim` outputs,
 `SolverInfo.Solver`, and the outputs of the scenarios above where the
 products agree (to 1e-9 or better, solver tolerance for adaptive runs; the
-PID loop, which differs by the documented Step sampling, to 2e-3). Each
+PID loop to 2e-3). Each
 difference listed above that the reference covers is checked to remain the
 documented Octave Blocks behaviour. Since 0.3.0 the record also holds the
 library and `built-in/<BlockType>` defaults of the nineteen new library

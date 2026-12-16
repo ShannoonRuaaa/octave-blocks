@@ -1,4 +1,4 @@
-function [model, shapes] = ob_expand_initial_outputs (model, input_shapes = [])
+function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes = [])
   % [MODEL, SHAPES] = ob_expand_initial_outputs (MODEL, INPUT_SHAPES)
   % Expand every scalar InitialOutput of the conditional subsystems in MODEL
   % (at any depth) to its Outport's shape, found by static shape
@@ -16,6 +16,9 @@ function [model, shapes] = ob_expand_initial_outputs (model, input_shapes = [])
   % first value (ob_conditional_output_shapes, ob_refresh_conditional_outputs).
   % The conditional runtime applies this to every body it initializes;
   % callers that start a run (the editor, sim) apply it to the root model.
+  % ROOT_SHAPES optionally exposes first-output sizes by root block ID
+  % for command-API sample buffers, without evaluating user functions.
+  if (nargout >= 3), root_shapes = cell (1, numel (model.blocks)); endif
   out_ids = reshape (find (strcmp ({model.blocks.type}, 'Outport')), 1, []);
   shapes = cell (1, numel (out_ids));
   if (nargout < 2 && ! scalar_conditional (model)), return; endif
@@ -112,6 +115,13 @@ function [model, shapes] = ob_expand_initial_outputs (model, input_shapes = [])
         % the shape is only known by evaluating the block.
     endswitch
   endfor
+  if (nargout >= 3)
+    for item = signal_map
+      if (isscalar (item.path) && ! isempty (item.outputs))
+        root_shapes{item.path} = sizes{item.outputs(1)};
+      endif
+    endfor
+  endif
   for k = 1:numel (out_ids)
     port = model.blocks(out_ids(k)).value;
     for item = signal_map

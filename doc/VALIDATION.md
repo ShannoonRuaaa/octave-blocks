@@ -8,6 +8,243 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Live Simulink accuracy check
+
+The "Simulink accuracy" workflow
+([simulink-accuracy.yml](../.github/workflows/simulink-accuracy.yml);
+details in [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-ci))
+installs MATLAB R2026b Update 1 with Simulink on a GitHub-hosted Linux
+runner and reruns every reference producer. It then checks three things:
+
+- `reference-drift`: whether the fresh files still match the recorded ones
+  (exact on the same OS and release; otherwise within the drift tolerances
+  in REFERENCE_EVIDENCE.md).
+- `octave-fresh`: whether Octave Blocks passes every reference stage against
+  the fresh files, through the opt-in `OB_REFERENCE_DIR` override.
+- `octave-recorded`: whether it passes the same stages against the recorded
+  files, which needs no MATLAB.
+
+The `accuracy-report` job then puts the per-case results of both Octave
+runs, the drift and the stage results into one report (see
+[Reading the accuracy report](#reading-the-accuracy-report)).
+
+Package behaviour does not change. A difference the check finds is recorded
+as a documented difference; it is not fixed silently. The suites apply this
+tolerance policy, and new cases follow it:
+
+| Case type | Tolerance |
+| --- | --- |
+| Algebraic, discrete or routing | Exact, with NaN-equality and signbit |
+| ode4 with identical stepping | 1e-12 absolute |
+| Step or reset inside an RK4 step | Documented difference, asserted where the traces differ |
+| ode45/ode15s at RelTol 1e-8..1e-10 | <= 2e-7, or max(10*RelTol*abs(y), 10*AbsTol) |
+| Located crossing times | 1e-9 |
+| Stiff ode15s (NDF vs IDA BDF) | 1e-6 relative |
+| Chaotic cases | Only before divergence (the suites' pending tables) |
+| Default-settings cases | 1e-3 relative |
+| Timings | Never gated |
+
+The MATLAB Function cases of `simulink-multioutput-reference.json` compile
+C. Whether the license that `matlab-actions/run-command` gives a public
+repository allows that has not been observed yet. The producer job lists
+those cases with their `ok` flag and error. If they fail there, the drift
+reports their flipped `ok` flags as DRIFT; that is a limit of the CI
+license, not a change in Simulink, until a run shows otherwise. No drift
+tolerance or allowance covers it without such a run.
+
+**Not a required check yet.** It depends on MathWorks' hosted installer and
+licensing service and a download of several gigabytes, so an outage outside
+the project would block merges. The tolerances between the Windows-recorded
+files and the Linux runner are unproven until several runs have passed. Its
+`paths` filters would leave a required check waiting as "expected" on pull
+requests that skip it. Fork pull requests need maintainer approval before
+they run. Revisit after 4 consecutive green weekly runs plus green pull
+request runs. Then make only `octave-fresh` required, after removing the
+`paths` filters or adding a job that reports success when the check is
+skipped.
+
+### Reading the accuracy report
+
+`accuracy.md` is written to the summary of the `accuracy-report` job, and
+together with `accuracy.json` it is uploaded as the artifact
+`simulink-accuracy-report`. It is made by
+[ob_accuracy_report.m](../tests/ob_accuracy_report.m) from the per-case logs
+that the reference suites write when `OB_ACCURACY_LOG` is set
+([ob_test_accuracy.m](../tests/ob_test_accuracy.m)). The report never fails
+the workflow; the stages and `reference-drift` do.
+
+- **One row per suite.** The row shows the reference files the suite reads
+  and the number of logged cases of each kind. It also shows the largest
+  error over the asserted cases and the largest error/tolerance ratio with
+  its case id, and the stage result of each run. A cell shows one value
+  when both runs agree, otherwise recorded / fresh. The error is the
+  measure the suite asserts. Most suites assert the largest absolute
+  difference. `test_ob_nonlinear_builders` and `test_ob_matlab_numeric`
+  assert a difference scaled by max(1, |value|).
+  `test_ob_simulink_delay_integrator` logs a case as `match` with the
+  tolerance its own assertion uses (2e-7, 5e-8, 1e-9 or 1e-12) and every
+  other case as `documented`. The stage result is the stage's, labelled
+  with its name; a stage runs several suites.
+- **Kinds.**
+  - `match`: an asserted agreement. A ratio above 1 is a failing case,
+    which is also listed under "Over tolerance".
+  - `documented`: a documented difference, asserted on both sides; the
+    report lists its measured gap (the largest difference, or `-` when the
+    two sides do not run the same thing) and the documentation it cites.
+    `documented` is not a failure. It turns into one only when the
+    suite's own assertion of the difference fails, for example when the
+    two products start to agree and the entry must be removed.
+  - `error-parity`: both products reject the case.
+  - `pending`: an allow-listed difference that is not asserted.
+  - `info`: a number that is reported and not asserted.
+- **Accuracy moved.** This flags a case whose error/tolerance ratio
+  against the fresh references is more than 10 times its ratio against
+  the recorded ones, and at least 1 % of its tolerance, and a documented
+  difference whose gap grows or shrinks more than 10 times or becomes 0.
+  It also flags a case logged in only one of the runs, a case whose kind
+  changed, and a stage that passes against the recorded files but fails
+  against the fresh ones. A suite that logged fewer than half of its
+  recorded cases in the fresh run is flagged once, "aborted?", instead of
+  once per missing case: it probably stopped at a failed assertion, which
+  its stage log shows. Cases that the recorded run logged as pending
+  without a measurement (their reference was not recorded) and the fresh
+  run compared are counted as "first compared" in the suite row. A moved case can still pass, but it shows that Simulink's
+  answer has changed: a new release or another platform, or a producer
+  that is not reproducible. Read it with the drift table, which names
+  the changed reference values.
+- **Not available.** An input that is missing, for example when MATLAB
+  could not be installed and the fresh run and the drift did not happen,
+  is reported as not available, and the rest of the report is still
+  written.
+
+Local checks of the plumbing on 2026-12-16 (Octave 11.3.0):
+
+- `test_ob_reference_tools`, `test_ob_docs` and `test_ob_error_identifiers`
+  pass on Windows.
+- With `OB_REFERENCE_DIR` pointing at a copy of `tests/reference`,
+  `test_ob_delay_matlab`, `test_ob_matlab_numeric` and
+  `test_ob_simulink_api_reference` (199 checks) pass. After one dde23
+  value in the copy is changed by 1, `test_ob_delay_matlab` fails. With
+  the variable unset it passes again. On a second Windows machine, every
+  consuming suite passed with the variable pointing at a copy:
+  `test_ob_delay_matlab`, `test_ob_matlab_numeric`, `test_ob_analysis`,
+  `test_ob_simulink_api_reference`, `test_ob_simulink_delay_integrator`,
+  `test_ob_nonlinear_builders`, `test_ob_routing_builders`,
+  `test_ob_simulink_conditional`, `test_ob_simulink_extended` and
+  `test_ob_simulink_benchmarks`.
+- In WSL (Ubuntu 26.04, Octave 11.3.0 with SUNDIALS),
+  `run-reference-accuracy.sh` passed all 10 stages against the recorded
+  references and again against a full overlay copy. `environment.txt`
+  showed `OB_REFERENCE_DIR`. The slowest stage, `c-combined`, took about
+  3.5 minutes, and each run took about 3.5 minutes on 16 cores. With a
+  REFDIR holding only a copy of `matlab-dde-reference.json` with one value
+  changed by 1, `overlay.txt` listed 1 fresh file and 16 recorded
+  fallbacks. Only `systems` failed, at the `test_ob_delay_matlab`
+  assertion, and the script exited 1.
+- `ob_reference_drift` on the full recorded set took about 3 s. It found
+  an identical copy identical in exact mode. On a perturbed copy marked as
+  Linux it chose tolerant mode and reported:
+  - a timing change as identical;
+  - a 1e-9 relative change in a variable-step case as within tolerance;
+  - a changed fixed-step value and a flipped `ok` flag as DRIFT;
+  - a deleted file as MISSING.
+- The live MATLAB run on the maintainer's desktop stopped at the MathWorks
+  sign-in window before running any producer, so the first live comparison
+  is the workflow's first pull request run.
+
+Local checks of the accuracy log and report on 2026-12-16 (Octave 11.3.0):
+
+- With `OB_ACCURACY_LOG` unset, `test_ob_matlab_numeric`,
+  `test_ob_delay_matlab` and `test_ob_nonlinear_builders` printed the same
+  output before and after the logging calls were added, and wrote no files.
+  `test_ob_reference_tools` checks the log format and the report on
+  synthetic logs.
+- In WSL (Ubuntu 26.04), `run-reference-accuracy.sh` passed all 10 stages
+  against the recorded references and against an overlay copy, about
+  3.3 minutes each. Each run logged 1155 cases. `ob_accuracy_report` on the
+  two runs and on an exact `drift.json` of the copy (16 identical files)
+  gave identical recorded and fresh columns and nothing moved:
+
+  | Suite | Cases | Match | Documented | Error parity | Largest err/tol |
+  | --- | --- | --- | --- | --- | --- |
+  | `test_ob_simulink_conditional` | 304 | 304 | 0 | 0 | 1.3e-4 |
+  | `test_ob_continuous_controls` | 48 | 48 | 0 | 0 | 1.3e-4 |
+  | `test_ob_simulink_extended` | 88 | 88 | 0 | 0 | 0.12 |
+  | `test_ob_simulink_delay_integrator` | 51 | 22 | 29 | 0 | 0.40 |
+  | `test_ob_simulink_api_reference` | 439 | 402 | 9 | 28 | 0.86 |
+  | `test_ob_nonlinear_builders` | 55 | 55 | 0 | 0 | 0.0082 |
+  | `test_ob_routing_builders` | 90 | 80 | 5 | 5 | 0.0036 |
+  | `test_ob_analysis` | 27 | 25 | 2 | 0 | 0.11 |
+  | `test_ob_simulink_benchmarks` | 9 | 4 | 5 | 0 | 0.015 |
+  | `test_ob_delay_matlab` | 3 | 3 | 0 | 0 | 0.42 |
+  | `test_ob_matlab_numeric` | 41 | 41 | 0 | 0 | 0.0022 |
+
+  The documented counts are the suites' own: the 29 documented
+  differences of the delay and integrator suite and the 5 diagnosed
+  benchmark entries. The largest ratio, 0.86, is the PID trace of the
+  command API suite, which is compared at 2e-3 over the whole trace. No
+  case showed an accuracy problem that the suites do not already document.
+- On a Windows desktop, the same eleven suites and `test_ob_reference_tools`
+  passed with `OB_ACCURACY_LOG` set, logging the same 1155 cases with the
+  same counts per kind. Of the 1069 asserted cases logged on both systems,
+  1061 had bit-identical errors on Windows and Linux. The other 8 differed
+  by at most 2.1e-3 of their tolerance (`cosh` in `test_ob_matlab_numeric`,
+  a last-bit libm difference).
+
+Edge-case suite. `test_ob_simulink_edge_cases` (stage `reference-edge`)
+holds one expectation per case of `ob_edge_case_models` and always checks
+Octave Blocks against it: analytic values (exact, with NaN, Inf and the
+sign of zero, unless a tolerance is given), pinned Octave Blocks values
+where no closed form exists (complex outputs, saturated integers, the
+default-settings grid), output classes, warnings and their identifiers,
+and the rejections with their messages. These rows are logged under
+`test_ob_simulink_edge_cases:analytic`. It then compares each case with
+`simulink-edge-cases-reference.json` by its class: `N` (agree within a
+tolerance), `E` (both reject), `D` (a documented difference: the doc
+entry, a file under `doc/` and a phrase in it, must exist, and Simulink's
+recorded outcome must equal its pin, a value within a tolerance, a
+rejection or linmod matrices; the measured gap is logged as
+`documented`), `default` (default solver settings, compared on
+Simulink's time grid at 1e-3 relative) or, for the Simulink-only cases,
+`exact` and `vdp45`. The file is recorded in `tests/reference`, so the
+comparison is strict: a disagreement, a changed pin or an unclassified
+(`pending`) case fails. The fresh overlay is also strict. An explicit false second argument permits exploratory comparisons. The library defaults of five blocks must agree on
+the BlockType and every dialog value both products report. A table entry
+without an expectation, or a reference whose case list differs from the
+table, fails the suite.
+
+On 2026-12-16, in WSL (Octave 11.3.0), the suite passed without a Simulink
+file in 30 s (175 cases: 135 ran, 36 rejected as expected, 4 Simulink
+only). Against a synthetic reference written by Octave Blocks itself (not
+Simulink: it exercises the comparison code only) it passed provisional and
+strict; with three values of that file changed (a Switch output, the sign
+of a zero and a rejection turned into a run) strict mode failed on exactly
+those cases and provisional mode listed them. Injected faults in the
+Switch criterion and in the Saturation and Dead Zone limits (1e-9) failed
+the suite, both in the scalar path and in the vector path
+(`ob_control_output`) alone; linear instead of cubic Hermite history
+interpolation in the Transport Delay failed `td_quadratic_offgrid`.
+
+Edge cases against Simulink, 2026-12-16. The workflow's first live run
+(GitHub run 49829098467, MATLAB R2026b Update 1 on `GLNXA64`) recorded
+`simulink-edge-cases-reference.json`
+([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer)). Its
+provisional comparison found 98 agreements, 4 error parities, 61 pending
+cases and 12 disagreements. The revised suite compares all 175 cases strictly. It checks the original
+Simulink Fcn syntax rejection separately from the four numeric rounding
+results. Matrix input uses explicit dimensions in Simulink. The command
+API supports a single initial sample, zero output until an inherited
+offset clock first fires, the ode4 endpoint value of a Step, and positive
+zero for Sqrt of negative zero and atan2 at the origin.
+
+The Commonly Used Blocks Delay defaults to one step. The Discrete library
+Delay retains its two-step default. Math Function rejects the unsupported
+square operator to avoid invoking the signal package square wave.
+See [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds) and
+[SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink) for cases that
+still differ. Several model validation and runtime errors still lack
+identifiers. The edge suite checks their messages.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development

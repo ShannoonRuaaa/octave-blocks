@@ -17,6 +17,10 @@ function test_ob_simulink_delay_integrator ()
     if (! c.ok), error ('%s: the Simulink reference run failed: %s', id, c.error); endif
     [t, sl, ob, first] = run_case (c);
     h = 0.1;
+    % The accuracy log records the expectation each branch asserts: a branch
+    % that asserts agreement (assert (sl, ob, tol)) sets kind match and its
+    % tolerance; every other branch asserts a documented difference.
+    kind = 'documented'; ktol = NaN;
     switch (id)
       % --- Transport Delay -------------------------------------------------
       case {'delay_s1_ode4', 'delay_s1_ode45'}
@@ -34,6 +38,7 @@ function test_ob_simulink_delay_integrator ()
       case 'delay_s2_ode45'
         assert (ob, max (0, t - 1.35), 1e-9);
         assert (sl, ob, 2e-7);
+        kind = 'match'; ktol = 2e-7;
       case {'delay_s3_ode4_h01', 'delay_s11_ode4_h01'}
         % Simulink interpolates the history linearly (second order); Octave
         % uses cubic Hermite interpolation (third order).
@@ -89,6 +94,7 @@ function test_ob_simulink_delay_integrator ()
       case 'delay_s9_ode45'
         assert (ob, ramp_integral (t, 0.5, 7), 1e-9);
         assert (sl, ob, 5e-8);
+        kind = 'match'; ktol = 5e-8;
       case 'delay_s9b_ode4'
         % Off the grid, Simulink does not split the step at t0 + T.
         assert (ob, ramp_integral (t, 0.35, 7), 1e-12);
@@ -111,6 +117,7 @@ function test_ob_simulink_delay_integrator ()
       case 'delay_s13_ode4'
         assert (size (first), [2 2]);
         assert (sl, ob, 1e-12);
+        kind = 'match'; ktol = 1e-12;
       case 'delay_s14_ode4'
         % Vector state, scalar InitialOutput 1: only x2(0) = 2 differs from it.
         early = t <= 1.85;
@@ -141,20 +148,24 @@ function test_ob_simulink_delay_integrator ()
             'int_s7_rpos0_level_ode4', 'int_r1_zero_rising_ode4', 'int_r1_zero_falling_ode4', ...
             'int_r2_satreset_rising_ode4', 'int_r4b_truepulse_rising_ode4', 'int_r5_ramp_ode4_h01_up1'}
         assert (sl, ob, 1e-12);
+        kind = 'match'; ktol = 1e-12;
       case 'int_s6_levelshift_ode4'
         % 'level' also resets when the signal returns to zero, sampled at
         % the step after the gate closes at 2.05.
         assert (sl, ob, 1e-12);
         assert (ob(near (t, 2.1)), 0.25, 1e-12);
+        kind = 'match'; ktol = 1e-12;
       case {'int_s1_ramp_ode45_sparse', 'int_s4_either_ode45_zcon', 'int_s6_levelhold_ode45_zcon', ...
             'int_r7_stepinput_ode45_zcon'}
         assert (sl, ob, 1e-9);
+        kind = 'match'; ktol = 1e-9;
       case 'int_s6_levelshift_ode45_zcon'
         % Simulink locates the nonzero-to-zero reset at 2.05.  Octave's hold
         % ends there with the state at its initial value, so ode45 needs no
         % sampled reset and agrees (0.30 at 2.1, not 0.25 as with ode4).
         assert (sl, ob, 1e-9);
         assert (ob(near (t, 2.1)), 0.3, 1e-12);
+        kind = 'match'; ktol = 1e-9;
       case 'int_s6_levelshift_ode45_zcoff'
         % Without zero crossings Simulink releases the hold within its step
         % tolerance after 2.05 (about 3.6e-6 late); Octave releases exactly
@@ -185,8 +196,15 @@ function test_ob_simulink_delay_integrator ()
       otherwise
         error ('%s: no expectation for this reference case', id);
     endswitch
-    if (isequal (sl, ob) || max (abs (sl(:) - ob(:))) <= 2e-7), agreed += 1;
-    else documented += 1; endif
+    gap = max ([0; abs(sl(:) - ob(:))]);
+    if (strcmp (kind, 'match'))
+      agreed += 1;
+      ob_test_accuracy ('test_ob_simulink_delay_integrator', id, 'match', gap, ktol);
+    else
+      documented += 1;
+      ob_test_accuracy ('test_ob_simulink_delay_integrator', id, 'documented', gap, NaN, ...
+                        'asserted on both sides (ADVANCED_EXTENSIONS.md, Comparison with Simulink)');
+    endif
   endfor
   printf ('Simulink delay/integrator parity (%s): %d cases agree, %d documented differences\n', ...
           ref.simulink_version, agreed, documented);

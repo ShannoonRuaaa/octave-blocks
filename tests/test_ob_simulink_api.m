@@ -19,6 +19,40 @@ function run_command_cases ()
   bdclose ('all');
   cases = 0;
 
+  % Native RK4 retains the left limit. The command API takes the new Step
+  % value at the same endpoint in both interpreted and compiled execution.
+  B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  native.blocks = [B('Step', [0.5 0 1], 'u'), B('Integrator', 0, 'x'), B('Outport', 1, 'y')];
+  native.edges = [1 1 2 1; 2 1 3 1];
+  raw = ob_run (native, 0:0.25:1);
+  assert (cell2mat (raw.values(:, 3)), [0; 0; 0; 0.25; 0.5], 1e-15);
+  new_system ('endpoint');
+  add_block ('simulink/Sources/Step', 'endpoint/u', 'Time', '0.5');
+  add_block ('simulink/Continuous/Integrator', 'endpoint/x');
+  add_block ('simulink/Sinks/Out1', 'endpoint/y');
+  add_line ('endpoint', 'u/1', 'x/1'); add_line ('endpoint', 'x/1', 'y/1');
+  set_param ('endpoint', 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '1');
+  for mode = {'normal', 'accelerator'}
+    sample = sim ('endpoint', 'SimulationMode', mode{1});
+    assert (sample.yout, [0; 0; 1/24; 7/24; 13/24], 1e-15);
+    if (strcmp (mode{1}, 'accelerator') && ...
+        (! isempty (file_in_path (getenv ('PATH'), 'gcc.exe')) || ! isempty (file_in_path (getenv ('PATH'), 'gcc'))))
+      assert (sample.SimulationMetadata.Accelerated);
+    endif
+  endfor
+  % Accelerator builds can rescan the Octave path. A function reload
+  % must never silently discard a model that has not been saved.
+  rehash ();
+  clear ob_simulink;
+  assert (bdIsLoaded ('endpoint'));
+  assert (get_param ('endpoint/u', 'Time'), '0.5');
+  bdclose ('endpoint');
+  assert (! mislocked ('ob_simulink'));
+  assert (ob_simulink_atan2 ([-0 0], [-1 -1]), [-pi pi]);
+  assert (! any (signbit (ob_simulink_atan2 ([-0 0], [0 -0]))));
+  assert (! any (signbit (ob_simulink_sqrt ([-0 0]))));
+  cases += 1;
+
   % Sources, an integrator and a root Outport.
   new_system ('api');
   assert (bdIsLoaded ('api'));
@@ -951,6 +985,15 @@ function run_command_cases ()
   assert_error (@() set_param ('lib/DPID', 'SampleTime', '-1'), 'explicit SampleTime');
   add_block ('simulink/User-Defined Functions/Fcn', 'lib/Fcn');
   assert (get_param ('lib/Fcn', 'Expr'), 'sin(u)');
+  % Math Function 'square' is Simulink's u.^2, not an Octave function of
+  % that name (the signal package's square wave): refused whether or not
+  % such a function is on the path (1.2.0 bug fix).
+  assert_error_id (@() add_block ('simulink/Math Operations/Math Function', 'lib/Sq', 'Operator', 'square'), ...
+                   'ob_simulink:InvalidParameter', 'Math operator ''square'' (u.^2) is not supported');
+  add_block ('simulink/Math Operations/Math Function', 'lib/Sq');
+  assert_error_id (@() set_param ('lib/Sq', 'Operator', 'square'), 'ob_simulink:InvalidParameter', ...
+                   'Math operator ''square''');
+  assert (get_param ('lib/Sq', 'Operator'), 'exp');
   add_block ('simulink/Math Operations/Gain', 'lib/Gain');
   assert (get_param ('lib/Gain', 'Multiplication'), 'Element-wise(K.*u)');
   cases += 2;
@@ -1513,6 +1556,8 @@ function y = direct_pid_loop ()
                   B('Subsystem', ob_state_space ([0 1; -2 -3], [0; 1], [1 0], 0, [0; 0]), 'Plant') ...
                   B('Outport', 1, 'y')];
   model.edges = [1 1 3 1; 5 1 2 1; 2 1 3 2; 3 1 4 1; 4 1 5 1; 5 1 6 1];
+  % Use the same ode4 endpoint convention as the command API.
+  model.step_endpoint = true;
   result = ob_run (model, 0:0.02:12);
   y = cell2mat (result.values(:, 6));
 endfunction

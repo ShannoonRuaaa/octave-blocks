@@ -273,7 +273,12 @@ function lines = ob_emit_c_conditional (root, times)
         case 'External Input',add(sprintf('  memcpy(v+%d,external+%d,%d*sizeof(double));',o,u.input_offsets(block.value),n));
         case 'Time',add(sprintf('  v[%d]=time;',o));
         case 'Step'
-          b=block.value;add(sprintf('  v[%d]=(time<%s||(left&&time==%s))?%s:%s;',o,num(b(1)),num(b(1)),num(b(2)),num(b(3))));
+          b=block.value;
+          if (isfield (u.flat, 'step_endpoint') && u.flat.step_endpoint)
+            add(sprintf('  v[%d]=time<%s?%s:%s;',o,num(b(1)),num(b(2)),num(b(3))));
+          else
+            add(sprintf('  v[%d]=(time<%s||(left&&time==%s))?%s:%s;',o,num(b(1)),num(b(1)),num(b(2)),num(b(3))));
+          endif
         case 'Rate Transition'
           add(sprintf('  if(hit&&hit[%d]){memcpy(event_model->state+%d,v+%d,%d*sizeof(double));memcpy(v+%d,v+%d,%d*sizeof(double));}',id-1,u.state_offsets(id),u.offsets(sources(1)),n,o,u.offsets(sources(1)),n), ...
             sprintf('  else memcpy(v+%d,state+%d,%d*sizeof(double));',o,u.state_offsets(id),n));

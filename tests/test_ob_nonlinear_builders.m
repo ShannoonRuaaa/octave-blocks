@@ -274,6 +274,7 @@ function check_reference (ref)
     if (isvector (sl) && numel (t) > 1), sl = sl(:); endif
     assert (isequal (size (y), size (sl)), sprintf ('%s: output shape', id));
     err = max (abs (y(:) - sl(:)) ./ max (1, abs (sl(:))));
+    ob_test_accuracy ('test_ob_nonlinear_builders', id, 'match', err, tolerance, 'scaled error');
     assert (err <= tolerance, sprintf ('%s: max scaled error %.3g against Simulink', id, err));
     worst = max (worst, err * (tolerance == 1e-12)); compared += 1;
   endfor

@@ -44,6 +44,7 @@ function test_ob_simulink_extended (directory = '', pattern = '', verbose = fals
       if (! isempty (pattern) && isempty (regexp (id, pattern, 'once'))), continue; endif
       if (! c.ok)
         failures{end+1} = sprintf ('%s: the Simulink reference run failed: %s', id, c.error);
+        ob_test_accuracy ('test_ob_simulink_extended', id, 'match', Inf, NaN, ['Simulink run failed: ' c.error]);
         continue;
       endif
       t = c.t(:);
@@ -117,6 +118,14 @@ function test_ob_simulink_extended (directory = '', pattern = '', verbose = fals
         if (isempty (out.alternate) && isempty (out.confined) && isempty (out.check))
           failures{end+1} = sprintf ('%s: the pending diagnosis is not verified', id);
         endif
+      endif
+      if (isempty (entry))
+        ob_test_accuracy ('test_ob_simulink_extended', id, 'match', value, out.tol, out.note);
+      elseif (strcmp (pending(entry).category, 'documented-difference'))
+        ob_test_accuracy ('test_ob_simulink_extended', id, 'documented', value, out.tol, pending(entry).diagnosis);
+      else
+        ob_test_accuracy ('test_ob_simulink_extended', id, 'pending', value, out.tol, ...
+                          [pending(entry).category ': ' pending(entry).diagnosis]);
       endif
       rows_out(end+1, :) = {id, value, out.tol, seconds, status};
     endfor

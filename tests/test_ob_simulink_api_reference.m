@@ -40,8 +40,10 @@ function run_reference_cases (file)
       add_block (b.path, destination);
       expect (strcmp (get_param (destination, 'BlockType'), b.BlockType), ...
               '%s: BlockType %s, Simulink %s', b.path, get_param (destination, 'BlockType'), b.BlockType);
+      ob_test_accuracy ('test_ob_simulink_api_reference', b.path, 'match', 0, 0, 'BlockType');
     else
       assert_error (@() add_block (b.path, destination), 'There is no block named');
+      ob_test_accuracy ('test_ob_simulink_api_reference', b.path, 'error-parity', NaN, NaN, 'no such block');
     endif
     close_system (system, 0);
     checks += 1;
@@ -222,10 +224,7 @@ function run_reference_cases (file)
 
   build_pid ();
   out = sim ('pid', 'StopTime', '12', 'Solver', 'ode4', 'FixedStep', '0.02');
-  % Documented difference: Octave's RK4 splits at, and takes the left limit
-  % of, the Step at t = 1, so the traces agree exactly only up to the step.
-  % After it, the PID (with D/N filter) and State-Space loop must stay within
-  % the recorded size of that difference (peak 1.72e-3).
+  % Keep both the tight pre-transition check and the historical whole-loop bound.
   before = C.pid.t <= 1 + 1e-12;
   compare ('pid until the step', out.yout(before), C.pid.y(before), 1e-12);
   expect (max (abs (C.pid.y)) > 0.9, 'reference: the pid trace should respond to the step');
@@ -737,6 +736,7 @@ function check_block (e)
   [system, destination] = fresh_destination (e.path, e.inside);
   if (! e.ok)
     assert_error (@() add_block (e.path, destination), 'There is no block named');
+    ob_test_accuracy ('test_ob_simulink_api_reference', e.path, 'error-parity', NaN, NaN, 'no such block');
     close_system (system, 0);
     return;
   endif
@@ -750,6 +750,7 @@ function check_block (e)
     % 1-D configuration is supported, so the port count must still differ.
     expect (! isequal (get_param (destination, 'Ports'), reshape (e.Ports, 1, [])), ...
             '%s: Ports now match Simulink; update the exception', e.path);
+    ob_test_accuracy ('test_ob_simulink_api_reference', [e.path ' Ports'], 'documented', NaN, NaN, 'only the 1-D lookup table is supported');
   else
     compare ([e.path ' Ports'], get_param (destination, 'Ports'), e.Ports, 0);
   endif
@@ -764,10 +765,12 @@ function check_block (e)
     if (! isempty (reason))
       % A documented default difference must still be a difference.
       expect (! strcmp (ours, values{match}), '%s: %s now matches Simulink; update the exception', e.path, name{1});
+      ob_test_accuracy ('test_ob_simulink_api_reference', [e.path ' ' name{1}], 'documented', NaN, NaN, reason);
     else
       expect (strcmp (ours, values{match}), '%s: %s = ''%s'', Simulink ''%s''', e.path, name{1}, ours, values{match});
     endif
   endfor
+  ob_test_accuracy ('test_ob_simulink_api_reference', e.path, 'match', 0, 0, 'BlockType, MaskType, Ports, parameter names and defaults');
   close_system (system, 0);
 endfunction
 
@@ -934,6 +937,8 @@ function compare_limited (label, out, t, y)
   % step later; elsewhere the traces agree.
   compare ([label ' t'], out.tout, t, 1e-12);
   y = y(:); reached = abs (out.yout - y) > 1e-12;
+  ob_test_accuracy ('test_ob_simulink_api_reference', label, 'documented', max ([0; abs(out.yout(:) - y)]), NaN, ...
+                    'Integrator limit reached one ode4 step later in Simulink (SIMULINK_API.md)');
   expect (all (abs (out.yout(reached) - y(reached) - 0.25 / 6) < 1e-12), ...
           '%s differs from Simulink beyond the documented limit step', label);
 endfunction
@@ -942,12 +947,15 @@ function compare (label, ours, theirs, tolerance)
   ours = double (ours(:)); theirs = double (theirs(:));
   expect (numel (ours) == numel (theirs), '%s: %d values, Simulink %d', label, numel (ours), numel (theirs));
   error_value = max ([0; abs(ours - theirs)]);
+  ob_test_accuracy ('test_ob_simulink_api_reference', label, 'match', error_value, tolerance);
   expect (error_value <= tolerance, '%s: max |Octave - Simulink| = %.3g > %.3g', label, error_value, tolerance);
 endfunction
 
 function check_error (callback, recorded)
   % Same outcome as Simulink; an expected error must carry Simulink's text.
   [ok, message] = attempt (callback);
+  if (recorded.ok), kind = 'match'; else, kind = 'error-parity'; endif
+  ob_test_accuracy ('test_ob_simulink_api_reference', func2str (callback), kind, accepted_error (recorded.ok), accepted_error (recorded.ok), recorded.message);
   expect (ok == recorded.ok, 'outcome differs from Simulink (%s)', recorded.message);
   if (! ok)
     expect (! isempty (strfind (message, recorded.message)), 'error "%s" lacks Simulink''s "%s"', ...
@@ -957,11 +965,18 @@ endfunction
 
 function check_ok (callback, expected_ok, label, recorded = [])
   [ok, message] = attempt (callback);
+  if (expected_ok), kind = 'match'; else, kind = 'error-parity'; endif
+  ob_test_accuracy ('test_ob_simulink_api_reference', label, kind, accepted_error (expected_ok), accepted_error (expected_ok), message);
   expect (ok == expected_ok, '%s: Octave ok=%d, expected %d (%s)', label, ok, expected_ok, message);
   if (! isempty (recorded) && ! ok)
     expect (! isempty (strfind (message, recorded.message)), '%s: error "%s" lacks Simulink''s "%s"', ...
             label, message, recorded.message);
   endif
+endfunction
+
+function value = accepted_error (accepted)
+  % Accuracy log: 0 for an accepted call (match), NaN for a rejection.
+  if (accepted), value = 0; else, value = NaN; endif
 endfunction
 
 function [ok, message] = attempt (callback)

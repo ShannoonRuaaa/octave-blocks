@@ -81,8 +81,8 @@ the pull request.
 | Saving and loading models | `release-contract` | nothing else |
 | Runtime, solvers, scheduling (`ob_run`, `inst/private/ob_runtime_*`) | `engine`, `systems`, `performance`, `embedded` | `conditional` and `events` for subsystems or events |
 | Conditional and resettable subsystems | `conditional`, `reference-conditional` | the `c-*` stages |
-| Zero crossings, continuous controls | `events`, `reference-extended` | `c-event`, `c-edges`, `c-hierarchy` |
-| Command API (`ob_simulink`, `inst/simulink/`) | `api`, `release-contract` | nothing else |
+| Zero crossings, continuous controls | `events`, `reference-extended` | `c-event`, `c-edges`, `c-hierarchy`, `reference-edge` |
+| Command API (`ob_simulink`, `inst/simulink/`) | `api`, `release-contract` | `reference-edge` |
 | Library builders (for example `ob_backlash`) | `builders`, `api` | the `c-*` stages |
 | C export (`ob_codegen`, `inst/private/ob_c_*`, `ob_emit_*`) | `audit` | every `c-*` stage and `accelerator` |
 | Accelerator (`ob_accelerate`, `inst/private/ob_accelerate_*`) | `accelerator` | `reference-benchmarks` |
@@ -94,8 +94,9 @@ stages. Run them in one of these ways:
 
 - **Linux or WSL** with `octave-cli`, `mkoctfile`, `gcc` and `git`. The
   output folder is deleted and recreated. Without stage names after the job
-  count, the script runs all 21 non-editor stages; the slowest took about
-  two minutes in the 1.0.0 Linux record.
+  count, the script runs all 22 non-editor stages (21 in the 1.0.0 and
+  1.1.0 records, before `reference-edge`); the slowest took about two
+  minutes in the 1.0.0 Linux record.
 
   ```sh
   tests/run-tests-linux.sh "$PWD" "$PWD/tests/.artifacts/linux-gate" 4 c-codegen package
@@ -139,6 +140,77 @@ For new or changed behavior:
    [COMPATIBILITY_GAPS.md](doc/COMPATIBILITY_GAPS.md) and do not claim
    Simulink agreement. C and Octave agreeing shows that two implementations
    agree, not that they match Simulink.
+
+## Rerun the live Simulink comparison
+
+The "Simulink accuracy" workflow reruns every producer in live MATLAB and
+compares Octave Blocks against the fresh files
+([REFERENCE_EVIDENCE.md](doc/REFERENCE_EVIDENCE.md#live-simulink-ci)). To
+repeat its steps locally:
+
+1. In MATLAB with Simulink, write fresh references into a new folder. The
+   scratch folder receives `slprj/` and compiled code:
+
+   ```matlab
+   addpath ('tests/reference');
+   run_reference_producers ('/abs/path/live', '/abs/path/scratch');
+   run_reference_producers ('/abs/path/live', '/abs/path/scratch', 'reference_ob_dde reference_ob_analysis');
+   ```
+
+2. In Octave, compare them with the recorded files. This writes `drift.md`
+   and `drift.json`, and `r.ok` is false on DRIFT or MISSING:
+
+   ```octave
+   ob_setup ('tests');
+   r = ob_reference_drift ('tests/reference', '/abs/path/live', '/abs/path/drift', 'auto');
+   ```
+
+3. On Linux, run the reference stages against the recorded files, or
+   against the fresh ones:
+
+   ```bash
+   bash tests/run-reference-accuracy.sh REPO OUT          # recorded references
+   bash tests/run-reference-accuracy.sh REPO OUT REFDIR   # fresh references
+   ```
+
+   The script uses `OB_REFERENCE_DIR`, which a single suite also honours:
+   set it to a folder of reference JSON before starting Octave.
+
+4. Write the accuracy report from two such runs (here `OUT` against the
+   recorded files and `OUT2` against the fresh ones) and the drift from
+   step 2. Each run logs every compared case in `OUT/accuracy`
+   (`OB_ACCURACY_LOG`). Any input may be left out (`''`), and the report
+   then says "not available":
+
+   ```octave
+   ob_setup ('tests');
+   ob_accuracy_report ('/abs/path/report', 'OUT/accuracy', 'OUT2/accuracy', ...
+                       '/abs/path/drift/drift.json', ...
+                       {'OUT/gate/summary.txt', 'OUT2/gate/summary.txt'});
+   ```
+
+   This writes `accuracy.md` and `accuracy.json`. To log a single suite,
+   set `OB_ACCURACY_LOG` to a folder before starting Octave.
+
+The policy does not change: reference JSON comes only from its producer run
+in licensed MATLAB. Workflow artifacts and local reruns are evidence, not
+committed references.
+
+To add an edge case, add a row to the table in
+`tests/reference/ob_edge_case_models.m`: an id, a group, a description,
+the expected outcome (`N(tol)`, `D` or `E`), the construction steps and the
+solver settings. Write it in syntax that MATLAB also accepts (no `#`
+comments, no `!`, `++` or `+=` operators, no double-quoted strings) and check it with
+`__parse_file__`. In Octave, `ob_edge_case_models ('run', id)` shows what
+Octave Blocks does; the Simulink value comes only from rerunning
+`reference_ob_simulink_edge_cases` in MATLAB (or the live workflow).
+A new case then needs an expectation in `test_ob_simulink_edge_cases.m`
+with its class against the recorded file: `N` with the tightest tolerance
+the recorded gap supports, `E`, or `D` with the doc entry that describes the
+difference and Simulink's recorded outcome pinned (`sy`, `sreject` or
+`slinmod`). The suite fails on an unclassified (`pending`) case once the
+file is recorded. Changing a case's model or its `hint` changes the
+producer output, so the file must be re-recorded.
 
 ## Good first contributions
 

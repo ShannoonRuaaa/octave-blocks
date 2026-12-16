@@ -14,6 +14,8 @@
 ## Programmatic modeling
 ##   ob_simulink                 - Dispatch Simulink-style modeling commands
 ##   ob_simulink_setup           - Opt in to Simulink-named command wrappers
+##   ob_simulink_atan2           - Simulink angle at the signed-zero origin
+##   ob_simulink_sqrt            - Simulink square root with positive zero
 ## Simulink-style commands (opt in with ob_simulink_setup)
 ##   new_system                  - Create a model
 ##   load_system                 - Load a saved model
