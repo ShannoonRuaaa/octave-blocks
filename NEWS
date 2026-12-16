@@ -35,7 +35,10 @@ Octave Blocks 1.2.0 (unreleased)
     All 175 cases now have strict comparisons. The command API accepts
     equal start and stop times, initializes inherited offset arithmetic
     at zero, and matches ode4 Step endpoints and signed-zero cases in
-    Sqrt and atan2. Native RK4 retains its left-limit default.
+    Sqrt and atan2. Native RK4 retains its left-limit default. Error
+    parity requires Simulink's recorded error identifier and cause, and
+    each comparison tolerance is set from the gap measured on Windows and
+    Linux (0, with the sign of zero, where that gap is 0).
 
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,

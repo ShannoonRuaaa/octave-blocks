@@ -200,11 +200,15 @@ default-settings grid), output classes, warnings and their identifiers,
 and the rejections with their messages. These rows are logged under
 `test_ob_simulink_edge_cases:analytic`. It then compares each case with
 `simulink-edge-cases-reference.json` by its class: `N` (agree within a
-tolerance), `E` (both reject), `D` (a documented difference: the doc
-entry, a file under `doc/` and a phrase in it, must exist, and Simulink's
-recorded outcome must equal its pin, a value within a tolerance, a
-rejection or linmod matrices; the measured gap is logged as
-`documented`), `default` (default solver settings, compared on
+tolerance set from the gap measured on Windows and Linux Octave 11.3.0:
+0, which also compares the sign of zero, where that gap is 0, otherwise
+no looser than the power of ten at or above 100 times it), `E` (both
+reject, Simulink with its pinned error identifier and, where it records
+one, cause), `D` (a documented difference: each doc entry named, a file
+under `doc/` and a phrase in it, must exist, and Simulink's recorded
+outcome must equal its pin, a value within such a tolerance, a rejection
+with its identifier and cause, or linmod matrices; the measured gap is
+logged as `documented`), `default` (default solver settings, compared on
 Simulink's time grid at 1e-3 relative) or, for the Simulink-only cases,
 `exact` and `vdp45`. The file is recorded in `tests/reference`, so the
 comparison is strict: a disagreement, a changed pin or an unclassified
@@ -244,6 +248,28 @@ See [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds) and
 [SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink) for cases that
 still differ. Several model validation and runtime errors still lack
 identifiers. The edge suite checks their messages.
+
+Pinned rejections and measured tolerances, 2026-12-16 (Octave 11.3.0 on
+the Windows desktop and in WSL, identical gaps). The 7 error-parity cases
+pin Simulink's error identifier and, where it records one, its cause, as
+recorded in run 49841911870 (unchanged from run 49829098467). Each
+comparison tolerance was set from the measured gap: 0, which also
+compares the sign of zero, for 13 agreeing cases and 4 documented-difference
+pins whose gap is 0 (among them `step_at_stop` and `ext_struct_matrix`,
+which agree exactly after the command API and model fixes), and elsewhere
+the largest power of ten not above 100 times the gap unless the analytic
+tolerance or an earlier pin is tighter (for example 1e-14 for the ode45
+zero-crossing cases, 1e-10 for `solver_ode45`, 1e-7 for `tol_loose` and
+`vdp_ode45`, 1e-10 for `linmod_switch_threshold`). Strict mode then failed
+on exactly the changed case, on both systems, for each of nine altered
+copies of the recorded file given through `OB_REFERENCE_DIR`:
+`loop_singular` with another identifier, `ext_untimed_struct` with
+another cause, `sw_nan_threshold` rejected for an unrelated model-load
+reason, `step_at_stop`'s 1/24 one ulp higher, a zero of
+`math_sqrt_negzero` and of `step_t0` turned into −0, `zc_sat_ode45` and
+`solver_ode45` changed by 100 times their measured gap, and the
+`loop_sat_active` pin one ulp higher. An unaltered copy re-serialized by
+another JSON writer passed.
 
 ## Rate Transition transfers — 2026-12-14
 
