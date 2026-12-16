@@ -10,7 +10,10 @@
 # copy, and OB_REFERENCE_DIR points the suites at the overlay
 # (tests/ob_test_reference.m). Without REFDIR, OB_REFERENCE_DIR is unset.
 # The stages run through tests/run-tests-linux.sh into OUTDIR/gate (logs,
-# summary.txt, environment.txt). The script exits with the runner's status.
+# summary.txt, environment.txt). OB_ACCURACY_LOG=OUTDIR/accuracy (emptied first)
+# makes the reference suites log every compared case there, one TSV file per
+# suite and process (tests/ob_test_accuracy.m), for tests/ob_accuracy_report.m.
+# The script exits with the runner's status.
 # Used by .github/workflows/simulink-accuracy.yml (jobs octave-recorded and
 # octave-fresh); it is also the local entry point (any Linux with octave-cli
 # 11.3, mkoctfile, gcc and git on PATH). Needs bash only; no Windows paths.
@@ -34,6 +37,10 @@ if [ "$(id -u)" = 0 ]; then
 fi
 # The ode15s checks must run, not skip (as in a release gate).
 export OB_REQUIRE_IDA=1
+# Per-case accuracy log of the reference suites (tests/ob_test_accuracy.m).
+rm -rf "$OUT/accuracy"
+mkdir -p "$OUT/accuracy" || exit 2
+export OB_ACCURACY_LOG="$OUT/accuracy"
 
 if [ -n "$REF" ]; then
   REF="$(cd "$REF" && pwd)" || { echo "REFDIR not found: $3" >&2; exit 2; }
@@ -74,5 +81,6 @@ JOBS=$(nproc 2>/dev/null || echo 4)
 bash "$R/tests/run-tests-linux.sh" "$R" "$OUT/gate" "$JOBS" $STAGES
 status=$?
 echo "run-reference-accuracy: stages $STAGES"
+echo "run-reference-accuracy: $(cat "$OUT"/accuracy/*.tsv 2>/dev/null | wc -l) cases logged in $OB_ACCURACY_LOG"
 echo "run-reference-accuracy: exit $status (OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset})"
 exit $status

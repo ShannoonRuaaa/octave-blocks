@@ -36,6 +36,8 @@ function test_ob_routing_builders (reference_file)
   t = 0:0.125:4.5;
   y = run_trace (mps_model (c.parameters), t);
   expect (all (y(t < 1) == 30) && all (y(t >= 4) == 30), 'mps_onebased_error: below-range control routes the last port');
+  ob_test_accuracy ('test_ob_routing_builders', 'mps_onebased_error', 'documented', NaN, NaN, ...
+                    'Simulink stops (DiagnosticForDefault Error); the builder routes the last port');
   % Analytic: fractional control truncates toward zero, out of range and
   % negative control route the default port.
   ctrl = [1 1.5 1.99 2 2.7 3 3.9 4 -3 0.5 0];
@@ -117,9 +119,11 @@ function test_ob_routing_builders (reference_file)
   r = ob_run (model, c.t, struct ('solver', 'ode45', 'zero_crossings', true, 'reltol', 1e-9, 'abstol', 1e-12));
   got = ob_scope_data (r, numel (model.blocks));
   want = reference_outputs (c){1};
+  ob_test_accuracy ('test_ob_routing_builders', 'pg_integral_ode45', 'match', max (abs (got - want)), 1e-6);
   expect (max (abs (got - want)) < 1e-6, 'pg_integral_ode45: zero-crossing integral differs by %.3g', max (abs (got - want)));
   for id = {'pg_width_0', 'pg_width_100'}
     expect (! C.(id{1}).ok, '%s: Simulink should reject the pulse width', id{1});
+    ob_test_accuracy ('test_ob_routing_builders', id{1}, 'error-parity', NaN, NaN, 'pulse width 0 or 100 %');
   endfor
   assert_error (@() ob_pulse_generator (1, 2, 0), 'ob_pulse_generator:');
   assert_error (@() ob_pulse_generator (1, 2, 100), 'ob_pulse_generator:');
@@ -130,6 +134,8 @@ function test_ob_routing_builders (reference_file)
           'pg_step_not_divisor: Simulink should reject the step');
   y = run_trace (source_model (pulse (c.parameters)), 0:0.3:3, struct ('solver', 'rk4'));
   expect (isequal (y', [1 1 0 0 1 0 0 1 1 0 1]), 'pulse sampled at a non-dividing fixed step');
+  ob_test_accuracy ('test_ob_routing_builders', 'pg_step_not_divisor', 'documented', NaN, NaN, ...
+                    'Simulink rejects a fixed step that does not divide the pulse timing; the builder samples it');
   % Edges on a decimal grid over a long run: T = 0.1, 50 %, t = k*0.05.
   t = (0:1000) * 0.05;
   y = run_trace (source_model (ob_pulse_generator (1, 0.1, 50)), t);
@@ -214,9 +220,11 @@ function test_ob_routing_builders (reference_file)
   c = C.mux_row_input;
   expect (c.ok && isequal (reference_outputs (c){1}(1, :), [1 2 3]), 'mux_row_input: Simulink accepts a row');
   assert_error (@() run_trace (routed_model (c.parameters.Sources, ob_mux (2, [2 1]), 1), [0 1]), 'nonconformant');
+  ob_test_accuracy ('test_ob_routing_builders', 'mux_row_input', 'documented', NaN, NaN, 'Simulink accepts a row input; the builder needs columns');
   c = C.demux_row_input;
   expect (c.ok && isequal (reference_outputs (c){1}(1), 1), 'demux_row_input: Simulink accepts a row');
   assert_error (@() run_trace (routed_model ({c.parameters.Source}, ob_demux (3), 3), [0 1]), 'nonconformant');
+  ob_test_accuracy ('test_ob_routing_builders', 'demux_row_input', 'documented', NaN, NaN, 'Simulink accepts a row input; the builder needs columns');
   assert_error (@() ob_mux (0), 'ob_mux:');
   assert_error (@() ob_mux ('a'), 'ob_mux:');
   assert_error (@() ob_mux (2.5), 'ob_mux:');
@@ -246,9 +254,11 @@ function test_ob_routing_builders (reference_file)
       % periods that are not integer multiples, and so does the builder.
       expect (! isempty (strfind (c.error, 'Ensure deterministic data transfer')), '%s: unexpected Simulink error', id{1});
       assert_error (@() rate_model (p), 'deterministic = false');
+      ob_test_accuracy ('test_ob_routing_builders', id{1}, 'error-parity', NaN, NaN, 'deterministic transfer rejected by both');
     elseif (str2num (p.OutPortSampleTime)(1) == 0)
       % Documented difference: discrete to continuous is rejected.
       assert_error (@() rate_model (p), 'not supported');
+      ob_test_accuracy ('test_ob_routing_builders', id{1}, 'documented', NaN, NaN, 'discrete to continuous Rate Transition is rejected by the builder');
     else
       compare_reference (id{1}, rate_model (p), c, 1e-12);
     endif
@@ -908,11 +918,18 @@ function compare_reference (id, model, c, tolerance)
   expect (numel (scopes) == numel (want), '%s: %d scopes for %d recorded outputs', id, numel (scopes), numel (want));
   options = struct ('solver', 'rk4');
   r = ob_run (model, c.t(:)', options);
+  worst = 0;
   for k = 1:numel (scopes)
     got = ob_scope_data (r, scopes(k));
     expect (isequal (size (got), size (want{k})), '%s output %d: size %s, Simulink %s', id, k, ...
             mat2str (size (got)), mat2str (size (want{k})));
     err = max (abs (got(:) - want{k}(:)));
+    worst = max (worst, err);
+    if (! (err <= tolerance))
+      ob_test_accuracy ('test_ob_routing_builders', id, 'match', err, tolerance);
+    elseif (k == numel (scopes))
+      ob_test_accuracy ('test_ob_routing_builders', id, 'match', worst, tolerance);
+    endif
     expect (err <= tolerance, '%s output %d: max error %.3g > %.3g', id, k, err, tolerance);
   endfor
 endfunction

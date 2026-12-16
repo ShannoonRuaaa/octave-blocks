@@ -29,7 +29,7 @@ CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
   octave-cli --version | head -1; gcc --version | head -1
   head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
   echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
-  echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"
+  echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"; echo "OB_ACCURACY_LOG ${OB_ACCURACY_LOG:-unset}"
   echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
 
 cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)

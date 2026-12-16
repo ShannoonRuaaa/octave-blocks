@@ -11,6 +11,12 @@ name: Simulink accuracy
 #                       against the recorded references (needs no MATLAB).
 #   octave-fresh        runs the same stages against the fresh references
 #                       (tests/run-reference-accuracy.sh with OB_REFERENCE_DIR).
+#                       Both octave-* jobs log every compared case
+#                       (OB_ACCURACY_LOG, tests/ob_test_accuracy.m).
+#   accuracy-report     combines the two case logs, the drift and the stage
+#                       results into accuracy.md (job summary) and
+#                       accuracy.json (tests/ob_accuracy_report.m); a report,
+#                       never failing on content.
 # The fresh files are evidence only: they are uploaded as an artifact and
 # never committed automatically (CONTRIBUTING.md).
 #
@@ -262,5 +268,54 @@ jobs:
             /tmp/ob-acc/gate/environment.txt
             /tmp/ob-acc/overlay.txt
             /tmp/ob-acc/accuracy/
+          if-no-files-found: warn
+          retention-days: 30
+
+  accuracy-report:
+    # Runs whatever the other jobs produced (each artifact may be missing,
+    # for example when MATLAB was unavailable) and never fails on content:
+    # tests/ob_accuracy_report.m says 'not available' and goes on.
+    needs: [reference-drift, octave-recorded, octave-fresh]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: octave-recorded
+          path: acc/recorded
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: octave-fresh
+          path: acc/fresh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: reference-drift
+          path: acc/drift
+      - name: Write the accuracy report
+        run: |
+          # The octave-* artifacts hold gate/ (logs, summary.txt) and
+          # accuracy/ (per-case logs); reference-drift holds drift.json.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          octave-cli --quiet --no-window-system --eval "addpath(pwd); ob_setup('tests'); ob_accuracy_report('/tmp/acc-report', 'acc/recorded/accuracy', 'acc/fresh/accuracy', 'acc/drift/drift.json', {'acc/recorded/gate/summary.txt', 'acc/fresh/gate/summary.txt'});" > /dev/null
+          if [ -f /tmp/acc-report/accuracy.md ]; then
+            cat /tmp/acc-report/accuracy.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'The accuracy report was not written.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: simulink-accuracy-report
+          path: /tmp/acc-report/
           if-no-files-found: warn
           retention-days: 30

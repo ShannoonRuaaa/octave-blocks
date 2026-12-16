@@ -187,6 +187,12 @@ function test_ob_simulink_delay_integrator ()
     endswitch
     if (isequal (sl, ob) || max (abs (sl(:) - ob(:))) <= 2e-7), agreed += 1;
     else documented += 1; endif
+    if (isequal (sl, ob) || max (abs (sl(:) - ob(:))) <= 2e-7)
+      ob_test_accuracy ('test_ob_simulink_delay_integrator', id, 'match', max ([0; abs(sl(:) - ob(:))]), 2e-7);
+    else
+      ob_test_accuracy ('test_ob_simulink_delay_integrator', id, 'documented', max (abs (sl(:) - ob(:))), NaN, ...
+                        'asserted on both sides (ADVANCED_EXTENSIONS.md, Comparison with Simulink)');
+    endif
   endfor
   printf ('Simulink delay/integrator parity (%s): %d cases agree, %d documented differences\n', ...
           ref.simulink_version, agreed, documented);

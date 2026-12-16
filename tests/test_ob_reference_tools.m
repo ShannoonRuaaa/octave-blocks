@@ -5,15 +5,21 @@ function test_ob_reference_tools ()
   % - ob_reference_drift classifies identical files, volatile timing fields,
   %   numeric drift, tolerance-sized changes (tolerant vs exact), flipped ok
   %   flags, missing, not-run and extra files on copies of small recorded
-  %   references.
+  %   references;
+  % - ob_test_accuracy writes nothing unless OB_ACCURACY_LOG is set, then
+  %   one well-formed line per call;
+  % - ob_accuracy_report counts a small synthetic log pair, flags accuracy
+  %   moved and a stage that fails only against the fresh references, reads
+  %   drift.json, and tolerates missing inputs and malformed lines.
   test_path_cleanup = ob_test_setup ();
   root = fileparts (fileparts (mfilename ('fullpath')));
   recorded_root = fullfile (root, 'tests', 'reference');
   saved = getenv ('OB_REFERENCE_DIR');
+  saved_log = getenv ('OB_ACCURACY_LOG');
   folder_before = pwd ();
   work = tempname ();
   mkdir (work);
-  restore = onCleanup (@() restore_state (saved, folder_before, work));
+  restore = onCleanup (@() restore_state (saved, saved_log, folder_before, work));
 
   % (a) The loader.
   unsetenv ('OB_REFERENCE_DIR');
@@ -118,8 +124,102 @@ function test_ob_reference_tools ()
   assert (r.ok);
   expect_status (r, 'simulink-combined-reference.json', 'not-run');
   expect_status (r, 'matlab-dde-reference.json', 'identical');
+
+  % (c) The accuracy log: nothing without OB_ACCURACY_LOG, one line with it.
+  quiet = fullfile (work, 'quiet');
+  mkdir (quiet);
+  cd (quiet);
+  unsetenv ('OB_ACCURACY_LOG');
+  ob_test_accuracy ('suite_a', 'case 1', 'match', 1e-3, 1e-2, 'note');
+  setenv ('OB_ACCURACY_LOG', '');
+  ob_test_accuracy ('suite_a', 'case 1', 'match', 1e-3, 1e-2, 'note');
+  cd (folder_before);
+  assert (numel (dir (quiet)) == 2);                   % only . and ..
+  logs = fullfile (work, 'acc-log');                    % created by the call
+  setenv ('OB_ACCURACY_LOG', logs);
+  ob_test_accuracy ('suite_a', 'case 1', 'documented', [0.5 NaN 0.25], NaN, sprintf ('a\tb\nc'));
+  unsetenv ('OB_ACCURACY_LOG');
+  file = fullfile (logs, sprintf ('suite_a-%d.tsv', getpid ()));
+  assert (exist (file, 'file') == 2 && numel (dir (fullfile (logs, '*.tsv'))) == 1);
+  assert (strcmp (fileread (file), sprintf ('suite_a\tcase 1\tdocumented\t0.5\tNaN\ta b c\n')));
+
+  % (d) The accuracy report on a synthetic pair of logs, a drift.json from
+  % (b) and two gate summaries.
+  rec = fullfile (work, 'acc-rec'); fre = fullfile (work, 'acc-fresh');
+  mkdir (rec); mkdir (fre);
+  lines = {'test_ob_delay_matlab', 'linear rk4', 'match', '2e-05', '5e-05', ''; ...
+           'test_ob_delay_matlab', 'linear ode45', 'match', '1e-09', '1e-06', ''; ...
+           'test_ob_delay_matlab', 'mackey rk4', 'documented', '0.5', 'NaN', 'documented gap'; ...
+           'test_ob_routing_builders', 'pg_width_0', 'error-parity', 'NaN', 'NaN', ''; ...
+           'test_ob_routing_builders', 'mps', 'match', '0', '0', ''; ...
+           'test_ob_routing_builders', 'mps', 'match', '0', '0', 'repeated label'; ...
+           'test_ob_simulink_extended', 'x', 'pending', '0.1', '1e-09', 'diagnosed'; ...
+           'test_ob_simulink_extended', 'y', 'info', '3', 'NaN', ''; ...
+           'test_ob_new_suite', 'z', 'match', '1', '1e-03', 'over tolerance'};
+  write_tsv (fullfile (rec, 'test_ob_delay_matlab-1.tsv'), lines(1:3, :));
+  write_tsv (fullfile (rec, 'test_ob_routing_builders-1.tsv'), lines(4:6, :));
+  write_tsv (fullfile (rec, 'test_ob_simulink_extended-1.tsv'), lines(7:8, :));
+  write_tsv (fullfile (rec, 'test_ob_new_suite-1.tsv'), lines(9, :));
+  moved = lines; moved{2, 4} = '1e-07';                % err/tol 1e-3 -> 0.1: moved
+  write_tsv (fullfile (fre, 'test_ob_delay_matlab-2.tsv'), moved(1:3, :));
+  write_tsv (fullfile (fre, 'test_ob_routing_builders-2.tsv'), moved(4:5, :));   % one 'mps' only
+  write_text (fullfile (fre, 'test_ob_broken-2.tsv'), sprintf ('only\ttwo columns\n'));
+  write_text (fullfile (work, 'summary-rec.txt'), sprintf ('systems exit=0 seconds=10\nbuilders exit=0 seconds=5\n'));
+  write_text (fullfile (work, 'summary-fresh.txt'), sprintf ('systems exit=0 seconds=11\nbuilders exit=1 seconds=6\n'));
+  out = fullfile (work, 'report');
+  evalc (['report = ob_accuracy_report (out, rec, fre, fullfile (work, ''drift1'', ''drift.json''), ' ...
+          '{fullfile(work, ''summary-rec.txt''), fullfile(work, ''summary-fresh.txt'')});']);
+  assert (exist (fullfile (out, 'accuracy.md'), 'file') == 2);
+  a = jsondecode (fileread (fullfile (out, 'accuracy.json')));
+  s = suite_row (a, 'test_ob_delay_matlab');
+  assert (s.recorded.cases == 3 && s.recorded.match == 2 && s.recorded.documented == 1);
+  assert (abs (s.recorded.max_ratio - 0.4) < 1e-12 && strcmp (s.recorded.worst_id, 'linear rk4'));
+  assert (strcmp (s.stage_recorded, 'pass, 10 s') && strcmp (s.stage_fresh, 'pass, 11 s'));
+  s = suite_row (a, 'test_ob_routing_builders');
+  assert (s.recorded.cases == 3 && s.recorded.error_parity == 1 && s.fresh.cases == 2);
+  assert (strcmp (s.stage_recorded, 'pass, 5 s') && strcmp (s.stage_fresh, 'FAIL (exit 1), 6 s'));
+  s = suite_row (a, 'test_ob_simulink_extended');
+  assert (s.recorded.pending == 1 && s.recorded.info == 1 && s.fresh.cases == 0);
+  s = suite_row (a, 'test_ob_new_suite');                % not in the table: still listed
+  assert (s.recorded.over_tolerance == 1 && isinf (s.recorded.max_ratio) == 0 && s.recorded.max_ratio == 1000);
+  assert (a.totals.recorded.cases == 9 && a.totals.fresh.cases == 5 && a.totals.recorded.over_tolerance == 1);
+  reasons = moved_reasons (a);
+  assert (numel (reasons) == 6);
+  assert (any (strcmp (reasons, 'test_ob_delay_matlab|linear ode45|err/tol grew more than 10x')));
+  assert (any (strcmp (reasons, 'test_ob_routing_builders|mps #2|logged in the recorded run only')));
+  assert (any (strcmp (reasons, 'test_ob_simulink_extended|x|logged in the recorded run only')));
+  assert (any (strcmp (reasons, 'stage builders||passes recorded, fails fresh (exit 1)')));
+  assert (a.drift.available && a.drift.ok && strcmp (a.drift.mode, 'exact'));
+  assert (numel (a.documented) == 1 && strcmp (a.documented_run, 'fresh'));
+  assert (any (! cellfun (@isempty, strfind (a.notes, 'test_ob_broken-2.tsv line 1 has 2 columns'))));
+  % Every input missing: a report of 'not available', no error.
+  evalc ('report = ob_accuracy_report (fullfile (work, ''empty''), '''', fullfile (work, ''nowhere''), '''', {});');
+  text = fileread (fullfile (work, 'empty', 'accuracy.md'));
+  assert (! isempty (strfind (text, 'drift.json: not available')) && numel (report.moved) == 0);
   printf (['reference tools: OB_REFERENCE_DIR override; drift statuses identical, volatile, ' ...
-          'DRIFT, within-tolerance vs exact, ok flag, MISSING, extra, not-run verified\n']);
+          'DRIFT, within-tolerance vs exact, ok flag, MISSING, extra, not-run; accuracy log ' ...
+          'opt-in and format; accuracy report counts, moved cases and stages, missing inputs verified\n']);
+endfunction
+
+function s = suite_row (a, name)
+  rows = a.suites;
+  if (iscell (rows)), rows = [rows{:}]; endif
+  s = rows(strcmp ({rows.suite}, name));
+  assert (numel (s) == 1, 'ob_accuracy_report: no row for %s', name);
+endfunction
+
+function reasons = moved_reasons (a)
+  moved = a.moved;
+  if (iscell (moved)), moved = [moved{:}]; endif
+  reasons = arrayfun (@(m) sprintf ('%s|%s|%s', m.suite, m.id, m.reason), moved, 'UniformOutput', false);
+endfunction
+
+function write_tsv (file, cells)
+  text = '';
+  for k = 1:rows (cells)
+    text = [text strjoin(cells(k, :), sprintf ('\t')) sprintf('\n')];
+  endfor
+  write_text (file, text);
 endfunction
 
 function r = drift (recorded, fresh, out, mode)
@@ -154,10 +254,11 @@ function edit_file (folder, name, pattern, replacement, varargin)
   fclose (fid);
 endfunction
 
-function restore_state (saved, folder, work)
-  % Restore OB_REFERENCE_DIR and the current folder, then remove the work
-  % folder (after leaving it, which Windows requires).
+function restore_state (saved, saved_log, folder, work)
+  % Restore OB_REFERENCE_DIR, OB_ACCURACY_LOG and the current folder, then
+  % remove the work folder (after leaving it, which Windows requires).
   if (isempty (saved)), unsetenv ('OB_REFERENCE_DIR'); else, setenv ('OB_REFERENCE_DIR', saved); endif
+  if (isempty (saved_log)), unsetenv ('OB_ACCURACY_LOG'); else, setenv ('OB_ACCURACY_LOG', saved_log); endif
   cd (folder);
   if (exist (work, 'dir'))
     confirm_recursive_rmdir (false, 'local');

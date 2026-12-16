@@ -30,6 +30,9 @@ $requireIda = '1'
 # tests/ob_test_reference.m); release gates run with it unset. The stage
 # processes inherit it, so the manifest records it (null when unset).
 $referenceDirectory = if ($env:OB_REFERENCE_DIR) { [string]$env:OB_REFERENCE_DIR } else { $null }
+# OB_ACCURACY_LOG (opt-in, tests/ob_test_accuracy.m) makes the reference
+# suites log each compared case; recorded as AccuracyLog (null when unset).
+$accuracyLog = if ($env:OB_ACCURACY_LOG) { [string]$env:OB_ACCURACY_LOG } else { $null }
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
@@ -100,7 +103,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not read the working tree status.' }
 $version = & $cli --version | Select-Object -First 1
 $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
-$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; ReferenceDirectory=$referenceDirectory; OB_REQUIRE_IDA=$requireIda; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; ReferenceDirectory=$referenceDirectory; AccuracyLog=$accuracyLog; OB_REQUIRE_IDA=$requireIda; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
 function Save-Manifest {
     # Write a temporary file and move it into place, retrying while a reader
