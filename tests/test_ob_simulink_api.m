@@ -40,7 +40,14 @@ function run_command_cases ()
       assert (sample.SimulationMetadata.Accelerated);
     endif
   endfor
+  % Accelerator builds can rescan the Octave path. A function reload
+  % must never silently discard a model that has not been saved.
+  rehash ();
+  clear ob_simulink;
+  assert (bdIsLoaded ('endpoint'));
+  assert (get_param ('endpoint/u', 'Time'), '0.5');
   bdclose ('endpoint');
+  assert (! mislocked ('ob_simulink'));
   assert (ob_simulink_atan2 ([-0 0], [-1 -1]), [-pi pi]);
   assert (! any (signbit (ob_simulink_atan2 ([-0 0], [0 -0]))));
   assert (! any (signbit (ob_simulink_sqrt ([-0 0]))));
