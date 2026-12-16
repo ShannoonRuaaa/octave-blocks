@@ -24,6 +24,18 @@ Octave Blocks 1.2.0 (unreleased)
     path"), so only the message changes there. The other operators still
     call the Octave function of the same name.
 
+ ** Simulink edge-case reference: tests/reference now holds
+    simulink-edge-cases-reference.json, recorded by the live workflow in
+    Simulink R2026b (175 cases). test_ob_simulink_edge_cases compares it
+    strictly: 111 cases agree, 7 are rejected by both and 57 are documented
+    differences, with Simulink's recorded outcome pinned and the entry in
+    doc/LIMITATIONS.md, doc/SIMULINK_API.md, doc/CONDITIONAL.md,
+    doc/ADVANCED_EXTENSIONS.md or doc/COMPATIBILITY_GAPS.md. The new
+    entries document behaviour that 1.x already had (non-finite signals,
+    signed zeros, real math domains, data types, the fixed-step grid,
+    sample-time inheritance, algebraic loops); no result changes except
+    the two bug fixes above.
+
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
     without a compiler. Results match the interpreted run bit for bit

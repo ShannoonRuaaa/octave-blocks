@@ -251,8 +251,9 @@ Integrator, Second-Order Limited, ...) report that they are
 not supported instead. `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
 defaults are Simulink's (checked by `test_ob_simulink_api_reference`; the
-Discrete FIR Filter path, added after 0.9.0, is not yet in that recorded
-reference).
+Discrete FIR Filter path, added after 0.9.0, and the Discrete and Commonly
+Used Delay, Memory and From Workspace defaults are checked against
+`simulink-edge-cases-reference.json` by `test_ob_simulink_edge_cases`).
 Parameter names are case-insensitive. The enumerated parameters of the
 0.3.0 blocks (MinMax `Function`, Logical and Relational `Operator`, Pulse
 Generator `PulseType`/`TimeSource`, Multiport Switch `DataPortOrder`,
@@ -284,7 +285,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
 | `Discrete/Discrete Transfer Fcn`, `Discrete State-Space` | DiscreteTransferFcn, DiscreteStateSpace | as above plus `SampleTime` (−1) | `ob_discrete_transfer_function`, `ob_discrete_state_space` |
-| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, the Octave-only `FrameSize` ([]; required for frames) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form, not yet recorded in `simulink-api-reference.json`) |
+| `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, the Octave-only `FrameSize` ([]; required for frames) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form; defaults recorded in `simulink-edge-cases-reference.json`) |
 | `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits | `ob_pid_controller` |
 | `Lookup Tables/1-D Lookup Table` | Lookup_n-D | `BreakpointsForDimension1`, `Table`, `InterpMethod` (`Linear point-slope` or `Linear Lagrange`), `ExtrapMethod` (`Linear` default, or `Clip`) | `ob_lookup_table_1d` |
 | `Lookup Tables/Lookup Table` (legacy) | Lookup | `InputValues`, `Table`, `LookUpMeth` (`Interpolation-Extrapolation` or `Interpolation-Use End Values`) | `ob_lookup_table_1d` |
