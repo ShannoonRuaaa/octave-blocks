@@ -105,6 +105,19 @@ function cases = core_cases ()
   cases(end+1) = entry ('stepped_loose', stepped_model ([0.55 1 1.3]), 0:0.25:3, loose, 'accept');
   cases(end+1) = entry ('stepped_irregular', stepped_model ([0.3 0.31 2]), ...
                         [-0.5 -0.2 0 0.3 0.31 0.7 1.9 2 2.4], rk4, 'accept');
+  endpoint = stepped_model (0.5);
+  endpoint.step_endpoint = true;
+  cases(end+1) = entry ('stepped_endpoint', endpoint, 0:0.25:1, rk4, 'accept');
+  % Time is a run-time operand even at t = 0. Check the origin and the
+  % nonzero branch without depending on constant libm folding.
+  signed.blocks = [B('Time', [], 't') B('Gain', -1, 'neg') ...
+                   B('Function', [], 'ob_simulink_sqrt') B('Function', [], 'ob_simulink_atan2') ...
+                   B('Scope', [], 'root') B('Scope', [], 'angle')];
+  signed.edges = [1 1 2 1; 1 1 3 1; 1 1 4 1; 2 1 4 2; 3 1 5 1; 4 1 6 1];
+  cases(end+1) = entry ('signed_origin', signed, 0:0.25:1, rk4, 'accept');
+  signed.blocks(2) = B ('Constant', -0, 'zero');
+  signed.edges = [2 1 3 1; 1 1 4 1; 2 1 4 2; 3 1 5 1; 4 1 6 1];
+  cases(end+1) = entry ('signed_constant_libm', signed, 0:0.25:1, rk4, 'R9');
   cases(end+1) = entry ('stepped_single', stepped_model (0.5), 0.25, rk4, 'accept');
   cases(end+1) = entry ('stepped_far', stepped_model (1e6 + 0.5), 1e6 + (0:0.25:2), ode45, 'accept');
 

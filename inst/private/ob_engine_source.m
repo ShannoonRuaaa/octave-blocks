@@ -401,7 +401,11 @@ static void e_binary(double *out, size_t n, const double *v, const int *r) {
     case 6: for (size_t i = 0; i < n; ++i) out[i] = atan2(E_A, E_B); break;
     case 7: for (size_t i = 0; i < n; ++i) out[i] = hypot(E_A, E_B); break;
     case 8: for (size_t i = 0; i < n; ++i) out[i] = (E_B < E_A ? E_B : E_A); break;
-    default: for (size_t i = 0; i < n; ++i) out[i] = (E_B > E_A ? E_B : E_A); break;
+    case 9: for (size_t i = 0; i < n; ++i) out[i] = (E_B > E_A ? E_B : E_A); break;
+    case 10:
+      for (size_t i = 0; i < n; ++i)
+        out[i] = (E_A == 0.0 && E_B == 0.0 ? 0.0 : atan2(E_A, E_B));
+      break;
   }
 #undef E_A
 #undef E_B
@@ -431,7 +435,8 @@ static void e_unary(double *out, size_t n, const double *in, int fn) {
       for (size_t i = 0; i < n; ++i)
         out[i] = (isnan(in[i]) ? NAN : (double)((in[i] > 0.0) - (in[i] < 0.0)));
       break;
-    default: for (size_t i = 0; i < n; ++i) out[i] = (-in[i]); break;
+    case 19: for (size_t i = 0; i < n; ++i) out[i] = (-in[i]); break;
+    case 20: for (size_t i = 0; i < n; ++i) out[i] = (in[i] == 0.0 ? 0.0 : sqrt(in[i])); break;
   }
 }
 
@@ -960,7 +965,8 @@ static int e_eval(const e_program *p, double time, const double *state, double *
       case E_TIME: out[0] = time; break;
       case E_STEP: {
         const double *q = p->pool + r[3];
-        out[0] = (time < q[0] || (left && time == q[0])) ? q[1] : q[2];
+        /* Simulink ode4 samples the new value even at the last stage. */
+        out[0] = (time < q[0] || (!r[4] && left && time == q[0])) ? q[1] : q[2];
         break;
       }
       case E_STATE: memcpy(out, state + r[3], n * sizeof(double)); break;
@@ -1946,9 +1952,10 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
       if (n != 1) e_fail_at("op", pc, "Time needs count 1");
       break;
     case E_STEP:
-      used = 4;
+      used = 5;
       if (n != 1) e_fail_at("op", pc, "Step needs count 1");
       if (!e_range(r[3], 3, npool)) e_fail_at("op", pc, "Step parameters outside the pool");
+      if (r[4] != 0 && r[4] != 1) e_fail_at("op", pc, "invalid Step endpoint flag");
       break;
     case E_STATE:
       used = 4;
@@ -1978,7 +1985,7 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
     case E_BINARY: {
       const long long rows = r[4];
       used = 9;
-      if (r[3] < 1 || r[3] > 9) e_fail_at("op", pc, "unknown binary function");
+      if (r[3] < 1 || r[3] > 10) e_fail_at("op", pc, "unknown binary function");
       if (rows < 1 || n % rows != 0) e_fail_at("op", pc, "rows must divide the count");
       for (int input = 0; input < 2; ++input) {
         const long long offset = r[5 + 2*input], mode = r[6 + 2*input];
@@ -1990,7 +1997,7 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
     }
     case E_UNARY:
       used = 5;
-      if (r[3] < 1 || r[3] > 19) e_fail_at("op", pc, "unknown unary function");
+      if (r[3] < 1 || r[3] > 20) e_fail_at("op", pc, "unknown unary function");
       e_need_source(written, r[4], n, nv, pc);
       break;
     case E_SAT:

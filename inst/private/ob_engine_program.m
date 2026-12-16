@@ -245,7 +245,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
       case 'Time'
         ops(:, k) = record (2, o, 1);
       case 'Step'
-        ops(:, k) = record (3, o, 1, add_pool (block.value(1:3)(:)'));
+        endpoint = isfield (flat, 'step_endpoint') && flat.step_endpoint;
+        ops(:, k) = record (3, o, 1, add_pool (block.value(1:3)(:)'), endpoint);
         cls(id) = P; origin(id) = id;
         constants (id, block.value(2:3));
       case {'Integrator', 'Unit Delay', 'Discrete Integrator'}
@@ -691,11 +692,13 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
              'atan(INPUT_A)', 'sinh(INPUT_A)', 'cosh(INPUT_A)', 'tanh(INPUT_A)', 'exp(INPUT_A)', ...
              'log(INPUT_A)', 'log10(INPUT_A)', 'sqrt(INPUT_A)', 'fabs(INPUT_A)', 'floor(INPUT_A)', ...
              'ceil(INPUT_A)', 'round(INPUT_A)', ...
-             '(isnan(INPUT_A) ? NAN : (double)((INPUT_A > 0.0) - (INPUT_A < 0.0)))', '(-INPUT_A)'};
+             '(isnan(INPUT_A) ? NAN : (double)((INPUT_A > 0.0) - (INPUT_A < 0.0)))', '(-INPUT_A)', ...
+             '(INPUT_A == 0.0 ? 0.0 : sqrt(INPUT_A))'};
     binary = {'(INPUT_A + INPUT_B)', '(INPUT_A - INPUT_B)', '(INPUT_A * INPUT_B)', ...
               '(INPUT_A / INPUT_B)', 'pow(INPUT_A, INPUT_B)', 'atan2(INPUT_A, INPUT_B)', ...
               'hypot(INPUT_A, INPUT_B)', '(INPUT_B < INPUT_A ? INPUT_B : INPUT_A)', ...
-              '(INPUT_B > INPUT_A ? INPUT_B : INPUT_A)'};
+              '(INPUT_B > INPUT_A ? INPUT_B : INPUT_A)', ...
+              '(INPUT_A == 0.0 && INPUT_B == 0.0 ? 0.0 : atan2(INPUT_A, INPUT_B))'};
     fn = find (strcmp (expression, unary), 1);
     if (! isempty (fn) && numel (src) == 1)
       ops(:, k) = record (8, o, count, fn, offsets(src(1)));
@@ -716,7 +719,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     if (! isempty (fn) && numel (src) == 2)
       ops(:, k) = binary_record (fn, id, src);
       binary_ids(end+1) = fn;
-      if (fn >= 5 && fn <= 7)
+      if ((fn >= 5 && fn <= 7) || fn == 10)
         if (any (cls(src(1:2)) != D))
           constant_libm (name, id, first_constant (src(1:2)));
           arithmetic (id, src(1:2));

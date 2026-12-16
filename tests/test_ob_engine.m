@@ -185,6 +185,8 @@ function check_refusals (cache)
                              'per-model C (from block 4); GCC may evaluate that call itself, so ' ...
                              'the engine could differ from accelerate=true in the last bit ' ...
                              '(constant-libm rule)']);
+  exact.signed_constant_libm = strrep (strrep (exact.refuse_libm_constant, ...
+      "'sin' (block 5)", "'ob_simulink_atan2' (block 4)"), 'from block 4', 'from block 2');
   seen = {};
   for c = ob_engine_cases ('core')
     if (! any (strcmp (c.expect, {'R1', 'R2', 'R4', 'R9'}))), continue; endif
@@ -531,8 +533,8 @@ function tally = check_corpus (tally, fuzz, mode)
   % Coverage over the accepted programs.
   missing = {};
   if (! isequal (ops(:)', 1:18)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:18, ops))); endif
-  if (! isequal (unary(:)', 1:19)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:19, unary))); endif
-  if (! isequal (binary(:)', 1:9)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:9, binary))); endif
+  if (! isequal (unary(:)', 1:20)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:20, unary))); endif
+  if (! isequal (binary(:)', 1:10)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:10, binary))); endif
   if (! isequal (reduce(:)', 1:3)), missing{end+1} = sprintf ('reductions %s', mat2str (setdiff (1:3, reduce))); endif
   if (! isequal (vm(:)', 1:13)), missing{end+1} = sprintf ('VM ops %s', mat2str (setdiff (1:13, vm))); endif
   if (! isequal (calls(:)', 1:18)), missing{end+1} = sprintf ('VM calls %s', mat2str (setdiff (1:18, calls))); endif
@@ -891,7 +893,8 @@ function check_validator (engine, mutations)
   % Programs of other corpus cases (every opcode between them).
   programs = {good};
   stage2 = ob_engine_cases ('stage2');
-  for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45', 'mixed_rk4', ...
+  for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45', 'stepped_endpoint', ...
+              'signed_origin', 'mixed_rk4', ...
               'limited_matrix_ode45', 'major_hold_ode45', 'input_ports_rk4', 'delay_mixed_rk4', ...
               'delay_mixed_ode45'}
     if (any (strcmp ({cases.name}, name{1}))), c = cases(strcmp ({cases.name}, name{1}));
@@ -918,12 +921,14 @@ function check_validator (engine, mutations)
     for k = 1:columns (g.ops)
       op = g.ops(1, k);
       switch (op)
+        case 3                                    % STEP endpoint mode
+          edits = {{5, -1}, {5, 2}};
         case 6                                    % MUL: ac != br (or the count)
           edits = {{7, g.ops(7, k) + 1}};
         case 7                                    % BINARY
-          edits = {{5, g.ops(3, k) + 1}, {7, 7}, {9, 7}, {7, -1}, {4, 0}, {4, 10}, {2, g.ops(6, k)}};
+          edits = {{5, g.ops(3, k) + 1}, {7, 7}, {9, 7}, {7, -1}, {4, 0}, {4, 11}, {2, g.ops(6, k)}};
         case 8                                    % UNARY: ids, dst onto its source
-          edits = {{4, 20}, {4, 0}, {2, g.ops(5, k)}};
+          edits = {{4, 21}, {4, 0}, {2, g.ops(5, k)}};
         case {9, 10}                              % limits past the pool
           edits = {{5, numel(g.pool) - 1}, {5, numel(g.pool)}};
         case 11                                   % SWITCH control mode
@@ -953,8 +958,8 @@ function check_validator (engine, mutations)
       endfor
     endfor
   endfor
-  assert (isequal (checked(:)', 6:18), 'op-specific corruptions missed opcodes %s', ...
-          mat2str (setdiff (6:18, checked)));
+  assert (isequal (checked(:)', [3 6:18]), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff ([3 6:18], checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
   p = good; p.cont(:, end+1) = p.cont(:, 1); invalid (engine, p, t, bad, 'cont overlap');
