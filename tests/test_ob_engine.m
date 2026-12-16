@@ -21,9 +21,9 @@ function test_ob_engine (mode = 'direct')
   % OB_ENGINE_FUZZ_COUNT sets the number of random models (default 25; 300
   % for release gates), OB_ENGINE_VALIDATOR_COUNT the number of random
   % program mutations (default 2000).  OB_ENGINE_TIMING_GATE=1 also asserts
-  % the second session's engine lookup times and first engine calls of the
-  % Stage-2 benchmarks, and their warm calls against
-  % accelerate = true (otherwise reported only).
+  % the second session's engine lookup times, the first engine calls of
+  % the Stage-2 benchmarks, each in a new Octave process, and their warm
+  % calls against accelerate = true (otherwise reported only).
   test_path_cleanup = ob_test_setup ();
   if (! any (strcmp (mode, {'direct', 'mkoctfile'})))
     error ('test_ob_engine: mode must be ''direct'' or ''mkoctfile''');
@@ -68,6 +68,9 @@ function test_ob_engine (mode = 'direct')
     check_thread_probe (engine);
     check_validator (engine, mutations);
     report_timing ();
+    % Spec 13 (first engine calls in new processes), last so that a slow
+    % machine still runs every other check.
+    first_calls (root);
   unwind_protect_cleanup
     entries = strrep (strsplit (path (), pathsep ()), '\', '/');
     if (any (strcmpi (entries, strrep (functions, '\', '/')))), rmpath (functions); endif
@@ -1862,7 +1865,7 @@ function report_timing ()
   % translate_functions, against accelerate = true's warm call.  With
   % OB_ENGINE_TIMING_GATE=1 every warm engine call of the eight Stage-2
   % targets must stay within 1.25 times accelerate = true's (doc/CODEGEN.md;
-  % the first calls are gated in the second session by check_first_calls).
+  % the first calls in new processes are gated by first_calls).
   bench = ob_engine_cases ('benchmarks');
   gate = strcmp (getenv ('OB_ENGINE_TIMING_GATE'), '1');
   slow = {};
@@ -1919,6 +1922,43 @@ function check_first_calls (output)
     assert (isempty (slow), 'engine first calls too slow:\n  %s', strjoin (slow, "\n  "));
   endif
 endfunction
+
+function first_calls (root)
+  % The first engine call of each Stage-2 target in a new Octave process
+  % of its own, with the engine already in the cache (process start,
+  % ob_setup and building the model excluded; the program build, the
+  % engine lookup and bind, the user Functions' initialization and
+  % translation, the run and the result included).  With
+  % OB_ENGINE_TIMING_GATE=1 it must stay within twice Simulink R2026b's
+  % Normal-mode sim() median of the same model on the desktop gate machine
+  % (doc/VALIDATION.md: 0.0456854, 0.0432958, 0.052268 and 0.0432081 s);
+  % otherwise the times are reported only.
+  names = {'dde_rk4', 'dde_ode45', 'mackey_rk4_translate', 'mackey_ode45_translate'};
+  limits = 2 * [0.0456854 0.0432958 0.052268 0.0432081];
+  program = fullfile (__octave_config_info__ ('bindir'), ['octave-cli' __octave_config_info__('EXEEXT')]);
+  slow = {};
+  for k = 1:numel (names)
+    script = sprintf (['cd (''%s''); ob_setup (''tests''); b = ob_engine_cases (''benchmarks''); ' ...
+                       'c = b(strcmp ({b.name}, ''%s'')); o = c.options; o.accelerate = ''engine''; ' ...
+                       'clock = tic (); [r, j] = ob_accelerate (c.model, c.t, o); f = toc (clock); ' ...
+                       'printf (''FIRST %%.6f %%d %%d %%.6f\\n'', f, j.cache_hit, j.reused_export, ' ...
+                       'j.program_time);'], strrep (root, '''', ''''''), names{k});
+    [status, output] = system (sprintf ('"%s" --quiet --no-window-system --eval "%s"', program, script));
+    found = regexp (output, 'FIRST (\S+) (\d) (\d) (\S+)', 'tokens', 'once');
+    assert (status == 0 && ! isempty (found) && strcmp (found{2}, '1') && strcmp (found{3}, '0'), ...
+            'first call of %s in a new process: %s', names{k}, output);
+    first = str2double (found{1});
+    printf ('  first call %-22s %.4f s in a new process (program %.4f s; limit %.4f s)\n', names{k}, ...
+            first, str2double (found{4}), limits(k));
+    if (first > limits(k))
+      slow{end+1} = sprintf ('%s %.4f s > %.4f s', names{k}, first, limits(k));
+    endif
+  endfor
+  if (strcmp (getenv ('OB_ENGINE_TIMING_GATE'), '1'))
+    assert (isempty (slow), 'engine first calls in new processes too slow:\n  %s', strjoin (slow, "\n  "));
+  endif
+endfunction
+
 function message = expect_error (callback, identifier, text, whole = false)
   % The error's identifier, and its message: containing every piece of
   % text (starting with the first when there are several), or equal to the

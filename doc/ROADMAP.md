@@ -625,12 +625,18 @@ unless noted.
   multi-output signatures in C; build system integration. `'auto'` falls
   back for these today.
 - Precompiled engine (`accelerate = 'engine'`, opt-in in 1.2.0, see
-  [CODEGEN.md](CODEGEN.md#accelerated-simulation)): Stages 1, 2A and 2B cover flat rk4
-  and ode45 models of the stateless blocks, builtin Functions,
-  Integrators, Limited Integrators, discrete blocks, explicit sample
-  clocks and root input tables. Later stages: Transport Delay
-  and user Functions;
-  relaxing the constant-libm rule where measurements allow; a Linux and
+  [CODEGEN.md](CODEGEN.md#accelerated-simulation)): Stages 1 and 2 cover
+  the whole flat exporter (rk4 and ode45): the stateless blocks, builtin
+  Functions, Integrators, Limited Integrators, discrete blocks, explicit
+  and inherited sample times, Rate Transitions, root input tables,
+  Transport Delays, user Functions and `translate_functions`. Later: the
+  typed exporter (conditional subsystems, multiple-output Functions,
+  `zero_crossings`, continuous controls); relaxing the constant-libm and
+  translated-power rules where measurements allow; the first-call cost in
+  a new Octave process (0.09-0.12 s on the desktop for the dde and
+  translated mackey benchmarks, mostly parsing the .m files on the path,
+  above twice Simulink's Normal-mode medians, which `test_ob_engine`
+  asserts with `OB_ENGINE_TIMING_GATE=1`); a Linux and
   installed-package gate.
 - Function-call subsystems, atomic subsystems with feedthrough scheduling and
   state-broken feedback across atomic boundaries, Reset ports combined with
