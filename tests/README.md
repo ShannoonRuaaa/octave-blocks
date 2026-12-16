@@ -74,8 +74,10 @@ symmetries of those functions to hold. It also checks the engine cache and compi
 record and whose path must stay unchanged; its engine lookup times are
 reported, and asserted (under 0.05 s once its functions are parsed) only
 with `OB_ENGINE_TIMING_GATE=1`; so are the first engine calls of the dde
-and translated mackey benchmarks in that process (after its lookups),
-against twice Simulink's Normal-mode medians, and the warm engine calls of the eight
+and translated mackey benchmarks, each in a new Octave process of its own
+(engine cached; process start, `ob_setup` and the model excluded), against
+twice Simulink's Normal-mode medians (checked last, so that every other
+check still runs), and the warm engine calls of the eight
 dde and mackey benchmarks, against 1.25 times `accelerate = true`'s),
 Transport Delay capacity reruns against `accelerate = true` (`retries` 0,
 the default, a warm call with the enlarged program, an `ode45`
