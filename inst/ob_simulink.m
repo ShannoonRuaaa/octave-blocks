@@ -265,8 +265,12 @@ function params = params_from_settings (params, config, options)
   if (options.zero_crossings), params.ZeroCrossControl = 'EnableAll';
   else params.ZeroCrossControl = 'DisableAll'; endif
   % Saved accelerate settings come back as Accelerator mode (Rapid
-  % Accelerator runs the same accelerator, so it is not kept apart).
-  if (isfield (options, 'accelerate') && ! isequal (options.accelerate, false))
+  % Accelerator runs the same accelerator, so it is not kept apart).  The
+  % generated Octave loop (accelerate 'octave', 1.2.0) has no
+  % SimulationMode: its results are the interpreter's, so it comes back as
+  % Normal mode.
+  if (isfield (options, 'accelerate') && ! isequal (options.accelerate, false) ...
+      && ! isequal (options.accelerate, 'octave'))
     params.SimulationMode = 'accelerator';
   endif
 endfunction

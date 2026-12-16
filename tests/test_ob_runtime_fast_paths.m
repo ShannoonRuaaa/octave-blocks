@@ -32,6 +32,7 @@ function test_ob_runtime_fast_paths (mode = 'check')
   endif
   check_goldens ();
   check_packed_stages ();
+  check_owned_steps ();
 
   B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
   cases = {};
@@ -363,6 +364,146 @@ function check_packed_stages ()
       assert (isequaln (a.flat_values, b.flat_values), label);
     endfor
   endfor
+endfunction
+
+function check_owned_steps ()
+  % ob_run steps through ob_runtime_engine ('owned-step'), which may reuse
+  % the previous step's output evaluation as the next fixed RK4 step's first
+  % stage (identical arguments, so identical values).  ob_run must agree bit
+  % for bit with the public ob_runtime_step loop, call Function blocks just
+  % as often, and host-driven contexts edited between steps keep their
+  % semantics (ob_runtime_step never reuses a cached evaluation).
+  B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  rk4 = struct ('solver', 'rk4');
+  oscillator = ob_oscillator ();
+  matrix.blocks = [B('Constant', [1 2; 3 4], 'u') B('Integrator', zeros (2), 'x') B('Scope', [], 'y')];
+  matrix.edges = [1 2; 2 3];
+  single_gain = oscillator; single_gain.blocks(3).value = single (-1);
+  limited.blocks = [B('Constant', 1, 'u') ...
+                    B('Limited Integrator', struct ('initial', 0, 'lower', 0, 'upper', 0.3, 'reset', 'none'), 'x') ...
+                    B('Scope', [], 'y')];
+  limited.edges = [1 1 2 1; 2 1 3 1];
+  stepped.blocks = [B('Step', [0.15 0 1], 'u') B('Integrator', 0, 'x') B('Scope', [], 'y')];
+  stepped.edges = [1 2; 2 3];
+  dde.blocks = [B('Integrator', 1, 'x') B('Transport Delay', [0.3 1], 'Delay') ...
+                B('Gain', -1, 'Gain') B('Scope', [], 'Scope')];
+  dde.edges = [1 2; 2 3; 3 1; 1 4];
+  % A Function block whose persistent counter records every call.
+  folder = fullfile (tempdir (), 'octave-blocks-owned-step-tests');
+  if (! exist (folder, 'dir')), mkdir (folder); endif
+  fid = fopen (fullfile (folder, 'ob_test_owned_counter.m'), 'w');
+  fprintf (fid, ['function y = ob_test_owned_counter (x)\n' ...
+                 '  persistent calls = 0;\n' ...
+                 '  if (nargin == 0)\n' ...
+                 '    y = calls; calls = 0;\n' ...
+                 '  else\n' ...
+                 '    calls += 1; y = -x;\n' ...
+                 '  endif\n' ...
+                 'endfunction\n']);
+  fclose (fid); addpath (folder); rehash (); clear ob_test_owned_counter;
+  counted = oscillator;
+  counted.blocks(3).type = 'Function'; counted.blocks(3).name = 'ob_test_owned_counter';
+  % Single-hit models whose owned steps use the memo of step invariants:
+  % an External Input forcing an oscillator (no first-stage reuse), a
+  % Transport Delay of a 1x2 signal, and two delays of one state.
+  driven.blocks = [B('Integrator', 1, 'x') B('Integrator', 0, 'v') B('Gain', -1, 'Gain') ...
+                   B('Scope', [], 'Scope') B('Inport', 1, 'force') B('Sum', [], 'Sum')];
+  driven.edges = [2 1 1 1; 1 1 3 1; 3 1 6 1; 5 1 6 2; 6 1 2 1; 1 1 4 1];
+  driven.inputs = {ob_input_signal([0; 0.35; 1], [0; 1; -0.5], [1 1], 'zoh')};
+  vector_delay.blocks = [B('Integrator', [1 0.5], 'x') ...
+                         B('Transport Delay', struct ('delay', 0.3, 'initial', [1 0.5]), 'Delay') ...
+                         B('Gain', -1, 'Gain') B('Scope', [], 'Scope')];
+  vector_delay.edges = dde.edges;
+  two_delays.blocks = [B('Integrator', 1, 'x') B('Transport Delay', [0.3 1], 'Short') ...
+                       B('Transport Delay', [0.45 1], 'Long') B('Sum', [], 'Sum') ...
+                       B('Gain', -0.5, 'Gain') B('Scope', [], 'Scope')];
+  two_delays.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 4 2; 4 1 5 1; 5 1 1 1; 1 1 6 1];
+  cases = {{'oscillator rk4', oscillator, rk4}, {'oscillator ode45', oscillator, struct('solver', 'ode45')}, ...
+           {'matrix rk4', matrix, rk4}, {'single derivative rk4', single_gain, rk4}, ...
+           {'limited rk4', limited, rk4}, {'step rk4', stepped, rk4}, {'delay rk4', dde, rk4}, ...
+           {'counted rk4', counted, rk4}, {'driven rk4', driven, rk4}, ...
+           {'driven ode45', driven, struct('solver', 'ode45')}, {'vector delay rk4', vector_delay, rk4}, ...
+           {'two delays rk4', two_delays, rk4}, {'two delays ode45', two_delays, struct('solver', 'ode45')}};
+  t = 0:0.1:1;
+  for index = 1:numel (cases)
+    [name, model, options] = cases{index}{:};
+    ob_test_owned_counter ();
+    result = ob_run (model, t, options);
+    run_calls = ob_test_owned_counter ();
+    context = ob_runtime_init (model, t(1), options);
+    values = cell (numel (t), numel (context.model.blocks));
+    values(1, :) = context.current;
+    for sample = 2:numel (t)
+      context = ob_runtime_step (context, t(sample));
+      values(sample, :) = context.current;
+    endfor
+    step_calls = ob_test_owned_counter ();
+    assert (isequaln (result.flat_values, values), name);
+    assert (result.integration_steps == context.integration_steps, name);
+    assert (run_calls == step_calls, name);
+    if (strcmp (name, 'counted rk4')), assert (run_calls > 0, name); endif
+  endfor
+
+  % The owned step reports a fresh evaluation exactly after a single-hit
+  % program step without delay records, and reusing it changes nothing.
+  [first, fresh] = ob_runtime_engine ('owned-step', ob_runtime_init (oscillator, 0, rk4), 0.1, false);
+  assert (fresh);
+  [second, fresh] = ob_runtime_engine ('owned-step', first, 0.2, true);
+  assert (fresh && isequaln (second, ob_runtime_step (first, 0.2)));
+  [~, fresh] = ob_runtime_engine ('owned-step', ob_runtime_init (dde, 0, rk4), 0.1, false);
+  assert (! fresh);
+
+  % A single-hit step returns a memo of its invariants; passing it back with
+  % the context it came with gives the public step's context, and the same
+  % memo again.  The three-argument form keeps working without one.
+  [r1, f1, m1] = ob_runtime_engine ('owned-step', ob_runtime_init (oscillator, 0, rk4), 0.1, false, []);
+  assert (isstruct (m1) && ! isempty (m1) && f1);
+  [r2, f2, m2] = ob_runtime_engine ('owned-step', r1, 0.2, f1, m1);
+  assert (f2 && isequaln (r2, ob_runtime_step (r1, 0.2)) && isequaln (m2, m1));
+  [r3, f3] = ob_runtime_engine ('owned-step', ob_runtime_init (oscillator, 0, rk4), 0.1, false);
+  assert (f3 && isequaln (r3, r1));
+  % With a memo, a time that does not increase raises the public error.
+  messages = {'', ''}; identifiers = {'', ''};
+  try
+    ob_runtime_engine ('owned-step', r1, 0.1, f1, m1);
+  catch err
+    messages{1} = err.message; identifiers{1} = err.identifier;
+  end_try_catch
+  try
+    ob_runtime_step (r1, 0.1);
+  catch err
+    messages{2} = err.message; identifiers{2} = err.identifier;
+  end_try_catch
+  assert (strcmp (messages{1}, 'ob_runtime_step: next_time must be finite and greater than the current time'));
+  assert (strcmp (messages{1}, messages{2}) && strcmp (identifiers{1}, identifiers{2}));
+  % External Inputs turn the first-stage reuse off in the memo too; delay
+  % models get their memo from their first single-hit step.
+  [driven_context, ~, driven_memo] = ob_runtime_engine ('owned-step', ob_runtime_init (driven, 0, rk4), 0.1, false, []);
+  assert (isstruct (driven_memo) && ! driven_memo.reuse);
+  [~, ~, driven_memo2] = ob_runtime_engine ('owned-step', driven_context, 0.2, true, driven_memo);
+  assert (isequaln (driven_memo2, driven_memo));
+  owned = ob_runtime_init (two_delays, 0, rk4); stepped_context = owned;
+  fresh = false; memo = [];
+  for time = 0.1:0.1:0.6
+    [owned, fresh, memo] = ob_runtime_engine ('owned-step', owned, time, fresh, memo);
+    stepped_context = ob_runtime_step (stepped_context, time);
+    assert (isequaln (owned, stepped_context) && ! fresh);
+  endfor
+  assert (isstruct (memo) && ! isempty (memo));
+
+  % Host code may edit a context between ob_runtime_step calls: the step
+  % integrates the edited states, whatever runtime.current holds.
+  context = ob_runtime_step (ob_runtime_init (oscillator, 0, rk4), 0.1);
+  context.states{1} = 2; context.states{2} = -1;
+  stale = context; stale.current = num2cell (NaN (size (context.current)));
+  context = ob_runtime_step (context, 0.2);
+  stale = ob_runtime_step (stale, 0.2);
+  assert (isequaln (context, stale));
+  restarted = oscillator; restarted.blocks(1).value = 2; restarted.blocks(2).value = -1;
+  reference = ob_runtime_step (ob_runtime_init (restarted, 0.1, rk4), 0.2);
+  assert (isequaln (context.current, reference.current));
+  assert (isequaln (context.states, reference.states));
+  rmpath (folder); rehash ();
 endfunction
 
 function value = change_cache (value, kind)

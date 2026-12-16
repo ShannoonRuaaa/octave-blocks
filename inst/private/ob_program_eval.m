@@ -1,4 +1,4 @@
-function current = ob_program_eval (program, parameters, model, time, states, left_limit, flow)
+function current = ob_program_eval (program, parameters, model, time, states, left_limit, flow, shared = [])
   % ob_runtime_eval for a model with a prepared evaluation program
   % (ob_prepare_runtime_model): the same block expressions in the same
   % order, without the per-call cache checks and string-free dispatch setup.
@@ -8,6 +8,11 @@ function current = ob_program_eval (program, parameters, model, time, states, le
   % function does not return them.  Callers check once that the plan is
   % trusted (runtime_info kind v1); the program was built for the context's
   % execution order, which every caller evaluates with.
+  % SHARED, if nonempty, is the result of an earlier evaluation of this same
+  % program at a bit-identical TIME and LEFT_LIMIT with the same Transport
+  % Delay histories (and parameters); its delay slots are reused.
+  % ob_delay_output is a pure function of those, so the values are the
+  % ones it would return.  Every other op runs as without SHARED.
   current = cell (1, program.count);
   current(program.held) = states(program.held);
   blocks = model.blocks;
@@ -84,7 +89,12 @@ function current = ob_program_eval (program, parameters, model, time, states, le
       endif
       current{id} = output;
     elseif (op == 20)
-      current{id} = ob_delay_output (parameters{id}, states{id}, time, left_limit);
+      % Transport Delay
+      if (isempty (shared))
+        current{id} = ob_delay_output (parameters{id}, states{id}, time, left_limit);
+      else
+        current{id} = shared{id};
+      endif
     elseif (op == 11)
       % Function
       current{id} = feval (blocks(id).name, current{program.inputs{k}});

@@ -31,6 +31,10 @@ function test_ob_accelerate ()
       setenv('OB_ACCELERATOR_CACHE',spaced);
       [spaced_result,unused] = ob_accelerate(ob_example(),[0 .1 .2]);
       assert(ob_scope_data(spaced_result,3),[0;.2;.4],1e-12);
+      % The next build runs the recorded commands in the spaced folder.
+      [spaced_direct,spaced_info] = ob_accelerate(constant_model(1.4142135623),[0 .1 .2]);
+      assert(ob_scope_data(spaced_direct,3),1.4142135623*[0;.1;.2],1e-12);
+      if (ispc()), assert(strcmp(spaced_info.compiler,'direct'),spaced_info.compiler_note); endif
       assert(strcmp(pwd(),before_directory));
       assert(strcmp(getenv('TMPDIR'),before_tmp));
     unwind_protect_cleanup
@@ -124,9 +128,167 @@ function test_ob_accelerate ()
     assert (isequal (via_run.flat_values, first.flat_values));
     assert (via_run.solver_options.accelerate == true);
     files = dir (fullfile (cache, ['*.' mexext()]));
+    % The gateway declares its Win32 functions instead of including the
+    % slow-to-parse <windows.h>, in every variant and in the stored source.
+    for variant = {{false, false}, {true, false}, {false, true}}
+      gateway = ob_accelerate_gateway (variant{1}{:});
+      assert (isempty (regexp (gateway, '(?m)^\s*#\s*include\s*<windows', 'once')));
+      assert (! isempty (strfind (gateway, 'HANDLE WINAPI CreateThread (')));
+    endfor
+    assert (isempty (strfind (ob_accelerate_gateway (true, false), 'CreateEvent(')));
+    assert (isempty (regexp (fileread (info.source), '(?m)^\s*#\s*include\s*<windows', 'once')));
     cases += 1;
 
-    % Outside the subset: rejected before anything is compiled.
+    % Recorded build commands: ob_accelerate_commands turns the three
+    % commands that mkoctfile --mex --verbose echoes (source compile, MEX
+    % version compile, link; with / or \ in the temporary names) into
+    % templates, and rejects anything else.
+    probe = 'ob_probe_12_34';
+    for separator = {'/', '\'}
+      temporary = @(name) [probe separator{1} name];
+      echoed = strjoin ({['gcc -c -I"C:/Octave 11/include" -O2 -ffp-contract=off -I. ob_accel_abc.c -o ' ...
+                          temporary('oct-Ab12Cd.o')], ...
+                         ['gcc -c -I"C:/Octave 11/include" -O2 -ffp-contract=off -I. ' ...
+                          temporary('oct-Xy34Zw.c') ' -o ' temporary('oct-Qr56St.o')], ...
+                         ['g++ -shared -o ob_accel_abc_12_34.mex ' temporary('oct-Ab12Cd.o') ' "' ...
+                          temporary('oct-Qr56St.o') '" -L"C:/Octave 11/lib" -loctmex'], ''}, "\r\n");
+      commands = ob_accelerate_commands (echoed, probe, 'ob_accel_abc.c', 'ob_accel_abc_12_34.mex', 'version.o');
+      assert (commands.ok, commands.note);
+      assert (strcmp (commands.compile, 'gcc -c -I"C:/Octave 11/include" -O2 -ffp-contract=off -I. @SRC@ -o @OBJ@'));
+      assert (strcmp (commands.link, 'g++ -shared -o @OUT@ @OBJ@ "version.o" -L"C:/Octave 11/lib" -loctmex'));
+      assert (strcmp (commands.version_object, temporary ('oct-Qr56St.o')));
+      assert (strcmp (commands.version_source, temporary ('oct-Xy34Zw.c')));
+      lines = strsplit (echoed, "\r\n");
+      rejected = {[lines(1:3) {'gcc -M ob_accel_abc.c'}], lines([1 3]), ...
+                  [lines(1:2) {[lines{3} ' -Wl,--out-implib,ob_accel_abc.a']}]};
+      notes = {'unrecognized command', 'expected one of each', 'derived from its files'};
+      for k = 1:numel (rejected)
+        commands = ob_accelerate_commands (strjoin (rejected{k}, "\n"), probe, 'ob_accel_abc.c', ...
+                                           'ob_accel_abc_12_34.mex', 'version.o');
+        assert (! commands.ok && ! isempty (strfind (commands.note, notes{k})), commands.note);
+      endfor
+    endfor
+    cases += 1;
+
+    % Direct builds: the first build in a cache ran mkoctfile --verbose and
+    % recorded its commands (ob_toolchain_*.txt); later builds run them in
+    % one shell call where mkoctfile leaves its MEX version object (always on
+    % Windows), also after clear ob_accelerate (the record is read again),
+    % and leave no temporary files.  OB_ACCELERATOR_DIRECT=0 builds the same
+    % file with mkoctfile and records nothing.
+    previous_direct = getenv ('OB_ACCELERATOR_DIRECT');
+    legacy = fullfile (cache, 'mkoctfile builds');
+    setenv ('OB_ACCELERATOR_DIRECT', '');
+    saved = struct ('name', {}, 'text', {});
+    unwind_protect
+      records = dir (fullfile (cache, 'ob_toolchain_*.txt'));
+      assert (! isempty (records), 'no toolchain record in the cache');
+      % A recorded compile has every compile flag (as separate words) and the
+      % placeholders; a recorded link has the output, both objects and, off
+      % Windows, -pthread.
+      flags = {'-O2', '-ffp-contract=off'};
+      if (! ispc ()), flags = [flags {'-pthread', '-DOB_ACCEL_PTHREAD'}]; endif
+      for k = 1:numel (records)
+        record = strsplit (fileread (fullfile (cache, records(k).name)), "\n");
+        assert (strcmp (record{1}, 'ob-toolchain-v1') && any (strcmp (record{3}, {'direct', 'none'})));
+        if (strcmp (record{3}, 'direct'))
+          words = regexp (record{4}, '\S+', 'match');
+          assert (all (ismember ([flags {'@SRC@', '@OBJ@'}], words)), record{4});
+          words = regexp (record{5}, '\S+', 'match');
+          link_words = {'@OUT@', '@OBJ@'};
+          if (! ispc ()), link_words{end+1} = '-pthread'; endif
+          assert (all (ismember (link_words, words)), record{5});
+          assert (! isempty (strfind (record{5}, strrep (records(k).name, '.txt', '.o'))), record{5});
+        endif
+      endfor
+      [direct, info] = ob_accelerate (constant_model (0.5772156649), 0:0.5:2);
+      assert (! info.cache_hit && any (strcmp (info.compiler, {'direct', 'mkoctfile'})), info.compiler);
+      if (ispc ()), assert (strcmp (info.compiler, 'direct'), info.compiler_note); endif
+      if (strcmp (info.compiler, 'direct'))
+        assert (isempty (info.compiler_note));
+      else
+        assert (! isempty (info.compiler_note));
+      endif
+      first_compiler = info.compiler; first_mex = info.mex;
+      clear ob_accelerate;
+      [unused, info] = ob_accelerate (constant_model (0.6180339887), 0:0.5:2);
+      assert (! info.cache_hit && strcmp (info.compiler, first_compiler), [info.compiler ': ' info.compiler_note]);
+      [unused, info] = ob_accelerate (constant_model (0.6180339887), 0:0.5:2);
+      assert (info.cache_hit && isempty (info.compiler) && isempty (info.compiler_note));
+      assert (isempty (dir (fullfile (cache, 'ob_probe_*'))));
+      assert (isempty (dir (fullfile (cache, 'ob_accel_*_*_*'))));
+      assert (isempty (dir (fullfile (cache, 'ob_accel_*.tmp*'))));
+
+      if (strcmp (first_compiler, 'direct'))
+        % A recorded command that fails: mkoctfile builds the file and the
+        % record and its MEX version object are dropped; the next session
+        % records them again, and the build after that is direct.
+        records = dir (fullfile (cache, 'ob_toolchain_*.txt'));
+        for k = 1:numel (records)
+          file = fullfile (cache, records(k).name);
+          text = fileread (file);
+          record = strsplit (text, "\n");
+          if (strcmp (record{3}, 'direct'))
+            saved(end+1) = struct ('name', file, 'text', text);
+            record{4} = 'exit 1';
+            fid = fopen (file, 'wb'); assert (fid >= 0);
+            fwrite (fid, strjoin (record, "\n"), 'char'); fclose (fid);
+          endif
+        endfor
+        clear ob_accelerate;
+        [failed, info] = ob_accelerate (constant_model (1.6180339887), 0:0.5:2);
+        assert (! info.cache_hit && strcmp (info.compiler, 'mkoctfile'), info.compiler);
+        assert (strcmp (info.compiler_note, 'the recorded commands failed where mkoctfile succeeded'), ...
+                info.compiler_note);
+        assert (ob_scope_data (failed, 3), 1.6180339887 * (0:0.5:2)', 1e-12);
+        dropped = cellfun (@(name) ! exist (name, 'file'), {saved.name});
+        assert (any (dropped));
+        for k = find (dropped)
+          assert (! exist (strrep (saved(k).name, '.txt', '.o'), 'file'));
+        endfor
+        clear ob_accelerate;
+        [unused, info] = ob_accelerate (constant_model (2.7182818284), 0:0.5:2);
+        assert (strcmp (info.compiler, 'mkoctfile') && ! isempty (strfind (info.compiler_note, 'recorded')), ...
+                info.compiler_note);
+        [unused, info] = ob_accelerate (constant_model (1.7320508075), 0:0.5:2);
+        assert (strcmp (info.compiler, 'direct'), info.compiler_note);
+      endif
+
+      % The same build with mkoctfile, from another cache: the build of the
+      % first cache must be neither on the path nor loaded.
+      setenv ('OB_ACCELERATOR_DIRECT', '0');
+      setenv ('OB_ACCELERATOR_CACHE', legacy);
+      rmpath (cache);
+      clear -f ob_accel_*;
+      [forced, info] = ob_accelerate (constant_model (0.5772156649), 0:0.5:2);
+      assert (! info.cache_hit && strcmp (info.compiler, 'mkoctfile'), info.compiler);
+      assert (strcmp (info.compiler_note, 'OB_ACCELERATOR_DIRECT is 0') && strcmp (info.mex, first_mex));
+      assert (! isempty (strfind (which (info.mex), 'mkoctfile builds')), which (info.mex));
+      assert (isequal (forced.flat_values, direct.flat_values));
+      assert (isequal (forced.integration_steps, direct.integration_steps));
+      assert (isempty (dir (fullfile (legacy, 'ob_toolchain_*'))));
+    unwind_protect_cleanup
+      setenv ('OB_ACCELERATOR_DIRECT', previous_direct);
+      setenv ('OB_ACCELERATOR_CACHE', cache);
+      if (any (strcmp (strsplit (path (), pathsep ()), legacy))), rmpath (legacy); endif
+      clear -f ob_accel_*;
+      % Records of other toolchains that still hold the failing command.
+      for k = 1:numel (saved)
+        if (exist (saved(k).name, 'file'))
+          record = strsplit (fileread (saved(k).name), "\n");
+          if (numel (record) >= 4 && strcmp (record{4}, 'exit 1'))
+            fid = fopen (saved(k).name, 'wb');
+            if (fid >= 0), fwrite (fid, saved(k).text, 'char'); fclose (fid); endif
+          endif
+        endif
+      endfor
+      clear ob_accelerate;
+    end_unwind_protect
+    cases += 1;
+
+    % Outside the subset: rejected before anything is compiled (the
+    % builds above added files, so count them again first).
+    files = dir (fullfile (cache, ['*.' mexext()]));
     % Adaptive integration requires double settings; the typed
     % exporter rejects user Functions and Transport Delays.
     inner = ob_conditional_example ();
@@ -649,6 +811,13 @@ function cases = sample_models ()
   function add (name, model, t, options = struct ('solver', 'rk4'))
     cases(end+1) = struct ('name', name, 'model', model, 't', t, 'options', options);
   endfunction
+endfunction
+
+function model = constant_model (value)
+  % A Constant into an Integrator; each value is a build no other case makes.
+  model = ob_example ();
+  model.blocks(1).type = 'Constant'; model.blocks(1).value = value;
+  model.blocks(2).type = 'Integrator'; model.blocks(2).value = 0;
 endfunction
 
 function assert_error (callback, fragment)
