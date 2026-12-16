@@ -15,12 +15,18 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   %
   % code is the MEX input described in ob_engine_source (program format 2:
   % header, ops, pool, init, cont, steps, ode, clocks, clock_times, close,
-  % inherited, holds, resets, inputs); generated holds the shapes, offsets and
-  % sample times that ob_accelerate's result assembly needs (the same fields
-  % as the per-model export's); summary lists the opcodes and function ids
-  % used (coverage tests); meta holds delay_capacity and delay_shortest
-  % (empty: no Transport Delay yet), calls (plan ids and names), translated
-  % and fold_blocks (empty).
+  % inherited, holds, resets, inputs, delays, delay_time, delay_shortest);
+  % generated holds the shapes, offsets and sample times that ob_accelerate's
+  % result assembly needs (the same fields as the per-model export's);
+  % summary lists the opcodes and function ids used (coverage tests); meta
+  % holds delay_capacity (the Transport Delay history capacities, as the
+  % per-model ob_delay_capacity table; empty without delays) and
+  % delay_shortest (the shortest delay, empty without delays), calls (plan
+  % ids and names), translated and fold_blocks (empty).  The capacities are
+  % ob_codegen delay_info's for record times build.t and capacity scale
+  % build.scale; histories over 2^28 bytes raise ob_codegen:CapacityExceeded
+  % with ob_codegen's message (ob_accelerate words it as for accelerate =
+  % true).
   %
   % The program mirrors ob_codegen's flat export: the same front end
   % (ob_execution_order, ob_c_adjacency, ob_c_shapes), the same value and
@@ -31,10 +37,12 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % the Step times in id order, the clocks (blocks with a positive sample
   % period) in id order, the inherited Unit Delays and Discrete Integrators,
   % the Rate Transitions with period 0 (major-step holds marked) and the
-  % resettable Limited Integrators in id order, and the root input tables
-  % (one per port, External Input blocks read them).  Every pool value is the
-  % block's own double, which the per-model C prints with %.17g (exact, -0
-  % kept; an infinite Limited Integrator bound is HUGE_VAL there).
+  % resettable Limited Integrators in id order, the root input tables
+  % (one per port, External Input blocks read them), and the Transport
+  % Delays in id order (not stateful: a history instead of a state).
+  % Every pool value is the block's own double, which the per-model C
+  % prints with %.17g (exact, -0 kept; an infinite Limited Integrator bound
+  % is HUGE_VAL there).
   %
   % Models outside the subset raise octave_blocks:accelerate_unsupported
   % with the prefix "ob_accelerate: model is outside the accelerate='engine'
@@ -60,7 +68,9 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % Integrator outputs (the clipped initial condition, or a literal bound).
   % External Input outputs are P as well: the knot table is static, and the
   % sample is a table literal for a single knot, before the first knot,
-  % after the last one (or 0 under zero_after) and at every zoh hold.
+  % after the last one (or 0 under zero_after) and at every zoh hold; and so
+  % are Transport Delay outputs: the static initial output while the
+  % history is empty or before start + T.
   % Only Time and what depends on it on every path is D: the output times
   % are a run-time argument of the per-model MEX file.  sqrt, fabs, floor,
   % ceil, round, sign, negation, the arithmetic operators, min, max, sum
@@ -85,7 +95,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   n = numel (types);
   known = {'Constant', 'Time', 'Step', 'Gain', 'Product', 'Sum', 'Saturation', 'Dead Zone', ...
            'Switch', 'Function', 'Integrator', 'Scope', 'Inport', 'Outport', 'Unit Delay', ...
-           'Discrete Integrator', 'Rate Transition', 'Limited Integrator', 'External Input'};
+           'Discrete Integrator', 'Rate Transition', 'Limited Integrator', 'External Input', ...
+           'Transport Delay'};
   outside = find (! ismember (types, known), 1);
   if (! isempty (outside))
     refuse ('block %s type %s is not supported yet', location (paths, outside), types{outside});
@@ -126,10 +137,35 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     refuse ('the model has %d signal values, more than the engine''s limit of %d', value_count, limit);
   endif
   limited = find (strcmp (types, 'Limited Integrator'));
+  delays = find (strcmp (types, 'Transport Delay'));
   parameters = cell (1, n);
-  for id = limited
+  for id = [limited delays]
     parameters{id} = ob_block_parameters (flat.blocks(id));
   endfor
+  % Transport Delay histories (ob_codegen delay_info): the capacities from
+  % the output times, scaled by build.scale and four times larger for
+  % ode45 (accepted interior points), the same 2^28-byte limit and error.
+  delay_table = zeros (7, 0); delay_time = zeros (1, 0); delay_shortest = zeros (1, 0);
+  capacity = [];
+  if (! isempty (delays))
+    count = numel (delays);
+    delay_time = zeros (1, count);
+    widths = zeros (1, count);
+    for k = 1:count
+      delay_time(k) = parameters{delays(k)}.delay;
+      widths(k) = sizes(delays(k));
+    endfor
+    adaptive = strcmp (options.solver, 'ode45');
+    capacity = build.scale * (1 + 3 * adaptive) ...
+               * ob_c_delay_capacity (delay_time, build.t, rates(explicit, 1), ...
+                                      numel (find (strcmp (types, 'Step'))), inputs);
+    bytes = sum (capacity .* (8 * widths + 9) + 8 * (floor (capacity / 2) + 1));
+    if (bytes > 2^28)
+      error ('ob_codegen:CapacityExceeded', 'ob_codegen: Transport Delay histories need %.0f MB for this output grid; use a coarser grid or interpreted simulation', ...
+             bytes / 2^20);
+    endif
+    delay_shortest = min (delay_time);
+  endif
 
   % Classes: 0 S (static constant), 1 P (constant on some path), 2 D.
   S = 0; P = 1; D = 2;
@@ -174,6 +210,11 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
         % table, constant for a single knot, before the first knot, after
         % the last one and under zero_after.
         ops(:, k) = record (15, o, count, input_offsets(block.value));
+        cls(id) = P; origin(id) = id;
+      case 'Transport Delay'
+        % ob_delay_output.  P: the literal initial output while the
+        % history is empty or before start + T.
+        ops(:, k) = record (16, o, count, find (delays == id) - 1);
         cls(id) = P; origin(id) = id;
       case {'Scope', 'Inport', 'Outport'}
         ops(:, k) = record (5, o, count, offsets(src(1)));
@@ -281,6 +322,19 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     input_table(:, end+1) = [t_pool; numel(signal.t); v_pool; input_sizes(port); linear; ...
                              zero_after; repeat; step_pool];
   endfor
+  % Transport Delays {width input_width source_offset capacity initial_pool
+  % sample_offset value_offset}, id order; a scalar initial output is
+  % repeated to the width (ob_delay_initial).
+  sample_offset = 0; value_offset = 0;
+  for k = 1:numel (delays)
+    id = delays(k); source = sources{id}(1);
+    initial = parameters{id}.initial;
+    if (isscalar (initial)), initial = repmat (initial, sizes(id), 1); endif
+    delay_table(:, end+1) = [sizes(id); sizes(source); offsets(source); capacity(k); ...
+                             add_pool(initial(:)'); sample_offset; value_offset];
+    sample_offset += capacity(k);
+    value_offset += capacity(k) * sizes(id);
+  endfor
   solver = double (strcmp (options.solver, 'ode45'));
   code = struct ('header', int32 ([2 solver value_count state_size n]), 'ops', int32 (ops), ...
                  'pool', double ([pool{1:pool_count}]), 'init', int32 (init), ...
@@ -288,12 +342,14 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
                  'ode', double ([double(options.reltol) double(options.abstol) double(options.maxstep)]), ...
                  'clocks', int32 (clocks), 'clock_times', double (reshape (clock_times, 2, [])), ...
                  'close', double (bound), 'inherited', int32 (inherited), 'holds', int32 (holds), ...
-                 'resets', int32 (resets), 'inputs', int32 (input_table));
+                 'resets', int32 (resets), 'inputs', int32 (input_table), ...
+                 'delays', int32 (delay_table), 'delay_time', double (delay_time), ...
+                 'delay_shortest', double (delay_shortest));
   if (isempty (code.pool)), code.pool = zeros (1, 0); endif
   generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
   summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
                     'binary', unique (binary_ids), 'reduce', unique (reduce_ids));
-  meta = struct ('delay_capacity', [], 'delay_shortest', [], ...
+  meta = struct ('delay_capacity', capacity, 'delay_shortest', delay_shortest, ...
                  'calls', struct ('ids', plan.ids, 'names', {plan.names}), ...
                  'translated', zeros (1, 0), 'fold_blocks', zeros (1, 0));
 

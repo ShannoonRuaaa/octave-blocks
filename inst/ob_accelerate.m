@@ -132,9 +132,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
   % Integrator, Limited Integrator, Unit Delay, Discrete Integrator, Rate
-  % Transition, Scope, Inport and Outport blocks (virtual subsystems are
-  % flattened), with explicit or inherited sample times and root input
-  % tables (model.inputs).  Every model accelerate = true
+  % Transition, Transport Delay, Scope, Inport and Outport blocks (virtual
+  % subsystems are flattened), with explicit or inherited sample times and
+  % root input tables (model.inputs).  Transport Delay histories are sized
+  % and enlarged after OB_DELAY_OVERFLOW exactly as above (retries is
+  % honoured; only the program is rebuilt, never the engine), and
+  % info.delay_capacity and info.capacity_retries are those of accelerate =
+  % true.  Every model accelerate = true
   % refuses is refused too, with the same identifier; the engine also
   % refuses other block types, ode15s, user Functions, models that need
   % the typed exporter, and models where a C library function (sin, exp,
@@ -145,13 +149,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % octave_blocks:accelerate_unsupported and a reason after "model is
   % outside the accelerate='engine' subset".  There is no automatic
   % fallback (ob_run rethrows it); to fall back, catch that identifier and
-  % run again with accelerate = 'auto'.  retries is ignored.  info then has
-  % the fields above (mex: the engine name, source: its C file,
-  % cache_hit: the engine was already built, reused_export: the program
-  % came from this session, exporter 'engine', compile_time: the engine
-  % lookup or build), followed by mode ('engine'), program_time (the
-  % program build, 0 when reused) and engine_compiler (the compiler
-  % identity in the engine key).
+  % run again with accelerate = 'auto'.  info then has the fields above
+  % (mex: the engine name, source: its C file, cache_hit: the engine was
+  % already built, reused_export: the program came from this session,
+  % exporter 'engine', compile_time: the engine lookup or build), followed
+  % by mode ('engine'), program_time (the program builds, 0 when reused)
+  % and engine_compiler (the compiler identity in the engine key).
   if (nargin < 2)
     print_usage ();
   endif
@@ -166,7 +169,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   endif
   t = double (t(:)');
   if (ischar (options.accelerate) && strcmp (options.accelerate, 'engine'))
-    [result, info] = run_engine (model, t, options);
+    [result, info] = run_engine (model, t, options, retries);
     return;
   endif
   % Exports already made in this session, keyed by everything the export
@@ -317,12 +320,16 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   info.assemble_time = toc (clock);
 endfunction
 
-function [result, info] = run_engine (model, t, options)
+function [result, info] = run_engine (model, t, options, retries)
   % accelerate = 'engine': build (or reuse from this session) the model's
   % program, look up (or build once) the engine, run, and assemble the
   % result exactly as the per-model path does.  Programs are remembered by
   % the per-model export fingerprint (same inputs, accelerate = true), in a
   % memo of their own with the same 64-entry least-recently-used limit.
+  % OB_DELAY_OVERFLOW rebuilds only the program, with doubled Transport
+  % Delay capacities, up to retries times and the export size limit, as
+  % accelerate = true regenerates its source (the engine is never rebuilt);
+  % the enlarged program is remembered.
   persistent memo recent
   if (isempty (memo)), memo = containers.Map (); recent = {}; endif
   cache = cache_directory ();
@@ -342,15 +349,8 @@ function [result, info] = run_engine (model, t, options)
   else
     [plan, compiled] = require_subset (model, options, translations);
     program_clock = tic ();
-    try
-      [code, generated] = ob_engine_program (model, compiled, plan, options, struct ('t', t, 'scale', 1));
-    catch err
-      if (strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
-      % The shared front end's errors, worded as generate words them.
-      unsupported ('%s', strrep (err.message, 'ob_codegen: ', ''));
-    end_try_catch
+    entry = engine_entry (model, compiled, plan, options, t, 1);
     info.program_time = toc (program_clock);
-    entry = struct ('code', code, 'generated', generated, 'statics', []);
   endif
   info.generate_time = toc (clock);
 
@@ -362,30 +362,54 @@ function [result, info] = run_engine (model, t, options)
   bind_engine (engine);
   info.compile_time = toc (clock);
 
-  clock = tic ();
-  try
+  while (true)
+    info.delay_capacity = entry.meta.delay_capacity;
+    clock = tic ();
     try
-      [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+      try
+        [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+      catch err
+        if (! strcmp (err.identifier, 'Octave:undefined-function') ...
+            || isempty (strfind (err.message, engine.name)))
+          rethrow (err);
+        endif
+        rehash ();
+        [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+      end_try_catch
     catch err
-      if (! strcmp (err.identifier, 'Octave:undefined-function') ...
-          || isempty (strfind (err.message, engine.name)))
-        rethrow (err);
+      if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
+        unavailable ('cannot load accelerator from %s: %s. Set OB_ACCELERATOR_CACHE to a writable local directory.', cache, err.message);
       endif
-      rehash ();
-      [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+      rethrow (err);
     end_try_catch
-  catch err
-    if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
-      unavailable ('cannot load accelerator from %s: %s. Set OB_ACCELERATOR_CACHE to a writable local directory.', cache, err.message);
+    info.run_time = toc (clock);
+    if (status != 5 || info.capacity_retries >= retries)
+      break;
     endif
-    rethrow (err);
-  end_try_catch
-  info.run_time = toc (clock);
-  if (status != 0)
-    stub = struct ('delay_shortest', [], 'calls', struct ('names', {{}}));
+    % OB_DELAY_OVERFLOW: double every history and run again (the per-model
+    % path's loop, with the program in place of the source).
+    clock = tic ();
+    try
+      entry = engine_entry (model, entry.compiled, entry.plan, options, t, 2 * entry.capacity_scale);
+    catch err
+      if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
+      capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, ...
+                      'cannot be enlarged further (export size limit)');
+    end_try_catch
+    info.capacity_retries += 1;
+    info.program_time += toc (clock);
+    info.generate_time += toc (clock);
+  endwhile
+  if (status == 5)
+    capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, '');
+  elseif (status != 0)
+    % status_text reads the shortest delay (OB_DELAY_SEGMENTS) and the
+    % Function names (OB_EXTERNAL_ERROR) as the per-model entry holds them.
     error ('octave_blocks:accelerate_runtime', ...
            'ob_accelerate: compiled model failed at t = %.17g (sample %d): %s', ...
-           t(max (1, failed)), failed, status_text (status, stub, options, message, call));
+           t(max (1, failed)), failed, ...
+           status_text (status, struct ('delay_shortest', entry.meta.delay_shortest, ...
+                                        'calls', entry.meta.calls), options, message, call));
   endif
 
   clock = tic ();
@@ -393,8 +417,9 @@ function [result, info] = run_engine (model, t, options)
     % The interpreted context of the per-model path (accelerate = true).
     entry.statics = statics_of (model, t, setfield (options, 'accelerate', true));
   endif
-  if (! isKey (memo, fingerprint))
-    if (memo.Count >= 64)
+  if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
+    % Remember this (possibly enlarged) program for repeated calls.
+    if (memo.Count >= 64 && ! isKey (memo, fingerprint))
       if (isempty (recent)), recent = keys (memo); endif
       remove (memo, recent{1});
       recent(1) = [];
@@ -404,6 +429,21 @@ function [result, info] = run_engine (model, t, options)
   endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, []);
   info.assemble_time = toc (clock);
+endfunction
+
+function entry = engine_entry (model, compiled, plan, options, t, scale)
+  % The engine program of a model for Transport Delay capacity scale
+  % scale.  Errors other than the engine's own refusals (the shared front
+  % end, the history size limit) are worded as generate words ob_codegen's.
+  try
+    [code, generated, unused_summary, meta] = ob_engine_program (model, compiled, plan, options, ...
+                                                                 struct ('t', t, 'scale', scale));
+  catch err
+    if (strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
+    unsupported ('%s', strrep (err.message, 'ob_codegen: ', ''));
+  end_try_catch
+  entry = struct ('code', code, 'generated', generated, 'statics', [], 'meta', meta, ...
+                  'capacity_scale', scale, 'plan', plan, 'compiled', compiled);
 endfunction
 
 function [engine, info] = engine_binary (cache, info)

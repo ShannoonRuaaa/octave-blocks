@@ -8,6 +8,40 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 2 increment C — 2026-12-16
+
+Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave
+11.3.0, GCC 15.2.0, on `perf/sl-16` (development, not a gate). The
+engine now runs Transport Delays (program `delays`, `delay_time` and
+`delay_shortest`, opcode 16) through a port of `ob_c_delay_lines`, with
+the per-model histories, capacities and size limit, and `ob_accelerate`
+reruns an engine run that overflows a history with doubled capacities
+(`retries` honoured, only the program rebuilt). `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 396 cases (27 new Transport Delay
+cases, the dde and Mackey-Glass benchmarks also with
+`translate_functions`, 4 Transport Delay seed probes, 50 seeded random
+models in two streams, the second now with random Transport Delays), 272
+bit-identical to `accelerate = true` with equal `delay_capacity` and
+`capacity_retries` (`dde_rk4` and `dde_ode45` now accepted; delayed-jump
+feedback enlarged once, an `ode45` model with more accepted points than
+its first capacity five times), 108 refused with their recorded reason
+and 16 failing alike in both modes (new: `OB_DELAY_SEGMENTS`, a delayed
+blowup under both solvers, and histories over the size limit at the
+first build); opcodes 1 to 16 were covered. The capacity checks failed
+alike in both modes with `retries` 0 (delayed jumps, and `ode45`
+accepted points) and when the export size limit was reached while
+enlarging, and a warm call reused the enlarged program without a rerun.
+With the constant-libm rule off, `sin`, `cos` and `exp` of a Transport
+Delay's initial output alone were identical to `accelerate = true` (the
+output stays refused as path-constant). The validator rejected 39
+targeted delay-table and delay-record corruptions with their own
+messages, and programs with every history capacity cut to 2, 3 or 5 ran
+(or reported `OB_DELAY_OVERFLOW`) without harm. The same counts held on
+the laptop, the desktop and Linux. On the desktop `test_ob_accelerate`,
+`test_ob_accelerate_translate`, `test_ob_error_identifiers`,
+`test_ob_docs` and `test_ob_help_text` passed, and the Linux accelerator
+stage passed (418 s).
+
 ## Precompiled engine, Stage 2 increment B — 2026-12-16
 
 Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave

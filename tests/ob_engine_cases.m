@@ -6,7 +6,8 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   % group  'core' (hand-built op-coverage, parity and refusal models and the
   %        accepted benchmarks), 'benchmarks', 'examples', 'fixtures',
   %        'stage2' (clocks, Unit Delay, Discrete Integrator, Rate Transition
-  %        and Limited Integrator models of Stage 2, and root input tables),
+  %        and Limited Integrator models of Stage 2, root input tables, and
+  %        Transport Delays with their capacity reruns and limits),
   %        'random' (count seeded random flat models), 'probe'
   %        (constant-libm patterns) or 'all' (everything but 'random' and
   %        'probe')
@@ -41,14 +42,21 @@ function b = B (type, value, name)
 endfunction
 
 function cases = benchmark_cases ()
-  % ob_benchmark_models with the engine verdicts of the Stage-1 subset.
+  % ob_benchmark_models with the engine verdicts (Transport Delay accepted
+  % from Stage 2 increment C; user Functions R3 until increment D), and the
+  % dde and mackey models also with translate_functions = true.
   verdicts = struct ('oscillator_rk4', 'accept', 'oscillator_ode45', 'accept', ...
-                     'linear10_rk4', 'accept', 'dde_rk4', 'R4', 'dde_ode45', 'R4', ...
+                     'linear10_rk4', 'accept', 'dde_rk4', 'accept', 'dde_ode45', 'accept', ...
                      'mackey_rk4', 'R3', 'mackey_ode45', 'R3', 'control_zc_ode45', 'R1', ...
                      'conditional_rk4', 'R1');
   cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
   for c = ob_benchmark_models ()
     cases(end+1) = entry (c.name, c.model, c.t, c.options, verdicts.(c.name));
+    if (strncmp (c.name, 'dde_', 4) || strncmp (c.name, 'mackey_', 7))
+      % The same model with translate_functions = true (Stage 2 targets).
+      options = c.options; options.translate_functions = true;
+      cases(end+1) = entry ([c.name '_translate'], c.model, c.t, options, verdicts.(c.name));
+    endif
   endfor
 endfunction
 
@@ -114,10 +122,12 @@ function cases = core_cases ()
   user = ob_example ();
   user.blocks(2) = B ('Function', [], 'ob_demo_function');
   cases(end+1) = entry ('refuse_user_function', user, 0:0.1:1, rk4, 'R3');
+  % A Transport Delay beside the oscillator (Stage 2 increment C; R4 for
+  % this block is retired).
   delay = ob_oscillator ();
   delay.blocks(end+1) = B ('Transport Delay', [0.2 0], 'z');
   delay.edges(end+1, :) = [1 5];
-  cases(end+1) = entry ('refuse_transport_delay', delay, 0:0.1:1, rk4, 'R4');
+  cases(end+1) = entry ('transport_delay', delay, 0:0.1:1, rk4, 'accept');
   % Root input tables and their External Input blocks (Stage 2 B; R5 is
   % retired).
   cases(end+1) = entry ('external_input', ob_input_example (), 0:0.1:1, rk4, 'accept');
@@ -139,7 +149,7 @@ function cases = stage2_cases ()
   % and matrix), Rate Transition (explicit, inherited output-rate holds and
   % major-step holds), Limited Integrator (every reset mode, infinite,
   % equal and signed-zero bounds, clipped initial conditions) under rk4 and
-  % ode45.
+  % ode45; increment B root input tables; increment C Transport Delays.
   cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
   rk4 = struct ('solver', 'rk4');
   ode45 = struct ('solver', 'ode45');
@@ -283,6 +293,155 @@ function cases = stage2_cases ()
   overflow.edges = [1 1 2 1];
   overflow.inputs = {tiny};
   cases(end+1) = entry ('input_repeat_tick_limit', overflow, [0 1], rk4, 'runtime');
+
+  % Increment C: Transport Delays.  test_ob_accelerate's delay_step (a
+  % Step into a delay into an Integrator) and delay_matrix (a 2x2 delay
+  % with a matrix initial output), under both solvers.
+  step.blocks = [B('Step', [0.35 0 1], 'Step') B('Transport Delay', [0.2 -1], 'Delay') ...
+                 B('Integrator', 0, 'Integrator') B('Scope', [], 'Scope')];
+  step.edges = [1 2; 2 3; 3 4];
+  cases(end+1) = entry ('delay_step', step, 0:0.1:1.5, rk4, 'accept');
+  cases(end+1) = entry ('ode45_delay_step', step, 0:0.1:1.5, ode45, 'accept');
+  matrix.blocks = [B('Time', [], 'Time') B('Gain', [1 2; 3 4], 'Gain') B('Transport Delay', [0.2 3], 'Delay') ...
+                   B('Integrator', zeros(2), 'Integrator') B('Scope', [], 'Scope')];
+  matrix.edges = [1 2; 2 3; 3 4; 4 5];
+  cases(end+1) = entry ('delay_matrix', matrix, 0:0.1:1, rk4, 'accept');
+  cases(end+1) = entry ('delay_matrix_ode45', matrix, 0:0.1:1, tight, 'accept');
+  % Delays with an input table, Step times, an explicit Unit Delay, a
+  % Limited Integrator reset by a Step, an inherited Rate Transition and a
+  % scalar input into a 2x1 initial output (every interval boundary kind).
+  mixed = delay_mixed_model ();
+  cases(end+1) = entry ('delay_mixed_rk4', mixed, 0:0.1:2.5, rk4, 'accept');
+  cases(end+1) = entry ('delay_mixed_ode45', mixed, 0:0.1:2.5, tight, 'accept');
+  cases(end+1) = entry ('delay_mixed_irregular', mixed, irregular, ode45, 'accept');
+  cases(end+1) = entry ('delay_mixed_maxstep', mixed, [0 0.45 1.2 2.5], ...
+                        struct ('solver', 'ode45', 'maxstep', 0.06), 'accept');
+  % A delay beside a major-step hold (ode45 with a finite maxstep bounds
+  % every delay interval as well).
+  held = unprotected_rate_model (0.15);
+  cases(end+1) = entry ('delay_major_hold_ode45', held, 0:0.1:2, ...
+                        struct ('solver', 'ode45', 'maxstep', 0.07), 'accept');
+  cases(end+1) = entry ('delay_major_hold_rk4', held, 0:0.1:2, rk4, 'accept');
+  % Two delays (shortest 0.37 < the output step: several pieces per gap),
+  % a start time far from 0, no continuous states, a repeating input
+  % (knots near delayed jumps) and a Limited Integrator in delayed feedback.
+  cases(end+1) = entry ('dde_two_delays_rk4', two_delay_model (), 0:0.5:6, rk4, 'accept');
+  cases(end+1) = entry ('dde_two_delays_ode45', two_delay_model (), 0:0.5:6, tight, 'accept');
+  bench = ob_benchmark_models ();
+  dde = bench(strcmp ({bench.name}, 'dde_rk4')).model;
+  cases(end+1) = entry ('dde_offset_start', dde, 5 + (0:0.07:2), rk4, 'accept');
+  cases(end+1) = entry ('dde_offset_start_ode45', dde, 5 + (0:0.07:2), ode45, 'accept');
+  cases(end+1) = entry ('delay_discrete_rk4', delay_discrete_model (), 0:0.1:2, rk4, 'accept');
+  cases(end+1) = entry ('delay_discrete_ode45', delay_discrete_model (), irregular, ode45, 'accept');
+  repeat = ob_input_signal (struct ('t', (0:0.1:0.3)', 'values', [1; -1; 2; 0], 'repeat_step', 0.1));
+  repeated.blocks = [B('Inport', 1, 'u') B('Transport Delay', [0.25 0.5], 'd') B('Integrator', 0, 'x') ...
+                     B('Scope', [], 's1') B('Scope', [], 's2')];
+  repeated.edges = [1 1 2 1; 2 1 3 1; 2 1 4 1; 3 1 5 1];
+  repeated.inputs = {repeat};
+  cases(end+1) = entry ('delay_repeat_input_rk4', repeated, 0:0.05:1.5, rk4, 'accept');
+  cases(end+1) = entry ('delay_repeat_input_ode45', repeated, irregular, ode45, 'accept');
+  cases(end+1) = entry ('delay_limited_rk4', delay_limited_model (), 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('delay_limited_ode45', delay_limited_model (), 0:0.1:3, tight, 'accept');
+  % Delayed jumps that multiply through two incommensurate delays (the
+  % capacity heuristic overflows; both modes enlarge to the same capacity),
+  % and ode45 segments with more accepted points than the first capacity.
+  cases(end+1) = entry ('delay_jump_feedback', jump_model (1), 0:1:25, rk4, 'accept');
+  cases(end+1) = entry ('delay_jump_feedback_ode45', jump_model (1), 0:1:25, ode45, 'accept');
+  cases(end+1) = entry ('delay_points_ode45', points_model (), [0 5 10], ...
+                        struct ('solver', 'ode45', 'reltol', 1e-12, 'abstol', 1e-14), 'accept');
+  % Failures: more than 1e6 segments in a gap (OB_DELAY_SEGMENTS), a
+  % delayed blowup (OB_NONFINITE, ode45 OB_STEP_FAILED), and histories over
+  % the 2^28-byte limit at the first build (accelerate = true's message).
+  tiny.blocks = [B('Time', [], 'Time') B('Transport Delay', [1e-7 0], 'Delay') B('Scope', [], 'Scope')];
+  tiny.edges = [1 2; 2 3];
+  cases(end+1) = entry ('delay_segments', tiny, [0 1], rk4, 'runtime');
+  cases(end+1) = entry ('delay_blowup_rk4', delay_blowup_model (), 0:0.1:5, rk4, 'runtime');
+  cases(end+1) = entry ('delay_blowup_ode45', delay_blowup_model (), 0:0.1:5, ode45, 'runtime');
+  wide.blocks = [B('Time', [], 't') B('Constant', zeros (600000, 1), 'z') B('Sum', [], 't + z') ...
+                 B('Transport Delay', [0.5 0], 'd') B('Scope', [], 's')];
+  wide.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1; 4 1 5 1];
+  cases(end+1) = entry ('delay_size_limit', wide, [0 1], rk4, 'true');
+endfunction
+
+function model = delay_mixed_model ()
+  % d1 = delay 0.3 of u + x (u a linear input), d2 = delay 0.45 of x with a
+  % 2x1 initial output; x' = -d1 + Step(0.65); an explicit Unit Delay and a
+  % Limited Integrator (rising reset by the Step) of d1; an inherited Rate
+  % Transition and the sum of d2.
+  u = ob_input_signal ([0.2; 0.55; 0.9; 1.4], [1; -0.5; 2; 0.25], [1 1], 'linear');
+  model.blocks = [B('Transport Delay', [0.3 0.25], 'd1') ...
+                  B('Transport Delay', struct ('delay', 0.45, 'initial', [1; -1]), 'd2') ...
+                  B('Inport', 1, 'u') B('Step', [0.65 0 1], 's') B('Unit Delay', 0.1, 'ud') ...
+                  B('Limited Integrator', struct ('initial', 0.1, 'lower', -0.4, 'upper', 0.8, ...
+                    'reset', 'rising'), 'li') ...
+                  B('Integrator', 1, 'x') B('Gain', -1, 'k') B('Sum', [], 'u + x') B('Sum', [], 'dx') ...
+                  B('Rate Transition', [0; 0], 'rt') B('Function', [], 'sum') B('Scope', [], 's1') ...
+                  B('Scope', [], 's2') B('Scope', [], 's3') B('Scope', [], 's4') B('Scope', [], 's5') ...
+                  B('Scope', [], 's6') B('Scope', [], 's7')];
+  model.edges = [9 1 1 1; 7 1 2 1; 1 1 5 1; 1 1 6 1; 4 1 6 2; 1 1 8 1; 8 1 10 1; 4 1 10 2; ...
+                 10 1 7 1; 3 1 9 1; 7 1 9 2; 2 1 11 1; 2 1 12 1; 1 1 13 1; 2 1 14 1; 5 1 15 1; ...
+                 6 1 16 1; 11 1 17 1; 7 1 18 1; 12 1 19 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(5, :) = [0.2 0.05];
+  model.inputs = {u};
+endfunction
+
+function model = two_delay_model ()
+  % x' = -0.5 x(t - 1) - 0.3 x(t - 0.37), x = 1 before 0.
+  model.blocks = [B('Integrator', 1, 'x') B('Transport Delay', [1 1], 'd1') ...
+                  B('Transport Delay', [0.37 1], 'd2') B('Gain', -0.5, 'a') B('Gain', -0.3, 'b') ...
+                  B('Sum', [], 'dx') B('Scope', [], 's')];
+  model.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 5 1; 4 1 6 1; 5 1 6 2; 6 1 1 1; 1 1 7 1];
+endfunction
+
+function model = delay_discrete_model ()
+  % No continuous state: delays of Time and of a Step, an explicit Unit
+  % Delay of a delayed signal, a delayed Discrete Integrator.
+  model.blocks = [B('Time', [], 't') B('Transport Delay', [0.25 -1], 'dt') B('Step', [0.45 0 2], 's') ...
+                  B('Transport Delay', [0.3 0.5], 'ds') B('Unit Delay', 0, 'ud') ...
+                  B('Discrete Integrator', 0, 'di') B('Transport Delay', [0.15 0], 'ddi') ...
+                  B('Scope', [], 's1') B('Scope', [], 's2') B('Scope', [], 's3') B('Scope', [], 's4')];
+  model.edges = [1 1 2 1; 3 1 4 1; 2 1 5 1; 4 1 6 1; 6 1 7 1; 2 1 8 1; 4 1 9 1; 5 1 10 1; 7 1 11 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(5, :) = [0.15 0.05];
+endfunction
+
+function model = delay_limited_model ()
+  % x = Limited Integrator of 1 - 3 x(t - 0.4) in [-0.2, 0.3].
+  model.blocks = [B('Limited Integrator', struct ('initial', 0, 'lower', -0.2, 'upper', 0.3), 'x') ...
+                  B('Transport Delay', [0.4 0], 'd') B('Gain', -3, 'g') B('Constant', 1, 'one') ...
+                  B('Sum', [], 'dx') B('Scope', [], 's')];
+  model.edges = [1 1 2 1; 2 1 3 1; 4 1 5 1; 3 1 5 2; 5 1 1 1; 1 1 6 1];
+endfunction
+
+function model = jump_model (width)
+  % test_ob_accelerate's delayed-jump feedback: y = Step + 0.6 y(t - 1) +
+  % 0.4 y(t - sqrt 2), every signal widened to width elements by a zero
+  % column (width 1: the scalar model).
+  model.blocks = [B('Step', [0 0 1], 'Step') B('Sum', [], 'Sum1') B('Sum', [], 'Sum2') ...
+                  B('Transport Delay', [1 0], 'D1') B('Transport Delay', [sqrt(2) 0], 'D2') ...
+                  B('Gain', 0.6, 'G1') B('Gain', 0.4, 'G2') B('Scope', [], 'Scope')];
+  model.edges = [1 1 2 1; 3 1 2 2; 6 1 3 1; 7 1 3 2; 2 1 4 1; 2 1 5 1; 4 1 6 1; 5 1 7 1; 2 1 8 1];
+  if (width > 1)
+    model.blocks(end+1:end+2) = [B('Constant', zeros (width, 1), 'Zeros') B('Sum', [], 'Wide')];
+    model.edges(1, :) = [10 1 2 1];
+    model.edges(end+1:end+2, :) = [1 1 10 1; 9 1 10 2];
+  endif
+endfunction
+
+function model = points_model ()
+  % x' = cos (20 t) and a delay of x: at tight tolerances one 5 s segment
+  % takes more ode45 steps than the first accepted-point capacity.
+  model.blocks = [B('Time', [], 't') B('Gain', 20, 'w') B('Function', [], 'cos') ...
+                  B('Integrator', 0, 'x') B('Transport Delay', [5 0], 'd') B('Scope', [], 's')];
+  model.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 4 1 5 1; 5 1 6 1];
+endfunction
+
+function model = delay_blowup_model ()
+  % x' = 50 x(t - 0.05)^2, x = 1 before 0: grows beyond realmax.
+  model.blocks = [B('Integrator', 1, 'x') B('Transport Delay', [0.05 1], 'd') ...
+                  B('Product', [], 'dd') B('Gain', 50, 'g') B('Scope', [], 's')];
+  model.edges = [1 1 2 1; 2 1 3 1; 2 1 3 2; 3 1 4 1; 4 1 1 1; 1 1 5 1];
 endfunction
 
 function text = pick_text (condition, yes, no)
@@ -392,9 +551,11 @@ function model = rate_model ()
   model.sample_times([2 8], :) = [0.3 0.1; 0.25 0];
 endfunction
 
-function model = unprotected_rate_model ()
+function model = unprotected_rate_model (delay = [])
   % make_fixtures save_unprotected_rate: Clock -> Rate Transition with a
-  % 0.25 s output and Integrity off -> Integrator (a major-step hold).
+  % 0.25 s output and Integrity off -> Integrator (a major-step hold);
+  % with delay, also a Transport Delay of the Integrator (initial output
+  % 0.5) -> Scope.
   s = 'ob_engine_unprotected';
   if (ob_simulink ('bdIsLoaded', s)), ob_simulink ('bdclose', s); endif
   unwind_protect
@@ -409,6 +570,13 @@ function model = unprotected_rate_model ()
     ob_simulink ('add_line', s, 'Hold/1', 'I/1');
     ob_simulink ('add_line', s, 'Hold/1', 'Held/1');
     ob_simulink ('add_line', s, 'I/1', 'Integrated/1');
+    if (! isempty (delay))
+      ob_simulink ('add_block', 'simulink/Continuous/Transport Delay', [s '/D'], ...
+                   'DelayTime', num2str (delay, 17), 'InitialOutput', '0.5');
+      ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Delayed']);
+      ob_simulink ('add_line', s, 'I/1', 'D/1');
+      ob_simulink ('add_line', s, 'D/1', 'Delayed/1');
+    endif
     model = ob_simulink ('get_model', s);
   unwind_protect_cleanup
     ob_simulink ('bdclose', s);
@@ -779,9 +947,10 @@ function cases = probe_cases ()
   % through an inlined ob_eval: with accelerate = true, sin of an inherited
   % Unit Delay or Discrete Integrator holding 0.45096773443085603 gave the
   % folded first sample).  A C library call on the seed alone is refused;
-  % the seed plus time is dynamic on every path and accepted.
+  % the seed plus time is dynamic on every path and accepted.  td: a
+  % Transport Delay of Time whose initial output is the seed (increment C).
   seeds = {'ud_inherited', 'ud_explicit', 'di_explicit', 'di_inherited', 'rt_explicit', ...
-           'rt_inherited', 'li_initial', 'li_lower', 'li_upper'};
+           'rt_inherited', 'li_initial', 'li_lower', 'li_upper', 'td'};
   values = {{'sin', 0.45096773443085603}, {'cos', 0.43198688006462294}, {'exp', -1.9710700247059649}};
   for k = 1:numel (seeds)
     for j = 1:numel (values)
@@ -853,6 +1022,7 @@ function model = seed_model (seed, name, value, plus_time = false)
       block = B ('Limited Integrator', struct ('initial', value - 5, 'lower', value), 'seed');
     case 'li_upper'
       block = B ('Limited Integrator', struct ('initial', value + 5, 'upper', value), 'seed');
+    case 'td', block = B ('Transport Delay', [0.3 value], 'seed');
   endswitch
   if (! isempty (strfind (seed, 'explicit'))), rates = [0.25 0]; endif
   model.blocks(4) = block;
@@ -983,7 +1153,8 @@ function cases = random_cases (count, seed)
   % A second stream with Stage-2 blocks (Unit Delay, Discrete Integrator,
   % Rate Transition with random explicit or inherited rates, Limited
   % Integrator with random bounds and resets, root Inports with random
-  % tables: zoh, linear, zero_after, repeat_step), so that the Stage-1
+  % tables: zoh, linear, zero_after, repeat_step, Transport Delays with
+  % random delays and initial outputs), so that the Stage-1
   % models above stay those of earlier releases.
   rand ('state', seed + 7919);
   randn ('state', seed + 7919);
@@ -1018,7 +1189,7 @@ function [model, t, options] = random_model (stage2)
   clocked = zeros (0, 3);
   tables = {};
   for k = 1:count
-    kind = randi (11 + 5 * stage2);
+    kind = randi (11 + 6 * stage2);
     pick = signals(randi (numel (signals)));
     inputs = pick.id;
     out = pick.shape;
@@ -1133,6 +1304,16 @@ function [model, t, options] = random_model (stage2)
         tables{end+1} = signal;
         blocks(end+1) = B ('Inport', numel (tables), 'u');
         inputs = []; dynamic = false;
+      case 17
+        % Transport Delay: a random delay (a few shorter than the output
+        % steps), scalar or full initial output; the initial output is a
+        % literal on some path (not dynamic).
+        delays = [0.05 0.1 0.25 0.3 0.7 (0.02 + rand())];
+        initial = random_values ([1 1]);
+        if (rand () < 0.5), initial = random_values (pick.shape); endif
+        blocks(end+1) = B ('Transport Delay', struct ('delay', delays(randi (numel (delays))), ...
+                                                      'initial', initial), 'd');
+        dynamic = false;
       otherwise
         names = {'sum', 'min', 'max', 'vec'};
         name = names{randi (numel (names))};

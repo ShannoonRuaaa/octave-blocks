@@ -308,12 +308,12 @@ its name with `autoload` rather than by adding the cache to the path
 (`addpath` rescans every path folder, about 0.15 s), so an engine run leaves
 the path unchanged. Old engines are never deleted automatically.
 
-- *Subset (Stage 1 and Stage 2 increments A and B).* Flat models of
+- *Subset (Stage 1 and Stage 2 increments A, B and C).* Flat models of
   Constant, Time, Step, Gain, Product, Sum, Saturation, Dead Zone, Switch,
   builtin Functions with a C mapping (the unary, binary and array functions
   of the table above), Integrator, Limited Integrator (bounds, every reset
-  mode), Unit Delay, Discrete Integrator, Rate Transition, Scope, Inport
-  and Outport blocks and root Inports (External Input blocks reading the
+  mode), Unit Delay, Discrete Integrator, Rate Transition, Transport Delay,
+  Scope, Inport and Outport blocks and root Inports (External Input blocks reading the
   `model.inputs` tables: `zoh`, `linear`, `zero_after` and `repeat_step`,
   scalar or matrix, several ports), with virtual subsystems flattened,
   under `rk4` or `ode45` (double tolerances; Step times and input knots
@@ -323,6 +323,21 @@ the path unchanged. Old engines are never deleted automatically.
   inherited Rate Transition output holds and major-step holds (an
   unprotected Rate Transition into continuous blocks, which bounds every
   `ode45` interval by `maxstep` as `ob_c_major_step` does) are covered.
+  Transport Delays (scalar or matrix, a scalar initial output repeated to
+  the width) keep the per-model ring-buffer histories, sized exactly as
+  `ob_codegen` sizes them (`ob_c_delay_capacity` for the output times, four
+  times larger under `ode45`, the same 2^28-byte limit and
+  `ob_codegen:CapacityExceeded` message, which `ob_accelerate` words as
+  for `accelerate = true`).
+- *Capacity reruns.* A run that ends with `OB_DELAY_OVERFLOW` is repeated
+  with every history doubled, up to `retries` times (`ob_accelerate`'s
+  fourth argument, default 8) and the export size limit, exactly as
+  `accelerate = true` regenerates its source; only the program is rebuilt
+  (the engine never is), and the enlarged program is remembered for the
+  session. `info.delay_capacity` and `info.capacity_retries` equal
+  `accelerate = true`'s, and so do the capacity error (after the last
+  enlargement, or "cannot be enlarged further (export size limit)") and
+  the segment-count error (`OB_DELAY_SEGMENTS`).
 - *Contract.* On the same toolchain every result field is bit-identical to
   `accelerate = true`'s (`isequaln` and the same bit patterns, so `-0`
   and NaN payloads count, in the same field order), except
@@ -336,8 +351,13 @@ the path unchanged. Old engines are never deleted automatically.
   Limited Integrators, the
   Dormand-Prince kernel and its adapter (clamping and level resets),
   `ob_time_close`, `ob_tick_time`, `ob_process_hits`, the reset lines,
-  `ob_model_outputs`, init and step with its clock and major-step bounds),
-  operation by operation; the Dormand-Prince tables are spliced from
+  `ob_model_outputs`, init and step with its clock and major-step bounds,
+  and the Transport Delay support of `ob_c_delay_lines`: history output,
+  record, prune and merge, the delay interval with its jump candidates,
+  Step, input and jump splits and segments no longer than the shortest
+  delay, the RK4 segment integrator seeded with the segment's initial
+  values, the `ode45` adapter that records accepted interior points, and
+  the success-path commit of the histories), operation by operation; the Dormand-Prince tables are spliced from
   `ob_c_ode45_lines`, and the simulation runs on a new worker thread
   exactly like the gateway's, so the floating-point environment is the
   same. `test_ob_engine` checks the identity on its corpus and fails when an
@@ -386,7 +406,12 @@ the path unchanged. Old engines are never deleted automatically.
   the input tables (knots and values inside the constant pool, knots
   finite and nondecreasing, values finite, flags 0 or 1, a repeating table
   `zoh` without `zero_after` with a finite positive step; input records
-  inside the input buffer). A
+  inside the input buffer) and the Transport Delays (widths of 1 to 2^27,
+  an input width of 1 or the width, source and initial output inside the
+  values and the constant pool, capacities of at least 2 whose histories
+  follow each other, at most 2^28 history bytes, finite positive delays
+  and `delay_shortest` their minimum; delay records naming a delay of
+  their width). A
   bad program raises `octave_blocks:accelerate_engine_program`; it is
   never run.
 - *Refusals.* Every model `accelerate = true` refuses is refused too, with
@@ -398,7 +423,7 @@ the path unchanged. Old engines are never deleted automatically.
   models that need the typed exporter (conditional subsystems,
   multiple-output Functions, `zero_crossings = true`, continuous
   controls); `ode15s`; user Functions without a C mapping; any other block
-  type (Transport Delay, ...) and an explicit sample time on a block other
+  type (defensive: `require_subset` refuses them first) and an explicit sample time on a block other
   than a Unit Delay, Discrete Integrator or Rate Transition (defensive); a Function
   whose C expression the engine does not know (a guard against emitter
   changes); more than 2^27 signal values; and models that break the
@@ -412,7 +437,8 @@ the path unchanged. Old engines are never deleted automatically.
   state-like outputs of Limited Integrators, Unit Delays, Discrete
   Integrators and Rate Transitions, root inputs (a static knot table: a
   table literal for a single knot, before the first and after the last
-  knot, 0 under `zero_after`), `sign`,
+  knot, 0 under `zero_after`), Transport Delay outputs (the literal
+  initial output while the history is empty or before start + T), `sign`,
   Switch with a constant data input, `min`/`max` with a constant operand,
   arithmetic on such values), or dynamic (Time and what depends on it on
   every path; the output times are a run-time argument). State-like
@@ -447,14 +473,18 @@ the path unchanged. Old engines are never deleted automatically.
   end_try_catch
   ```
 
-- *Errors at run time* (nonfinite signals, ode45 step failure) raise
-  `octave_blocks:accelerate_runtime` with the per-model message.
+- *Errors at run time* (nonfinite signals, ode45 step failure, more than
+  1e6 delay segments in one output interval) raise
+  `octave_blocks:accelerate_runtime` with the per-model message; a
+  history that still overflows raises `octave_blocks:accelerate_capacity`
+  as above.
 - *info.* `ob_accelerate`'s second output has the per-model fields in the
   same order (`mex` is the engine name, `source` its C file, `cache_hit`
   says whether the engine was already built, `reused_export` whether the
   program came from this session, `exporter` is `'engine'`,
-  `compile_time` covers the engine lookup or build), followed by `mode`
-  (`'engine'`), `program_time` (the program build, 0 when reused) and
+  `compile_time` covers the engine lookup or build, `delay_capacity` and
+  `capacity_retries` as for `accelerate = true`), followed by `mode`
+  (`'engine'`), `program_time` (the program builds, 0 when reused) and
   `engine_compiler` (the compiler identity in the key). `ob_run`'s info
   reports mode `'engine'` and the engine name as `function`.
 

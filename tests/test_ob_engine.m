@@ -1,10 +1,10 @@
 function test_ob_engine (mode = 'direct')
-  % accelerate = 'engine' (precompiled engine, Stages 1, 2A and 2B) against
-  % accelerate = true (per-model C): options and plumbing, bit-identical
-  % results on the case corpus (tests/ob_engine_cases.m), refusals and
-  % error parity, op coverage, the constant-libm probe, the program
-  % validator, the engine cache and compiler record, and the emitter drift
-  % gate.
+  % accelerate = 'engine' (precompiled engine, Stages 1, 2A, 2B and 2C)
+  % against accelerate = true (per-model C): options and plumbing,
+  % bit-identical results on the case corpus (tests/ob_engine_cases.m),
+  % refusals and error parity, op coverage, Transport Delay capacity reruns
+  % and their limits, the constant-libm probe, the program validator, the
+  % engine cache and compiler record, and the emitter drift gate.
   %
   %   test_ob_engine ()             recorded direct builds (default)
   %   test_ob_engine ('mkoctfile')  every build with mkoctfile
@@ -38,6 +38,7 @@ function test_ob_engine (mode = 'direct')
     check_compiler_arguments (cache, engine);
     check_options ();
     tally = check_corpus (tally, fuzz, mode);
+    tally = check_capacity (tally);
     check_run_path ();
     check_probe (engine);
     check_validator (engine, mutations);
@@ -97,9 +98,9 @@ function check_options ()
   assert (isempty (info.reason));
   % A refused model is an error out of ob_run (no fallback) ...
   refused = ob_benchmark_models ();
-  refused = refused(strcmp ({refused.name}, 'dde_rk4'));
+  refused = refused(strcmp ({refused.name}, 'mackey_rk4'));
   expect_error (@() ob_run (refused.model, 0:0.1:1, struct ('accelerate', 'engine')), ...
-                'octave_blocks:accelerate_unsupported', 'type Transport Delay is not supported yet');
+                'octave_blocks:accelerate_unsupported', 'user Functions are not supported yet');
   % ... and the documented fallback runs it with 'auto'.
   try
     result = ob_run (refused.model, 0:0.1:1, struct ('accelerate', 'engine'));
@@ -159,7 +160,6 @@ function check_refusals (cache)
     'refuse_ode15s', 'solver ode15s is not supported (rk4 and ode45 only)', ...
     'refuse_user_function', ['Function ''ob_demo_function'' (block 2) has no C mapping; user ' ...
                              'Functions are not supported yet'], ...
-    'refuse_transport_delay', 'block 5 type Transport Delay is not supported yet', ...
     'refuse_libm_constant', ['Function ''sin'' (block 5) would call the C library on a value that ' ...
                              'is constant at compile time, or constant on some paths, in the ' ...
                              'per-model C (from block 4); GCC may evaluate that call itself, so ' ...
@@ -462,7 +462,7 @@ function tally = check_corpus (tally, fuzz, mode)
   endfor
   % Coverage over the accepted programs.
   missing = {};
-  if (! isequal (ops(:)', 1:15)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:15, ops))); endif
+  if (! isequal (ops(:)', 1:16)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:16, ops))); endif
   if (! isequal (unary(:)', 1:19)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:19, unary))); endif
   if (! isequal (binary(:)', 1:9)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:9, binary))); endif
   if (! isequal (reduce(:)', 1:3)), missing{end+1} = sprintf ('reductions %s', mat2str (setdiff (1:3, reduce))); endif
@@ -523,7 +523,7 @@ function [ok, detail, summary] = differential (c)
   [flat, signal_map, paths] = ob_compile_model (c.model);
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   [unused, unused_generated, summary] = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), ...
-                                                           plan, flat_options);
+                                                           plan, flat_options, struct ('t', c.t));
 endfunction
 
 function text = ifelse_text (condition, yes, no)
@@ -647,12 +647,13 @@ function check_validator (engine, mutations)
   programs = {good};
   stage2 = ob_engine_cases ('stage2');
   for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45', 'mixed_rk4', ...
-              'limited_matrix_ode45', 'major_hold_ode45', 'input_ports_rk4'}
+              'limited_matrix_ode45', 'major_hold_ode45', 'input_ports_rk4', 'delay_mixed_rk4', ...
+              'delay_mixed_ode45'}
     if (any (strcmp ({cases.name}, name{1}))), c = cases(strcmp ({cases.name}, name{1}));
     else c = stage2(strcmp ({stage2.name}, name{1})); endif
     [flat, signal_map, paths] = ob_compile_model (c.model);
     programs{end+1} = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ...
-                                         ob_solver_options (c.options));
+                                         ob_solver_options (c.options), struct ('t', c.t));
     [unused, unused_ticks, status] = feval (engine, programs{end}, c.t);
     assert (status == 0, '%s: status %d', name{1}, status);
   endfor
@@ -682,6 +683,8 @@ function check_validator (engine, mutations)
           edits = {{6, g.header(3)}, {4, 0}, {4, 4}};
         case 15                                   % INPUT: outside the input buffer
           edits = {{4, -1}, {4, sum(g.inputs(4, :)) - g.ops(3, k) + 1}, {5, 1}};
+        case 16                                   % DELAY: outside the delays, width
+          edits = {{4, -1}, {4, columns(g.delays)}, {3, g.ops(3, k) + 1}, {5, 1}};
         otherwise
           continue;
       endswitch
@@ -693,8 +696,8 @@ function check_validator (engine, mutations)
       endfor
     endfor
   endfor
-  assert (isequal (checked(:)', 6:15), 'op-specific corruptions missed opcodes %s', ...
-          mat2str (setdiff (6:15, checked)));
+  assert (isequal (checked(:)', 6:16), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff (6:16, checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
   p = good; p.cont(:, end+1) = p.cont(:, 1); invalid (engine, p, t, bad, 'cont overlap');
@@ -716,7 +719,8 @@ function check_validator (engine, mutations)
   unwind_protect
     for k = 1:mutations
       p = programs{randi (numel (programs))};
-      fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets', 'inputs'};
+      fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets', 'inputs', ...
+                'delays'};
       name = fields{randi (numel (fields))};
       if (isempty (p.(name))), continue; endif
       index = randi (numel (p.(name)));
@@ -914,11 +918,180 @@ function check_validator_inputs (engine, plan, build)
   [unused, unused_ticks, status] = feval (engine, p, t);
   assert (status == 0);
   printf ('Engine validator (inputs): ok (%d rules)\n', rows (checks));
+  check_validator_delays (engine, build);
+endfunction
+
+function check_validator_delays (engine, build)
+  % Stage 2 C: the delays table, delay_time, delay_shortest and the E_DELAY
+  % record.  delay_mixed_rk4 has a scalar delay (0.3) and a 2-wide delay
+  % (0.45) of a scalar input.
+  [m, t] = build ('delay_mixed_rk4');
+  [unused, unused_ticks, status] = feval (engine, m, t);
+  assert (status == 0);
+  assert (isequal (m.delays([1 2], :), int32 ([1 2; 1 1])) && isequal (m.delay_time, [0.3 0.45]) ...
+          && m.delay_shortest == 0.3, 'delay_mixed_rk4 lost a delay');
+  V = double (m.header(3)); P = numel (m.pool);
+  capacity = double (m.delays(4, :));
+  checks = {};
+  p = m; p.delays = p.delays(1:6, :); checks(end+1, :) = {p, 'field delays must have 7 rows'};
+  p = m; p.delays = double (p.delays); checks(end+1, :) = {p, 'field delays must be a real full int32 matrix'};
+  for name = {'delay_time', 'delay_shortest'}
+    p = m; p.(name{1}) = int32 (p.(name{1})); checks(end+1, :) = {p, sprintf('field %s must be', name{1})};
+  endfor
+  p = m; p.delay_time = p.delay_time(1); checks(end+1, :) = {p, 'delay_time needs one element per delay'};
+  p = m; p.delay_time = p.delay_time(:); checks(end+1, :) = {p, 'delay_time must be a row'};
+  for value = {zeros(1, 0), [0.3 0.3]}
+    p = m; p.delay_shortest = value{1};
+    checks(end+1, :) = {p, 'delay_shortest must have one element exactly when there are delays'};
+  endfor
+  p = m; p.delays = zeros (7, 0, 'int32'); p.delay_time = zeros (1, 0);
+  checks(end+1, :) = {p, 'delay_shortest must have one element exactly when there are delays'};
+  for value = {0.45, 0.2, -0}
+    p = m; p.delay_shortest = value{1}; checks(end+1, :) = {p, 'delay_shortest must be the shortest delay'};
+  endfor
+  at = @(k, text) sprintf ('delays entry %d: %s', k, text);
+  for value = {0, -1, 2^27 + 1}
+    p = m; p.delays(1, 1) = value{1}; checks(end+1, :) = {p, at(1, 'width outside 1..2^27')};
+  endfor
+  p = m; p.delays(2, 2) = 3; checks(end+1, :) = {p, at(2, 'input width must be 1 or the width')};
+  p = m; p.delays(2, 2) = 0; checks(end+1, :) = {p, at(2, 'input width must be 1 or the width')};
+  for value = {V, -1}
+    p = m; p.delays(3, 1) = value{1}; checks(end+1, :) = {p, at(1, 'source outside the values')};
+  endfor
+  p = m; p.delays(2, 2) = 2; p.delays(3, 2) = V - 1; checks(end+1, :) = {p, at(2, 'source outside the values')};
+  for value = {1, 0, -5}
+    p = m; p.delays(4, 1) = value{1}; checks(end+1, :) = {p, at(1, 'capacity must be at least 2')};
+  endfor
+  for value = {P - 1, -1}
+    p = m; p.delays(5, 2) = value{1}; checks(end+1, :) = {p, at(2, 'initial value outside the pool')};
+  endfor
+  p = m; p.delays(6, 1) = 1; checks(end+1, :) = {p, at(1, 'sample offset does not follow the capacities')};
+  p = m; p.delays(4, 1) += 1; checks(end+1, :) = {p, at(2, 'sample offset does not follow the capacities')};
+  p = m; p.delays(7, 2) += 1; checks(end+1, :) = {p, at(2, 'value offset does not follow the capacities')};
+  p = m; p.delays(7, 1) = -1; checks(end+1, :) = {p, at(1, 'value offset does not follow the capacities')};
+  p = m; p.delays(4, 2) = 2^24; checks(end+1, :) = {p, at(2, 'histories exceed 2^28 bytes')};
+  p = m; p.delays(4, 2) = intmax ('int32'); checks(end+1, :) = {p, at(2, 'histories exceed 2^28 bytes')};
+  for value = {0, -0.3, Inf, NaN}
+    p = m; p.delay_time(2) = value{1};
+    checks(end+1, :) = {p, 'delay_time entry 2: delay must be finite and positive'};
+  endfor
+  % E_DELAY records.
+  delay = find (m.ops(1, :) == 16);
+  wide = delay(m.ops(4, delay) == 1);
+  p = m; p.ops(4, wide) = 2; checks(end+1, :) = {p, 'delay outside the delays'};
+  p = m; p.ops(4, wide) = -1; checks(end+1, :) = {p, 'delay outside the delays'};
+  p = m; p.ops(4, wide) = 0; checks(end+1, :) = {p, 'count must be the delay width'};
+  p = m; p.ops(5, wide) = 1; checks(end+1, :) = {p, 'unused field is not 0'};
+  for k = 1:rows (checks)
+    invalid_text (engine, checks{k, 1}, t, checks{k, 2});
+  endfor
+  % Valid variations run: any capacity of at least 2 (small ones overflow:
+  % status 5, OB_DELAY_OVERFLOW, never a crash), the scalar delay's
+  % initial output from another pool value, and the ode45 program's
+  % accepted-point scratch with tiny capacities.
+  [m45, t45] = build ('delay_mixed_ode45');
+  programs = {m, m45};
+  times = {t, t45};
+  for q = 1:2
+    for small = [2 3 5 64]
+      p = programs{q};
+      p.delays(4, :) = small;
+      p.delays(6, :) = (0:columns (p.delays) - 1) * small;
+      p.delays(7, :) = [0 cumsum(small * double (p.delays(1, 1:end-1)))];
+      [unused, unused_ticks, status] = feval (engine, p, times{q});
+      assert (any (status == [0 5]), 'capacity %d: status %d', small, status);
+    endfor
+  endfor
+  p = m; p.delays(5, 1) = 0;
+  [unused, unused_ticks, status] = feval (engine, p, t);
+  assert (status == 0);
+  printf ('Engine validator (delays): ok (%d rules, capacities from 2 run)\n', rows (checks));
+endfunction
+
+function tally = check_capacity (tally)
+  % Transport Delay capacity reruns (the per-model loop: double every
+  % history after OB_DELAY_OVERFLOW, up to retries times and the export
+  % size limit), against accelerate = true.  Delayed jumps through two
+  % incommensurate delays outgrow the first capacities.
+  cases = ob_engine_cases ('stage2');
+  pick = @(name) cases(strcmp ({cases.name}, name));
+  jumps = pick ('delay_jump_feedback');
+  % retries 0: the same capacity error, without enlargement (the session
+  % memo, which holds the enlarged corpus program, cleared first).
+  clear ob_accelerate;
+  [ea, ee] = both_errors (jumps.model, jumps.t, jumps.options, 0);
+  assert (strcmp (ee.identifier, 'octave_blocks:accelerate_capacity'), ee.message);
+  assert (! isempty (strfind (ee.message, 'after 0 enlargements;')), ee.message);
+  tally.parity += 1;
+  % Default retries: identical results, enlargements and capacities; a
+  % warm call reuses the enlarged program (no enlargement then).
+  options = jumps.options; options.accelerate = true;
+  [ra, ia] = ob_accelerate (jumps.model, jumps.t, options);
+  options.accelerate = 'engine';
+  [re, ie] = ob_accelerate (jumps.model, jumps.t, options);
+  [ok, detail] = ob_engine_compare (ra, re);
+  assert (ok, 'delay_jump_feedback: %s', detail);
+  assert (ie.capacity_retries == ia.capacity_retries && ie.capacity_retries > 0 ...
+          && isequal (ie.delay_capacity, ia.delay_capacity), 'retries %d / %d, capacity %s / %s', ...
+          ia.capacity_retries, ie.capacity_retries, mat2str (ia.delay_capacity), mat2str (ie.delay_capacity));
+  [again, warm] = ob_accelerate (jumps.model, jumps.t, options);
+  assert (warm.reused_export && warm.capacity_retries == 0 && warm.program_time == 0 ...
+          && isequal (warm.delay_capacity, ie.delay_capacity), 'warm call: retries %d, capacity %s', ...
+          warm.capacity_retries, mat2str (warm.delay_capacity));
+  assert (ob_engine_compare ('same_bits', again, re), 'the warm call differs');
+  options.accelerate = true;
+  [unused, warm_true] = ob_accelerate (jumps.model, jumps.t, options);
+  assert (warm_true.capacity_retries == warm.capacity_retries ...
+          && isequal (warm_true.delay_capacity, warm.delay_capacity), 'warm calls report differently');
+  tally.accepted += 1;
+  % ode45 accepted points beyond the capacity: retries 0 fails alike.
+  points = pick ('delay_points_ode45');
+  [ea, ee] = both_errors (points.model, points.t, points.options, 0);
+  assert (strcmp (ee.identifier, 'octave_blocks:accelerate_capacity'), ee.message);
+  tally.parity += 1;
+  % The export size limit while enlarging: a third, 40000-wide delay of
+  % the jump signal (its 512 samples fit, 1024 do not; the scalar delays
+  % overflow on 0:1:40 at the first capacities).
+  wide = jump_wide_model (40000);
+  [ea, ee] = both_errors (wide, 0:1:40, struct ('solver', 'rk4'), 8);
+  assert (strcmp (ee.identifier, 'octave_blocks:accelerate_capacity') ...
+          && ! isempty (strfind (ee.message, 'after 0 enlargements and cannot be enlarged further (export size limit)')), ...
+          ee.message);
+  tally.parity += 1;
+  clear ob_accelerate;
+  printf ('Engine capacity reruns: ok (retries %d, capacities %s; limits as accelerate=true)\n', ...
+          ie.capacity_retries, mat2str (ie.delay_capacity));
+endfunction
+
+function model = jump_wide_model (width)
+  % delay_jump_feedback plus a width-element delay (T = 20) of the jump
+  % signal widened by a zero column.
+  B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  model.blocks = [B('Step', [0 0 1], 'Step') B('Sum', [], 'Sum1') B('Sum', [], 'Sum2') ...
+                  B('Transport Delay', [1 0], 'D1') B('Transport Delay', [sqrt(2) 0], 'D2') ...
+                  B('Gain', 0.6, 'G1') B('Gain', 0.4, 'G2') B('Scope', [], 'Scope') ...
+                  B('Constant', zeros (width, 1), 'Zeros') B('Sum', [], 'Widen') ...
+                  B('Transport Delay', [20 0], 'D3')];
+  model.edges = [1 1 2 1; 3 1 2 2; 6 1 3 1; 7 1 3 2; 2 1 4 1; 2 1 5 1; 4 1 6 1; 5 1 7 1; 2 1 8 1; ...
+                 2 1 10 1; 9 1 10 2; 10 1 11 1];
+endfunction
+
+function [ea, ee] = both_errors (model, t, options, retries)
+  % Both modes fail with the same identifier and message.
+  ea = []; ee = [];
+  options.accelerate = true;
+  try, ob_accelerate (model, t, options, retries); catch err, ea = err; end_try_catch
+  options.accelerate = 'engine';
+  try, ob_accelerate (model, t, options, retries); catch err, ee = err; end_try_catch
+  assert (! isempty (ea) && ! isempty (ee), 'expected both modes to fail');
+  assert (strcmp (ea.identifier, ee.identifier) && strcmp (ea.message, ee.message), ...
+          'true: %s: %s; engine: %s: %s', ea.identifier, ea.message, ee.identifier, ee.message);
 endfunction
 
 function [code, t] = stage2_program (c, plan)
   [flat, signal_map, paths] = ob_compile_model (c.model);
-  code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ob_solver_options (c.options));
+  code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ob_solver_options (c.options), ...
+                            struct ('t', c.t));
   t = c.t;
 endfunction
 
@@ -987,7 +1160,21 @@ function check_drift ()
     'eval_inputs', '0851743e5ad028f56403499057cf11158d2e555e', ...
     'ob_model_step_inputs_rk4', '559804bf50b7bbc0b55ed7ebcf0c59a8239178a5', ...
     'ob_model_step_inputs_ode45', 'a39117d92f179493bd7c802fb9199b98c60af348', ...
-    'ob_model_step_inputs_discrete', '27b028cc39f62b28e1be9d741eda6fa8fb4f3e40');
+    'ob_model_step_inputs_discrete', '27b028cc39f62b28e1be9d741eda6fa8fb4f3e40', ...
+    'ob_delay_support', 'f4b8d91c1b46298f1c01a22422978e346e86307b', ...
+    'ob_delay_interval', 'c2ce2da052c1b9fc3c00f28afd4cdcbaa23dfe75', ...
+    'ob_delay_interval_discrete', '0275a0fe23c506b28b5229d017ee220dfa11b12c', ...
+    'eval_delays', '9b517ddd2e91066eacd40be634e442b641d3e424', ...
+    'ob_process_hits_delays', '7587e98defd79a12d49216774ec0a5678c011439', ...
+    'ob_model_init_inputs_delays', '483d925a17bc038c578c36d67575f407310bbac3', ...
+    'ob_delay_init', '8c9981433706c2acf89a9c056d1fc856e7e16131', ...
+    'ob_integrate_delays', '52edac8a63ba2ec7151c83bf130410d48188331e', ...
+    'ob_model_step_delays', '27f86ea388e5c7f577dbdf504b0898396d7dfd94', ...
+    'ob_delay_step_rk4', '34464013bb15472c76ae6a58a7719a0800dd167b', ...
+    'ob_delay_step_ode45', '34464013bb15472c76ae6a58a7719a0800dd167b', ...
+    'ob_delay_step_major', '10fc6f3703eabd3e41d997cd6a40f6880fe2c78b', ...
+    'ob_delay_step_discrete', 'dd73f290256b655b50352f07b3994022138c89b2', ...
+    'ode45_kernel_delays', '25601ca0d69bd6e5346546d566f545f80a713ca4');
   changed = {};
   for name = fieldnames (recorded)'
     digest = hash ('sha1', sections.(name{1}));
@@ -1068,6 +1255,34 @@ function sections = drift_sections ()
   sections.ob_model_step_inputs_rk4 = c_function (inputs, 'int ob_model_step');
   sections.ob_model_step_inputs_ode45 = c_function (export_text (pick ('input_ports_ode45')), 'int ob_model_step');
   sections.ob_model_step_inputs_discrete = c_function (export_text (pick ('input_discrete')), 'int ob_model_step');
+  % Stage 2 C: the Transport Delay support and interval code of a
+  % reference description (a scalar delay of a 2-element source, a 2-wide
+  % delay of a scalar input with a scalar initial output, a Step time, a
+  % linear input table, continuous states, counted steps), the eval, hits,
+  % initialization, rk4 integrator (k1 from the segment's initial values)
+  % and steps of delay_mixed, and the ode45 kernel and adapter with
+  % delays (accepted interior points recorded).
+  d = struct ('ids', [3 6], 'delay', [0.3 0.45], 'width', [1 2], 'input_width', [1 1], ...
+              'source_offset', [4 9], 'capacity', [64 128], 'initial', {{0.25, [1; -1]}}, ...
+              'steps', 0.65, 'inputs', {{ob_input_signal([0.2; 0.55; 0.9], [1; -0.5; 2], [1 1], 'linear')}}, ...
+              'continuous', true, 'count_steps', true);
+  sections.ob_delay_support = strjoin (ob_c_delay_lines ('support', d), "\n");
+  sections.ob_delay_interval = strjoin (ob_c_delay_lines ('interval', d), "\n");
+  d.continuous = false;
+  sections.ob_delay_interval_discrete = strjoin (ob_c_delay_lines ('interval', d), "\n");
+  delayed = export_text (pick ('delay_mixed_rk4'));
+  sections.eval_delays = c_function (delayed, 'static int ob_eval');
+  sections.ob_process_hits_delays = c_function (delayed, 'static int ob_process_hits');
+  sections.ob_model_init_inputs_delays = c_function (delayed, 'int ob_model_init_inputs');
+  sections.ob_delay_init = c_function (delayed, 'static int ob_delay_init');
+  sections.ob_integrate_delays = c_function (delayed, 'static int ob_integrate');
+  sections.ob_model_step_delays = c_function (delayed, 'int ob_model_step');
+  sections.ob_delay_step_rk4 = c_function (delayed, 'static int ob_delay_step');
+  sections.ob_delay_step_ode45 = c_function (export_text (pick ('delay_mixed_ode45')), 'static int ob_delay_step');
+  sections.ob_delay_step_major = c_function (export_text (pick ('delay_major_hold_ode45')), 'static int ob_delay_step');
+  sections.ob_delay_step_discrete = c_function (export_text (pick ('delay_discrete_rk4')), 'static int ob_delay_step');
+  o.delays = true; o.points = 512;
+  sections.ode45_kernel_delays = strjoin (ob_c_ode45_lines (o), "\n");
 endfunction
 
 function text = export_text (c)
@@ -1105,7 +1320,7 @@ endfunction
 function report_timing ()
   % First call with the engine built (session memo cleared) and warm call.
   bench = ob_benchmark_models ();
-  for name = {'oscillator_rk4', 'oscillator_ode45', 'linear10_rk4'}
+  for name = {'oscillator_rk4', 'oscillator_ode45', 'linear10_rk4', 'dde_rk4', 'dde_ode45'}
     c = bench(strcmp ({bench.name}, name{1}));
     options = c.options; options.accelerate = 'engine';
     clear ob_accelerate;

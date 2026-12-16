@@ -21,8 +21,8 @@ function text = ob_engine_source ()
   %
   % with the outputs of the per-model gateway (ob_accelerate_gateway).
   % Every routine mirrors, operation by operation, the C that ob_codegen,
-  % ob_c_schedule_lines, ob_c_ode45_lines and ob_c_ode_adapter emit for the
-  % flat path, so that a compiler given the same flags rounds every
+  % ob_c_schedule_lines, ob_c_ode45_lines, ob_c_ode_adapter and
+  % ob_c_delay_lines emit for the flat path, so that a compiler given the same flags rounds every
   % operation the same way; see the comments in the C and doc/CODEGEN.md.
   persistent memo
   if (! isempty (memo))
@@ -118,22 +118,35 @@ endfunction
  *               root input tables in port order (values row-major, one row
  *               per knot; step pool offset -1 unless repeat); the ports'
  *               values follow each other in the eval's input buffer
+ *   delays      int32 7 x d {width, input width, source value offset,
+ *               capacity, initial pool offset, sample offset, value
+ *               offset}: Transport Delays in id order (ob_codegen
+ *               delay_info; the offsets locate each ring buffer in the
+ *               context's history storage)
+ *   delay_time  double [T per delay]
+ *   delay_shortest double min (delay_time) (empty without delays)
  * The outputs are those of the per-model accelerator gateway: values
  * (value_count x numel (t)), ticks (clock count x numel (t): the tick
- * counters of the clocks after each sample), status (0, 1, 2, 3 or 7; -1
- * without a worker thread), failed (one-based sample of a failure, 0 on
- * success), steps (integration steps), message (''), call (0) and log
+ * counters of the clocks after each sample), status (0, 1, 2, 3, 5, 6 or
+ * 7; -1 without a worker thread), failed (one-based sample of a failure, 0
+ * on success), steps (integration steps), message (''), call (0) and log
  * (0 x 5).
  *
  * Every routine below mirrors the C that ob_codegen, ob_c_input_lines,
- * ob_c_schedule_lines, ob_c_major_step, ob_c_ode45_lines and ob_c_ode_adapter
- * emit for the flat path, operation by operation and in the same order; the
- * emitted compile-time sizes and constants are program fields here.  Built with
+ * ob_c_schedule_lines, ob_c_major_step, ob_c_delay_lines, ob_c_ode45_lines
+ * and ob_c_ode_adapter emit for the flat path, operation by operation and in
+ * the same order; the emitted compile-time sizes and constants are program
+ * fields here.  Built with
  * ob_accelerate's flags (-O2 -ffp-contract=off), every floating-point
  * operation then rounds as in the per-model MEX file.  The gateway stops at
  * the first failed step, so the engine advances its one context in place
- * (the per-model C works on a copy and commits it only on success: the
- * same values whenever it succeeds).  The simulation runs on a new worker
+ * (the per-model C works on a copy, or in place with an undo record when it
+ * has Transport Delays, and commits it only on success: the same values
+ * whenever it succeeds).  Only the success path of the delay commit is
+ * ported (ob_delay_finish clears the slots pruned by the step and moves
+ * delay_base to the head; ob_delay_finish_init clears the unused slots and
+ * the jump scratch): ob_delay_append's overflow test reads delay_base, so
+ * it is part of the result.  The simulation runs on a new worker
  * thread exactly like the gateway's (same floating-point environment); the
  * program is validated, and every buffer and output allocated, on Octave's
  * thread before it starts.  A program that fails validation raises
@@ -205,20 +218,25 @@ __declspec (dllimport) WINBOOL WINAPI CloseHandle (HANDLE hObject); /* handleapi
 /* Record fields are read as int: the program's tables are int32. */
 typedef char e_int_is_32_bits[sizeof(int) == 4 ? 1 : -1];
 
-enum { OB_OK = 0, OB_BAD_ARGUMENT = 1, OB_NONFINITE = 2, OB_INPUT_ERROR = 3, OB_STEP_FAILED = 7 };
+enum { OB_OK = 0, OB_BAD_ARGUMENT = 1, OB_NONFINITE = 2, OB_INPUT_ERROR = 3, OB_DELAY_OVERFLOW = 5,
+       OB_DELAY_SEGMENTS = 6, OB_STEP_FAILED = 7 };
 enum { E_FORMAT = 2, E_FIELDS = 10, E_VALUE_LIMIT = 134217728 };
+/* Transport Delay histories: at most 2^28 bytes (ob_codegen delay_info). */
+#define E_HISTORY_LIMIT 268435456LL
 enum { E_CONST = 1, E_TIME = 2, E_STEP = 3, E_STATE = 4, E_COPY = 5, E_MUL = 6, E_BINARY = 7,
        E_UNARY = 8, E_SAT = 9, E_DEADZONE = 10, E_SWITCH = 11, E_REDUCE = 12, E_RATE = 13,
-       E_LIMITED = 14, E_INPUT = 15 };
+       E_LIMITED = 14, E_INPUT = 15, E_DELAY = 16 };
 /* Rows of the int32 tables. */
 enum { E_INIT_ROWS = 3, E_CONT_ROWS = 8, E_CLOCK_ROWS = 5, E_HOLD_ROWS = 2, E_RESET_ROWS = 5,
-       E_INPUT_ROWS = 8 };
+       E_INPUT_ROWS = 8, E_DELAY_ROWS = 7 };
 /* Clock and inherited kinds; reset modes. */
 enum { E_UNIT_DELAY = 0, E_DISCRETE_INTEGRATOR = 1, E_RATE_TRANSITION = 2 };
 enum { E_RISING = 1, E_FALLING = 2, E_EITHER = 3, E_LEVEL = 4, E_LEVEL_HOLD = 5 };
 
 /* The per-model ode45 kernel's Butcher tables, spliced from ob_c_ode45_lines. */
 /* OB_ENGINE_ODE45_TABLES */
+
+typedef struct e_model e_model;
 
 typedef struct {
   const int *ops; size_t nops;
@@ -231,23 +249,39 @@ typedef struct {
   const int *holds; size_t nholds;
   const int *resets; size_t nresets;
   const int *inputs; size_t ninputs, input_count;
+  const int *delays; size_t ndelays;
+  const double *delay_time; double delay_shortest;
+  /* OB_DELAY_SAMPLE_STORAGE, OB_DELAY_VALUE_STORAGE, OB_DELAY_JUMP_STORAGE,
+     OB_DELAY_ROW_STORAGE and OB_ODE_POINT_STORAGE (0 without accepted-point
+     recording). */
+  size_t delay_samples, delay_values, delay_jumps, delay_row, ode_points;
   double close;
   size_t nvalues, nstates, storage, nblocks, ode_count;
   int solver, limited, major;
   double reltol, abstol, maxstep;
+  /* The context whose histories E_DELAY reads (the emitted ob_eval's model). */
+  e_model *model;
   /* Scratch for the emitted code's stack arrays, one arena per call
-     (input: ob_eval's input[OB_INPUT_STORAGE]). */
+     (input: ob_eval's input[OB_INPUT_STORAGE]; seg_initial, seg_final:
+     ob_delay_segment's initial and final; point_*: the ode45 delay
+     adapter's values, sample and y; row: ob_delay_record's row). */
   double *rhs_v, *out_v, *probe_v, *probe_state, *k1, *k2, *k3, *k4, *stage, *ode_state, *ode, *input;
+  double *seg_initial, *seg_final, *point_values, *point_state, *point_y, *row;
   unsigned char *hit, *saturated;
 } e_program;
 
-/* ob_model: the context fields of the flat subset (heap arrays). */
-typedef struct {
+/* ob_model: the context fields of the flat subset (heap arrays), the
+   Transport Delay histories (ob_c_delay_lines 'fields') and the ode45
+   accepted-point scratch (ode_t, ode_y). */
+struct e_model {
   double *state, *pending, *tick, *value, *reset_memory;
   unsigned char *pending_valid, *reset_valid;
   double time, start_time, integration_steps;
   int initialized;
-} e_model;
+  size_t *delay_head, *delay_count, *delay_base;
+  double *delay_start, *delay_t, *delay_u, *delay_jump, *ode_t, *ode_y;
+  unsigned char *delay_left;
+};
 
 /* ---- model evaluation (ob_codegen ob_eval) ---- */
 
@@ -439,6 +473,232 @@ static int e_next_input_boundary(const e_program *p, double after, double *befor
   return OB_OK;
 }
 
+/* ---- Transport Delay histories (ob_c_delay_lines 'support') ----
+   The emitted tables become the delays record of d: ob_delay_width[d] is
+   e[0], ob_delay_capacity[d] e[3], ob_delay_initial + ob_delay_initial_offset[d]
+   the pool at e[4], ob_delay_sample_offset[d] e[5], ob_delay_value_offset[d]
+   e[6]; ob_delay_time[d] is delay_time[d]. */
+
+static const int *e_delay(const e_program *p, size_t d) { return p->delays + E_DELAY_ROWS*d; }
+
+/* Octave evaluates scalar x^2 with pow(); a constant exponent would let
+   the compiler substitute x*x, which can round differently. */
+static volatile double ob_delay_two = 2.0;
+/* same_instant(): the engine's time_equal with the delay as the spacing. */
+static int ob_delay_same(double a, double b, double delay) {
+  return fabs(a - b) <= fmin(delay/16.0, 8.0*DBL_EPSILON*fmax(fmax(fabs(a), fabs(b)), DBL_MIN));
+}
+static size_t ob_delay_slot(const e_program *p, const e_model *model, size_t d, size_t i) {
+  const size_t capacity = (size_t)e_delay(p, d)[3];
+  size_t slot = model->delay_head[d] + i;
+  if (slot >= capacity) slot -= capacity;
+  return slot;
+}
+static double ob_delay_t(const e_program *p, const e_model *model, size_t d, size_t i) {
+  return model->delay_t[(size_t)e_delay(p, d)[5] + ob_delay_slot(p, model, d, i)];
+}
+static const double *ob_delay_u(const e_program *p, const e_model *model, size_t d, size_t i) {
+  const int *r = e_delay(p, d);
+  return model->delay_u + (size_t)r[6] + ob_delay_slot(p, model, d, i)*(size_t)r[0];
+}
+/* Number of samples at or before time: Octave lookup(t, time). */
+static size_t ob_delay_count_le(const e_program *p, const e_model *model, size_t d, double time) {
+  size_t low = 0, high = model->delay_count[d];
+  while (low < high) {
+    const size_t middle = low + (high - low)/2;
+    if (ob_delay_t(p, model, d, middle) <= time) low = middle + 1; else high = middle;
+  }
+  return low;
+}
+/* Slope at zero-based sample i, element e: the derivative of the quadratic
+   through i and its neighbours, never across a stored jump. */
+static double ob_delay_slope(const e_program *p, const e_model *model, size_t d, size_t i, size_t e) {
+  const size_t n = model->delay_count[d];
+  const double ti = ob_delay_t(p, model, d, i), ui = ob_delay_u(p, model, d, i)[e];
+  const int left = i > 0 && ob_delay_t(p, model, d, i-1) < ti;
+  const int right = i + 1 < n && ob_delay_t(p, model, d, i+1) > ti;
+  if (left && right) {
+    const double h0 = ti - ob_delay_t(p, model, d, i-1), h1 = ob_delay_t(p, model, d, i+1) - ti;
+    const double s0 = (ui - ob_delay_u(p, model, d, i-1)[e])/h0;
+    const double s1 = (ob_delay_u(p, model, d, i+1)[e] - ui)/h1;
+    return (h1*s0 + h0*s1)/(h0 + h1);
+  } else if (right) {
+    const double t1 = ob_delay_t(p, model, d, i+1), u1 = ob_delay_u(p, model, d, i+1)[e];
+    const double h0 = t1 - ti, s0 = (u1 - ui)/h0;
+    if (i + 2 < n && ob_delay_t(p, model, d, i+2) > t1) {
+      const double h1 = ob_delay_t(p, model, d, i+2) - t1, s1 = (ob_delay_u(p, model, d, i+2)[e] - u1)/h1;
+      return s0*(2.0*h0 + h1)/(h0 + h1) - s1*h0/(h0 + h1);
+    }
+    return s0;
+  } else if (left) {
+    const double t0 = ob_delay_t(p, model, d, i-1), u0 = ob_delay_u(p, model, d, i-1)[e];
+    const double h1 = ti - t0, s1 = (ui - u0)/h1;
+    if (i >= 2 && ob_delay_t(p, model, d, i-2) < t0) {
+      const double h0 = t0 - ob_delay_t(p, model, d, i-2), s0 = (u0 - ob_delay_u(p, model, d, i-2)[e])/h0;
+      return s1*(2.0*h1 + h0)/(h0 + h1) - s0*h1/(h0 + h1);
+    }
+    return s1;
+  }
+  return 0.0;
+}
+static void ob_delay_copy(const e_program *p, const e_model *model, size_t d, size_t i, double *y) {
+  memcpy(y, ob_delay_u(p, model, d, i), (size_t)e_delay(p, d)[0]*sizeof(double));
+}
+/* Delayed output; left selects the left limit at a jump or at start + T. */
+static void ob_delay_output(const e_program *p, const e_model *model, size_t d, double time, int left, double *y) {
+  const int *r = e_delay(p, d);
+  const double *initial = p->pool + r[4];
+  const size_t n = model->delay_count[d], w = (size_t)r[0];
+  const double delay = p->delay_time[d];
+  if (n == 0) { memcpy(y, initial, w*sizeof(double)); return; }
+  const double start = model->delay_start[d], boundary = start + delay;
+  const int at_start = ob_delay_same(time, boundary, delay);
+  if ((time < boundary && !at_start) || (left && at_start)) {
+    memcpy(y, initial, w*sizeof(double));
+    return;
+  }
+  double tau = time - delay;
+  if (!(tau >= start)) tau = start;
+  if (at_start) tau = start;
+  size_t k = ob_delay_count_le(p, model, d, tau);
+  /* A query at a sample's shifted time reads that sample exactly. */
+  if (k < n && ob_delay_same(ob_delay_t(p, model, d, k) + delay, time, delay)) {
+    tau = ob_delay_t(p, model, d, k); k += 1;
+    while (k < n && ob_delay_t(p, model, d, k) == tau) k += 1;
+  } else if (k > 0 && ob_delay_t(p, model, d, k-1) != tau
+             && ob_delay_same(ob_delay_t(p, model, d, k-1) + delay, time, delay)) {
+    tau = ob_delay_t(p, model, d, k-1);
+  }
+  const double last = ob_delay_t(p, model, d, n-1);
+  if (tau >= last) {
+    k = n;
+    if (left && tau == last && k > 1 && ob_delay_t(p, model, d, k-2) == last) k -= 1;
+    ob_delay_copy(p, model, d, k-1, y);
+    return;
+  }
+  if (k < 1) k = 1;
+  if (left && ob_delay_t(p, model, d, k-1) == tau) {
+    while (k > 1 && ob_delay_t(p, model, d, k-2) == tau) k -= 1;
+    ob_delay_copy(p, model, d, k-1, y);
+    return;
+  }
+  const double a = ob_delay_t(p, model, d, k-1), b = ob_delay_t(p, model, d, k);
+  if (b == a) { ob_delay_copy(p, model, d, k, y); return; }
+  const double h = b - a, weight = (tau - a)/h;
+  const double h00 = (1.0 + 2.0*weight)*pow(1.0 - weight, ob_delay_two);
+  const double h10 = weight*pow(1.0 - weight, ob_delay_two);
+  const double h01 = pow(weight, ob_delay_two)*(3.0 - 2.0*weight);
+  const double h11 = pow(weight, ob_delay_two)*(weight - 1.0);
+  const double *ua = ob_delay_u(p, model, d, k-1), *ub = ob_delay_u(p, model, d, k);
+  for (size_t e = 0; e < w; ++e) {
+    const double da = ob_delay_slope(p, model, d, k-1, e), db = ob_delay_slope(p, model, d, k, e);
+    y[e] = h00*ua[e] + h10*h*da + h01*ub[e] + h11*h*db;
+  }
+}
+/* Zero one physical slot: unused slots are kept zero (see ob_delay_finish). */
+static void ob_delay_clear(const e_program *p, e_model *model, size_t d, size_t slot) {
+  const int *r = e_delay(p, d);
+  model->delay_t[(size_t)r[5] + slot] = 0.0;
+  memset(model->delay_u + (size_t)r[6] + slot*(size_t)r[0], 0, (size_t)r[0]*sizeof(double));
+  model->delay_left[(size_t)r[5] + slot] = 0;
+}
+static int ob_delay_append(const e_program *p, e_model *model, size_t d, double time, const double *row, int left) {
+  const int *r = e_delay(p, d);
+  const size_t n = model->delay_count[d], capacity = (size_t)r[3];
+  /* Slots live when the step began are not reused before it commits, so
+     a failed step is undone without copying the history. */
+  const size_t pruned = (model->delay_head[d] + capacity - model->delay_base[d]) % capacity;
+  if (pruned + n >= capacity) return OB_DELAY_OVERFLOW;
+  const size_t slot = ob_delay_slot(p, model, d, n);
+  model->delay_t[(size_t)r[5] + slot] = time;
+  memcpy(model->delay_u + (size_t)r[6] + slot*(size_t)r[0], row, (size_t)r[0]*sizeof(double));
+  model->delay_left[(size_t)r[5] + slot] = (unsigned char)(left != 0);
+  model->delay_count[d] = n + 1;
+  return OB_OK;
+}
+/* Record an accepted input sample; left marks a left limit. */
+static int ob_delay_record(const e_program *p, e_model *model, size_t d, double time, const double *input, size_t input_width, int left) {
+  const int *r = e_delay(p, d);
+  const size_t w = (size_t)r[0];
+  const double delay = p->delay_time[d];
+  double *row = p->row;
+  /* A scalar input expands to a matrix initial output's shape. */
+  for (size_t e = 0; e < w; ++e) row[e] = input[input_width == 1 ? 0 : e];
+  size_t n = model->delay_count[d];
+  if (n > 0 && time < ob_delay_t(p, model, d, n-1)) return OB_BAD_ARGUMENT;
+  if (n == 0) model->delay_start[d] = time;
+  /* Prune before changing the tail.  ob_transport_delay prunes afterwards;
+     the result is the same because the last two samples always survive
+     and the new sample lies after time - delay, but appending to a
+     pruned buffer needs one slot less. */
+  size_t keep = ob_delay_count_le(p, model, d, time - delay);
+  if (keep > 0) {
+    while (keep > 1 && ob_delay_t(p, model, d, keep-2) == ob_delay_t(p, model, d, keep-1)) keep -= 1;
+    keep = keep > 1 ? keep - 1 : 1;
+    if (keep > 1) {
+      model->delay_head[d] = ob_delay_slot(p, model, d, keep-1);
+      model->delay_count[d] -= keep - 1;
+    }
+  }
+  n = model->delay_count[d];
+  if (n == 0) return ob_delay_append(p, model, d, time, row, left);
+  const double last = ob_delay_t(p, model, d, n-1);
+  const size_t slot = ob_delay_slot(p, model, d, n-1);
+  double *last_u = model->delay_u + (size_t)r[6] + slot*w;
+  unsigned char *last_left = model->delay_left + (size_t)r[5] + slot;
+  int same_row = 1;
+  for (size_t e = 0; e < w; ++e) if (last_u[e] != row[e]) same_row = 0;
+  if (time > last && ob_delay_same(time, last, delay)) {
+    /* One instant a few ulps apart: the later sample is the right limit. */
+    if (!same_row) {
+      if (n > 1 && ob_delay_t(p, model, d, n-2) == last) memcpy(last_u, row, w*sizeof(double));
+      else { *last_left = 1; return ob_delay_append(p, model, d, last, row, 0); }
+    }
+  } else if (time == last) {
+    if (!left && *last_left && !same_row) return ob_delay_append(p, model, d, time, row, 0);
+    if (n > 1 && ob_delay_t(p, model, d, n-2) == time && left) {
+      /* A repeated left sample replaces the stored jump. */
+      ob_delay_clear(p, model, d, slot);
+      model->delay_count[d] = n - 1;
+      const size_t previous = ob_delay_slot(p, model, d, n-2);
+      last_u = model->delay_u + (size_t)r[6] + previous*w;
+      last_left = model->delay_left + (size_t)r[5] + previous;
+    }
+    memcpy(last_u, row, w*sizeof(double));
+    *last_left = (unsigned char)(left != 0);
+  } else {
+    return ob_delay_append(p, model, d, time, row, left);
+  }
+  return OB_OK;
+}
+static int ob_delay_record_all(const e_program *p, e_model *model, double time, const double *v, int left) {
+  int status;
+  for (size_t d = 0; d < p->ndelays; ++d) {
+    const int *r = e_delay(p, d);
+    status = ob_delay_record(p, model, d, time, v + r[2], (size_t)r[1], left);
+    if (status != OB_OK) return status;
+  }
+  return OB_OK;
+}
+/* ob_delay_finish after a successful step: clear the slots pruned by the
+   step (unused slots are kept zero) and start the next step at the head. */
+static void e_delay_commit(const e_program *p, e_model *model) {
+  for (size_t d = 0; d < p->ndelays; ++d) {
+    const size_t capacity = (size_t)e_delay(p, d)[3];
+    const size_t pruned = (model->delay_head[d] + capacity - model->delay_base[d]) % capacity;
+    for (size_t i = 0; i < pruned; ++i) ob_delay_clear(p, model, d, (model->delay_base[d] + i) % capacity);
+    model->delay_base[d] = model->delay_head[d];
+  }
+}
+/* ob_delay_finish_init after a successful initialization. */
+static void e_delay_commit_init(const e_program *p, e_model *model) {
+  for (size_t d = 0; d < p->ndelays; ++d) {
+    /* A context may hold anything before its first initialization. */
+    for (size_t i = model->delay_count[d]; i < (size_t)e_delay(p, d)[3]; ++i) ob_delay_clear(p, model, d, ob_delay_slot(p, model, d, i));
+  }
+  memset(model->delay_jump, 0, p->delay_jumps*sizeof(double));
+}
+
 /* ob_eval: hit (NULL outside accepted hits) and sampled_state as emitted;
    the root inputs are read once, before the blocks. */
 static int e_eval(const e_program *p, double time, const double *state, double *v, int side,
@@ -502,6 +762,7 @@ static int e_eval(const e_program *p, double time, const double *state, double *
         }
         break;
       case E_INPUT: memcpy(out, p->input + r[3], n * sizeof(double)); break;
+      case E_DELAY: ob_delay_output(p, p->model, (size_t)r[3], time, left, out); break;
       default: {
         /* E_LIMITED: Octave min (max (x, lower), upper), ties and zeros included. */
         const double *s = state + r[3], *lo = p->pool + r[4], *hi = lo + n;
@@ -586,7 +847,9 @@ static int e_rhs_limited(const e_program *p, double time, const double *state, d
   return OB_OK;
 }
 
-static int e_integrate_limited(const e_program *p, double start, double end, double *state) {
+/* initial: the values already evaluated at start (the Transport Delay
+   segment loop), or NULL. */
+static int e_integrate_limited(const e_program *p, double start, double end, double *state, const double *initial) {
   double *k1 = p->k1, *k2 = p->k2, *k3 = p->k3, *k4 = p->k4, *stage = p->stage;
   unsigned char *saturated = p->saturated;
   const size_t count = p->nstates;
@@ -601,7 +864,8 @@ static int e_integrate_limited(const e_program *p, double start, double end, dou
   }
   const double h = end - start;
   int status = OB_OK;
-  status = e_rhs_limited(p, start, state, k1, 0, saturated); if (status != OB_OK) return status;
+  if (initial) e_derivatives(p, initial, saturated, k1);
+  else { status = e_rhs_limited(p, start, state, k1, 0, saturated); if (status != OB_OK) return status; }
   for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h/2.0*k1[i];
   status = e_rhs_limited(p, start + h/2.0, stage, k2, 0, saturated); if (status != OB_OK) return status;
   for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h/2.0*k2[i];
@@ -725,8 +989,11 @@ static double e_ode_norm(const e_program *p, const double *x, const double *x_ol
   return norm;
 }
 
-/* ob_adaptive_step (flat, no delays, no event search: no accepted points). */
-static int e_adaptive_step(const e_program *p, double start, double end, double *state, double *steps) {
+/* ob_adaptive_step (flat, no event search).  Accepted points (time, y)
+   are stored when ode_t is not NULL (the Transport Delay adapter); *points
+   counts them and more than storage of them is OB_DELAY_OVERFLOW. */
+static int e_adaptive_step(const e_program *p, double start, double end, double *state,
+                           double *ode_t, double *ode_y, size_t storage, size_t *points, double *steps) {
   const size_t n = p->ode_count;
   double *x_old = p->ode, *x_new = x_old + n, *x_est = x_new + n, *stage = x_est + n;
   double *k = stage + n, *fsal = k + 7*n, *f0 = fsal + n, *f1 = f0 + n;
@@ -734,7 +1001,7 @@ static int e_adaptive_step(const e_program *p, double start, double end, double 
   const double *base = state;
   int status;
   const size_t active = n;
-  *steps = 0.0;
+  *points = 0; *steps = 0.0;
   e_ode_gather(p, state, x_old);
   const double maxstep = fmin(p->maxstep, end - start);
   /* starting_stepsize (order 5) */
@@ -784,6 +1051,12 @@ static int e_adaptive_step(const e_program *p, double start, double end, double 
       reject = 0;
       *steps += 1.0;
       last = t_new;
+      if (ode_t) {
+        if (*points >= storage) return OB_DELAY_OVERFLOW;
+        ode_t[*points] = t_new;
+        memcpy(ode_y + *points * n, x_new, n * sizeof(double));
+      }
+      *points += 1;
       t_old = t_new;
       memcpy(x_old, x_new, n * sizeof(double));
       memcpy(fsal, k + 6*n, n * sizeof(double));
@@ -804,6 +1077,160 @@ static int e_adaptive_step(const e_program *p, double start, double end, double 
   if (p->limited) e_ode_clamp(p, x_old);
   e_ode_scatter(p, state, x_old);
   return OB_OK;
+}
+
+/* ob_c_ode_adapter's ob_integrate with Transport Delays: one delay
+   segment, then every accepted interior point (right limits, in order)
+   recorded after the whole segment, as ob_run does. */
+static int e_delay_adaptive(const e_program *p, e_model *model, double start, double end, double *state) {
+  size_t points = 0;
+  double steps = 0.0;
+  int status = e_adaptive_step(p, start, end, state, model->ode_t, model->ode_y, p->ode_points, &points, &steps);
+  if (status == OB_OK) model->integration_steps += steps;
+  for (size_t q = 0; status == OB_OK && q + 1 < points; ++q) {
+    double *sample = p->point_state, *values = p->point_values, *y = p->point_y;
+    memcpy(sample, model->state, p->storage * sizeof(double));
+    memcpy(y, model->ode_y + q * p->ode_count, p->ode_count * sizeof(double));
+    if (p->limited) e_ode_clamp(p, y);
+    e_ode_scatter(p, sample, y);
+    status = e_eval(p, model->ode_t[q], sample, values, 0, NULL, NULL);
+    if (status == OB_OK) status = ob_delay_record_all(p, model, model->ode_t[q], values, 0);
+  }
+  /* Scratch is not context state: keep it zero between calls. */
+  if (points > p->ode_points) points = p->ode_points;
+  memset(model->ode_t, 0, points * sizeof(double));
+  memset(model->ode_y, 0, points * p->ode_count * sizeof(double));
+  return status;
+}
+
+/* ---- Transport Delay intervals (ob_c_delay_lines 'interval') ---- */
+
+/* Is time the same instant as an existing boundary of [start, finish]:
+   an endpoint, a Step time, an input knot inside, or a kept jump?  The
+   Step times and the input tables (static branch) come from the program. */
+static int ob_delay_near(const e_program *p, double start, double finish, double time,
+                         double delay, const double *jumps, size_t jump_count, int *near_boundary) {
+  *near_boundary = 1;
+  if (ob_delay_same(start, time, delay) || ob_delay_same(finish, time, delay)) return OB_OK;
+  for (size_t s = 0; s < p->nsteps; ++s) {
+    const double step = p->steps[s];
+    if (step > start && step < finish && ob_delay_same(step, time, delay)) return OB_OK;
+  }
+  for (size_t port = 0; port < p->ninputs; ++port) {
+    const int *e = p->inputs + E_INPUT_ROWS*port;
+    const double *knots = p->pool + e[0];
+    const size_t rows = (size_t)e[1];
+    for (size_t i = ob_input_upper_bound(knots, rows, time - delay/8.0);
+         i < rows && knots[i] <= time + delay/8.0; ++i)
+      if (knots[i] > start && knots[i] < finish && ob_delay_same(knots[i], time, delay)) return OB_OK;
+  }
+  for (size_t j = 0; j < jump_count; ++j) if (ob_delay_same(jumps[j], time, delay)) return OB_OK;
+  *near_boundary = 0;
+  return OB_OK;
+}
+/* One segment: right limits at an interior boundary, RK4 (or the ode45
+   adapter), left limits at its end. */
+static int ob_delay_segment(const e_program *p, e_model *work, double begin, double end, int first) {
+  double *initial = p->seg_initial, *final = p->seg_final;
+  int status;
+  if (!first) {
+    status = e_eval(p, begin, work->state, initial, -1, NULL, NULL);
+    if (status != OB_OK) return status;
+    status = ob_delay_record_all(p, work, begin, initial, 0);
+    if (status != OB_OK) return status;
+  }
+  if (p->ncont) {
+    if (p->solver == 1) {
+      status = e_delay_adaptive(p, work, begin, end, work->state);
+      if (status != OB_OK) return status;
+    } else {
+      status = e_integrate_limited(p, begin, end, work->state, first ? NULL : initial);
+      if (status != OB_OK) return status;
+      work->integration_steps += 1.0;
+    }
+  }
+  status = e_eval(p, end, work->state, final, 1, NULL, NULL);
+  if (status != OB_OK) return status;
+  return ob_delay_record_all(p, work, end, final, 1);
+}
+/* Integrate one scheduled interval as ob_runtime_integrate does: Step times,
+   input knots and delayed jumps (from the histories at its start, without
+   duplicating an existing boundary) split it, and every resulting gap is
+   divided into equal pieces no longer than the shortest delay.  The jump
+   list lives in the context (its size follows the histories), and
+   *used counts the entries written so that they can be cleared. */
+static int ob_delay_interval_run(const e_program *p, e_model *work, double start, double finish, size_t *used) {
+  double *const jumps = work->delay_jump;
+  size_t jump_count = 0;
+  int status;
+  for (size_t d = 0; d < p->ndelays; ++d) {
+    const size_t n = work->delay_count[d];
+    const double delay = p->delay_time[d];
+    for (size_t j = 0; j <= n; ++j) {
+      double candidate;
+      if (j + 1 < n) {
+        if (ob_delay_t(p, work, d, j) != ob_delay_t(p, work, d, j+1)) continue;
+        candidate = ob_delay_t(p, work, d, j) + delay;
+      } else if (j == n && n > 0) {
+        candidate = work->delay_start[d] + delay;
+      } else {
+        continue;
+      }
+      if (!(candidate > start && candidate < finish)) continue;
+      int near_boundary;
+      status = ob_delay_near(p, start, finish, candidate, delay, jumps, jump_count, &near_boundary);
+      if (status != OB_OK) return status;
+      if (near_boundary) continue;
+      if (jump_count >= p->delay_jumps) return OB_DELAY_OVERFLOW;
+      jumps[jump_count++] = candidate;
+      *used = jump_count;
+    }
+  }
+  for (size_t i = 1; i < jump_count; ++i) {
+    const double value = jumps[i];
+    size_t j = i;
+    while (j > 0 && jumps[j-1] > value) { jumps[j] = jumps[j-1]; --j; }
+    jumps[j] = value;
+  }
+  double previous = start;
+  size_t next_jump = 0;
+  int first = 1;
+  while (previous < finish) {
+    double next = finish;
+    for (size_t s = 0; s < p->nsteps; ++s) {
+      const double step = p->steps[s];
+      if (step > previous && step < next) next = step;
+    }
+    if (p->ninputs) {
+      status = e_next_input_boundary(p, previous, &next);
+      if (status != OB_OK) return status;
+    }
+    while (next_jump < jump_count && jumps[next_jump] <= previous) ++next_jump;
+    if (next_jump < jump_count && jumps[next_jump] < next) next = jumps[next_jump];
+    if (!isfinite(next) || next <= previous) return OB_BAD_ARGUMENT;
+    const double gap = next - previous;
+    const double pieces = ceil(gap/p->delay_shortest*(1.0 - 4.0*DBL_EPSILON));
+    /* ob_run rejects more than 1e6 segments per scheduled interval gap. */
+    if (!(pieces <= 1e6)) return OB_DELAY_SEGMENTS;
+    const size_t count = pieces > 1.0 ? (size_t)pieces : 1;
+    const double piece = gap/(double)count;
+    for (size_t q = 1; q <= count; ++q) {
+      const double begin = q == 1 ? previous : previous + (double)(q-1)*piece;
+      const double end = q == count ? next : previous + (double)q*piece;
+      status = ob_delay_segment(p, work, begin, end, first);
+      if (status != OB_OK) return status;
+      first = 0;
+    }
+    previous = next;
+  }
+  return OB_OK;
+}
+static int ob_delay_interval(const e_program *p, e_model *work, double start, double finish) {
+  size_t used = 0;
+  const int status = ob_delay_interval_run(p, work, start, finish, &used);
+  /* Scratch is not context state: keep it zero between calls. */
+  memset(work->delay_jump, 0, used*sizeof(double));
+  return status;
 }
 
 /* ---- schedule (ob_c_schedule_lines ob_process_hits; ob_codegen init and step) ---- */
@@ -885,6 +1312,11 @@ static int e_process_hits(const e_program *p, e_model *m, double time, int outpu
   }
   int status = e_eval(p, time, m->state, m->value, 0, hit, m->state);
   if (status != OB_OK) return status;
+  if (p->ndelays) {
+    /* Accepted hits record the right limit of each delayed input. */
+    const int delay_status = ob_delay_record_all(p, m, time, m->value, 0);
+    if (delay_status != OB_OK) return delay_status;
+  }
   for (size_t k = 0; k < p->nclocks; ++k) {
     const int *c = p->clocks + E_CLOCK_ROWS*k;
     if (hit[c[0]]) {
@@ -917,7 +1349,8 @@ static int e_outputs(const e_program *p, e_model *m) {
   return status;
 }
 
-/* ob_model_init_inputs (no input provider), on the context in place. */
+/* ob_model_init_inputs (no input provider), on the context in place
+   (ob_delay_init with Transport Delays; the caller commits). */
 static int e_init(const e_program *p, e_model *m, double start_time) {
   if (!isfinite(start_time)) return OB_BAD_ARGUMENT;
   memset(m->state, 0, p->storage * sizeof(double));
@@ -930,6 +1363,13 @@ static int e_init(const e_program *p, e_model *m, double start_time) {
     memset(m->reset_valid, 0, p->nresets);
   }
   m->integration_steps = 0.0;
+  if (p->ndelays) {
+    /* ob_delay_init: the core (head, count, base, start) is zero. */
+    memset(m->delay_head, 0, p->ndelays * sizeof(size_t));
+    memset(m->delay_count, 0, p->ndelays * sizeof(size_t));
+    memset(m->delay_base, 0, p->ndelays * sizeof(size_t));
+    memset(m->delay_start, 0, p->ndelays * sizeof(double));
+  }
   m->time = start_time; m->start_time = start_time; m->initialized = 1;
   for (size_t k = 0; k < p->nclocks; ++k) {
     const double period = p->clock_times[2*k], offset = p->clock_times[2*k + 1];
@@ -944,7 +1384,8 @@ static int e_init(const e_program *p, e_model *m, double start_time) {
   return e_process_hits(p, m, start_time, 1, 0);
 }
 
-/* ob_model_step (no delays), on the context in place. */
+/* ob_model_step on the context in place (ob_delay_step with Transport
+   Delays: the caller commits). */
 static int e_step(const e_program *p, e_model *m, double next_time) {
   if (!m->initialized || !isfinite(next_time) || next_time <= m->time)
     return OB_BAD_ARGUMENT;
@@ -979,6 +1420,20 @@ static int e_step(const e_program *p, e_model *m, double next_time) {
       if (major < end && !e_time_close(p, major, end, m->start_time)) end = major;
       if (end <= start) return OB_BAD_ARGUMENT;
     }
+    if (p->ndelays) {
+      /* ob_runtime_integrate fixes all boundaries of a scheduled interval at its
+         start, from the delay histories recorded so far; ob_delay_interval
+         integrates and records the whole interval before the accepted hit. */
+      if (!isfinite(end) || end <= start) return OB_BAD_ARGUMENT;
+      status = ob_delay_interval(p, m, start, end);
+      if (status != OB_OK) return status;
+      const int output = end == next_time;
+      status = e_process_hits(p, m, end, output, output);
+      if (status != OB_OK) return status;
+      major_start = end;
+      start = end;
+      continue;
+    }
     const double scheduled_end = end;
     if (p->ncont) {
       for (size_t s = 0; s < p->nsteps; ++s) {
@@ -990,12 +1445,13 @@ static int e_step(const e_program *p, e_model *m, double next_time) {
         if (status != OB_OK) return status;
       }
       if (p->solver == 1) {
+        size_t points;
         double accepted;
-        status = e_adaptive_step(p, start, end, m->state, &accepted);
+        status = e_adaptive_step(p, start, end, m->state, NULL, NULL, 0, &points, &accepted);
         if (status != OB_OK) return status;
         m->integration_steps += accepted;
       } else {
-        if (p->limited) status = e_integrate_limited(p, start, end, m->state);
+        if (p->limited) status = e_integrate_limited(p, start, end, m->state, NULL);
         else status = e_integrate(p, start, end, m->state);
         if (status != OB_OK) return status;
         m->integration_steps += 1.0;
@@ -1031,10 +1487,12 @@ static void ob_accel_run(ob_accel_job *job) {
   double committed = 0.0;
   job->failed = 0; job->steps = 0.0;
   job->status = e_init(p, model, job->times[0]);
+  if (job->status == OB_OK && p->ndelays) e_delay_commit_init(p, model);
   for (size_t s = 0; s < job->count; ++s) {
     if (s) {
       committed = model->integration_steps;
       job->status = e_step(p, model, job->times[s]);
+      if (job->status == OB_OK && p->ndelays) e_delay_commit(p, model);
     }
     if (job->status != OB_OK) { job->failed = s + 1; break; }
     committed = model->integration_steps;
@@ -1222,6 +1680,11 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
       used = 4;
       if (!e_range(r[3], n, (long long)p->input_count)) e_fail_at("op", pc, "input outside the input values");
       break;
+    case E_DELAY:
+      used = 4;
+      if (r[3] < 0 || (long long)r[3] >= (long long)p->ndelays) e_fail_at("op", pc, "delay outside the delays");
+      if (n != (long long)e_delay(p, (size_t)r[3])[0]) e_fail_at("op", pc, "count must be the delay width");
+      break;
     default:
       e_fail_at("op", pc, "unknown opcode");
   }
@@ -1328,6 +1791,47 @@ static void e_validate_inputs(e_program *p) {
   p->input_count = (size_t)total;
 }
 
+/* delays: positive widths, an input width of 1 or the width, ranges inside
+   the values and the pool, capacities of at least 2 whose ring buffers
+   follow each other (the sample and value offsets), at most 2^28 history
+   bytes (ob_codegen delay_info's bound, in 64-bit arithmetic), finite
+   positive delays and delay_shortest their minimum; sets the history
+   storage sizes. */
+static void e_validate_delays(e_program *p, const mxArray *delay_time, const mxArray *delay_shortest) {
+  const long long nv = (long long)p->nvalues, npool = (long long)p->npool;
+  long long samples = 0, values = 0, jumps = 0, bytes = 0, row = 1;
+  double shortest = 0.0;
+  if (mxGetNumberOfElements(delay_time) != p->ndelays) e_fail("delay_time needs one element per delay");
+  if (p->ndelays && mxGetM(delay_time) != 1) e_fail("delay_time must be a row");
+  if (mxGetNumberOfElements(delay_shortest) != (p->ndelays ? 1u : 0u))
+    e_fail("delay_shortest must have one element exactly when there are delays");
+  p->delay_time = mxGetPr(delay_time);
+  for (size_t k = 0; k < p->ndelays; ++k) {
+    const int *e = e_delay(p, k);
+    const long long width = e[0], capacity = e[3];
+    if (width < 1 || width > E_VALUE_LIMIT) e_fail_at("delays", k, "width outside 1..2^27");
+    if (e[1] != 1 && e[1] != e[0]) e_fail_at("delays", k, "input width must be 1 or the width");
+    if (!e_range(e[2], e[1], nv)) e_fail_at("delays", k, "source outside the values");
+    if (capacity < 2) e_fail_at("delays", k, "capacity must be at least 2");
+    if (!e_range(e[4], width, npool)) e_fail_at("delays", k, "initial value outside the pool");
+    if ((long long)e[5] != samples) e_fail_at("delays", k, "sample offset does not follow the capacities");
+    if ((long long)e[6] != values) e_fail_at("delays", k, "value offset does not follow the capacities");
+    bytes += capacity * (8 * width + 9) + 8 * (capacity / 2 + 1);
+    if (bytes > E_HISTORY_LIMIT) e_fail_at("delays", k, "histories exceed 2^28 bytes");
+    samples += capacity; values += capacity * width; jumps += capacity / 2 + 1;
+    if (width > row) row = width;
+    const double time = p->delay_time[k];
+    if (!isfinite(time) || !(time > 0.0)) e_fail_at("delay_time", k, "delay must be finite and positive");
+    if (k == 0 || time < shortest) shortest = time;
+  }
+  if (p->ndelays) {
+    p->delay_shortest = mxGetPr(delay_shortest)[0];
+    if (!(p->delay_shortest == shortest)) e_fail("delay_shortest must be the shortest delay");
+  }
+  p->delay_samples = (size_t)samples; p->delay_values = (size_t)values;
+  p->delay_jumps = (size_t)jumps; p->delay_row = (size_t)row;
+}
+
 static void e_load(e_program *p, const mxArray *s) {
   if (!mxIsStruct(s) || mxGetNumberOfElements(s) != 1) e_fail("expected a scalar struct");
   const mxArray *header = e_field(s, "header", mxINT32_CLASS, 0);
@@ -1344,6 +1848,9 @@ static void e_load(e_program *p, const mxArray *s) {
   const mxArray *holds = e_field(s, "holds", mxINT32_CLASS, E_HOLD_ROWS);
   const mxArray *resets = e_field(s, "resets", mxINT32_CLASS, E_RESET_ROWS);
   const mxArray *inputs = e_field(s, "inputs", mxINT32_CLASS, E_INPUT_ROWS);
+  const mxArray *delays = e_field(s, "delays", mxINT32_CLASS, E_DELAY_ROWS);
+  const mxArray *delay_time = e_field(s, "delay_time", mxDOUBLE_CLASS, 0);
+  const mxArray *delay_shortest = e_field(s, "delay_shortest", mxDOUBLE_CLASS, 0);
   if (mxGetNumberOfElements(header) != 5) e_fail("header needs 5 elements");
   if (mxGetNumberOfElements(steps) && mxGetM(steps) != 1) e_fail("steps must be a row");
   if (mxGetNumberOfElements(ode) != 3) e_fail("ode needs 3 elements");
@@ -1368,6 +1875,7 @@ static void e_load(e_program *p, const mxArray *s) {
   p->holds = (const int *)mxGetData(holds); p->nholds = mxGetNumberOfElements(holds) / E_HOLD_ROWS;
   p->resets = (const int *)mxGetData(resets); p->nresets = mxGetNumberOfElements(resets) / E_RESET_ROWS;
   p->inputs = (const int *)mxGetData(inputs); p->ninputs = mxGetNumberOfElements(inputs) / E_INPUT_ROWS;
+  p->delays = (const int *)mxGetData(delays); p->ndelays = mxGetNumberOfElements(delays) / E_DELAY_ROWS;
   const double *o = mxGetPr(ode);
   p->reltol = o[0]; p->abstol = o[1]; p->maxstep = o[2];
   if (!isfinite(p->reltol) || !(p->reltol > 0.0)) e_fail("reltol must be finite and positive");
@@ -1376,6 +1884,8 @@ static void e_load(e_program *p, const mxArray *s) {
   for (size_t k = 0; k < p->nsteps; ++k) if (!isfinite(p->steps[k])) e_fail_at("steps", k, "not finite");
   /* Input tables before the ops: E_INPUT records read the input buffer. */
   e_validate_inputs(p);
+  /* Delays before the ops: E_DELAY records name delays. */
+  e_validate_delays(p, delay_time, delay_shortest);
   /* Single assignment in execution order: every op writes values nobody
      wrote before and reads only values already computed. */
   unsigned char *written = (unsigned char *)mxCalloc(p->nvalues, 1);
@@ -1420,16 +1930,28 @@ static void e_load(e_program *p, const mxArray *s) {
   if (p->major && !p->nclocks) e_fail("a major-step hold needs a clock");
   /* Scratch arena: rhs_v out_v probe_v, probe_state k1 k2 k3 k4 stage
      ode_state, the ode45 buffers x_old x_new x_est stage k[7] fsal f0
-     f1, and the input buffer; hit (per block) and saturated (per state). */
+     f1, the input buffer, the delay segment values seg_initial and
+     seg_final, the ode45 delay adapter's point_values, point_state and
+     point_y, and ob_delay_record's row; hit (per block) and saturated (per
+     state).  ode_points: OB_ODE_POINT_STORAGE, the accepted-point scratch
+     of ode45 with Transport Delays and continuous states (ob_codegen
+     ode_points = max (capacity)). */
   const size_t nn = p->ode_count ? p->ode_count : 1;
   const size_t ni = p->input_count ? p->input_count : 1;
-  double *arena = (double *)mxCalloc(3*p->nvalues + 7*p->storage + 14*nn + ni, sizeof(double));
+  p->ode_points = 0;
+  if (p->solver == 1 && p->ndelays && p->ncont)
+    for (size_t k = 0; k < p->ndelays; ++k)
+      if ((size_t)e_delay(p, k)[3] > p->ode_points) p->ode_points = (size_t)e_delay(p, k)[3];
+  double *arena = (double *)mxCalloc(6*p->nvalues + 8*p->storage + 15*nn + ni + p->delay_row, sizeof(double));
   p->rhs_v = arena; p->out_v = p->rhs_v + p->nvalues; p->probe_v = p->out_v + p->nvalues;
   p->probe_state = p->probe_v + p->nvalues;
   p->k1 = p->probe_state + p->storage; p->k2 = p->k1 + p->storage; p->k3 = p->k2 + p->storage;
   p->k4 = p->k3 + p->storage; p->stage = p->k4 + p->storage; p->ode_state = p->stage + p->storage;
   p->ode = p->ode_state + p->storage;
   p->input = p->ode + 14*nn;
+  p->seg_initial = p->input + ni; p->seg_final = p->seg_initial + p->nvalues;
+  p->point_values = p->seg_final + p->nvalues; p->point_state = p->point_values + p->nvalues;
+  p->point_y = p->point_state + p->storage; p->row = p->point_y + nn;
   p->hit = (unsigned char *)mxCalloc(p->nblocks + p->storage, 1);
   p->saturated = p->hit + p->nblocks;
 }
@@ -1448,16 +1970,28 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   mxArray *results[8];
   results[0] = mxCreateDoubleMatrix(p.nvalues, count, mxREAL);
   results[1] = mxCreateDoubleMatrix(p.nclocks, count, mxREAL);
-  /* The context: state, pending, tick, value and reset memory; flags. */
+  /* The context: state, pending, tick, value and reset memory, the delay
+     starts, histories and jump scratch and the ode45 accepted points;
+     flags (pending, reset, delay left limits); the delay ring positions. */
   e_model model;
   memset(&model, 0, sizeof(model));
   const size_t resets = p.nresets ? p.nresets : 1;
-  double *buffers = (double *)mxCalloc(2*p.storage + p.nblocks + p.nvalues + resets, sizeof(double));
-  unsigned char *flags = (unsigned char *)mxCalloc(p.nblocks + resets, 1);
+  const size_t delays = p.ndelays ? p.ndelays : 1;
+  double *buffers = (double *)mxCalloc(2*p.storage + p.nblocks + p.nvalues + resets + delays + p.delay_samples
+                                       + p.delay_values + p.delay_jumps + p.ode_points*(1 + p.ode_count),
+                                       sizeof(double));
+  unsigned char *flags = (unsigned char *)mxCalloc(p.nblocks + resets + p.delay_samples, 1);
+  size_t *positions = (size_t *)mxCalloc(3*delays, sizeof(size_t));
   model.state = buffers; model.pending = model.state + p.storage;
   model.tick = model.pending + p.storage; model.value = model.tick + p.nblocks;
   model.reset_memory = model.value + p.nvalues;
+  model.delay_start = model.reset_memory + resets; model.delay_t = model.delay_start + delays;
+  model.delay_u = model.delay_t + p.delay_samples; model.delay_jump = model.delay_u + p.delay_values;
+  model.ode_t = model.delay_jump + p.delay_jumps; model.ode_y = model.ode_t + p.ode_points;
   model.pending_valid = flags; model.reset_valid = flags + p.nblocks;
+  model.delay_left = model.reset_valid + resets;
+  model.delay_head = positions; model.delay_count = positions + delays; model.delay_base = positions + 2*delays;
+  p.model = &model;
   ob_accel_job job;
   job.program = &p; job.model = &model;
   job.times = mxGetPr(prhs[1]); job.count = count;
@@ -1466,6 +2000,7 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   if (!ob_accel_launch(&job)) { job.status = -1; job.failed = 1; }
   mxFree(buffers);
   mxFree(flags);
+  mxFree(positions);
   mxFree(p.rhs_v);
   mxFree(p.hit);
   results[2] = mxCreateDoubleScalar((double)job.status);
