@@ -76,6 +76,11 @@ generated Octave run evaluated inline; empty otherwise).
 [RUNTIME.md](RUNTIME.md#generated-octave-runs); its results are
 bit-identical to interpreted runs.
 
+For selective logging during simulation, use
+[`ob_run_logged (model, t, ids, engine, stride)`](RUNTIME.md#selective-logging-and-native-rk4).
+It returns a compact numeric log with fields `t`, `ids` and `values`.
+The following accessors expect the full result from `ob_run`.
+
 `ob_scope_data (result, path, port)` returns a numeric matrix with one row
 per output time; a matrix signal's elements become columns in Octave column
 order. `path` is a root block index or a hierarchy path such as `[1 2]`
@@ -167,6 +172,7 @@ release.
 | `ob_runtime_step` | stable | `inst/` |
 | `ob_saturation_dynamic` | stable | `inst/` |
 | `ob_save_model` | stable | `inst/` |
+| `ob_run_logged` | candidate | `inst/` |
 | `ob_scope_data` | stable | `inst/` |
 | `ob_scope_csv` | candidate | `inst/` |
 | `ob_scope_paths` | stable | `inst/` |

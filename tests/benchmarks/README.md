@@ -1,5 +1,35 @@
 # Benchmarks and measurements
 
+## Selective native RK4 compared with Peico
+
+Use the Peico setup below and run `bench_recheck.m` in its scratch folder.
+In the same Octave session run `benchmark_ob_native (5)` after adding
+the Octave Blocks paths with `ob_setup ('tests')`. The matching Peico
+cases are 1, 4 and 3. Case 4 includes the same negative Gain as Octave
+Blocks. Case 3 adds 20 unlogged Gains of 1.01 in series from position.
+Both engines evaluate all 24 blocks. One signal is recorded at all 2,001
+points. Maximum absolute errors were below 1.52e-9 on both oscillators
+and 3.10e-11 on first-order feedback.
+
+Windows, Octave 11.3.0, GCC 15.2, Peico ff79b74. Median public API
+milliseconds over five runs after warmup in one process.
+
+| Model | Peico | Native, plan rebuilt | Native, plan reused |
+| --- | ---: | ---: | ---: |
+| Oscillator | 6.70 | 9.63 | 1.34 |
+| First-order feedback | 7.88 | 10.08 | 1.10 |
+| Oscillator plus 20 gains | 24.87 | 18.54 | 1.73 |
+
+Peico prepares its model on every call. For the rebuilt column we evict
+the one-entry plan cache with a different model before starting the timer.
+All timings exclude compiling the modules. The initial Octave Blocks
+build took 6.12 seconds in a separate session. Times vary with machine
+load. These tests cover small scalar RK4 diagrams only.
+
+On the expanded oscillator the double signal matrix occupies 16,008 bytes
+for one channel versus 384,192 for all 24. This comparison excludes time
+vectors, model storage and other process memory.
+
 ## RK4 comparison with Peico and Octalink
 
 Run `ob_setup ('tests'); report = benchmark_ob_rk4 (5);` from the root.
