@@ -138,23 +138,31 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % evaluated by Octave as above (output shapes from the initialized
   % interpreted context, the same calls in the same order, the same errors,
   % one rebuild of a remembered program after OB_EXTERNAL_SHAPE), on
-  % Octave's thread.  Transport Delay histories are sized
+  % Octave's thread.  With translate_functions = true, a user Function
+  % that the per-model build compiles to C is computed by the engine from
+  % the same translated C expression (Octave is called only for a NaN or
+  % Inf value, as above), and info.translated_functions is accelerate =
+  % true's.  Transport Delay histories are sized
   % and enlarged after OB_DELAY_OVERFLOW exactly as above (retries is
   % honoured; only the program is rebuilt, never the engine), and
   % info.delay_capacity and info.capacity_retries are those of accelerate =
   % true.  Every model accelerate = true
   % refuses is refused too, with the same identifier; the engine also
-  % refuses other block types, ode15s, user Functions that
-  % translate_functions compiles to C (for now), models that need
-  % the typed exporter, and models where a C library function (sin, exp,
-  % power, ...) reads a value that is constant on some path of the
-  % per-model C, a state-like output or a root input alone included
-  % (GCC may evaluate such a call itself, which the engine cannot
-  % reproduce: the constant-libm rule), all with
+  % refuses other block types, ode15s, models that need the typed
+  % exporter, models where a C library function (sin, exp, power, ...)
+  % reads a value that is constant on some path of the per-model C, a
+  % state-like output or a root input alone included (GCC may evaluate
+  % such a call itself, which the engine cannot reproduce: the
+  % constant-libm rule), and translated Functions that raise to a power
+  % whose exponent may be -1, 0, 1 or 2, or whose base may be 1, at
+  % compile time (GCC expands such powers: the translated-power rule), all with
   % octave_blocks:accelerate_unsupported and a reason after "model is
   % outside the accelerate='engine' subset".  There is no automatic
   % fallback (ob_run rethrows it); to fall back, catch that identifier and
-  % run again with accelerate = 'auto'.  info then has the fields above
+  % run again with accelerate = 'auto'.  One refusal comes after the engine
+  % lookup (which may build the engine once): a constant power that GCC
+  % may fold exactly in the per-model C is checked against this C
+  % library before the engine runs anything.  info then has the fields above
   % (mex: the engine name, source: its C file, cache_hit: the engine was
   % already built, reused_export: the program came from this session,
   % exporter 'engine', compile_time: the engine lookup or build,
@@ -437,7 +445,19 @@ function [result, info] = run_engine (model, t, options, retries)
     info.program_time += toc (clock);
     info.generate_time += toc (clock);
   endwhile
-  if (status == 5)
+  if (status == 11)
+    % A constant power of a translated expression that GCC may evaluate
+    % exactly in the per-model C, where this C library returns other bits
+    % (the engine checks them before it runs anything): refused (R13),
+    % after the engine lookup, and never remembered.
+    if (isKey (memo, fingerprint))
+      remove (memo, fingerprint);
+      recent(strcmp (recent, fingerprint)) = [];
+    endif
+    error ('octave_blocks:accelerate_unsupported', '%s', ...
+           ['ob_accelerate: model is outside the accelerate=''engine'' subset: ' ...
+            ob_engine_fold_reason(entry.meta, entry.code.folds, call, message)]);
+  elseif (status == 5)
     capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, '');
   elseif (status == 9 || status == 10)
     % OB_EXTERNAL_SHAPE, OB_EXTERNAL_NONFINITE: unsupported, as for

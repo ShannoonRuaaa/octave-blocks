@@ -53,7 +53,10 @@ Octave Blocks 1.2.0 (unreleased)
     Zone, Switch, builtin Functions with a C mapping, user Functions
     (evaluated by Octave on Octave's thread, in the same order with the same
     inputs and the same errors as accelerate = true; a remembered program
-    is rebuilt after an edit changes a Function's output shape), Integrator,
+    is rebuilt after an edit changes a Function's output shape; with
+    translate_functions = true, computed from the same translated C
+    expression as the per-model build, with the same info.translated_functions),
+    Integrator,
     Limited Integrator, Unit Delay, Discrete Integrator, Rate Transition,
     Transport Delay, Scope, Inport and Outport blocks, virtual subsystems,
     explicit and inherited sample times, major-step holds and root input
@@ -67,10 +70,13 @@ Octave Blocks 1.2.0 (unreleased)
     the literal initial value when the per-model C initializes; GCC may
     round such a compile-time call differently), of a Transport Delay
     output alone (its literal initial output) or of a root input alone (a
-    static table), and user Functions that translate_functions = true
-    compiles to C, are refused with
+    static table), and translated Functions that raise to a power whose
+    exponent may be -1, 0, 1 or 2, or whose base may be 1, at compile time
+    (GCC expands such powers), are refused with
     octave_blocks:accelerate_unsupported before anything is
-    built; there is no automatic fallback ('auto' never uses the engine).
+    built (a constant power GCC may fold exactly is checked against the C
+    library when the engine starts, and refused the same way if they
+    differ); there is no automatic fallback ('auto' never uses the engine).
     Every program is validated by the engine before it runs (new identifier
     octave_blocks:accelerate_engine_program); a compiler that cannot be
     identified gives a session-only engine and the warning

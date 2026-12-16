@@ -269,11 +269,14 @@ bit-identical to `accelerate = true` on the same toolchain. It covers flat
 rk4 and ode45 models of Constant, Time, Step, Gain, Sum, Product,
 Saturation, Dead Zone, Switch, builtin Functions, user Functions (your own
 `.m` functions, which Octave evaluates during the run exactly as for
-`accelerate = true`; not yet with `translate_functions = true`), Integrator,
+`accelerate = true`, or, with `translate_functions = true`, computed from
+the same translated C expression as the per-model build), Integrator,
 Limited Integrator, Unit Delay, Discrete Integrator, Rate Transition,
 Transport Delay, Scope, Inport and Outport blocks (virtual subsystems,
 sample times and root input tables included). Any other model is refused
-with `octave_blocks:accelerate_unsupported`, before anything is built; there
+with `octave_blocks:accelerate_unsupported`, before anything is built (one
+rare case, a constant power that this C library computes differently from
+the compiler, is found when the engine starts); there
 is no automatic fallback, so catch it and run with `'auto'`:
 
 ```octave
@@ -289,7 +292,10 @@ end_try_catch
 
 The subset, including the rule that refuses some C library functions of
 constant operands, of a state or of a root input alone (`sin (x)` of an
-Integrator output `x`; `sin (x + t)` is accepted), is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
+Integrator output `x`; `sin (x + t)` is accepted) and the rule that
+refuses a translated Function raising to a power whose exponent may be
+-1, 0, 1 or 2 at compile time (a translated `u.^2` is refused; without
+`translate_functions` the same Function runs in Octave and is accepted), is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
 (precompiled engine).
 
 ## Upgrade and uninstall

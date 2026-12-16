@@ -8,10 +8,11 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   %        'stage2' (clocks, Unit Delay, Discrete Integrator, Rate Transition
   %        and Limited Integrator models of Stage 2, root input tables, and
   %        Transport Delays with their capacity reruns and limits),
-  %        'functions' (user Functions of Stage 2 increment D, with their
-  %        error parity: the ob_test_engine_* functions must be on the path),
+  %        'functions' (user Functions of Stage 2 increments D and E, with
+  %        their error parity, also translated with translate_functions: the
+  %        ob_test_engine_* functions must be on the path),
   %        'random' (count seeded random flat models), 'probe'
-  %        (constant-libm patterns) or 'all' (everything but 'random' and
+  %        (constant-libm, translated-power and fold patterns) or 'all' (everything but 'random' and
   %        'probe')
   %
   %   files = ob_engine_cases ('function_files')
@@ -20,7 +21,7 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   % struct); test_ob_engine writes them to a temporary folder on the path.
   %
   % Each case has name, model, t, options and expect: 'accept' (the engine
-  % runs it, bit-identical to accelerate = true), 'R1'..'R11' (refused by
+  % runs it, bit-identical to accelerate = true), 'R1'..'R12' (refused by
   % the engine with that reason, see doc/CODEGEN.md; R3, R5, R6 and R7 are
   % retired and no longer occur), 'true' (refused with
   % accelerate = true's own message: the shared front end, ob_accelerate_plan,
@@ -56,8 +57,9 @@ endfunction
 function cases = benchmark_cases ()
   % ob_benchmark_models with the engine verdicts (Transport Delay accepted
   % from Stage 2 increment C, user Functions from increment D), and the dde
-  % and mackey models also with translate_functions = true (a translated
-  % Function is R11 for now).
+  % and mackey models also with translate_functions = true (accepted from
+  % increment E: the mackey term is computed by the expression VM, its
+  % constant power pow (0.5, 10) checked as a fold row).
   verdicts = struct ('oscillator_rk4', 'accept', 'oscillator_ode45', 'accept', ...
                      'linear10_rk4', 'accept', 'dde_rk4', 'accept', 'dde_ode45', 'accept', ...
                      'mackey_rk4', 'accept', 'mackey_ode45', 'accept', 'control_zc_ode45', 'R1', ...
@@ -69,7 +71,6 @@ function cases = benchmark_cases ()
       % The same model with translate_functions = true (Stage 2 targets).
       options = c.options; options.translate_functions = true;
       verdict = verdicts.(c.name);
-      if (strncmp (c.name, 'mackey_', 7)), verdict = 'R11'; endif
       cases(end+1) = entry ([c.name '_translate'], c.model, c.t, options, verdict);
     endif
   endfor
@@ -215,6 +216,80 @@ function cases = function_cases ()
     late.blocks(2).name = ['ob_test_engine_' name{1}];
     cases(end+1) = entry (['function_' name{1}], late, 0:0.25:1, rk4, 'true');
   endfor
+  % Stage 2 E: translate_functions (the engine's expression VM, with the
+  % host call for a NaN or Inf value).  Every VM op and C call on dynamic
+  % values; NaN-domain fallbacks to Octave (sqrt of a negative number made
+  % real by abs, a NaN literal that Octave's max ignores); min and max ties
+  % and signed zeros; translated Functions in the delay, Limited
+  % Integrator reset and mackey-term models; a translated Function whose
+  % input is not 1x1 (it keeps the host call); and log of 0 (-Inf: the
+  % host call returns -Inf, unsupported in both modes).
+  translate = @(o) setfield (o, 'translate_functions', true);
+  % {name, gain, bias}: u = gain * t + bias on t = 0:0.01:1 (powers on a
+  % dense grid of 2001 samples, where an expansion of pow by GCC that the
+  % library does not match would show), with bases >= 0 for the
+  % non-integer powers and away from 0 for the negative ones.
+  dense = linspace (0, 1, 2001);
+  specs = {{'arith', 4, -2}, {'trig', 4, -2}, {'logs', 4, -2}, {'round', 4, -2}, {'sqrt', 4, -2}, ...
+          {'nanmax', 4, -2}, {'pair', 4, -2}, {'hypotneg', 4, -2}, {'cosneg', 4, -2}, {'negsin', 4, -2}, ...
+          {'p3', 40, -20}, {'p10', 8, -4}, {'phalf', 7, 0}, {'p15', 7, 0}, {'pm2', 4, 0.25}, ...
+          {'pm3', -4, -0.25}, {'2u', 40, -20}, {'halfu', 40, -20}, {'neg4', 8, -4}};
+  for k = 1:numel (specs)
+    r = specs{k};
+    t = 0:0.01:1;
+    if (any (strcmp (r{1}, {'p3', 'p10', 'phalf', 'p15', 'pm2', 'pm3', '2u', 'halfu', 'neg4'}))), t = dense; endif
+    cases(end+1) = entry (['translated_' r{1}], translated_model (['ob_test_engine_tr_' r{1}], r{2}, r{3}), ...
+                          t, translate (rk4), 'accept');
+  endfor
+  cases(end+1) = entry ('translated_trig_ode45', ...
+                        translated_model ('ob_test_engine_tr_trig', 1, -0.5, true), 0:0.1:2, translate (ode45), 'accept');
+  cases(end+1) = entry ('translated_ties_rk4', ties_model (), 0:0.25:3, translate (rk4), 'accept');
+  cases(end+1) = entry ('translated_scalar', term, 0:0.5:20, translate (rk4), 'accept');
+  cases(end+1) = entry ('translated_scalar_ode45', term, 0:0.5:20, translate (ode45), 'accept');
+  cases(end+1) = entry ('translated_delay_rk4', delayed, 0:0.1:3, translate (rk4), 'accept');
+  cases(end+1) = entry ('translated_delay_ode45', delayed, 0:0.1:3, translate (ode45), 'accept');
+  cases(end+1) = entry ('translated_reset_rk4', reset, 0:0.1:8, translate (rk4), 'accept');
+  cases(end+1) = entry ('translated_reset_ode45', reset, 0:0.1:8, translate (ode45), 'accept');
+  cases(end+1) = entry ('translated_example_rk4', ob_function_example (), 0:0.05:5, translate (rk4), 'accept');
+  cases(end+1) = entry ('translated_example_ode45', ob_function_example (), 0:0.05:5, translate (ode45), 'accept');
+  wide.blocks = [B('Time', [], 'T') B('Constant', [1; -2], 'C') B('Product', [], 'P') ...
+                 B('Function', [], 'ob_test_engine_double') B('Function', [], 'ob_test_engine_tr_arith') ...
+                 B('Scope', [], 'S') B('Scope', [], 'S2')];
+  wide.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1; 4 1 6 1; 1 1 5 1; 5 1 7 1];
+  cases(end+1) = entry ('translated_not_scalar', wide, 0:0.1:1, translate (rk4), 'accept');
+  cases(end+1) = entry ('translated_log_zero', translated_model ('ob_test_engine_tr_log', 1, 0), 0:0.25:1, ...
+                        translate (rk4), 'true');
+endfunction
+
+function model = translated_model (name, gain, bias, state = false)
+  % u = gain * t + bias (dynamic on every path; with state, plus an
+  % Integrator of cos (t) started at 0.25, which is constant on the
+  % initialization path, so only the sum is dynamic) -> name -> Scope; a
+  % two-input name gets (u, cos (t)).
+  model.blocks = [B('Time', [], 't') B('Gain', gain, 'g') B('Constant', bias, 'c') B('Sum', [], 'u') ...
+                  B('Function', [], 'cos') B('Function', [], name) B('Scope', [], 'y')];
+  model.edges = [1 1 2 1; 2 1 4 1; 3 1 4 2; 1 1 5 1; 4 1 6 1; 6 1 7 1];
+  if (any (strcmp (name, {'ob_test_engine_tr_pair', 'ob_test_engine_tr_hypotneg'})))
+    model.edges(end+1, :) = [5 1 6 2];
+  endif
+  if (state)
+    model.blocks(end+1:end+2) = [B('Integrator', 0.25, 'x') B('Sum', [], 'u + x')];
+    model.edges(model.edges(:, 1) == 4 & model.edges(:, 3) == 6, :) = [];
+    model.edges(end+1:end+4, :) = [5 1 8 1; 4 1 9 1; 8 1 9 2; 9 1 6 1];
+  endif
+endfunction
+
+function model = ties_model ()
+  % Translated min and max on ties and signed zeros: z = 0 * t (+0), nz =
+  % -z (-0), floor (t) and round (t) (equal at integer times and between
+  % them up to t + 0.5).
+  model.blocks = [B('Time', [], 't') B('Gain', 0, 'z') B('Gain', -1, 'nz') B('Function', [], 'floor') ...
+                  B('Function', [], 'round') B('Function', [], 'ob_test_engine_tr_min') ...
+                  B('Function', [], 'ob_test_engine_tr_max') B('Function', [], 'ob_test_engine_tr_min') ...
+                  B('Function', [], 'ob_test_engine_tr_max') B('Scope', [], 'a') B('Scope', [], 'b') ...
+                  B('Scope', [], 'c') B('Scope', [], 'd')];
+  model.edges = [1 1 2 1; 2 1 3 1; 1 1 4 1; 1 1 5 1; 2 1 6 1; 3 1 6 2; 3 1 7 1; 2 1 7 2; ...
+                 4 1 8 1; 5 1 8 2; 5 1 9 1; 4 1 9 2; 6 1 10 1; 7 1 11 1; 8 1 12 1; 9 1 13 1];
 endfunction
 
 function files = function_files ()
@@ -233,10 +308,42 @@ function files = function_files ()
     'ob_test_engine_keep', ["persistent kept\n  if (nargin == 0), y = kept; kept = {}; return; endif\n" ...
                             "  kept{end+1} = {a, b};\n  y = a .* b;"], ...
     'ob_test_engine_log', ["persistent calls\n  if (nargin == 0), y = calls; calls = zeros (0, 1); return; endif\n" ...
-                           "  calls(end+1, 1) = u;\n  y = u - u ^ 3 / 3;"]);
+                           "  calls(end+1, 1) = u;\n  y = u - u ^ 3 / 3;"], ...
+    ... % Stage 2 E: translate_functions computes these in C (the engine's VM).
+    'ob_test_engine_tr_arith', 'y = (u + 2) * (u - 0.5) / 3 - -u;', ...
+    'ob_test_engine_tr_trig', 'y = sin (u) + cos (u) + tan (u) + atan (u) + sinh (u) + cosh (u) + tanh (u) + exp (u);', ...
+    'ob_test_engine_tr_logs', 'y = asin (u / 4) + acos (u / 4) + log (u + 3) + log10 (u + 3) + sqrt (u + 3);', ...
+    'ob_test_engine_tr_round', 'y = abs (u) + floor (u) + ceil (u) + round (u) + sign (u);', ...
+    'ob_test_engine_tr_pair', 'y = min (a, b) + max (a, b) + hypot (a, b) + atan2 (a, b) + a ^ 3;', ...
+    'ob_test_engine_tr_min', 'y = min (a, b);', ...
+    'ob_test_engine_tr_max', 'y = max (a, b);', ...
+    'ob_test_engine_tr_sqrt', 'y = abs (sqrt (u));', ...
+    'ob_test_engine_tr_nanmax', 'y = max (u, 0 / 0);', ...
+    'ob_test_engine_tr_log', 'y = log (u);', ...
+    'ob_test_engine_tr_p2', 'y = u ^ 2;', ...
+    'ob_test_engine_tr_pm1', 'y = u ^ -1;', ...
+    'ob_test_engine_tr_p0', 'y = u ^ 0;', ...
+    'ob_test_engine_tr_p1', 'y = u ^ 1;', ...
+    'ob_test_engine_tr_base1', 'y = 1 ^ u;', ...
+    'ob_test_engine_tr_p3', 'y = u ^ 3;', ...
+    'ob_test_engine_tr_p10', 'y = u ^ 10;', ...
+    'ob_test_engine_tr_phalf', 'y = u ^ 0.5;', ...
+    'ob_test_engine_tr_p15', 'y = u ^ 1.5;', ...
+    'ob_test_engine_tr_pm2', 'y = u ^ -2;', ...
+    'ob_test_engine_tr_pm3', 'y = u ^ -3;', ...
+    'ob_test_engine_tr_2u', 'y = 2 ^ u;', ...
+    'ob_test_engine_tr_halfu', 'y = 0.5 ^ u;', ...
+    'ob_test_engine_tr_sinlit', 'y = u + sin (2);', ...
+    'ob_test_engine_tr_hypot0', 'y = hypot (u, 0);', ...
+    'ob_test_engine_tr_cosneg', 'y = cos (-u);', ...
+    'ob_test_engine_tr_negsin', 'y = -sin (u * 2);', ...
+    'ob_test_engine_tr_hypotneg', 'y = hypot (-a, b);', ...
+    'ob_test_engine_tr_neg4', 'y = (-u) ^ 4;');
+  pairs = {'ob_test_engine_affine', 'ob_test_engine_keep', 'ob_test_engine_tr_pair', 'ob_test_engine_tr_min', ...
+           'ob_test_engine_tr_max', 'ob_test_engine_tr_hypotneg'};
   for name = fieldnames (files)'
     inputs = 'u';
-    if (any (strcmp (name{1}, {'ob_test_engine_affine', 'ob_test_engine_keep'}))), inputs = 'a, b'; endif
+    if (any (strcmp (name{1}, pairs))), inputs = 'a, b'; endif
     files.(name{1}) = sprintf ("function y = %s (%s)\n  %s\nendfunction\n", name{1}, inputs, files.(name{1}));
   endfor
 endfunction
@@ -1081,6 +1188,39 @@ function cases = probe_cases ()
   endfor
   cases(end+1) = entry ('seed_input_knots_sin_ode45', input_seed_model ('input_knots', 'sin', ...
                         0.45096773443085603), 0:0.25:1, struct ('solver', 'ode45'), 'R9');
+  % Increment E: translated expressions (translate_functions; the
+  % ob_test_engine_tr_* files must be on the path).  The translated-power
+  % rule (R12): an exponent that may be -1, 0, 1 or 2 (GCC expands pow
+  % there), or a base that may be 1 with a dynamic exponent (pow (1, y)
+  % folds to 1); on dynamic bases over a dense grid.  Constant powers
+  % (an Integrator held at c: constant on the initialization path) are
+  % accepted when exact (fold rows, which the engine checks) and refused
+  % (R9) otherwise; a C library call on a literal and hypot with a literal
+  % 0 are R9.
+  translate = struct ('solver', 'rk4', 'translate_functions', true);
+  dense = linspace (0, 1, 2001);
+  for name = {'p2', 'pm1', 'p0', 'p1', 'base1'}
+    cases(end+1) = entry (['translated_power_' name{1}], ...
+                          translated_model (['ob_test_engine_tr_' name{1}], 40, -20.25), dense, translate, 'R12');
+  endfor
+  folds = {{'p10', 0.5, 'accept'}, {'p3', 2, 'accept'}, {'p3', -2, 'accept'}, {'pm3', 0.5, 'accept'}, ...
+           {'p10', 0.3, 'R9'}, {'phalf', 2, 'R9'}};
+  for k = 1:numel (folds)
+    f = folds{k};
+    cases(end+1) = entry (sprintf ('translated_fold_%s_%g', f{1}, f{2}), ...
+                          fold_model (['ob_test_engine_tr_' f{1}], f{2}), 0:0.25:1, translate, f{3});
+  endfor
+  cases(end+1) = entry ('translated_sin_literal', translated_model ('ob_test_engine_tr_sinlit', 4, -2), ...
+                        0:0.1:1, translate, 'R9');
+  cases(end+1) = entry ('translated_hypot_zero', translated_model ('ob_test_engine_tr_hypot0', 4, -2), ...
+                        0:0.1:1, translate, 'R9');
+endfunction
+
+function model = fold_model (name, c)
+  % An Integrator held at c (its input is 0 * t) -> name -> Scope.
+  model.blocks = [B('Time', [], 't') B('Gain', 0, 'zero') B('Integrator', c, 'x') B('Function', [], name) ...
+                  B('Scope', [], 'y')];
+  model.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 4 1 5 1];
 endfunction
 
 function model = input_seed_model (kind, name, value, plus_time = false)

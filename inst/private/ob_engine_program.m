@@ -12,25 +12,31 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   %           capacity scale, default 1), external_shapes (struct array
   %           id/shape of the plan's user Functions, from ob_accelerate_shapes;
   %           required when plan.ids is not empty) and libm_rule (default true;
-  %           test-only false disables the constant-libm refusal R9)
+  %           test-only false disables the constant-libm refusal R9 and the
+  %           translated-power refusal R12)
   %
   % code is the MEX input described in ob_engine_source (program format 2:
   % header, ops, pool, init, cont, steps, ode, clocks, clock_times, close,
   % inherited, holds, resets, inputs, delays, delay_time, delay_shortest,
-  % ext, ext_args, names);
+  % ext, ext_args, names, vm, folds);
   % generated holds the shapes, offsets and sample times that ob_accelerate's
   % result assembly needs (the same fields as the per-model export's);
-  % summary lists the opcodes and function ids used (coverage tests); meta
+  % summary lists the opcodes, function ids, VM ops and VM C calls used
+  % (coverage tests); meta
   % holds delay_capacity (the Transport Delay history capacities, as the
   % per-model ob_delay_capacity table; empty without delays) and
   % delay_shortest (the shortest delay, empty without delays), calls (plan
   % ids and names: the host order of the user Functions), translated (the
-  % ids of the blocks translate_functions computes in C; always empty, since
-  % such a block is refused for now) and fold_blocks (empty).  User Functions
+  % ids of the blocks translate_functions computes in C) and, per fold row,
+  % fold_blocks (the translated block's id), fold_names (its function name)
+  % and fold_locations (its path, for R13).  User Functions
   % (plan.ids, Function blocks without a C mapping) are evaluated by Octave
   % through the engine's host call (E_EXTERNAL records, the ext, ext_args
   % and names tables), with the output shapes of build.external_shapes, as
-  % ob_codegen's external_shapes.  The capacities are
+  % ob_codegen's external_shapes.  A block of plan.translations whose output
+  % and inputs are 1x1 (ob_codegen split_translations) is computed from its
+  % translated C expression instead (an E_TRANSLATED record: postfix code in
+  % vm, the host call for a NaN or Inf value; see vm_parse).  The capacities are
   % ob_codegen delay_info's for record times build.t and capacity scale
   % build.scale; histories over 2^28 bytes raise ob_codegen:CapacityExceeded
   % with ob_codegen's message (ob_accelerate words it as for accelerate =
@@ -84,6 +90,19 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % run-time argument of the per-model MEX file.  sqrt, fabs, floor,
   % ceil, round, sign, negation, the arithmetic operators, min, max, sum
   % and vec are exact, so folding them cannot change a result.
+  %
+  % Translated expressions are classified node by node (translated_record):
+  % a literal is S, an input has its source's class, the exact operations
+  % keep their operands' class, and sin ... log10, atan2 and hypot on a
+  % node that is not D are refused (R9).  For ob_tr_pow the translated-power
+  % rule applies: GCC expands pow (x, c) for a visible c in -1, 0, 1, 2 and
+  % folds pow (1, y), which the library does not match, so an exponent that
+  % is not D and may be one of those, or a base that is not D and may be 1
+  % with a D exponent, is refused (R12); the values a non-D output may have
+  % (kset, the constant sets K of doc/CODEGEN.md) decide it.  A power of two
+  % non-D operands must be exact for every pair of their values
+  % (exact_power; otherwise R9): each pair is a fold row that the engine
+  % checks against its C library before it runs (status 11, R13).
   build = build_options (build);
   flat = compiled.flat;
   paths = compiled.paths;
@@ -195,9 +214,20 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   endif
 
   % Classes: 0 S (static constant), 1 P (constant on some path), 2 D.
+  % kset{id}: the values a non-D output may have where it is constant
+  % (the translated-power rule's constant sets K); known(id) is false when
+  % they are not known.
   S = 0; P = 1; D = 2;
   cls = D * ones (1, n);
   origin = zeros (1, n);
+  kset = cell (1, n);
+  known = false (1, n);
+  % translate_functions: the expression VM (vm, 2 x L {op, arg}) and the
+  % verified constant powers (folds, 4 x F {fn, a, b, expected}).
+  vm = zeros (2, 0);
+  folds = zeros (4, 0);
+  fold_blocks = zeros (1, 0);
+  vm_ops = zeros (1, 0); vm_calls = zeros (1, 0);
   pool = cell (1, 3 * n + 1);
   pool_count = 0; pool_size = 0;
   ops = zeros (10, n);
@@ -211,19 +241,29 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
       case 'Constant'
         ops(:, k) = record (1, o, count, add_pool (block.value(:)'));
         cls(id) = S; origin(id) = id;
+        constants (id, block.value);
       case 'Time'
         ops(:, k) = record (2, o, 1);
       case 'Step'
         ops(:, k) = record (3, o, 1, add_pool (block.value(1:3)(:)'));
         cls(id) = P; origin(id) = id;
+        constants (id, block.value(2:3));
       case {'Integrator', 'Unit Delay', 'Discrete Integrator'}
         ops(:, k) = record (4, o, count, state_offsets(id));
         % P: the literal initial condition on the initialization path.
         cls(id) = P; origin(id) = id;
+        constants (id, block.value);
       case 'Rate Transition'
         % The input at its hits, else the held state (initially literal).
         ops(:, k) = record (13, o, count, id - 1, state_offsets(id), offsets(src(1)));
         cls(id) = P; origin(id) = id;
+        % K: the initial output, and the input's values where it is
+        % constant (unknown when those are).
+        constants (id, block.value);
+        if (cls(src(1)) != D)
+          if (known(src(1))), kset{id} = unique_bits ([kset{id} kset{src(1)}]);
+          else known(id) = false; kset{id} = []; endif
+        endif
       case 'Limited Integrator'
         % lo<id> then hi<id>, each broadcast to the state shape.
         params = parameters{id};
@@ -232,20 +272,29 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
         bounds(id) = add_pool ([lo(:)' hi(:)']);
         ops(:, k) = record (14, o, count, state_offsets(id), bounds(id));
         cls(id) = P; origin(id) = id;
+        % K: the initial condition (also clipped) and the bounds.
+        clipped = min (max (params.initial, lo), hi);
+        constants (id, [params.initial(:)' clipped(:)' lo(:)' hi(:)']);
       case 'External Input'
         % The eval's input buffer (ob_read_inputs).  P: a static knot
         % table, constant for a single knot, before the first knot, after
         % the last one and under zero_after.
         ops(:, k) = record (15, o, count, input_offsets(block.value));
         cls(id) = P; origin(id) = id;
+        signal = inputs{block.value};
+        table_values = double (signal.values(:)');
+        if (isfield (signal, 'zero_after') && signal.zero_after), table_values(end+1) = 0; endif
+        constants (id, table_values);
       case 'Transport Delay'
         % ob_delay_output.  P: the literal initial output while the
         % history is empty or before start + T.
         ops(:, k) = record (16, o, count, find (delays == id) - 1);
         cls(id) = P; origin(id) = id;
+        constants (id, parameters{id}.initial);
       case {'Scope', 'Inport', 'Outport'}
         ops(:, k) = record (5, o, count, offsets(src(1)));
         inherit (id, src(1));
+        kset{id} = kset{src(1)}; known(id) = known(src(1));
       case 'Gain'
         ops(:, k) = record (6, o, count, 0, add_pool (block.value(:)'), size (block.value), ...
                             offsets(src(1)), shapes{src(1)});
@@ -274,9 +323,9 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
         host = find (external.ids == id, 1);
         slot = find (translated == id, 1);
         if (! isempty (slot))
-          % translate_functions: not in the engine yet (R11).
-          refuse ('Function ''%s'' (block %s) was translated to the C expression %s, which the engine does not implement', ...
-                  block.name, location (paths, id), translated_text{slot});
+          % translate_functions: the expression VM, with the host call for
+          % a nonfinite value (ob_codegen's translated block).
+          translated_record (host, translated_text{slot});
         elseif (! isempty (host))
           % A user Function: the host calls the Octave function (D: its
           % value is computed at run time on every path).
@@ -399,14 +448,171 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
                  'resets', int32 (resets), 'inputs', int32 (input_table), ...
                  'delays', int32 (delay_table), 'delay_time', double (delay_time), ...
                  'delay_shortest', double (delay_shortest), 'ext', int32 (ext), ...
-                 'ext_args', int32 (ext_args), 'names', {ext_names});
+                 'ext_args', int32 (ext_args), 'names', {ext_names}, 'vm', int32 (vm), ...
+                 'folds', double (folds));
   if (isempty (code.pool)), code.pool = zeros (1, 0); endif
   generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
   summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
-                    'binary', unique (binary_ids), 'reduce', unique (reduce_ids));
+                    'binary', unique (binary_ids), 'reduce', unique (reduce_ids), ...
+                    'vm', unique (vm_ops), 'vm_calls', unique (vm_calls));
+  locations = arrayfun (@(id) location (paths, id), fold_blocks, 'uniformoutput', false);
   meta = struct ('delay_capacity', capacity, 'delay_shortest', delay_shortest, ...
                  'calls', struct ('ids', plan.ids, 'names', {plan.names}), ...
-                 'translated', translated, 'fold_blocks', zeros (1, 0));
+                 'translated', translated, 'fold_blocks', fold_blocks, ...
+                 'fold_names', {arrayfun(@(id) flat.blocks(id).name, fold_blocks, 'uniformoutput', false)}, ...
+                 'fold_locations', {locations});
+
+  function constants (id, values)
+    % K of a block output: the given values (every element, as a row).
+    kset{id} = unique_bits (double (values(:)'));
+    known(id) = true;
+  endfunction
+
+  function translated_record (host, text)
+    % E_TRANSLATED [18 o 1 host vm_start vm_length]: the translated C
+    % expression as postfix VM code (R11 when it is outside the VM's
+    % grammar), classified node by node: the constant-libm rule (R9) for
+    % sin ... log10, atan2 and hypot on non-D operands, and the
+    % translated-power rule (R12) and exact folds (fold rows, else R9) for
+    % ob_tr_pow.  The output's class and K are the root node's.
+    [code_vm, literal, depth] = vm_parse (text);
+    if (isempty (code_vm) || depth > 256)
+      refuse ('Function ''%s'' (block %s) was translated to the C expression %s, which the engine does not implement', ...
+              block.name, location (paths, id), text);
+    endif
+    stack = struct ('cls', {}, 'k', {}, 'known', {}, 'origin', {});
+    for q = 1:columns (code_vm)
+      op = code_vm(1, q); arg = code_vm(2, q);
+      vm_ops(end+1) = op;
+      switch (op)
+        case 1                                           % LIT
+          stack(end+1) = node (S, literal(q), true, id);
+          code_vm(2, q) = add_pool (literal(q));
+        case 2                                           % IN
+          if (arg >= numel (src))
+            refuse ('Function ''%s'' (block %s) was translated to the C expression %s, which the engine does not implement', ...
+                    block.name, location (paths, id), text);
+          endif
+          s = src(arg + 1);
+          stack(end+1) = node (cls(s), kset{s}, known(s) && cls(s) != D, origin(s));
+        case {3, 4, 5, 6, 10, 11}                        % + - * / min max
+          b = stack(end); a = stack(end-1); stack(end-1:end) = [];
+          stack(end+1) = arithmetic_node (op, a, b);
+        case 7                                           % NEG
+          a = stack(end);
+          if (a.cls == S), stack(end) = node (S, -a.k, true, a.origin);
+          else stack(end) = node (a.cls, [], false, a.origin); endif
+        case 8                                           % CALL1
+          vm_calls(end+1) = arg;
+          a = stack(end);
+          if (arg <= 12)
+            if (a.cls != D), libm (a.origin); endif
+            stack(end) = node (D, [], false, 0);
+          elseif (a.cls == S)
+            stack(end) = node (S, exact_call (arg, a.k), true, a.origin);
+          else
+            stack(end) = node (a.cls, [], false, a.origin);
+          endif
+        case {12, 13}                                    % hypot atan2
+          b = stack(end); a = stack(end-1); stack(end-1:end) = [];
+          if (a.cls != D), libm (a.origin);
+          elseif (b.cls != D), libm (b.origin); endif
+          stack(end+1) = node (D, [], false, 0);
+        case 9                                           % POW
+          b = stack(end); a = stack(end-1); stack(end-1:end) = [];
+          stack(end+1) = power_node (a, b);
+      endswitch
+    endfor
+    start = columns (vm);
+    vm = [vm code_vm];
+    ops(:, k) = record (18, o, 1, host - 1, start, columns (code_vm));
+    root = stack(end);
+    cls(id) = root.cls; origin(id) = root.origin;
+    if (root.cls == S && ! (root.known && isscalar (root.k) && isfinite (root.k)))
+      % A literal nonfinite value: the host computes the output.
+      cls(id) = P; origin(id) = id;
+    endif
+    if (cls(id) == S), kset{id} = root.k; known(id) = true; endif
+    if (cls(id) != D && origin(id) == 0), origin(id) = id; endif
+  endfunction
+
+  function item = node (c, values, is_known, from)
+    item = struct ('cls', c, 'k', values, 'known', is_known, 'origin', from);
+  endfunction
+
+  function item = arithmetic_node (op, a, b)
+    % + - * / (exact IEEE operations: S if both are S, P if both are not
+    % D) and min, max (S if both are S, P if either is not D).
+    if (a.cls == S && b.cls == S)
+      item = node (S, exact_binary (op, a.k, b.k), true, a.origin);
+    elseif ((op <= 6 && a.cls != D && b.cls != D) || (op >= 10 && (a.cls != D || b.cls != D)))
+      from = a.origin;
+      if (a.cls == D), from = b.origin; endif
+      item = node (P, [], false, from);
+    else
+      item = node (D, [], false, 0);
+    endif
+  endfunction
+
+  function item = power_node (a, b)
+    % ob_tr_pow (the translated-power rule, doc/CODEGEN.md): GCC expands
+    % pow (x, c) for a visible constant c in -1, 0, 1, 2 and folds
+    % pow (1, y), which the C library does not match bit for bit; a pair
+    % of constants must be exact (a fold row the engine verifies).
+    if (b.cls != D && (! b.known || any (ismember (b.k, [-1 0 1 2]))))
+      power_rule ('the exponent may be -1, 0, 1 or 2');
+    endif
+    if (a.cls != D && b.cls == D && (! a.known || any (a.k == 1)))
+      power_rule ('the base may be 1 and the exponent is not constant');
+    endif
+    value = [];
+    if (a.cls != D && b.cls != D)
+      if (! a.known || ! b.known || numel (a.k) * numel (b.k) > 4096)
+        libm (a.origin);
+      else
+        for c = a.k
+          for e = b.k
+            [exact, expected] = exact_power (c, e);
+            if (! exact)
+              libm (a.origin);
+              continue;
+            endif
+            row = [1; c; e; expected];
+            value(end+1) = expected;
+            bits = typecast (row, 'uint64');
+            seen = false;
+            for j = 1:columns (folds)
+              seen = seen || isequal (typecast (folds(:, j), 'uint64'), bits);
+            endfor
+            if (! seen)
+              folds(:, end+1) = row;
+              fold_blocks(end+1) = id;
+            endif
+          endfor
+        endfor
+      endif
+    endif
+    if (a.cls == S && b.cls == S && isscalar (value))
+      item = node (S, value, true, a.origin);
+    elseif (a.cls != D && b.cls != D)
+      item = node (P, [], false, a.origin);
+    else
+      item = node (D, [], false, 0);
+    endif
+  endfunction
+
+  function libm (from)
+    constant_libm (block.name, id, from);
+  endfunction
+
+  function power_rule (what)
+    if (! build.libm_rule), return; endif
+    refuse (['Function ''%s'' (block %s) raises to a power in its translated C where %s at ' ...
+             'compile time in the per-model C; GCC may then replace the C library call by an ' ...
+             'expansion that the library does not match, so the engine could differ from ' ...
+             'accelerate=true in the last bit (translated-power rule; translate_functions = ' ...
+             'false avoids it)'], block.name, location (paths, id), what);
+  endfunction
 
   function offset = add_pool (values)
     % Pool offset of values (a row of doubles) appended to the pool.
@@ -468,6 +674,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
         case 'vec'
           ops(:, k) = record (5, o, count, offsets(src(1)));
           inherit (id, src(1));
+          kset{id} = kset{src(1)}; known(id) = known(src(1));
         case {'sum', 'min', 'max'}
           kind = find (strcmp (name, {'sum', 'min', 'max'}));
           input = shapes{src(1)};
@@ -542,6 +749,194 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
              'accelerate=true in the last bit (constant-libm rule)'], ...
             name, location (paths, id), location (paths, from));
   endfunction
+endfunction
+
+function [code, literal, depth] = vm_parse (text)
+  % Postfix VM code of a translated C expression (ob_function_translate's
+  % grammar: fully parenthesized (A op B) and (-A), %.17g literals,
+  % ob_in[k], sin ... round (A), the sign template with three identical
+  % operands, atan2 and ob_tr_pow, ob_tr_min, ob_tr_max, ob_tr_hypot (A,
+  % B)): code is 2 x L {op, arg} in the C operands' left-to-right order,
+  % literal the value of each LIT column (NaN elsewhere) and depth the
+  % largest stack depth.  Empty code when the text is outside the grammar
+  % or a literal does not round-trip with %.17g.  VM ops: 1 LIT, 2 IN k,
+  % 3 ADD, 4 SUB, 5 MUL, 6 DIV, 7 NEG, 8 CALL1 fn (1..18: sin cos tan asin
+  % acos atan sinh cosh tanh exp log log10 sqrt fabs floor ceil round
+  % sign), 9 POW (ob_tr_pow), 10 MIN, 11 MAX, 12 HYPOT, 13 ATAN2.
+  code = zeros (2, 0); literal = zeros (1, 0); depth = 0;
+  try
+    [code, literal, p, ok] = vm_node (text, 1, 0);
+  catch
+    ok = false;
+  end_try_catch
+  if (! ok || p != numel (text) + 1)
+    code = zeros (2, 0); literal = zeros (1, 0);
+    return;
+  endif
+  level = 0;
+  for q = 1:columns (code)
+    if (any (code(1, q) == [1 2])), level += 1;
+    elseif (any (code(1, q) == [3 4 5 6 9 10 11 12 13])), level -= 1; endif
+    depth = max (depth, level);
+  endfor
+endfunction
+
+function [code, literal, p, ok] = vm_node (text, p, depth)
+  code = zeros (2, 0); literal = zeros (1, 0); ok = false;
+  if (depth > 200 || p > numel (text)), return; endif
+  head = text(p:min (numel (text), p + 40));
+  calls = {'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'exp', 'log', ...
+           'log10', 'sqrt', 'fabs', 'floor', 'ceil', 'round'};
+  pairs = {'ob_tr_pow', 'ob_tr_min', 'ob_tr_max', 'ob_tr_hypot', 'atan2'};
+  if (strncmp (head, 'ob_in[', 6))
+    m = regexp (head, '^ob_in\[(0|[1-9]\d{0,5})\]', 'tokens', 'once');
+    if (isempty (m)), return; endif
+    code = [2; str2double(m{1})]; literal = NaN;
+    p += 7 + numel (m{1}); ok = true;
+  elseif (any (head(1) == '0123456789'))
+    token = regexp (head, '^\d+(\.\d+)?(e[+-]\d+)?', 'match', 'once');
+    value = str2double (token);
+    printed = sprintf ('%.17g', value);
+    if (! isfinite (value) || ! (strcmp (printed, token) ...
+        || (strcmp ([printed '.0'], token) && ! isempty (regexp (printed, '^\d+$', 'once')))))
+      return;
+    endif
+    code = [1; 0]; literal = value;
+    p += numel (token); ok = true;
+  elseif (strncmp (head, '(isnan(', 7))
+    % (isnan(E) ? NAN : (double)((E > 0.0) - (E < 0.0))), E three times.
+    [code, literal, q, ok] = vm_node (text, p + 7, depth + 1);
+    if (! ok), return; endif
+    operand = text(p+7:q-1);
+    pieces = {') ? NAN : (double)((', ' > 0.0) - (', ' < 0.0)))'};
+    p = q;
+    for j = 1:3
+      if (! strncmp (text(p:end), pieces{j}, numel (pieces{j}))), ok = false; return; endif
+      p += numel (pieces{j});
+      if (j < 3)
+        if (! strncmp (text(p:end), operand, numel (operand))), ok = false; return; endif
+        p += numel (operand);
+      endif
+    endfor
+    code = [code [8; 18]]; literal = [literal NaN];
+  elseif (strncmp (head, '(-', 2))
+    [code, literal, p, ok] = vm_node (text, p + 2, depth + 1);
+    if (! ok || p > numel (text) || text(p) != ')'), ok = false; return; endif
+    code = [code [7; 0]]; literal = [literal NaN];
+    p += 1;
+  elseif (head(1) == '(')
+    [a, la, p, ok] = vm_node (text, p + 1, depth + 1);
+    if (! ok || p + 2 > numel (text) || text(p) != ' ' || text(p+2) != ' ' || ! any (text(p+1) == '+-*/'))
+      ok = false; return;
+    endif
+    op = 2 + find (text(p+1) == '+-*/');
+    [b, lb, p, ok] = vm_node (text, p + 3, depth + 1);
+    if (! ok || p > numel (text) || text(p) != ')'), ok = false; return; endif
+    code = [a b [op; 0]]; literal = [la lb NaN];
+    p += 1;
+  else
+    name = regexp (head, '^[a-z_][a-z0-9_]*(?=\()', 'match', 'once');
+    fn = find (strcmp (name, calls), 1);
+    pair = find (strcmp (name, pairs), 1);
+    if (isempty (name) || (isempty (fn) && isempty (pair))), return; endif
+    p += numel (name) + 1;
+    [a, la, p, ok] = vm_node (text, p, depth + 1);
+    if (! ok), return; endif
+    if (! isempty (fn))
+      if (p > numel (text) || text(p) != ')'), ok = false; return; endif
+      code = [a [8; fn]]; literal = [la NaN];
+    else
+      if (! strncmp (text(p:end), ', ', 2)), ok = false; return; endif
+      [b, lb, p, ok] = vm_node (text, p + 2, depth + 1);
+      if (! ok || p > numel (text) || text(p) != ')'), ok = false; return; endif
+      code = [a b [8 + pair; 0]]; literal = [la lb NaN];
+    endif
+    p += 1;
+  endif
+endfunction
+
+function value = exact_binary (op, a, b)
+  % + - * / and the translated min and max (NaN for a NaN operand, else
+  % the C comparison): IEEE operations, the same double in Octave and C.
+  switch (op)
+    case 3, value = a + b;
+    case 4, value = a - b;
+    case 5, value = a * b;
+    case 6, value = a / b;
+    case 10
+      if (isnan (a) || isnan (b)), value = NaN; elseif (b < a), value = b; else value = a; endif
+    otherwise
+      if (isnan (a) || isnan (b)), value = NaN; elseif (b > a), value = b; else value = a; endif
+  endswitch
+endfunction
+
+function value = exact_call (fn, x)
+  % sqrt fabs floor ceil round sign (CALL1 13..18): correctly rounded or
+  % exact, the same double in Octave and C (round: half away from zero).
+  switch (fn)
+    case 13, value = sqrt (x);
+    case 14, value = abs (x);
+    case 15, value = floor (x);
+    case 16, value = ceil (x);
+    case 17, value = round (x);
+    otherwise
+      if (isnan (x)), value = NaN; else value = double (x > 0) - double (x < 0); endif
+  endswitch
+  if (! isreal (value)), value = NaN; endif
+endfunction
+
+function [exact, value] = exact_power (c, k)
+  % Whether pow (c, k) is provably exact (doc/CODEGEN.md, exact folds):
+  % k an integer with |k| <= 2147483646 outside -1, 0, 1, 2, c not NaN,
+  % and c = +-0 or +-Inf (C99 Annex F), or c = s*m*2^e (m odd) with k >= 3
+  % and m^k < 2^53, or k <= -2 and m = 1, the exact value a finite normal
+  % double.  value is that exact value.
+  exact = false; value = NaN;
+  if (isnan (c) || ! isfinite (k) || k != fix (k) || abs (k) > 2147483646 || any (k == [-1 0 1 2]))
+    return;
+  endif
+  odd = mod (k, 2) != 0;
+  if (c == 0 || isinf (c))
+    % pow (x, k) for an odd k keeps the sign of x (of 1/x for k < 0); an
+    % even k gives the magnitude.
+    value = c;
+    if (k < 0), value = 1 / c; endif
+    if (! odd), value = abs (value); endif
+    exact = true;
+    return;
+  endif
+  [f, e] = log2 (abs (c));
+  m = f * 2^53; e -= 53;
+  while (mod (m, 2) == 0)
+    m /= 2; e += 1;
+  endwhile
+  if (k >= 3)
+    power = 1;
+    if (m != 1)
+      for j = 1:k
+        power *= m;
+        if (power >= 2^53), return; endif
+      endfor
+    endif
+  elseif (m == 1)
+    power = 1;
+  else
+    return;
+  endif
+  magnitude = pow2 (power, e * k);
+  if (! isfinite (magnitude) || magnitude < realmin)
+    return;
+  endif
+  value = magnitude;
+  if (c < 0 && odd), value = -magnitude; endif
+  exact = true;
+endfunction
+
+function values = unique_bits (values)
+  % The distinct doubles of a row (by bit pattern: -0 and 0 both kept).
+  if (isempty (values)), values = zeros (1, 0); return; endif
+  [unused, first] = unique (typecast (double (values(:)), 'uint64'), 'first');
+  values = reshape (values(sort (first)), 1, []);
 endfunction
 
 function build = build_options (build)

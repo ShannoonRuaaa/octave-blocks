@@ -1,10 +1,12 @@
 function test_ob_engine (mode = 'direct')
-  % accelerate = 'engine' (precompiled engine, Stages 1, 2A, 2B, 2C and 2D)
+  % accelerate = 'engine' (precompiled engine, Stages 1 and 2)
   % against accelerate = true (per-model C): options and plumbing,
   % bit-identical results on the case corpus (tests/ob_engine_cases.m),
   % refusals and error parity, op coverage, Transport Delay capacity reruns
   % and their limits, user Functions (exact failure texts, rebuilds after
-  % edits, call sequences, kept inputs), the constant-libm probe, the
+  % edits, call sequences, kept inputs), translated Functions (doctored
+  % translations, fold verification and R13, fallback call counts), the
+  % constant-libm, translated-power and fold probes, the
   % thread probe (the C library on Octave's and on a worker thread), the
   % program validator, the engine cache and compiler record, and the
   % emitter drift gate.
@@ -19,7 +21,9 @@ function test_ob_engine (mode = 'direct')
   % OB_ENGINE_FUZZ_COUNT sets the number of random models (default 25; 300
   % for release gates), OB_ENGINE_VALIDATOR_COUNT the number of random
   % program mutations (default 2000).  OB_ENGINE_TIMING_GATE=1 also asserts
-  % the second session's engine lookup times (otherwise reported only).
+  % the second session's engine lookup times and first engine calls of the
+  % Stage-2 benchmarks, and their warm calls against
+  % accelerate = true (otherwise reported only).
   test_path_cleanup = ob_test_setup ();
   if (! any (strcmp (mode, {'direct', 'mkoctfile'})))
     error ('test_ob_engine: mode must be ''direct'' or ''mkoctfile''');
@@ -48,6 +52,7 @@ function test_ob_engine (mode = 'direct')
     tally = check_capacity (tally);
     check_run_path ();
     tally = check_functions (tally);
+    tally = check_translated (tally, engine);
     check_probe (engine);
     check_thread_probe (engine);
     check_validator (engine, mutations);
@@ -197,13 +202,37 @@ function check_refusals (cache)
     assert (isempty (strfind (text, 'has no C mapping; user Functions are not supported yet')) ...
             && isempty (strfind (text, 'user Functions are not supported yet')), 'R3 text in %s', file{1});
   endfor
-  % R11: a Function that translate_functions computes in C (interim).
+  % R11: a translated C expression outside the VM's grammar (doctored
+  % translations of the mackey term: an unknown call, a literal that does
+  % not round-trip with %.17g, an input past the block's, a VM deeper than
+  % 256 slots).
   bench = ob_engine_cases ('benchmarks');
   c = bench(strcmp ({bench.name}, 'mackey_rk4_translate'));
+  options = ob_solver_options (c.options);
+  [plan, compiled] = ob_accelerate_plan (c.model, options, ob_accelerate_translations (c.model, options));
+  assert (strcmp (plan.translations.expression, ...
+                  '((0.20000000000000001 * ob_in[0]) / (1.0 + ob_tr_pow(ob_in[0], 10.0)))'), ...
+          plan.translations.expression);
+  deep = 'ob_in[0]';
+  for k = 1:257, deep = ['(ob_in[0] + ' deep ')']; endfor
+  for text = {'erf(ob_in[0])', '(0.2 * ob_in[0])', '(0.20000000000000001 * ob_in[1])', ...
+              '(ob_in[0] +  1.0)', 'sin(ob_in[0]', '1.00', '(-0.5)x', 'pow(ob_in[0], 3.0)', deep}
+    doctored = plan; doctored.translations.expression = text{1};
+    expect_error (@() ob_engine_build (c.model, compiled, doctored, options, c.t), ...
+                  'octave_blocks:accelerate_unsupported', ...
+                  {[refusal_prefix() 'Function ''ob_bench_mackey_term'' (block 3) was translated to the ' ...
+                    'C expression ' text{1} ', which the engine does not implement']}, true);
+  endfor
+  % R12, exact (the corpus checks the fragment of every R12 case).
+  probes = ob_engine_cases ('probe');
+  c = probes(strcmp ({probes.name}, 'translated_power_base1'));
   message = check_refusal (c);
-  assert (strcmp (message, [refusal_prefix() 'Function ''ob_bench_mackey_term'' (block 3) was ' ...
-                            'translated to the C expression ((0.20000000000000001 * ob_in[0]) / ' ...
-                            '(1.0 + ob_tr_pow(ob_in[0], 10.0))), which the engine does not implement']), message);
+  assert (strcmp (message, [refusal_prefix() 'Function ''ob_test_engine_tr_base1'' (block 6) raises to a ' ...
+                            'power in its translated C where the base may be 1 and the exponent is not ' ...
+                            'constant at compile time in the per-model C; GCC may then replace the C ' ...
+                            'library call by an expansion that the library does not match, so the ' ...
+                            'engine could differ from accelerate=true in the last bit (translated-power ' ...
+                            'rule; translate_functions = false avoids it)']), message);
   % R10: a Product of a 2^14 column and a 2^14 row has 2^28 values.
   big.blocks = [B('Constant', ones (16384, 1), 'col') B('Constant', ones (1, 16384), 'row') ...
                 B('Product', [], 'outer') B('Scope', [], 's')];
@@ -278,10 +307,12 @@ function text = reason_text (reason)
     case 'R1', text = 'conditional subsystems, multiple-output Functions, zero_crossings = true and continuous controls need the typed exporter';
     case 'R2', text = 'solver ode15s is not supported (rk4 and ode45 only)';
     case 'R4', text = 'is not supported yet';
-    case 'R8', text = 'which the engine does not implement';
+    case 'R8', text = 'maps to the C expression';
     case 'R9', text = 'in the last bit (constant-libm rule)';
     case 'R10', text = 'signal values, more than the engine''s limit of 134217728';
     case 'R11', text = 'was translated to the C expression';
+    case 'R12', text = '(translated-power rule; translate_functions = false avoids it)';
+    case 'R13', text = 'which GCC may evaluate exactly as';
   endswitch
 endfunction
 
@@ -333,7 +364,12 @@ function engine = check_cache (cache, mode, root)
                      'p = strrep (strsplit (path (), pathsep ()), ''\\'', ''/''); ' ...
                      'c = strrep (getenv (''OB_ACCELERATOR_CACHE''), ''\\'', ''/''); ' ...
                      'printf (''ENGINE %%d %%s %%.6f %%.6f %%d\\n'', i.cache_hit, i.mex, i.compile_time, a, ' ...
-                     'any (strcmpi (p, c)));'], strrep (root, '''', ''''''));
+                     'any (strcmpi (p, c))); b = ob_engine_cases (''benchmarks''); ' ...
+                     'for n = {''dde_rk4'', ''dde_ode45'', ''mackey_rk4_translate'', ''mackey_ode45_translate''}, ' ...
+                     'c = b(strcmp ({b.name}, n{1})); o = c.options; o.accelerate = ''engine''; ' ...
+                     'clock = tic (); [r, j] = ob_accelerate (c.model, c.t, o); f = toc (clock); ' ...
+                     'printf (''FIRST %%s %%.6f %%d %%d %%.6f\\n'', n{1}, f, j.cache_hit, j.reused_export, ' ...
+                     'j.program_time); end'], strrep (root, '''', ''''''));
   [status, output] = system (sprintf ('"%s" --quiet --no-window-system --eval "%s"', program, script));
   found = regexp (output, 'ENGINE (\d) (\S+) (\S+) (\S+) (\d)', 'tokens', 'once');
   assert (status == 0 && ! isempty (found), 'the second session failed: %s', output);
@@ -353,6 +389,7 @@ function engine = check_cache (cache, mode, root)
   endif
   printf ('Engine cache: second session reused %s (lookup %.4f s, then %.4f s)\n', engine, ...
           lookup, relookup);
+  check_first_calls (output);
   % (e) an edited record: a stale stamp is probed again; another compiler
   % version names another engine.
   lines = regexp (fileread (record), '\r?\n', 'split');
@@ -457,7 +494,7 @@ endfunction
 function tally = check_corpus (tally, fuzz, mode)
   cases = [ob_engine_cases('all') ob_engine_cases('probe') ob_engine_cases('random', fuzz, 1)];
   printf ('Engine corpus: %d cases (%d random in two streams, seed 1)\n', numel (cases), 2 * fuzz);
-  ops = []; unary = []; binary = []; reduce = [];
+  ops = []; unary = []; binary = []; reduce = []; vm = []; calls = [];
   failures = {};
   for c = cases
     random = strncmp (c.name, 'random', 6);
@@ -477,6 +514,7 @@ function tally = check_corpus (tally, fuzz, mode)
           tally.accepted += 1;
           ops = union (ops, summary.ops); unary = union (unary, summary.unary);
           binary = union (binary, summary.binary); reduce = union (reduce, summary.reduce);
+          vm = union (vm, summary.vm); calls = union (calls, summary.vm_calls);
         case {'true', 'runtime'}
           parity (c);
           tally.parity += 1;
@@ -492,10 +530,12 @@ function tally = check_corpus (tally, fuzz, mode)
   endfor
   % Coverage over the accepted programs.
   missing = {};
-  if (! isequal (ops(:)', 1:17)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:17, ops))); endif
+  if (! isequal (ops(:)', 1:18)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:18, ops))); endif
   if (! isequal (unary(:)', 1:19)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:19, unary))); endif
   if (! isequal (binary(:)', 1:9)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:9, binary))); endif
   if (! isequal (reduce(:)', 1:3)), missing{end+1} = sprintf ('reductions %s', mat2str (setdiff (1:3, reduce))); endif
+  if (! isequal (vm(:)', 1:13)), missing{end+1} = sprintf ('VM ops %s', mat2str (setdiff (1:13, vm))); endif
+  if (! isequal (calls(:)', 1:18)), missing{end+1} = sprintf ('VM calls %s', mat2str (setdiff (1:18, calls))); endif
   if (! isempty (missing)), failures{end+1} = ['coverage: missing ' strjoin(missing, ', ')]; endif
   if (! isempty (failures))
     error ('test_ob_engine (%s): %d corpus failure(s):\n  %s', mode, numel (failures), strjoin (failures, "\n  "));
@@ -760,22 +800,24 @@ endfunction
 
 function check_probe (engine)
   % Constant-libm probe: each pattern is run by the engine directly against
-  % the per-model MEX's raw output.  A refused pattern (R9) is built with
-  % the rule off (informational: evidence for the rule, and for relaxing it
-  % later); an accepted one is built with the rule on and must be
-  % identical.
-  plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
+  % the per-model MEX's raw output.  A refused pattern (R9, and R12 of the
+  % translated-power rule) is built with the rules off (informational:
+  % evidence for the rules, and for relaxing them later); an accepted one
+  % is built with the rules on and must be identical.  Translated patterns
+  % (translate_functions) take the front end of run_engine (plan, the
+  % interpreted initialization) and the call helper.
   failures = {};
   for c = ob_engine_cases ('probe')
-    if (! any (strcmp (c.expect, {'R9', 'accept'}))), continue; endif
+    if (! any (strcmp (c.expect, {'R9', 'R12', 'accept'}))), continue; endif
     accepted = strcmp (c.expect, 'accept');
     options = ob_solver_options (c.options);
-    [flat, signal_map, paths] = ob_compile_model (c.model);
-    code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, options, ...
-                              struct ('libm_rule', accepted));
+    [plan, compiled] = ob_accelerate_plan (c.model, options, ob_accelerate_translations (c.model, options));
+    code = ob_engine_build (c.model, compiled, plan, options, c.t, 1, [], struct ('libm_rule', accepted));
     [unused, info] = ob_accelerate (c.model, c.t, setfield (options, 'accelerate', true));
-    [va, unused_ticks, sa, fa, na] = feval (info.mex, c.t);
-    [ve, unused_ticks, se, fe, ne] = feval (engine, code, c.t);
+    helper = {};
+    if (! isempty (plan.names)), helper = {@ob_accelerate_call}; endif
+    [va, unused_ticks, sa, fa, na] = feval (info.mex, c.t, helper{:});
+    [ve, unused_ticks, se, fe, ne] = feval (engine, code, c.t, helper{:});
     if (sa != 0 || se != 0)
       verdict = sprintf ('status %d / %d', sa, se);
     elseif (isequal (typecast (va(:), 'uint64'), typecast (ve(:), 'uint64')) && na == ne)
@@ -785,8 +827,9 @@ function check_probe (engine)
       verdict = sprintf ('differs in %d of %d values (max %.3g relative)', nnz (differ), numel (va), ...
                          max (abs (va(differ) - ve(differ)) ./ max (abs (va(differ)), realmin)));
     endif
-    printf ('  probe %-28s %s%s\n', c.name, verdict, ifelse_text (accepted, ' (accepted)', ''));
-    if (accepted && ! strcmp (verdict, 'identical'))
+    if (! isempty (code.folds)), verdict = sprintf ('%s, %d fold rows', verdict, columns (code.folds)); endif
+    printf ('  probe %-32s %s%s\n', c.name, verdict, ifelse_text (accepted, ' (accepted)', ''));
+    if (accepted && isempty (regexp (verdict, '^identical', 'once')))
       failures{end+1} = sprintf ('%s: %s', c.name, verdict);
     endif
   endfor
@@ -863,6 +906,10 @@ function check_validator (engine, mutations)
   programs{end+1} = function_program ('external_matrix_pair');
   [unused, unused_ticks, status] = feval (engine, programs{end}, 0:0.1:1, @ob_accelerate_call);
   assert (status == 0, 'external_matrix_pair: status %d', status);
+  % Translated Functions (E_TRANSLATED records with every binary VM op).
+  programs{end+1} = function_program ('translated_pair');
+  [unused, unused_ticks, status] = feval (engine, programs{end}, 0:0.1:1, @ob_accelerate_call);
+  assert (status == 0, 'translated_pair: status %d', status);
   % Op-specific corruptions of every record: {row, value} pairs (rows are
   % the record fields, 1-based: opcode, dst, count, ...).
   checked = [];
@@ -893,6 +940,8 @@ function check_validator (engine, mutations)
           edits = {{4, -1}, {4, columns(g.delays)}, {3, g.ops(3, k) + 1}, {5, 1}};
         case 17                                   % EXTERNAL: outside the table, size
           edits = {{4, -1}, {4, columns(g.ext)}, {3, g.ops(3, k) + 1}, {5, 1}};
+        case 18                                   % TRANSLATED: count, host, VM range
+          edits = {{3, 2}, {4, columns(g.ext)}, {5, -1}, {5, columns(g.vm)}, {6, 0}, {6, columns(g.vm) + 1}, {7, 1}};
         otherwise
           continue;
       endswitch
@@ -904,8 +953,8 @@ function check_validator (engine, mutations)
       endfor
     endfor
   endfor
-  assert (isequal (checked(:)', 6:17), 'op-specific corruptions missed opcodes %s', ...
-          mat2str (setdiff (6:17, checked)));
+  assert (isequal (checked(:)', 6:18), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff (6:18, checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
   p = good; p.cont(:, end+1) = p.cont(:, 1); invalid (engine, p, t, bad, 'cont overlap');
@@ -928,7 +977,7 @@ function check_validator (engine, mutations)
     for k = 1:mutations
       p = programs{randi (numel (programs))};
       fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets', 'inputs', ...
-                'delays', 'ext', 'ext_args'};
+                'delays', 'ext', 'ext_args', 'vm'};
       name = fields{randi (numel (fields))};
       if (isempty (p.(name))), continue; endif
       index = randi (numel (p.(name)));
@@ -949,6 +998,7 @@ function check_validator (engine, mutations)
   printf ('Engine validator: ok (%d random mutations, %d still valid programs ran)\n', mutations, accepted);
   check_validator_stage2 (engine, plan);
   check_validator_ext (engine);
+  check_validator_translated (engine);
 endfunction
 
 function code = function_program (name)
@@ -1023,6 +1073,128 @@ function check_validator_ext (engine)
                 'the call helper must be a function handle');
   expect_error (@() feval (engine, m, t, helper, 1), 'octave_blocks:accelerate', 'expected a program');
   printf ('Engine validator (user Functions): ok (%d checks)\n', rows (checks) + 4);
+endfunction
+
+function check_validator_translated (engine)
+  % Stage 2 E: the vm and folds tables and the E_TRANSLATED record, each
+  % rule with its message.  translated_pair has one translated Function
+  % (block 6) of u and cos (t) whose VM uses every binary op.
+  m = function_program ('translated_pair');
+  t = 0:0.1:1;
+  [unused, unused_ticks, status] = feval (engine, m, t, @ob_accelerate_call);
+  assert (status == 0);
+  k = find (m.ops(1, :) == 18);
+  assert (numel (k) == 1 && isempty (m.folds) && columns (m.vm) == m.ops(6, k), 'translated_pair program');
+  L = columns (m.vm); np = numel (m.pool);
+  at = @(text) sprintf ('op entry %d: %s', k, text);
+  lit = find (m.vm(1, :) == 1, 1); in = find (m.vm(1, :) == 2, 1); add = find (m.vm(1, :) == 3, 1);
+  checks = {};
+  p = m; p.vm = p.vm(1, :); checks(end+1, :) = {p, 'field vm must have 2 rows'};
+  p = m; p.vm = double (p.vm); checks(end+1, :) = {p, 'field vm must be a real full int32 matrix'};
+  checks(end+1, :) = {rmfield(m, 'vm'), 'field vm is missing'};
+  checks(end+1, :) = {rmfield(m, 'folds'), 'field folds is missing'};
+  p = m; p.folds = int32 ([1; 2; 3; 8]); checks(end+1, :) = {p, 'field folds must be a real full double matrix'};
+  p = m; p.folds = [1; 2; 3]; checks(end+1, :) = {p, 'field folds must have 4 rows'};
+  for value = {0, 2, NaN}
+    p = m; p.folds = [value{1}; 2; 3; 8]; checks(end+1, :) = {p, 'folds entry 1: unknown function (1 is the translated power)'};
+  endfor
+  for row = 2:4
+    p = m; p.folds = [1; 2; 3; 8]; p.folds(row) = NaN; checks(end+1, :) = {p, 'folds entry 1: NaN operand or value'};
+  endfor
+  p = m; p.ops(3, k) = 2; checks(end+1, :) = {p, at('a translated Function has one value')};
+  for value = {-1, 1}
+    p = m; p.ops(4, k) = value{1}; checks(end+1, :) = {p, at('user Function outside the ext table')};
+  endfor
+  p = m; p.ext(3) = 2; checks(end+1, :) = {p, at('a translated Function''s output must be 1x1')};
+  p = m; p.ext_args(3, 1) = 2; checks(end+1, :) = {p, at('a translated Function''s arguments must be 1x1')};
+  p = m; p.ext_args(1, 2) = p.ops(2, k); checks(end+1, :) = {p, at('reads a value before it is computed')};
+  for edit = {{5, -1}, {5, L}, {6, 0}, {6, L + 1}}
+    p = m; p.ops(edit{1}{1}, k) = edit{1}{2}; checks(end+1, :) = {p, at('VM code outside the vm table')};
+  endfor
+  p = m; p.ops(7, k) = 1; checks(end+1, :) = {p, at('unused field is not 0')};
+  for value = {0, 14, -1}
+    p = m; p.vm(1, 1) = value{1}; checks(end+1, :) = {p, at('unknown VM op')};
+  endfor
+  for value = {-1, np}
+    p = m; p.vm(2, lit) = value{1}; checks(end+1, :) = {p, at('VM literal outside the pool')};
+  endfor
+  for value = {-1, 2}
+    p = m; p.vm(2, in) = value{1}; checks(end+1, :) = {p, at('VM input outside the arguments')};
+  endfor
+  for value = {0, 19}
+    p = m; p.vm(:, 1) = [8; value{1}]; checks(end+1, :) = {p, at('VM function outside 1..18')};
+  endfor
+  p = m; p.vm(2, add) = 1; checks(end+1, :) = {p, at('unused VM argument is not 0')};
+  p = m; p.vm(:, 1) = [3; 0]; checks(end+1, :) = {p, at('VM stack underflow')};
+  p = m; p.vm(:, end) = [1; 0]; checks(end+1, :) = {p, at('VM code must leave one value')};
+  deep = [repmat([2; 0], 1, 257) repmat([3; 0], 1, 256)];
+  p = m; p.vm = int32 (deep); p.ops(6, k) = columns (deep); checks(end+1, :) = {p, at('VM stack deeper than 256')};
+  for q = 1:rows (checks)
+    invalid_text (engine, checks{q, 1}, t, checks{q, 2});
+  endfor
+  % 256 slots are allowed.
+  p = m; p.vm = int32 ([repmat([2; 0], 1, 256) repmat([3; 0], 1, 255)]); p.ops(6, k) = columns (p.vm);
+  [unused, unused_ticks, status] = feval (engine, p, t, @ob_accelerate_call);
+  assert (status == 0, '256 VM slots: status %d', status);
+  printf ('Engine validator (translated Functions): ok (%d checks)\n', rows (checks) + 1);
+endfunction
+
+function tally = check_translated (tally, engine)
+  % Stage 2 E beyond the corpus: fold verification (a fold row the C
+  % library does not match stops the engine before it runs: status 11, the
+  % row and the library's value; ob_accelerate words it as R13), the
+  % mackey term's fold row, and the calls of translated Functions whose C
+  % value is NaN or Inf (the host calls the Octave function: the same
+  % number of calls as accelerate = true).
+  bench = ob_engine_cases ('benchmarks');
+  c = bench(strcmp ({bench.name}, 'mackey_rk4_translate'));
+  options = ob_solver_options (c.options);
+  [plan, compiled] = ob_accelerate_plan (c.model, options, ob_accelerate_translations (c.model, options));
+  [code, unused_generated, unused_summary, meta] = ob_engine_build (c.model, compiled, plan, options, c.t);
+  assert (isequal (code.folds, [1; 0.5; 10; 0.0009765625]) && isequal (meta.fold_blocks, 3) ...
+          && isequal (meta.translated, 3), 'mackey fold row');
+  t = 0:1:5;
+  [values, ticks, status, failed, steps, message, call] = feval (engine, code, t, @ob_accelerate_call);
+  assert (status == 0 && failed == 0 && call == 0 && isempty (message));
+  wrong = code;
+  wrong.folds(:, 2) = [1; 2; 3; 8];
+  wrong.folds(4, 1) = 0.0009765625 * (1 + eps);
+  [values, ticks, status, failed, steps, message, call] = feval (engine, wrong, t, @ob_accelerate_call);
+  assert (status == 11 && failed == 0 && call == 1 && steps == 0 && ! any (values(:)), ...
+          'fold mismatch: status %d, failed %d, call %d', status, failed, call);
+  assert (str2double (message) == 0.0009765625, 'fold message %s', message);
+  % The second row (exact) passes, so the first wrong row is named.
+  wrong.folds(4, 1) = 0.0009765625;
+  wrong.folds(4, 2) = -8;
+  [unused, unused_ticks, status, unused_failed, unused_steps, message, call] = feval (engine, wrong, t, @ob_accelerate_call);
+  assert (status == 11 && call == 2 && str2double (message) == 8, 'second fold row: %d %d %s', status, call, message);
+  meta.fold_names{2} = meta.fold_names{1}; meta.fold_locations{2} = meta.fold_locations{1};
+  text = ob_engine_fold_reason (meta, wrong.folds, 2, message);
+  assert (strcmp (text, ['Function ''ob_bench_mackey_term'' (block 3) raises 2 to the power 3 in its ' ...
+                         'translated C, which GCC may evaluate exactly as -8 in the per-model C, but this ' ...
+                         'C library returns 8; the engine could differ from accelerate=true in the last ' ...
+                         'bit (constant-libm rule)']), text);
+  assert (! isempty (strfind (text, reason_text ('R13'))));
+  % Translated Functions with NaN fallbacks call Octave as often in both
+  % modes (counted by the profiler: the functions cannot log, or they would
+  % not be translated).
+  cases = ob_engine_cases ('functions');
+  for name = {'translated_sqrt', 'translated_nanmax', 'translated_not_scalar'}
+    c = cases(strcmp ({cases.name}, name{1}));
+    counts = zeros (1, 2);
+    modes = {true, 'engine'};
+    for m = 1:2
+      clear ob_accelerate;
+      profile clear; profile on;
+      ob_accelerate (c.model, c.t, setfield (c.options, 'accelerate', modes{m}));
+      profile off;
+      table = profile ('info').FunctionTable;
+      counts(m) = sum ([table(strncmp ({table.FunctionName}, 'ob_test_engine_', 15)).NumCalls]);
+    endfor
+    assert (counts(1) > 1 && counts(1) == counts(2), '%s: %d and %d calls', name{1}, counts(1), counts(2));
+  endfor
+  profile clear;
+  printf ('Engine translated Functions: ok (fold verification, R13 text, fallback calls)\n');
 endfunction
 
 function check_validator_stage2 (engine, plan)
@@ -1459,7 +1631,9 @@ function check_drift ()
     'ob_delay_step_ode45', '34464013bb15472c76ae6a58a7719a0800dd167b', ...
     'ob_delay_step_major', '10fc6f3703eabd3e41d997cd6a40f6880fe2c78b', ...
     'ob_delay_step_discrete', 'dd73f290256b655b50352f07b3994022138c89b2', ...
-    'ode45_kernel_delays', '25601ca0d69bd6e5346546d566f545f80a713ca4');
+    'ode45_kernel_delays', '25601ca0d69bd6e5346546d566f545f80a713ca4', ...
+    'eval_translated', 'a1bc3c0ffe00db7f77b88627faf794ea1aa902e6', ...
+    'translation_helpers', '7f5234c9d8226c6600adfc93c5a065b3108fd580');
   changed = {};
   for name = fieldnames (recorded)'
     digest = hash ('sha1', sections.(name{1}));
@@ -1578,14 +1752,34 @@ function sections = drift_sections ()
   sections.ob_delay_step_discrete = c_function (export_text (pick ('delay_discrete_rk4')), 'static int ob_delay_step');
   o.delays = true; o.points = 512;
   sections.ode45_kernel_delays = strjoin (ob_c_ode45_lines (o), "\n");
+  % Stage 2 E: the translated block in ob_eval (every helper and binary
+  % op: translated_pair) and the translation helpers it defines.
+  functions = ob_engine_cases ('functions');
+  translated = export_text (functions(strcmp ({functions.name}, 'translated_pair')));
+  sections.eval_translated = c_function (translated, 'static int ob_eval');
+  sections.translation_helpers = regexp (translated, ['(?s)/\* Helpers of the user Functions translated ' ...
+                                                      'to C.*?static double ob_tr_hypot[^\n]*\n'], 'match', 'once');
+  assert (! isempty (sections.translation_helpers), 'drift gate: translation helpers not found');
 endfunction
 
 function text = export_text (c)
-  % The per-model export of a case, as ob_accelerate generates it.
+  % The per-model export of a case, as ob_accelerate generates it (with
+  % translate_functions, its translations and the output shapes of its user
+  % Functions; the note of each translation is fixed, since the generated
+  % one holds the file's path).
   file = [tempname() '.c'];
   unwind_protect
     build = struct ('record_times', c.t, 'standalone', false, 'count_steps', true, ...
                     'capacity_scale', 1, 'event_inventory', true);
+    if (isfield (c.options, 'translate_functions') && c.options.translate_functions)
+      options = ob_solver_options (c.options);
+      plan = ob_accelerate_plan (c.model, options, ob_accelerate_translations (c.model, options));
+      statics = ob_accelerate_statics (c.model, c.t, options);
+      build.external_shapes = ob_accelerate_shapes (statics, plan.ids, c.t);
+      build.function_translations = struct ('id', {plan.translations.id}, ...
+                                            'expression', {plan.translations.expression}, ...
+                                            'inputs', {plan.translations.inputs}, 'note', 'drift gate');
+    endif
     ob_codegen (c.model, file, [0 1 1], c.options, build);
     text = strrep (fileread (file), "\r\n", "\n");
   unwind_protect_cleanup
@@ -1613,24 +1807,68 @@ function check_files (root)
 endfunction
 
 function report_timing ()
-  % First call with the engine built (session memo cleared) and warm call.
-  bench = ob_benchmark_models ();
-  for name = {'oscillator_rk4', 'oscillator_ode45', 'linear10_rk4', 'dde_rk4', 'dde_ode45', 'mackey_rk4', ...
-              'mackey_ode45'}
+  % First call with the engine built (session memo cleared) and warm call
+  % (median of 5) of the benchmarks, the dde and mackey models also with
+  % translate_functions, against accelerate = true's warm call.  With
+  % OB_ENGINE_TIMING_GATE=1 every warm engine call of the eight Stage-2
+  % targets must stay within 1.25 times accelerate = true's (doc/CODEGEN.md;
+  % the first calls are gated in the second session by check_first_calls).
+  bench = ob_engine_cases ('benchmarks');
+  gate = strcmp (getenv ('OB_ENGINE_TIMING_GATE'), '1');
+  slow = {};
+  for name = {'oscillator_rk4', 'oscillator_ode45', 'linear10_rk4', 'dde_rk4', 'dde_rk4_translate', ...
+              'dde_ode45', 'dde_ode45_translate', 'mackey_rk4', 'mackey_rk4_translate', 'mackey_ode45', ...
+              'mackey_ode45_translate'}
     c = bench(strcmp ({bench.name}, name{1}));
     options = c.options; options.accelerate = 'engine';
     clear ob_accelerate;
     clock = tic (); [unused, first] = ob_accelerate (c.model, c.t, options); first_time = toc (clock);
-    warm = zeros (1, 5); run = zeros (1, 5);
+    options.accelerate = true;
+    ob_accelerate (c.model, c.t, options);
+    warm = zeros (1, 5); run = zeros (1, 5); warm_true = zeros (1, 5);
     for k = 1:5
+      options.accelerate = 'engine';
       clock = tic (); [unused, info] = ob_accelerate (c.model, c.t, options); warm(k) = toc (clock);
       run(k) = info.run_time;
+      options.accelerate = true;
+      clock = tic (); ob_accelerate (c.model, c.t, options); warm_true(k) = toc (clock);
     endfor
-    printf ('  timing %-17s first %.4f s (program %.4f), warm %.4f s, C %.5f s\n', name{1}, ...
-            first_time, first.program_time, median (warm), median (run));
+    ratio = median (warm) / median (warm_true);
+    printf ('  timing %-22s first %.4f s (program %.4f), warm %.4f s (C %.5f s), accelerate=true warm %.4f s (%.2fx)\n', ...
+            name{1}, first_time, first.program_time, median (warm), median (run), median (warm_true), ratio);
+    if (gate && (strncmp (name{1}, 'dde_', 4) || strncmp (name{1}, 'mackey_', 7)) && ratio > 1.25)
+      slow{end+1} = sprintf ('%s warm %.4f s > 1.25 x %.4f s', name{1}, median (warm), median (warm_true));
+    endif
   endfor
+  assert (isempty (slow), 'engine warm calls too slow:\n  %s', strjoin (slow, "\n  "));
 endfunction
 
+function check_first_calls (output)
+  % The first engine call of each Stage-2 target in check_cache's second
+  % Octave process (after its oscillator calls: the engine bound and the
+  % common functions parsed; the model's program built, its user Functions
+  % initialized and translated, the run and the result).  With
+  % OB_ENGINE_TIMING_GATE=1 it must stay within twice Simulink R2026b's
+  % Normal-mode sim() median of the same model on the desktop gate machine
+  % (doc/VALIDATION.md: 0.0456854, 0.0432958, 0.052268 and 0.0432081 s).
+  names = {'dde_rk4', 'dde_ode45', 'mackey_rk4_translate', 'mackey_ode45_translate'};
+  limits = 2 * [0.0456854 0.0432958 0.052268 0.0432081];
+  slow = {};
+  for k = 1:numel (names)
+    found = regexp (output, ['FIRST ' names{k} ' (\S+) (\d) (\d) (\S+)'], 'tokens', 'once');
+    assert (! isempty (found) && strcmp (found{2}, '1') && strcmp (found{3}, '0'), ...
+            'first call of %s: %s', names{k}, output);
+    first = str2double (found{1});
+    printf ('  first call %-22s %.4f s in the second session (program %.4f s; limit %.4f s)\n', names{k}, ...
+            first, str2double (found{4}), limits(k));
+    if (first > limits(k))
+      slow{end+1} = sprintf ('%s %.4f s > %.4f s', names{k}, first, limits(k));
+    endif
+  endfor
+  if (strcmp (getenv ('OB_ENGINE_TIMING_GATE'), '1'))
+    assert (isempty (slow), 'engine first calls too slow:\n  %s', strjoin (slow, "\n  "));
+  endif
+endfunction
 function message = expect_error (callback, identifier, text, whole = false)
   % The error's identifier, and its message: containing every piece of
   % text (starting with the first when there are several), or equal to the
