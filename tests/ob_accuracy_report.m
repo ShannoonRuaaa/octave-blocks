@@ -17,8 +17,9 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
   % goes on.  It is a report: it never fails on content (unreadable files
   % become notes).  'accuracy moved' flags a case whose fresh err/tol is
   % more than 10 times its recorded err/tol (and at least 1 % of its
-  % tolerance), a case logged in the recorded run only, and a stage that
-  % passes against the recorded references but fails against the fresh ones.
+  % tolerance), a case whose kind changed or that is logged in one run only,
+  % and a stage that passes against the recorded references but fails
+  % against the fresh ones.
   % See doc/VALIDATION.md, "Reading the accuracy report".
 
   % ---- Suites, the reference files they read and their stage
@@ -106,6 +107,14 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
       elseif ~strcmp (r.kind, f.kind)
         moved(end+1) = struct ('suite', r.suite, 'id', r.id, 'recorded_ratio', r.ratio, ...
                                'fresh_ratio', f.ratio, 'reason', sprintf ('kind %s became %s', r.kind, f.kind)); %#ok<AGROW>
+      end
+    end
+    recorded_keys = strcat ({rec.rows.suite}, '|', {rec.rows.id});
+    for k = 1:numel (fre.rows)
+      f = fre.rows(k);
+      if ~any (strcmp (recorded_keys, [f.suite '|' f.id]))
+        moved(end+1) = struct ('suite', f.suite, 'id', f.id, 'recorded_ratio', NaN, ...
+                               'fresh_ratio', f.ratio, 'reason', 'logged in the fresh run only'); %#ok<AGROW>
       end
     end
   end

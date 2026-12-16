@@ -162,7 +162,8 @@ function test_ob_reference_tools ()
   write_tsv (fullfile (rec, 'test_ob_new_suite-1.tsv'), lines(9, :));
   moved = lines; moved{2, 4} = '1e-07';                % err/tol 1e-3 -> 0.1: moved
   write_tsv (fullfile (fre, 'test_ob_delay_matlab-2.tsv'), moved(1:3, :));
-  write_tsv (fullfile (fre, 'test_ob_routing_builders-2.tsv'), moved(4:5, :));   % one 'mps' only
+  write_tsv (fullfile (fre, 'test_ob_routing_builders-2.tsv'), ...               % one 'mps' only
+             [moved(4:5, :); {'test_ob_routing_builders', 'mps_new', 'match', '0', '0', ''}]);
   write_text (fullfile (fre, 'test_ob_broken-2.tsv'), sprintf ('only\ttwo columns\n'));
   write_text (fullfile (work, 'summary-rec.txt'), sprintf ('systems exit=0 seconds=10\nbuilders exit=0 seconds=5\n'));
   write_text (fullfile (work, 'summary-fresh.txt'), sprintf ('systems exit=0 seconds=11\nbuilders exit=1 seconds=6\n'));
@@ -176,18 +177,19 @@ function test_ob_reference_tools ()
   assert (abs (s.recorded.max_ratio - 0.4) < 1e-12 && strcmp (s.recorded.worst_id, 'linear rk4'));
   assert (strcmp (s.stage_recorded, 'pass, 10 s') && strcmp (s.stage_fresh, 'pass, 11 s'));
   s = suite_row (a, 'test_ob_routing_builders');
-  assert (s.recorded.cases == 3 && s.recorded.error_parity == 1 && s.fresh.cases == 2);
+  assert (s.recorded.cases == 3 && s.recorded.error_parity == 1 && s.fresh.cases == 3);
   assert (strcmp (s.stage_recorded, 'pass, 5 s') && strcmp (s.stage_fresh, 'FAIL (exit 1), 6 s'));
   s = suite_row (a, 'test_ob_simulink_extended');
   assert (s.recorded.pending == 1 && s.recorded.info == 1 && s.fresh.cases == 0);
   s = suite_row (a, 'test_ob_new_suite');                % not in the table: still listed
   assert (s.recorded.over_tolerance == 1 && isinf (s.recorded.max_ratio) == 0 && s.recorded.max_ratio == 1000);
-  assert (a.totals.recorded.cases == 9 && a.totals.fresh.cases == 5 && a.totals.recorded.over_tolerance == 1);
+  assert (a.totals.recorded.cases == 9 && a.totals.fresh.cases == 6 && a.totals.recorded.over_tolerance == 1);
   reasons = moved_reasons (a);
-  assert (numel (reasons) == 6);
+  assert (numel (reasons) == 7);
   assert (any (strcmp (reasons, 'test_ob_delay_matlab|linear ode45|err/tol grew more than 10x')));
   assert (any (strcmp (reasons, 'test_ob_routing_builders|mps #2|logged in the recorded run only')));
   assert (any (strcmp (reasons, 'test_ob_simulink_extended|x|logged in the recorded run only')));
+  assert (any (strcmp (reasons, 'test_ob_routing_builders|mps_new|logged in the fresh run only')));
   assert (any (strcmp (reasons, 'stage builders||passes recorded, fails fresh (exit 1)')));
   assert (a.drift.available && a.drift.ok && strcmp (a.drift.mode, 'exact'));
   assert (numel (a.documented) == 1 && strcmp (a.documented_run, 'fresh'));

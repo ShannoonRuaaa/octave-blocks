@@ -89,7 +89,7 @@ the workflow; the stages and `reference-drift` do.
 - **Accuracy moved.** This flags a case whose error/tolerance ratio
   against the fresh references is more than 10 times its ratio against
   the recorded ones, and at least 1 % of its tolerance. It also flags a
-  case logged only in the recorded run, a case whose kind changed, and a
+  case logged in only one of the runs, a case whose kind changed, and a
   stage that passes against the recorded files but fails against the
   fresh ones. A moved case can still pass, but it shows that Simulink's
   answer has changed: a new release or another platform, or a producer
@@ -167,6 +167,12 @@ Local checks of the accuracy log and report on 2026-12-16 (Octave 11.3.0):
   benchmark entries. The largest ratio, 0.86, is the PID trace of the
   command API suite, which is compared at 2e-3 over the whole trace. No
   case showed an accuracy problem that the suites do not already document.
+- On a Windows desktop, the same eleven suites and `test_ob_reference_tools`
+  passed with `OB_ACCURACY_LOG` set, logging the same 1155 cases with the
+  same counts per kind. Of the 1069 asserted cases logged on both systems,
+  1061 had bit-identical errors on Windows and Linux. The other 8 differed
+  by at most 2.1e-3 of their tolerance (`cosh` in `test_ob_matlab_numeric`,
+  a last-bit libm difference).
 
 ## Rate Transition transfers — 2026-12-14
 

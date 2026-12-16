@@ -213,8 +213,8 @@ error/tolerance ratio with its case, and the stage results of both runs. It
 then lists the drift table and every documented disagreement. A case is
 flagged "accuracy moved" when its error/tolerance ratio against the fresh
 files is more than 10 times its ratio against the recorded ones (and at
-least 1 % of its tolerance), when it is logged only against the recorded
-files, or when its kind changes. A stage that passes against the recorded
+least 1 % of its tolerance), when it is logged in only one of the two runs,
+or when its kind changes. A stage that passes against the recorded
 files and fails against the fresh ones is also flagged. How to read the
 report: [VALIDATION.md](VALIDATION.md#reading-the-accuracy-report).
 
