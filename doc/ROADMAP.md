@@ -210,9 +210,9 @@ size (S/M/L/XL).
   runs `smoke_release.m`, the contract suites and the headless api and
   builders suites in the pinned `ghcr.io/gnu-octave/octave:11.3.0` image on
   every pull request to main, with the accelerated cases enabled (the Linux
-  accelerator criterion passes). The workflow runs on pushes to `main`,
-  `codex/**` and `release/**` branches and to `v*` tags, on pull requests to
-  `main` and on manual dispatch. Open: passing runs for the commits `v0.9.0`
+  accelerator criterion passes). The workflow runs on pushes to every branch
+  and to `v*` tags, on pull requests to `main` and on manual dispatch;
+  `main` requires its `linux-smoke` and `windows-launcher` checks. Open: passing runs for the commits `v0.9.0`
   and `v1.0.0` point at (the `v1.0.0` tag push starts one; `v0.9.0` needs a
   `workflow_dispatch` run on that tag), linked from VALIDATION.md.
 - [x] macOS decision (unverified, stated in `DESCRIPTION`, the README and

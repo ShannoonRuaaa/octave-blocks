@@ -82,10 +82,8 @@ manifests, smoke reports and archives back and commit R+1 on the original
 machine. A new bundle replaces the old one after every new commit. Keep the
 tag local until pushing is allowed; then push the branch and the tag,
 upload the archives built from R unchanged and merge into `main` without
-squashing or rebasing. CI runs on pushes to `main`, `release/**` and
-`codex/**` and on pull requests into `main`, so a release line with
-another name, such as `development/1.1.0`, gets its CI run from its pull
-request.
+squashing or rebasing. CI runs on pushes to every branch and on pull requests into `main`, and
+`main` requires its `linux-smoke` and `windows-launcher` checks.
 
 ## Version numbers
 
