@@ -84,6 +84,11 @@ run_stage() {  # NAME KIND ARGS...
   [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $n "* ]] && return 0
   local d="$G/$n" s; mkdir -p "$d/scratch"; s=$(date +%s)
   ( export TMPDIR="$d/scratch" TMP="$d/scratch" TEMP="$d/scratch"; cd "$R" || exit 1
+    # Keep native binaries private even when HOME and OUTDIR are mounted
+    # from the host. Parallel stages must not share generated modules.
+    stage_cache=$(mktemp -d /tmp/ob-stage-XXXXXXXXXX) || exit 1
+    trap 'rm -rf -- "$stage_cache"' EXIT
+    export OB_ACCELERATOR_CACHE="$stage_cache"
     case $kind in
       oct) $OCT --eval "$SETUP $1" ;;
       cg) cg_stage "$d" "$@" ;;

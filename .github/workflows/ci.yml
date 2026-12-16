@@ -77,6 +77,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/ob-ci
+          # The container's mounted HOME can belong to the host runner.
+          cache=$(mktemp -d /tmp/ob-ci-cache-XXXXXXXXXX)
+          echo "OB_ACCELERATOR_CACHE=$cache" >> "$GITHUB_ENV"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           { git rev-parse HEAD; octave-cli --version; gcc --version; mkoctfile --version; } > /tmp/ob-ci/environment.txt
           git archive --format=tar.gz --prefix=octave-blocks/ -o /tmp/ob-ci/octave-blocks.tar.gz HEAD

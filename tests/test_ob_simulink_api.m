@@ -761,6 +761,7 @@ function run_command_cases ()
   assert_error (@() close_system ('tf'), 'has been changed');
   assert (bdIsLoaded ('tf'));
   saved_stop = get_param ('tf', 'StopTime');
+  assert (str2double (saved_stop), 10);  % default survives temporary sim overrides
   save_system ('tf', file);
   assert (strcmp (get_param ('tf', 'Dirty'), 'off'));
   reference = sim ('tf');                       % simulating does not modify
