@@ -34,7 +34,9 @@ function varargout = ob_edge_case_models (varargin)
   %   r = ob_edge_case_models ('run', id)
   %       Creates the system obedge_<id>, builds it, runs the case's action
   %       and closes the system again (close_system (name, 0)).  r holds
-  %       group, description, hint, action, model, solver, ok, error,
+  %       group, description, hint, action, model, solver (the case's
+  %       Solver, or the solver the run reports when the case sets none),
+  %       ok, error,
   %       identifier, causes, warnings, warning_ids, t, y (one column per
   %       output element: ports in order, a matrix port column-major),
   %       y_size (jsonencode flattens a vector), y_nonfinite (index: the
@@ -162,6 +164,24 @@ function list = group_a (list)
   list{end+1} = mk ('sw_nan_threshold', g, 'E/D', 'Switch with Threshold NaN', ...
       switch_ops ('0', 'u2 >= Threshold', 'NaN'), fixed (0.5, 0, 1));
 
+  % Vector signals: elementwise limits, edges and criteria (in Octave
+  % Blocks these take the general evaluation path, not the scalar one).
+  list{end+1} = mk ('sat_vector_in', g, 'N(0)', 'Vector [-2 -0.25 0 0.5 2] into Saturation(-0.25, 0.5)', ...
+      const_through ('[-2 -0.25 0 0.5 2]', B(sat, 'Blk', 'UpperLimit', '0.5', 'LowerLimit', '-0.25')), fixed (0.5, 0, 1));
+  list{end+1} = mk ('dz_vector_in', g, 'N(0)', 'Vector [-1 -0.5 0 0.5 1] into Dead Zone(-0.5, 0.5)', ...
+      const_through ('[-1 -0.5 0 0.5 1]', B(dz, 'Blk', 'LowerValue', '-0.5', 'UpperValue', '0.5')), fixed (0.5, 0, 1));
+  for a = 1:numel (criteria)
+    list{end+1} = mk (sprintf ('sw_vec_%s', criteria_ids{a}), g, 'N(0)', ...
+        sprintf ('Switch "%s", Threshold 0, vector data [1 2 3]/[4 5 6], vector control [-1 0 1]', criteria{a}), ...
+        switch_vector_ops (criteria{a}), fixed (0.5, 0, 1)); %#ok<AGROW>
+  end
+  list{end+1} = with_times (mk ('zc_sat_vector_ode45', g, 'N(1e-9)', ...
+      'Clock -> Gain [1;2] -> Saturation(-1, 0.5) -> Integrator, ode45 EnableAll (two crossings)', ...
+      {B(lib('clock'), 'Clk'); B(lib('gain'), 'G', 'Gain', '[1;2]'); ...
+       B(sat, 'Sat', 'UpperLimit', '0.5', 'LowerLimit', '-1'); B(lib('int'), 'Int', 'InitialCondition', '[0;0]'); ...
+       B(lib('out'), 'Out1'); L('Clk/1', 'G/1'); L('G/1', 'Sat/1'); L('Sat/1', 'Int/1'); L('Int/1', 'Out1/1')}, ...
+      variable ('ode45', 1e-10, 1e-12, 0, 1, 'EnableAll')), 0:0.1:1);
+
   % NaN and Inf produced inside the model (Constant NaN/Inf is not used).
   div00 = {B(lib('const'), 'Z1', 'Value', '0'); B(lib('const'), 'Z2', 'Value', '0'); B(lib('divide'), 'Src'); ...
            L('Z1/1', 'Src/1'); L('Z2/1', 'Src/2')};
@@ -257,6 +277,11 @@ function list = group_c (list)
       td_ops ('5', '3'), fixed (0.1, 0, 2));
   list{end+1} = mk ('td_delay_eq_h', g, 'D/N(1e-12)', 'DelayTime = h = 0.1', td_ops ('0.1', '0'), fixed (0.1, 0, 1));
   list{end+1} = mk ('td_delay_eq_3h', g, 'D/N(1e-12)', 'DelayTime = 3h = 0.3', td_ops ('0.3', '0'), fixed (0.1, 0, 1));
+  list{end+1} = mk ('td_quadratic_offgrid', g, 'D/N(1e-12)', ...
+      'Clock^2 delayed by 0.25 (between the h = 0.1 samples): history interpolation', ...
+      {B(lib('clock'), 'Clk'); B(lib('product'), 'Sq', 'Inputs', '2'); ...
+       B(td, 'TD', 'DelayTime', '0.25', 'InitialOutput', '0'); B(lib('out'), 'Out1'); ...
+       L('Clk/1', 'Sq/1'); L('Clk/1', 'Sq/2'); L('Sq/1', 'TD/1'); L('TD/1', 'Out1/1')}, fixed (0.1, 0, 1));
   list{end+1} = mk ('td_matrix_ic', g, 'D/N(1e-12)', 'Matrix signal with matrix InitialOutput [1 2;3 4]', ...
       {B(lib('clock'), 'Clk'); B(lib('gain'), 'G', 'Gain', '[1 2;3 4]'); ...
        B(td, 'TD', 'DelayTime', '0.2', 'InitialOutput', '[1 2;3 4]'); B(lib('out'), 'Out1'); ...
@@ -676,6 +701,13 @@ function ops = switch_ops (control, criteria, threshold)
          L('U1/1', 'Sw/1'); L('U2/1', 'Sw/2'); L('U3/1', 'Sw/3'); L('Sw/1', 'Out1/1')};
 end
 
+function ops = switch_vector_ops (criteria)
+  ops = {B(lib('const'), 'U1', 'Value', '[1 2 3]'); B(lib('const'), 'U2', 'Value', '[-1 0 1]'); ...
+         B(lib('const'), 'U3', 'Value', '[4 5 6]'); ...
+         B(lib('switch'), 'Sw', 'Criteria', criteria, 'Threshold', '0'); B(lib('out'), 'Out1'); ...
+         L('U1/1', 'Sw/1'); L('U2/1', 'Sw/2'); L('U3/1', 'Sw/3'); L('Sw/1', 'Out1/1')};
+end
+
 function ops = counter_ops (sample_time)
   % Discrete counter Cnt = 1 + Cnt(k-1) through a Unit Delay at sample_time.
   ops = {B(lib('const'), 'One', 'Value', '1'); B(lib('sum'), 'Cnt', 'Inputs', '++'); ...
@@ -862,6 +894,11 @@ function r = run_case (c)
         [out, printed] = simulate (c, model);
         [r.t, y, r.ports] = collect (out);
         r.extra = run_details (out);
+        if isempty (r.solver) && ischar (r.extra.solver_used)
+          % The default_ cases set no Solver: record the one the run used, so
+          % tests/ob_reference_drift.m gives a variable-step run its tolerance.
+          r.solver = r.extra.solver_used;
+        end
         r = store_outputs (r, y);
         r.warnings = unique_text ([printed, run_warnings(out)]);
       case 'linmod'

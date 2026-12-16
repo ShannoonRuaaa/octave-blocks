@@ -49,6 +49,7 @@ $definitions = @(
     @{Name='reference-conditional'; Code='test_ob_simulink_conditional();'},
     @{Name='reference-extended'; Code='test_ob_simulink_extended();'},
     @{Name='reference-benchmarks'; Code='test_ob_simulink_benchmarks("",false,true);'},
+    @{Name='reference-edge'; Code='test_ob_simulink_edge_cases();'},
     @{Name='accelerator'; Code='test_ob_accelerate(); test_ob_accelerate_translate(); test_ob_octave_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s");'},
     @{Name='c-codegen'; Script='Test-Codegen.ps1'},
     @{Name='c-combined'; Script='Test-CombinedCodegen.ps1'},

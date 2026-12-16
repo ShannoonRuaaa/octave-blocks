@@ -13,7 +13,9 @@
 # summary.txt, environment.txt). OB_ACCURACY_LOG=OUTDIR/accuracy (emptied first)
 # makes the reference suites log every compared case there, one TSV file per
 # suite and process (tests/ob_test_accuracy.m), for tests/ob_accuracy_report.m.
-# The script exits with the runner's status.
+# The script exits with the runner's status, or 1 when a listed stage has no
+# result in summary.txt (a name missing from, or misspelled in, the stage
+# table of tests/Run-Tests.ps1 would otherwise be skipped silently).
 # Used by .github/workflows/simulink-accuracy.yml (jobs octave-recorded and
 # octave-fresh); it is also the local entry point (any Linux with octave-cli
 # 11.3, mkoctfile, gcc and git on PATH). Needs bash only; no Windows paths.
@@ -26,7 +28,7 @@ R="$(cd "$1" && pwd)" || exit 2
 OUT="$2"
 REF="${3:-}"
 # The single list of stages that read reference JSON (doc/REFERENCE_EVIDENCE.md).
-STAGES="systems api builders reference-conditional reference-extended reference-benchmarks events c-combined c-codegen c-event"
+STAGES="systems api builders reference-conditional reference-extended reference-benchmarks reference-edge events c-combined c-codegen c-event"
 
 mkdir -p "$OUT" || exit 2
 OUT="$(cd "$OUT" && pwd)"
@@ -80,6 +82,16 @@ JOBS=$(nproc 2>/dev/null || echo 4)
 # shellcheck disable=SC2086  # STAGES is split into stage names on purpose
 bash "$R/tests/run-tests-linux.sh" "$R" "$OUT/gate" "$JOBS" $STAGES
 status=$?
+# Every listed stage must have run: run-tests-linux.sh skips a name it does
+# not know without a word.
+missing=""
+for stage in $STAGES; do
+  grep -q "^$stage exit=" "$OUT/gate/summary.txt" 2>/dev/null || missing="$missing $stage"
+done
+if [ -n "$missing" ]; then
+  echo "run-reference-accuracy: stage(s) without a result:$missing (not defined in tests/Run-Tests.ps1?)" >&2
+  [ "$status" -eq 0 ] && status=1
+fi
 echo "run-reference-accuracy: stages $STAGES"
 echo "run-reference-accuracy: $(cat "$OUT"/accuracy/*.tsv 2>/dev/null | wc -l) cases logged in $OB_ACCURACY_LOG"
 echo "run-reference-accuracy: exit $status (OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset})"
