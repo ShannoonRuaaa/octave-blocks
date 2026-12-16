@@ -59,8 +59,10 @@ function varargout = ob_edge_case_models (varargin)
   % Differences from Simulink); the run flattens the structure into y.
   % Octave Blocks' sim rejects OutputOption/OutputTimes, so specified
   % output times are passed to sim as a time vector in Octave and set as
-  % OutputTimes in Simulink (the only intentional difference between the
-  % two runs).  Model names are fixed (obedge_<id>), so error messages are
+  % OutputTimes in Simulink. Simulink also requires explicit matrix Inport
+  % dimensions and the Rounding Function block for round(u). The Simulink
+  % Fcn syntax probe is retained in extra.fcn_probe for each round case.
+  % Model names are fixed (obedge_<id>), so error messages are
   % stable.  To add a case, add it to the table below, rerun the producer in
   % MATLAB and add its expectation to test_ob_simulink_edge_cases.m
   % (CONTRIBUTING.md).
@@ -72,7 +74,16 @@ function varargout = ob_edge_case_models (varargin)
     case 'build'
       varargout{1} = build_case (find_case (varargin{2}), varargin{3});
     case 'run'
-      varargout{1} = run_case (find_case (varargin{2}));
+      c = find_case (varargin{2});
+      r = run_case (c);
+      if ~is_octave () && strncmp (c.id, 'math_round_', 11)
+        % Keep the original Fcn parser result separate from the value check.
+        c.ops{2} = B(lib('fcn'), 'Blk', 'Expr', 'round(u)');
+        probe = run_case (c);
+        r.extra.fcn_probe = struct ('ok', probe.ok, 'identifier', probe.identifier, ...
+                                   'error', probe.error, 'y', probe.y, 'y_signbit', probe.y_signbit);
+      end
+      varargout{1} = r;
     case 'defaults'
       varargout{1} = library_defaults (varargin{2});
     case 'model'
@@ -248,7 +259,7 @@ function list = group_b (list)
       clock_int, fixed (0.1, 0, 1.05));
   list{end+1} = mk ('grid_h_not_divisor', g, 'N(0)/D', 'StopTime 1 with h 0.3', clock_int, fixed (0.3, 0, 1));
   list{end+1} = mk ('grid_h_gt_span', g, 'N(0)/D', 'FixedStep 2 > span 1', clock_int, fixed (2, 0, 1));
-  list{end+1} = mk ('grid_start_eq_stop', g, 'E', 'StartTime == StopTime == 1', clock_int, fixed (0.25, 1, 1));
+  list{end+1} = mk ('grid_start_eq_stop', g, 'N(0)', 'StartTime == StopTime == 1', clock_int, fixed (0.25, 1, 1));
   c = mk ('grid_timespan_scalar', g, 'N(0)/D', 'sim (model, 2) with StopTime 10', clock_int, fixed (0.25, 0, 10));
   c.timespan = 2;
   list{end+1} = c;
@@ -403,8 +414,14 @@ function list = group_f (list)
   list{end+1} = mk ('ext_repeated_time', g, 'N(1e-12)/D', 'ExternalInput with a repeated timestamp (jump at 0.5)', ...
       in_int, [fixed(0.25, 0, 1), ext('[0 0;0.5 0;0.5 1;1 1]')]);
   values = cat (3, [1 2;3 4], [5 6;7 8]);
+  matrix_input = in_only;
+  if ~is_octave ()
+    % Simulink needs an explicit matrix width at this otherwise unconstrained
+    % root Inport. Octave Blocks derives the width from signals.dimensions.
+    matrix_input{1} = B(lib('in'), 'In1', 'PortDimensions', '[2 2]');
+  end
   list{end+1} = mk ('ext_struct_matrix', g, 'N(1e-12)', 'ExternalInput structure with dimensions [2 2]', ...
-      [{V('obedge_u', struct ('time', [0;1], 'signals', struct ('values', values, 'dimensions', [2 2])))}; in_only], ...
+      [{V('obedge_u', struct ('time', [0;1], 'signals', struct ('values', values, 'dimensions', [2 2])))}; matrix_input], ...
       [fixed(0.25, 0, 1), ext('obedge_u')]);
   list{end+1} = mk ('ext_untimed_struct', g, 'E/D', 'ExternalInput structure without time', ...
       [{V('obedge_u', struct ('time', [], 'signals', struct ('values', [1;2;3;4;5], 'dimensions', 1)))}; in_only], ...
@@ -513,10 +530,16 @@ function list = group_i (list)
   atan2 = @(y, x) {B(lib('const'), 'Y', 'Value', y); B(lib('const'), 'X', 'Value', x); ...
                    B(lib('trig'), 'Blk', 'Operator', 'atan2'); B(lib('out'), 'Out1'); ...
                    L('Y/1', 'Blk/1'); L('X/1', 'Blk/2'); L('Blk/1', 'Out1/1')};
-  list{end+1} = mk ('math_atan2_mz_mz', g, 'N(0)', 'atan2(-0, -0) = -pi', atan2 ('-0', '-0'), fixed (0.5, 0, 1));
-  list{end+1} = mk ('math_atan2_pz_mz', g, 'N(0)', 'atan2(+0, -0) = pi', atan2 ('0', '-0'), fixed (0.5, 0, 1));
-  list{end+1} = mk ('math_atan2_mz_pz', g, 'N(0)', 'atan2(-0, +0) = -0 (signbit)', atan2 ('-0', '0'), fixed (0.5, 0, 1));
-  fcn = B(lib('fcn'), 'Blk', 'Expr', 'round(u)');
+  list{end+1} = mk ('math_atan2_mz_mz', g, 'N(0)', 'atan2(-0, -0) = +0', atan2 ('-0', '-0'), fixed (0.5, 0, 1));
+  list{end+1} = mk ('math_atan2_pz_mz', g, 'N(0)', 'atan2(+0, -0) = +0', atan2 ('0', '-0'), fixed (0.5, 0, 1));
+  list{end+1} = mk ('math_atan2_mz_pz', g, 'N(0)', 'atan2(-0, +0) = +0 (signbit)', atan2 ('-0', '0'), fixed (0.5, 0, 1));
+  % Simulink Fcn does not parse round(u). Exercise the same round operation
+  % with its built-in Rounding Function block in the live producer.
+  if is_octave ()
+    fcn = B(lib('fcn'), 'Blk', 'Expr', 'round(u)');
+  else
+    fcn = B(lib('rounding'), 'Blk', 'Operator', 'round');
+  end
   list{end+1} = mk ('math_round_p25', g, 'N(0)', 'Fcn round(u) at 2.5 (ties away from zero)', const_through ('2.5', fcn), fixed (0.5, 0, 1));
   list{end+1} = mk ('math_round_m25', g, 'N(0)', 'Fcn round(u) at -2.5', const_through ('-2.5', fcn), fixed (0.5, 0, 1));
   list{end+1} = mk ('math_round_m05', g, 'N(0)', 'Fcn round(u) at -0.5 (ties away from zero: -1)', ...

@@ -935,6 +935,11 @@ function [type, value, extra] = realize (meta, name)
         error ('ob_simulink:InvalidParameter', ['ob_simulink: Math operator ''square'' (u.^2) is not supported; ' ...
                'use a Product block with the signal on both inputs']);
       endif
+      if (strcmp (bt, 'Sqrt') && strcmp (operator, 'sqrt'))
+        operator = 'ob_simulink_sqrt';
+      elseif (strcmp (bt, 'Trigonometry') && strcmp (operator, 'atan2'))
+        operator = 'ob_simulink_atan2';
+      endif
       type = 'Function'; value = []; extra.name = operator;
     case 'MATLABFcn', type = 'Function'; value = []; extra.name = function_name (p.MATLABFcn, bt);
     case 'Fcn', type = 'Function'; value = []; extra.name = function_name (p.Expr, bt);
@@ -2554,7 +2559,7 @@ function systems = set_param (systems, path, varargin)
       params = normalize_param (params, fields{match});
       changed = true;
     endfor
-    run_settings (params);           % validate before committing
+    run_settings (params, [], true); % sim also accepts a single initial sample
     systems(index).params = params;
     systems(index).dirty = dirty || changed;
     return;
@@ -2785,7 +2790,7 @@ function substitution_warning (solver, substitute, model)
   endif
 endfunction
 
-function [config, options] = run_settings (params, model)
+function [config, options] = run_settings (params, model = [], allow_single = false)
   % MODEL (realized) resolves FixedStep 'auto'; without it only the
   % parameters are validated.
   E = @(name) numeric_param (params.(name), name);
@@ -2809,7 +2814,8 @@ function [config, options] = run_settings (params, model)
     % and offsets) for a model without continuous states, and otherwise
     % (stop - start) / 50 bounded by MaxStep.
     step = [];
-    if (nargin > 1 && ! ob_has_continuous (model)), step = fundamental_step (model); endif
+    if (! isempty (model) && ! ob_has_continuous (model)), step = fundamental_step (model); endif
+    if (isempty (step) && allow_single && span == 0), step = min (1, maxstep); endif
     if (isempty (step)), step = min (span / 50, maxstep); endif
   else
     step = E('FixedStep');
@@ -2834,8 +2840,14 @@ function [config, options] = run_settings (params, model)
       || ! any (strcmpi (params.OctaveMultiportDiagnostics, {'on', 'off'})))
     error ('ob_simulink:InvalidParameter', 'ob_simulink: OctaveMultiportDiagnostics must be on or off');
   endif
-  config = ob_validate_config ([start stop step]);
-  if (nargin > 1 && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
+  % A zero-duration sim evaluates initial outputs once. The editor and
+  % stored native model configurations still require a positive duration.
+  if (allow_single && start == stop && isfinite (start) && isfinite (step) && step > 0)
+    config = [start stop step];
+  else
+    config = ob_validate_config ([start stop step]);
+  endif
+  if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
       && span > 0 && has_major_hold (model))
     % Specified output times can be farther apart than the automatic
     % major-step bound reported by SolverInfo.
@@ -2965,7 +2977,7 @@ function varargout = simulate (systems, count, name, varargin)
   endif
   started = clock (); total = tic ();
   model = realize_model (systems(index).model);
-  [config, options] = run_settings (params, model);
+  [config, options] = run_settings (params, model, true);
   library_context (model, name);
   % An explicit output-time vector can extend beyond the model's settings.
   % Extrapolate workspace inputs over the interval actually being simulated.
@@ -2973,6 +2985,7 @@ function varargout = simulate (systems, count, name, varargin)
   if (! isempty (times)), input_config(1:2) = [times(1) times(end)]; endif
   model = external_inputs (model, params, input_config, name);
   substitution_warning (params.Solver, options.solver, model);
+  if (isempty (times) && config(1) == config(2)), times = config(1); endif
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();
   % Multiport Switch DiagnosticForDefault is checked only on request in 1.x.
@@ -3183,6 +3196,8 @@ function text = size_text (value)
 endfunction
 
 function [result, accelerated, note] = run_model (model, times, options, mode)
+  % Simulink ode4 evaluates Step at its new value in the endpoint stage.
+  model.step_endpoint = strcmp (options.solver, 'rk4');
   % Normal mode interprets.  Accelerator modes run ob_run with
   % accelerate = true first, so that a fallback can be reported, and then,
   % exactly like accelerate = 'auto', interpret a model the accelerator
@@ -3191,6 +3206,22 @@ function [result, accelerated, note] = run_model (model, times, options, mode)
   note = ''; accelerated = false;
   % Scalar Outport InitialOutputs take their port's width from the start,
   % as in Simulink, also before a delayed first execution.
+  % Inherited arithmetic on a shifted clock has no output until its first
+  % hit. Use the same executable-only hold as sampled workspace data, so
+  % every consumer (including feedback) observes the same initial zeros.
+  if (isfield (model, 'sample_times') && ! isempty (model.sample_times) ...
+      && any (model.sample_times(:, 2) > 0))
+    [clocks, arithmetic] = ob_signal_clocks (model, ob_edges (model));
+    selected = find (arithmetic & clocks(:, 2)' > 0);
+    if (! isempty (selected))
+      [model, unused, sizes] = ob_expand_initial_outputs (model);
+      for id = reshape (selected, 1, [])
+        if (! isempty (sizes{id}))
+          model = workspace_sampler (model, id, struct ('shape', sizes{id}), clocks(id, :));
+        endif
+      endfor
+    endif
+  endif
   model = ob_expand_initial_outputs (model);
   if (isequal (options.accelerate, false))
     result = ob_run (model, times, options);

@@ -275,8 +275,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         add (sprintf ('  v[%d] = time;', o));
       case 'Step'
         p = block.value;
-        add (sprintf ('  v[%d] = (time < %s || (left && time == %s)) ? %s : %s;', ...
-                      o, c_number(p(1)), c_number(p(1)), c_number(p(2)), c_number(p(3))));
+        if (isfield (flat, 'step_endpoint') && flat.step_endpoint)
+          add (sprintf ('  v[%d] = time < %s ? %s : %s;', o, c_number(p(1)), c_number(p(2)), c_number(p(3))));
+        else
+          add (sprintf ('  v[%d] = (time < %s || (left && time == %s)) ? %s : %s;', ...
+                        o, c_number(p(1)), c_number(p(1)), c_number(p(2)), c_number(p(3))));
+        endif
       case 'Rate Transition'
         add (sprintf ('  if (hit && hit[%d]) {', id-1), ...
              sprintf ('    memcpy(sampled_state + %d, v + %d, %d*sizeof(double));', state_offsets(id), offsets(sources(1)), count), ...

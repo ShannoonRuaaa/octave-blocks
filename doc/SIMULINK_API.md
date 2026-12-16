@@ -458,7 +458,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   start time, for a constant; a 0.2 s Unit Delay at 0.2 s). With `Array`,
   matrix-valued Out1 ports give a cell of per-port arrays, where Simulink
   stops with an error. `sim` rejects `OutputOption`/`OutputTimes`; pass an output-time
-  vector instead.
+  vector instead. Output times beyond StopTime extend the run to the last
+  time; Simulink's `OutputTimes` outside [StartTime StopTime] is an error
+  (`Simulink:ConfigSet:OutputTimesOutOfBounds`, edge case
+  `grid_output_times_beyond`).
 - Scope blocks are logged into `logsout` (Simulink logs a Scope only when
   its `DataLogging` is on, into `ScopeData`), so `who` also lists `logsout`.
   Line names, signal logging (`DataLogging` on ports) and
@@ -526,7 +529,16 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   input with 0 (with a warning).
 - Inherited (−1) sample times run on the output grid (`FixedStep`); this
   matches Simulink with fixed-step solvers but was not compared under
-  variable-step solvers.
+  variable-step solvers. Blocks without a clock of their own (Gain, Sum,
+  Product, ...) are evaluated at every output time and do not inherit an
+  offset rate from their inputs, so before that rate's first hit they
+  output their value from the inputs' initial values, where Simulink
+  outputs 0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)).
+- An Integrator with `LowerSaturationLimit` equal to `UpperSaturationLimit`
+  is accepted: the initial condition is clipped and the output stays at
+  the limit. Simulink rejects it (`SimulinkBlocks:Integrator:InvalidParameter`:
+  the lower limit must be strictly less than the upper one; edge case
+  `int_limit_equal`).
 - 0.3.0 blocks: Relational and Logical Operators output double 0/1 (Simulink
   outputs `boolean`; `OutDataTypeStr` and the other data-type parameters are
   not listed); Relational `isInf`, `isNaN` and `isFinite` are not available;
@@ -544,7 +556,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
-  controls must be finite. Single-port Index Vector mode is unsupported.
+  controls must be finite, and so must MinMax inputs: a NaN or ±Inf input
+  stops the run, where Simulink ignores NaN inputs unless all are NaN. On
+  ties between −0 and +0, MinMax `max` keeps the earlier input and its
+  scalar expansion adds +0, so `max(+0, −0)` is +0 where Simulink returns
+  the later input, −0 (edge cases `minmax_nan_max`, `minmax_zeros_max_rev`). Single-port Index Vector mode is unsupported.
   `DiagnosticForDefault` keeps Simulink's library default `Error`, but
   Simulink stops (or warns) when the control selects the default port,
   while 1.x by default routes it silently, as 1.0.0 did. Set the model
@@ -591,9 +607,17 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   nearest available solver rather than implemented; other Simulink solvers
   (ode1, ode2, ode3, ode5, ode8, ode14x, ode1be, ...) are rejected. With
   `FixedStepAuto` Octave Blocks runs RK4 (reported as `ode4` when the model
-  has continuous states), where Simulink would choose its own solver. When
+  has continuous states), where Simulink chooses its own solver (`ode3` at
+  the same step for 1/(s+1), edge case `solver_fixedstepauto`). When
   such a run integrates continuous states, `sim` raises the warning
   `ob_simulink:SolverSubstituted` naming the solver that ran.
+- Fixed-step runs end exactly at StopTime: when `FixedStep` does not divide
+  the interval, `sim` adds a shorter last step. Simulink ends at the last
+  multiple of `FixedStep` not after StopTime (StopTime 1.05 with h = 0.1:
+  Simulink ends at 1; h = 0.3 on [0 1]: at 0.9; h = 2 on [0 1]: only
+  t = 0). Common samples agree. `sim` also refuses StartTime equal to
+  StopTime, which Simulink runs as one sample at StartTime
+  ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)).
 - Variable-step runs report outputs on the `FixedStep` grid rather than at
   every solver step (Simulink's default `Refine` output). Output times are
   built with different rounding and can differ from Simulink's by about

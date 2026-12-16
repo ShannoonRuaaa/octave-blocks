@@ -107,7 +107,8 @@ function current = ob_program_eval (program, parameters, model, time, states, le
       if (! isnumeric (value) || numel (value) != 3)
         error ("ob_run: Step value must be [time initial final]");
       endif
-      if (time < value(1) || (left_limit && time == value(1)))
+      if (time < value(1) || (left_limit && time == value(1) ...
+          && ! (isfield (model, 'step_endpoint') && model.step_endpoint)))
         current{id} = value(2);
       else
         current{id} = value(3);

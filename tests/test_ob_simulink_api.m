@@ -1522,6 +1522,8 @@ function y = direct_pid_loop ()
                   B('Subsystem', ob_state_space ([0 1; -2 -3], [0; 1], [1 0], 0, [0; 0]), 'Plant') ...
                   B('Outport', 1, 'y')];
   model.edges = [1 1 3 1; 5 1 2 1; 2 1 3 2; 3 1 4 1; 4 1 5 1; 5 1 6 1];
+  % Use the same ode4 endpoint convention as the command API.
+  model.step_endpoint = true;
   result = ob_run (model, 0:0.02:12);
   y = cell2mat (result.values(:, 6));
 endfunction

@@ -6,6 +6,7 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   [flat, signal_map, block_paths] = compile_level (model, []);
   if (topology_only), return; endif
   flat.inputs = ob_model_inputs (model, true);
+  if (isfield (model, 'step_endpoint')), flat.step_endpoint = model.step_endpoint; endif
   % A constant feeding an enabled body does not give a clocked expression
   % an extra hit when the body activates between two clock ticks.
   types = {flat.blocks.type};

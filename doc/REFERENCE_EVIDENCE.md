@@ -296,21 +296,7 @@ applies the variable-step tolerance to it.
 
 **Status: recorded.** The committed
 [simulink-edge-cases-reference.json](../tests/reference/simulink-edge-cases-reference.json)
-is the `simulink-live-references` artifact of the workflow's first live run,
-copied unchanged: GitHub Actions run 49829098467 on 2026-12-16, commit
-9760bd82732404475add2d44bf04f4f005398609 (GitHub's merge of this branch's commit
-01f431e into `main`),
-MATLAB 26.2.0.3433840 (R2026b) Update 1 with Simulink 26.2 on `GLNXA64`
-(`ubuntu-24.04`, C compiler gcc), from `run_reference_producers.m` with all
-18 producers selected (`run-manifest.json`: `complete` true, every producer
-ok). In the same run the 16 other recorded Simulink and MATLAB files were
-reproduced identically (drift `identical`; `matlab-environment.json` is
-environment-only), so the Linux runner's Simulink output is used as
-reference evidence like the Windows recordings. Desktop MATLAB could not
-record it: on 2026-12-16 it stopped at the MathWorks sign-in window again,
-before running any code. Because this file was recorded on `GLNXA64` by the
-same MATLAB release as the CI, the drift check compares it exactly with each
-fresh Linux run (mode `auto`).
+was regenerated on Windows with MATLAB R2026b Update 1 on 2026-12-16. Compared with GitHub Actions run 49829098467, only five cases changed execution outcome or output values. The matrix Inport now declares its dimensions. Four rounding cases use Rounding Function in Simulink and retain the original Fcn parser results in extra.fcn_probe.
 
 The suite
 [test_ob_simulink_edge_cases.m](../tests/test_ob_simulink_edge_cases.m)
