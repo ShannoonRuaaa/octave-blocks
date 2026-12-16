@@ -34,8 +34,10 @@ function test_ob_engine (mode = 'direct')
   if (ispc ())
     cache = tempname ();
   else
-    [base, err, msg] = mkdtemp (fullfile ('/tmp', 'ob-engine-XXXXXX'));
-    assert (err == 0, msg);
+    [status, base] = system ('mktemp -d /tmp/ob-engine-XXXXXXXXXX');
+    base = strtrim (base);
+    assert (status == 0 && ! isempty (regexp (base, '^/tmp/ob-engine-[a-zA-Z0-9]+$', 'once')), ...
+            'Failed to create a private engine test directory');
     cache_cleanup = onCleanup (@() rmdir (base));
     cache = fullfile (base, 'cache');
   endif
