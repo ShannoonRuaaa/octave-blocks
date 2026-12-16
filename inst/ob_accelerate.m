@@ -534,16 +534,7 @@ function key = export_fingerprint (model, options, t, cache, translations)
     % becoming shadowed gives a new export.
     data.translations = translations;
   endif
-  file = [tempname() '.ob-fingerprint'];
-  unwind_protect
-    save ('-binary', file, 'data');
-    fid = fopen (file, 'rb');
-    bytes = fread (fid, Inf, 'uint8=>char')';
-    fclose (fid);
-  unwind_protect_cleanup
-    if (exist (file, 'file')), unlink (file); endif
-  end_unwind_protect
-  key = hash ('sha1', bytes);
+  key = ob_binary_digest (data);
 endfunction
 
 function names = function_names (model)

@@ -296,7 +296,7 @@ function key = fingerprint (model, options, t1)
   if (ok)
     key = hash ('sha1', text);
   else
-    key = ['save:' saved_digest(data)];
+    key = ['save:' ob_binary_digest(data)];
   endif
 endfunction
 
@@ -375,21 +375,6 @@ endfunction
 
 function text = bytes_of (value)
   text = char (reshape (typecast (value(:), 'uint8'), 1, []));
-endfunction
-
-function digest = saved_digest (data)
-  % ob_accelerate's digest through Octave's binary format, for values the
-  % encoder above does not cover.
-  file = [tempname() '.ob-fingerprint'];
-  unwind_protect
-    save ('-binary', file, 'data');
-    fid = fopen (file, 'rb');
-    bytes = fread (fid, Inf, 'uint8=>char')';
-    fclose (fid);
-  unwind_protect_cleanup
-    if (exist (file, 'file')), unlink (file); endif
-  end_unwind_protect
-  digest = hash ('sha1', bytes);
 endfunction
 
 function names = function_names (model)

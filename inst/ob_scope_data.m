@@ -51,6 +51,15 @@ function traces = ob_scope_data (result, id, port = 1)
   if (count == 0)
     error ("ob_scope_data: Scope %s has empty samples", label);
   endif
+  % Pack ordinary scalar traces in one operation. Check the class before
+  % concatenating so mixed numeric classes still convert one sample at a
+  % time and invalid values retain the diagnostic below.
+  if (count == 1 && all (cellfun ('isclass', samples(:), 'double')) ...
+      && all (cellfun ('prodofsize', samples(:)) == 1) ...
+      && all (cellfun (@isreal, samples(:))))
+    traces = full (vertcat (samples{:}));
+    return;
+  endif
   traces = zeros (numel (samples), count);
   for step = 1:numel (samples)
     value = samples{step};
