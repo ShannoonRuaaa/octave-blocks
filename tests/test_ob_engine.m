@@ -1,16 +1,21 @@
 function test_ob_engine (mode = 'direct')
-  % accelerate = 'engine' (precompiled engine, Stages 1, 2A, 2B and 2C)
+  % accelerate = 'engine' (precompiled engine, Stages 1, 2A, 2B, 2C and 2D)
   % against accelerate = true (per-model C): options and plumbing,
   % bit-identical results on the case corpus (tests/ob_engine_cases.m),
   % refusals and error parity, op coverage, Transport Delay capacity reruns
-  % and their limits, the constant-libm probe, the program validator, the
-  % engine cache and compiler record, and the emitter drift gate.
+  % and their limits, user Functions (exact failure texts, rebuilds after
+  % edits, call sequences, kept inputs), the constant-libm probe, the
+  % thread probe (the C library on Octave's and on a worker thread), the
+  % program validator, the engine cache and compiler record, and the
+  % emitter drift gate.
   %
   %   test_ob_engine ()             recorded direct builds (default)
   %   test_ob_engine ('mkoctfile')  every build with mkoctfile
   %                                 (OB_ACCELERATOR_DIRECT=0)
   %
-  % Uses a fresh temporary OB_ACCELERATOR_CACHE and removes it afterwards.
+  % Uses a fresh temporary OB_ACCELERATOR_CACHE and a temporary folder of
+  % user Functions (ob_engine_cases ('function_files')) on the path, and
+  % removes both afterwards.
   % OB_ENGINE_FUZZ_COUNT sets the number of random models (default 25; 300
   % for release gates), OB_ENGINE_VALIDATOR_COUNT the number of random
   % program mutations (default 2000).  OB_ENGINE_TIMING_GATE=1 also asserts
@@ -29,7 +34,9 @@ function test_ob_engine (mode = 'direct')
   mutations = count_setting ('OB_ENGINE_VALIDATOR_COUNT', 2000);
   clear ob_accelerate;
   tally = struct ('accepted', 0, 'refused', 0, 'parity', 0, 'random_refused', 0);
+  functions = tempname ();
   unwind_protect
+    write_functions (functions);
     check_drift ();
     check_files (root);
     check_refusals (cache);
@@ -40,10 +47,20 @@ function test_ob_engine (mode = 'direct')
     tally = check_corpus (tally, fuzz, mode);
     tally = check_capacity (tally);
     check_run_path ();
+    tally = check_functions (tally);
     check_probe (engine);
+    check_thread_probe (engine);
     check_validator (engine, mutations);
     report_timing ();
   unwind_protect_cleanup
+    entries = strrep (strsplit (path (), pathsep ()), '\', '/');
+    if (any (strcmpi (entries, strrep (functions, '\', '/')))), rmpath (functions); endif
+    clear -f ob_test_engine_*;
+    if (exist (functions, 'dir'))
+      confirm = confirm_recursive_rmdir (false);
+      [unused, unused_message] = rmdir (functions, 's');
+      confirm_recursive_rmdir (confirm);
+    endif
     for k = 1:numel (variables)
       if (isempty (previous{k})), unsetenv (variables{k}); else setenv (variables{k}, previous{k}); endif
     endfor
@@ -98,9 +115,9 @@ function check_options ()
   assert (isempty (info.reason));
   % A refused model is an error out of ob_run (no fallback) ...
   refused = ob_benchmark_models ();
-  refused = refused(strcmp ({refused.name}, 'mackey_rk4'));
+  refused = refused(strcmp ({refused.name}, 'conditional_rk4'));
   expect_error (@() ob_run (refused.model, 0:0.1:1, struct ('accelerate', 'engine')), ...
-                'octave_blocks:accelerate_unsupported', 'user Functions are not supported yet');
+                'octave_blocks:accelerate_unsupported', 'need the typed exporter');
   % ... and the documented fallback runs it with 'auto'.
   try
     result = ob_run (refused.model, 0:0.1:1, struct ('accelerate', 'engine'));
@@ -158,8 +175,6 @@ function check_refusals (cache)
                      'and continuous controls need the typed exporter, which the engine does not ' ...
                      'cover yet'], ...
     'refuse_ode15s', 'solver ode15s is not supported (rk4 and ode45 only)', ...
-    'refuse_user_function', ['Function ''ob_demo_function'' (block 2) has no C mapping; user ' ...
-                             'Functions are not supported yet'], ...
     'refuse_libm_constant', ['Function ''sin'' (block 5) would call the C library on a value that ' ...
                              'is constant at compile time, or constant on some paths, in the ' ...
                              'per-model C (from block 4); GCC may evaluate that call itself, so ' ...
@@ -167,13 +182,28 @@ function check_refusals (cache)
                              '(constant-libm rule)']);
   seen = {};
   for c = ob_engine_cases ('core')
-    if (! any (strcmp (c.expect, {'R1', 'R2', 'R3', 'R4', 'R9'}))), continue; endif
+    if (! any (strcmp (c.expect, {'R1', 'R2', 'R4', 'R9'}))), continue; endif
     message = check_refusal (c);
     assert (isfield (exact, c.name), 'no exact message recorded for %s', c.name);
     assert (strcmp (message, [refusal_prefix() exact.(c.name)]), '%s: %s', c.name, message);
     seen{end+1} = c.name;
   endfor
   assert (isempty (setdiff (fieldnames (exact), seen)), 'a recorded refusal case did not run');
+  % R3 is retired (user Functions run from Stage 2 increment D): its text
+  % no longer occurs in the builder or ob_accelerate.
+  root = fileparts (fileparts (mfilename ('fullpath')));
+  for file = {fullfile(root, 'inst', 'private', 'ob_engine_program.m'), fullfile(root, 'inst', 'ob_accelerate.m')}
+    text = fileread (file{1});
+    assert (isempty (strfind (text, 'has no C mapping; user Functions are not supported yet')) ...
+            && isempty (strfind (text, 'user Functions are not supported yet')), 'R3 text in %s', file{1});
+  endfor
+  % R11: a Function that translate_functions computes in C (interim).
+  bench = ob_engine_cases ('benchmarks');
+  c = bench(strcmp ({bench.name}, 'mackey_rk4_translate'));
+  message = check_refusal (c);
+  assert (strcmp (message, [refusal_prefix() 'Function ''ob_bench_mackey_term'' (block 3) was ' ...
+                            'translated to the C expression ((0.20000000000000001 * ob_in[0]) / ' ...
+                            '(1.0 + ob_tr_pow(ob_in[0], 10.0))), which the engine does not implement']), message);
   % R10: a Product of a 2^14 column and a 2^14 row has 2^28 values.
   big.blocks = [B('Constant', ones (16384, 1), 'col') B('Constant', ones (1, 16384), 'row') ...
                 B('Product', [], 'outer') B('Scope', [], 's')];
@@ -247,11 +277,11 @@ function text = reason_text (reason)
   switch (reason)
     case 'R1', text = 'conditional subsystems, multiple-output Functions, zero_crossings = true and continuous controls need the typed exporter';
     case 'R2', text = 'solver ode15s is not supported (rk4 and ode45 only)';
-    case 'R3', text = 'has no C mapping; user Functions are not supported yet';
     case 'R4', text = 'is not supported yet';
     case 'R8', text = 'which the engine does not implement';
     case 'R9', text = 'in the last bit (constant-libm rule)';
     case 'R10', text = 'signal values, more than the engine''s limit of 134217728';
+    case 'R11', text = 'was translated to the C expression';
   endswitch
 endfunction
 
@@ -462,7 +492,7 @@ function tally = check_corpus (tally, fuzz, mode)
   endfor
   % Coverage over the accepted programs.
   missing = {};
-  if (! isequal (ops(:)', 1:16)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:16, ops))); endif
+  if (! isequal (ops(:)', 1:17)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:17, ops))); endif
   if (! isequal (unary(:)', 1:19)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:19, unary))); endif
   if (! isequal (binary(:)', 1:9)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:9, binary))); endif
   if (! isequal (reduce(:)', 1:3)), missing{end+1} = sprintf ('reductions %s', mat2str (setdiff (1:3, reduce))); endif
@@ -519,11 +549,11 @@ function [ok, detail, summary] = differential (c)
     ok = false; detail = 'a warm engine call differs from the first';
     return;
   endif
+  % The summary of the program as run_engine builds it (user Functions
+  % included).
   flat_options = ob_solver_options (c.options);
-  [flat, signal_map, paths] = ob_compile_model (c.model);
-  plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
-  [unused, unused_generated, summary] = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), ...
-                                                           plan, flat_options, struct ('t', c.t));
+  [plan, compiled] = ob_accelerate_plan (c.model, flat_options, ob_accelerate_translations (c.model, flat_options));
+  [unused, unused_generated, summary] = ob_engine_build (c.model, compiled, plan, flat_options, c.t);
 endfunction
 
 function text = ifelse_text (condition, yes, no)
@@ -558,6 +588,174 @@ function check_run_path ()
     assert (ok, '%s through ob_run: %s', name{1}, detail);
   endfor
   printf ('Engine through ob_run: ok\n');
+endfunction
+
+function write_functions (folder)
+  % The user Functions of the corpus and of check_functions, on the path.
+  mkdir (folder);
+  files = ob_engine_cases ('function_files');
+  for name = fieldnames (files)'
+    write_text (fullfile (folder, [name{1} '.m']), files.(name{1}));
+  endfor
+  addpath (folder);
+  rehash ();
+endfunction
+
+function tally = check_functions (tally)
+  % User Functions (Stage 2 increment D) beyond the corpus's parity: the
+  % exact texts of each failure status, the rebuild of a remembered
+  % program after an edit, a shadowed C-mapped builtin, the sequence of
+  % calls (inputs bit for bit, rejected ode45 steps included), inputs kept
+  % by a function, and the info lists.
+  B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  t = 0:0.25:1;
+  rk4 = struct ('solver', 'rk4');
+  engine = struct ('accelerate', 'engine');
+  late = ob_example ();
+  subset = 'ob_accelerate: model is outside the accelerated C subset: ';
+  % Status 8 (OB_EXTERNAL_ERROR), 9 (OB_EXTERNAL_SHAPE), 10
+  % (OB_EXTERNAL_NONFINITE) and the class check at t(1).
+  texts = { ...
+    'ob_test_engine_fail', 'octave_blocks:accelerate_runtime', ...
+    ['ob_accelerate: compiled model failed at t = 0.75 (sample 4): Function ''ob_test_engine_fail'' ' ...
+     'failed (OB_EXTERNAL_ERROR): ob_test_engine_fail: input 0.75 is too large']; ...
+    'ob_test_engine_grow', 'octave_blocks:accelerate_unsupported', ...
+    [subset 'Function ''ob_test_engine_grow'' returned a double 1x2 value; the compiled model needs ' ...
+     'a real double 1x1 matrix (at t = 0.75, sample 4)']; ...
+    'ob_test_engine_complex', 'octave_blocks:accelerate_unsupported', ...
+    [subset 'Function ''ob_test_engine_complex'' returned a complex double 1x1 value; the compiled ' ...
+     'model needs a real double 1x1 matrix (at t = 0.75, sample 4)']; ...
+    'ob_test_engine_nan', 'octave_blocks:accelerate_unsupported', ...
+    [subset 'Function ''ob_test_engine_nan'' returned a nonfinite value; the compiled model needs ' ...
+     'finite signals (at t = 0.75, sample 4)']; ...
+    'ob_test_engine_single', 'octave_blocks:accelerate_unsupported', ...
+    [subset 'Function ''ob_test_engine_single'' returned a single value at t = 0; accelerated ' ...
+     'builds need real double matrices']};
+  for k = 1:rows (texts)
+    late.blocks(2) = B ('Function', [], texts{k, 1});
+    [unused, ee] = both_errors (late, t, rk4, 8);
+    assert (strcmp (ee.identifier, texts{k, 2}) && strcmp (ee.message, texts{k, 3}), ...
+            '%s: %s: %s', texts{k, 1}, ee.identifier, ee.message);
+    tally.parity += 1;
+  endfor
+  % A remembered program follows an edit of the function: a new output
+  % shape rebuilds it once (status 9 with a memo entry), and a shadowing
+  % user file of a C-mapped builtin changes the export key.
+  edited = tempname (); mkdir (edited); addpath (edited);
+  unwind_protect
+    file = fullfile (edited, 'ob_test_engine_edited.m');
+    write_text (file, "function y = ob_test_engine_edited (u)\n  y = 2 * u;\nendfunction\n");
+    rehash ();
+    late.blocks(2) = B ('Function', [], 'ob_test_engine_edited');
+    [first, info] = ob_accelerate (late, t, engine);
+    assert (isequal (size (first.flat_values{end, 2}), [1 1]) && ! info.reused_export);
+    [unused, info] = ob_accelerate (late, t, engine);
+    assert (info.reused_export);
+    pause (1.1);   % a new modification time, so that Octave reloads the file
+    write_text (file, "function y = ob_test_engine_edited (u)\n  y = [u, 2 * u];\nendfunction\n");
+    rehash (); clear ob_test_engine_edited;
+    [second, info] = ob_accelerate (late, t, engine);
+    assert (! info.reused_export && isequal (size (second.flat_values{end, 2}), [1 2]));
+    [ok, detail] = ob_engine_compare (ob_accelerate (late, t, struct ('accelerate', true)), second);
+    assert (ok, 'edited Function: %s', detail);
+    [unused, info] = ob_accelerate (late, t, engine);
+    assert (info.reused_export);
+    shadowed = ob_example ();
+    shadowed.blocks(2) = B ('Function', [], 'tanh');
+    [builtin, info] = ob_accelerate (shadowed, t, engine);
+    assert (isempty (info.external_functions));
+    quiet = warning ('off', 'Octave:shadowed-function');
+    unwind_protect
+      write_text (fullfile (edited, 'tanh.m'), "function y = tanh (u)\n  y = 2 * u;\nendfunction\n");
+      rehash ();
+      [user, info] = ob_accelerate (shadowed, t, engine);
+      assert (! info.reused_export && isequal (info.external_functions, {'tanh'}));
+      assert (isequal (user.flat_values{end, 2}, 2));
+      [ok, detail] = ob_engine_compare (ob_accelerate (shadowed, t, struct ('accelerate', true)), user);
+      assert (ok, 'shadowed tanh: %s', detail);
+    unwind_protect_cleanup
+      delete (fullfile (edited, 'tanh.m'));
+      rehash (); clear tanh;
+      warning (quiet);
+    end_unwind_protect
+    [again, info] = ob_accelerate (shadowed, t, engine);
+    assert (info.reused_export && isempty (info.external_functions));
+    assert (ob_engine_compare ('same_bits', again, builtin));
+  unwind_protect_cleanup
+    rmpath (edited);
+    clear ob_test_engine_edited;
+    confirm = confirm_recursive_rmdir (false);
+    rmdir (edited, 's');
+    confirm_recursive_rmdir (confirm);
+  end_unwind_protect
+  % The same calls in the same order with the same inputs (bit for bit):
+  % the interpreted initialization, then every evaluation of the run.
+  logged.blocks = [B('Integrator', 1.5, 'x') B('Function', [], 'ob_test_engine_log') ...
+                   B('Gain', -0.5, 'Decay') B('Sum', [], 'Sum') B('Scope', [], 'Scope')];
+  logged.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 4 2; 4 1 1 1; 1 1 5 1];
+  for options = {rk4, struct('solver', 'ode45'), struct('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-12)}
+    calls = cell (1, 2);
+    modes = {true, 'engine'};
+    for m = 1:2
+      clear ob_accelerate ob_test_engine_log;   % no remembered program, no calls logged
+      ob_accelerate (logged, 0:0.5:6, setfield (options{1}, 'accelerate', modes{m}));
+      calls{m} = ob_test_engine_log ();
+    endfor
+    assert (numel (calls{1}) > 20 && isequal (typecast (calls{1}, 'uint64'), typecast (calls{2}, 'uint64')), ...
+            'call sequences differ (%s): %d and %d calls', options{1}.solver, numel (calls{1}), numel (calls{2}));
+  endfor
+  % A Function that keeps its matrix inputs (in a persistent) keeps their
+  % values: the host passes it copies Octave owns.  The kept matrix changes
+  % every call, so a buffer freed and reused could not pass for it.
+  kept.blocks = [B('Time', [], 'T') B('Gain', [1 -2; 3 pi], 'G') ...
+                 B('Function', [], 'ob_test_engine_keep') B('Scope', [], 'S')];
+  kept.edges = [1 1 2 1; 1 1 3 1; 2 1 3 2; 3 1 4 1];
+  ob_test_engine_keep ();
+  ob_accelerate (kept, t, engine);
+  ob_test_engine_keep ();
+  [unused, info] = ob_accelerate (kept, t, engine);
+  for k = 1:16, scrap = ones (2, 3) * k; endfor
+  held = ob_test_engine_keep ();
+  assert (info.reused_export && isequal (info.external_functions, {'ob_test_engine_keep'}) ...
+          && isempty (info.translated_functions));
+  assert (numel (held) >= 5);
+  assert (all (cellfun (@(v) isequal (typecast (v{2}(:), 'uint64'), typecast (v{1} * [1; 3; -2; pi], 'uint64')), held)));
+  printf ('Engine user Functions: ok (failure texts, edits, shadowing, call sequences, kept inputs)\n');
+endfunction
+
+function check_thread_probe (engine)
+  % The C library on Octave's thread (programs with user Functions) and on
+  % a worker thread created as the gateway's (per-model builds): the same
+  % bits for every function and input, the same rounding mode and MXCSR
+  % control bits; and the symmetry relations that the engine relies on
+  % (odd and even functions exactly so).
+  state = rand ('state');
+  rand ('state', 11);
+  x = [linspace(-20, 20, 40001), 10 .^ linspace(-300, 300, 20001), -(10 .^ linspace(-8, 8, 20001)), ...
+       2 * rand(1, 20000) - 1, 1400 * (rand (1, 10000) - 0.5), 0, -0, Inf, -Inf, NaN, realmin, -realmin, ...
+       realmin / 4, pi, -pi, 0.5, 1, -1, 2];
+  rand ('state', state);
+  s = feval (engine, 'probe', x);
+  assert (isequal (fieldnames (s)', {'main', 'worker', 'round_main', 'round_worker', 'control_main', ...
+                                     'control_worker'}));
+  assert (isequal (size (s.main), [17 numel(x)]) && isequal (size (s.worker), size (s.main)), 'no worker thread');
+  differ = any (typecast (s.main(:), 'uint64') != typecast (s.worker(:), 'uint64'));
+  assert (! differ, 'thread probe: the threads differ');
+  assert (s.round_main == s.round_worker, 'rounding modes %d and %d', s.round_main, s.round_worker);
+  assert (s.control_main == s.control_worker, 'MXCSR control bits %d and %d', s.control_main, s.control_worker);
+  % sin tan asin atan sinh tanh atan2(x, 0.7) odd; cos cosh pow(x, 10)
+  % hypot(x, 0.7) even (both NaN counts as equal).
+  negative = feval (engine, 'probe', -x).main;
+  same = @(a, b) (isnan (a) & isnan (b)) | reshape (typecast (a(:), 'uint64') == typecast (b(:), 'uint64'), size (a));
+  odd = [1 3 4 6 7 9 16]; even = [2 8 15 17];
+  assert (all (all (same (s.main(odd, :), -negative(odd, :)))), 'thread probe: an odd function is not');
+  assert (all (all (same (s.main(even, :), negative(even, :)))), 'thread probe: an even function is not');
+  for bad = {[1; 2], single([1 2]), [1 2] + 1i}
+    expect_error (@() feval (engine, 'probe', bad{1}), 'octave_blocks:accelerate', 'the probe needs a real double row');
+  endfor
+  expect_error (@() feval (engine, 'probes', 1), 'octave_blocks:accelerate', 'unknown engine entry');
+  printf ('Engine thread probe: ok (%d inputs, 17 functions, rounding %d, MXCSR control %d)\n', ...
+          numel (x), s.round_main, s.control_main);
 endfunction
 
 function check_probe (engine)
@@ -609,8 +807,12 @@ function check_validator (engine, mutations)
   assert (status == 0);
   bad = 'octave_blocks:accelerate_engine_program';
   for name = fieldnames (good)'
-    p = good; p.(name{1}) = double (p.(name{1}));
-    if (strcmp (class (good.(name{1})), 'double')), p.(name{1}) = int32 (p.(name{1})); endif
+    if (iscell (good.(name{1})))
+      p = good; p.(name{1}) = zeros (1, 0);
+    else
+      p = good; p.(name{1}) = double (p.(name{1}));
+      if (strcmp (class (good.(name{1})), 'double')), p.(name{1}) = int32 (p.(name{1})); endif
+    endif
     invalid (engine, p, t, bad, ['class of ' name{1}]);
     p = rmfield (good, name{1});
     invalid (engine, p, t, bad, ['missing ' name{1}]);
@@ -657,6 +859,10 @@ function check_validator (engine, mutations)
     [unused, unused_ticks, status] = feval (engine, programs{end}, c.t);
     assert (status == 0, '%s: status %d', name{1}, status);
   endfor
+  % A program with user Functions (E_EXTERNAL).
+  programs{end+1} = function_program ('external_matrix_pair');
+  [unused, unused_ticks, status] = feval (engine, programs{end}, 0:0.1:1, @ob_accelerate_call);
+  assert (status == 0, 'external_matrix_pair: status %d', status);
   % Op-specific corruptions of every record: {row, value} pairs (rows are
   % the record fields, 1-based: opcode, dst, count, ...).
   checked = [];
@@ -685,6 +891,8 @@ function check_validator (engine, mutations)
           edits = {{4, -1}, {4, sum(g.inputs(4, :)) - g.ops(3, k) + 1}, {5, 1}};
         case 16                                   % DELAY: outside the delays, width
           edits = {{4, -1}, {4, columns(g.delays)}, {3, g.ops(3, k) + 1}, {5, 1}};
+        case 17                                   % EXTERNAL: outside the table, size
+          edits = {{4, -1}, {4, columns(g.ext)}, {3, g.ops(3, k) + 1}, {5, 1}};
         otherwise
           continue;
       endswitch
@@ -696,8 +904,8 @@ function check_validator (engine, mutations)
       endfor
     endfor
   endfor
-  assert (isequal (checked(:)', 6:16), 'op-specific corruptions missed opcodes %s', ...
-          mat2str (setdiff (6:16, checked)));
+  assert (isequal (checked(:)', 6:17), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff (6:17, checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
   p = good; p.cont(:, end+1) = p.cont(:, 1); invalid (engine, p, t, bad, 'cont overlap');
@@ -720,14 +928,16 @@ function check_validator (engine, mutations)
     for k = 1:mutations
       p = programs{randi (numel (programs))};
       fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets', 'inputs', ...
-                'delays'};
+                'delays', 'ext', 'ext_args'};
       name = fields{randi (numel (fields))};
       if (isempty (p.(name))), continue; endif
       index = randi (numel (p.(name)));
       choices = [double(p.(name)(index)) + [-1 1 -2 2] 0 -1 2^31-1 -2^31 randi(64)];
       p.(name)(index) = int32 (choices(randi (numel (choices))));
       try
-        [unused, unused_ticks, status] = feval (engine, p, 0:0.25:1);
+        arguments = {p, 0:0.25:1};
+        if (! isempty (p.ext)), arguments{3} = @ob_accelerate_call; endif
+        [unused, unused_ticks, status] = feval (engine, arguments{:});
         accepted += 1;
       catch err
         assert (strcmp (err.identifier, bad), 'mutation %d: %s: %s', k, err.identifier, err.message);
@@ -738,6 +948,81 @@ function check_validator (engine, mutations)
   end_unwind_protect
   printf ('Engine validator: ok (%d random mutations, %d still valid programs ran)\n', mutations, accepted);
   check_validator_stage2 (engine, plan);
+  check_validator_ext (engine);
+endfunction
+
+function code = function_program (name)
+  % The program of a 'functions' case, as run_engine builds it.
+  cases = ob_engine_cases ('functions');
+  c = cases(strcmp ({cases.name}, name));
+  options = ob_solver_options (c.options);
+  [plan, compiled] = ob_accelerate_plan (c.model, options, ob_accelerate_translations (c.model, options));
+  code = ob_engine_build (c.model, compiled, plan, options, c.t);
+endfunction
+
+function check_validator_ext (engine)
+  % Stage 2 D: the ext, ext_args and names tables, the E_EXTERNAL record
+  % and the call helper argument.  external_matrix_pair has one Function
+  % (block 3) of the time and a 2x2 constant, with a 2x2 output.
+  m = function_program ('external_matrix_pair');
+  t = 0:0.1:1;
+  helper = @ob_accelerate_call;
+  [unused, unused_ticks, status] = feval (engine, m, t, helper);
+  assert (status == 0);
+  assert (isequal (m.ext, int32 ([2; 2; 2; 2])) && isequal (m.ext_args(2:3, :), int32 ([1 2; 1 2])) ...
+          && isequal (m.names, {'ob_test_engine_affine'}), 'external_matrix_pair tables');
+  V = double (m.header(3)); N = double (m.header(5));
+  k = find (m.ops(1, :) == 17);
+  assert (numel (k) == 1);
+  checks = {};
+  p = m; p.ext = p.ext(1:3, :); checks(end+1, :) = {p, 'field ext must have 4 rows'};
+  p = m; p.ext = double (p.ext); checks(end+1, :) = {p, 'field ext must be a real full int32 matrix'};
+  p = m; p.ext_args = p.ext_args(1:2, :); checks(end+1, :) = {p, 'field ext_args must have 3 rows'};
+  checks(end+1, :) = {rmfield(m, 'names'), 'field names is missing'};
+  p = m; p.names = 'ob_test_engine_affine'; checks(end+1, :) = {p, 'field names must be a cell array of function names'};
+  p = m; p.names = {}; checks(end+1, :) = {p, 'names needs one function name per ext entry'};
+  p = m; p.names = {'a', 'b'}; checks(end+1, :) = {p, 'names needs one function name per ext entry'};
+  for value = {'1abc', 'a-b', '', 'a b', repmat('a', 1, 64), 1, ['ab'; 'cd'], "ok\n", '_a'}
+    p = m; p.names = value(1); checks(end+1, :) = {p, 'names entry 1: not a valid function name'};
+  endfor
+  for value = {-1, N}
+    p = m; p.ext(1) = value{1}; checks(end+1, :) = {p, 'ext entry 1: block outside the blocks'};
+  endfor
+  for value = {0, 65, -1}
+    p = m; p.ext(2) = value{1}; checks(end+1, :) = {p, 'ext entry 1: arity outside 1..64'};
+  endfor
+  for row = [3 4]
+    p = m; p.ext(row) = -1; checks(end+1, :) = {p, 'ext entry 1: output shape must be nonnegative'};
+  endfor
+  p = m; p.ext(2) = 1; checks(end+1, :) = {p, 'ext_args needs one column per argument'};
+  p = m; p.ext_args(:, end+1) = p.ext_args(:, 1); checks(end+1, :) = {p, 'ext_args needs one column per argument'};
+  p = m; p.ext_args(2, 1) = -1; checks(end+1, :) = {p, 'ext_args entry 1: argument shape must be nonnegative'};
+  for value = {V, -1, V - 3}
+    p = m; p.ext_args(1, 2) = value{1}; checks(end+1, :) = {p, 'ext_args entry 2: argument outside the values'};
+  endfor
+  at = @(text) sprintf ('op entry %d: %s', k, text);
+  for value = {1, -1}
+    p = m; p.ops(4, k) = value{1}; checks(end+1, :) = {p, at('user Function outside the ext table')};
+  endfor
+  p = m; p.ext(3) = 1; checks(end+1, :) = {p, at('count must be the Function''s output size')};
+  p = m; p.ops(5, k) = 1; checks(end+1, :) = {p, at('unused field is not 0')};
+  % An argument that is the record's own output (written after it).
+  p = m; p.ext_args(1, 2) = p.ops(2, k); checks(end+1, :) = {p, at('reads a value before it is computed')};
+  for q = 1:rows (checks)
+    invalid_text (engine, checks{q, 1}, t, checks{q, 2});
+  endfor
+  % The helper comes exactly with user Functions, as a function handle.
+  [flat, signal_map, paths] = ob_compile_model (ob_oscillator ());
+  plain = ob_engine_program (ob_oscillator (), compiled_of (flat, signal_map, paths), ...
+                             struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}), ob_solver_options ());
+  expect_error (@() feval (engine, m, t), 'octave_blocks:accelerate', ...
+                'a program with user Functions needs the call helper');
+  expect_error (@() feval (engine, plain, t, helper), 'octave_blocks:accelerate', ...
+                'a program without user Functions takes no call helper');
+  expect_error (@() feval (engine, m, t, 'ob_accelerate_call'), 'octave_blocks:accelerate', ...
+                'the call helper must be a function handle');
+  expect_error (@() feval (engine, m, t, helper, 1), 'octave_blocks:accelerate', 'expected a program');
+  printf ('Engine validator (user Functions): ok (%d checks)\n', rows (checks) + 4);
 endfunction
 
 function check_validator_stage2 (engine, plan)
@@ -1189,11 +1474,21 @@ function check_drift ()
   launch = regexp (gateway, '(?s)static int ob_accel_launch\(ob_accel_job \*job\) \{\n.*?\n\}\n', 'match', 'once');
   if (isempty (win32) || isempty (strfind (source, win32))), changed{end+1} = 'gateway Win32 declarations'; endif
   if (isempty (launch) || isempty (strfind (source, launch))), changed{end+1} = 'gateway launch code'; endif
+  % The gateway's host side of ob_external_call (ob_accel_host,
+  % ob_accel_serve, ob_external_call, ob_accel_launch with calls), which
+  % the engine's user Function host ports with only its table
+  % substitutions.
+  external = regexp (ob_accelerate_gateway (true, false), ...
+                     '(?s)typedef struct \{\n  const mxArray \*helper;.*?(?=void mexFunction\()', 'match', 'once');
+  digest = hash ('sha1', external);
+  if (isempty (external) || ! strcmp (digest, 'f38bdfc93918bd33bf24d1c612053429725caf64'))
+    changed{end+1} = sprintf ('gateway external_lines (now %s)', digest);
+  endif
   if (! isempty (changed))
     error ('test_ob_engine: emitter sections changed; re-port them in ob_engine_source.m:\n  %s', ...
            strjoin (changed, "\n  "));
   endif
-  printf ('Engine drift gate: ok (%d sections)\n', numel (fieldnames (recorded)) + 2);
+  printf ('Engine drift gate: ok (%d sections)\n', numel (fieldnames (recorded)) + 3);
 endfunction
 
 function sections = drift_sections ()
@@ -1320,7 +1615,8 @@ endfunction
 function report_timing ()
   % First call with the engine built (session memo cleared) and warm call.
   bench = ob_benchmark_models ();
-  for name = {'oscillator_rk4', 'oscillator_ode45', 'linear10_rk4', 'dde_rk4', 'dde_ode45'}
+  for name = {'oscillator_rk4', 'oscillator_ode45', 'linear10_rk4', 'dde_rk4', 'dde_ode45', 'mackey_rk4', ...
+              'mackey_ode45'}
     c = bench(strcmp ({bench.name}, name{1}));
     options = c.options; options.accelerate = 'engine';
     clear ob_accelerate;

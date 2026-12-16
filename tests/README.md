@@ -44,12 +44,23 @@ direct builds and with `"mkoctfile"`) checks `accelerate = 'engine'`
 against `accelerate = true` on the case corpus of `ob_engine_cases`
 (core cases, the Stage-2 clock, discrete, Limited Integrator, root
 input and Transport Delay cases (including `OB_INPUT_ERROR`,
-`OB_DELAY_SEGMENTS` and history size-limit parity cases),
-benchmark models, examples, every saved fixture, the
+`OB_DELAY_SEGMENTS` and history size-limit parity cases), user Functions
+(scalar, matrix and two-input, in Transport Delay and Limited Integrator
+reset models, and the parity of a failing, growing, complex, nonfinite or
+single Function; the functions are written to a temporary folder on the
+path), benchmark models, examples, every saved fixture, the
 constant-libm probes and seeded random models): every accepted case must be
 bit-identical, every refused case must give the recorded reason, and both
 modes must fail alike where they fail. Hand-built refusals must give
-their exact message. It also checks the engine cache and compiler record
+their exact message, and so must user Function failures; a remembered
+program must be rebuilt after a Function's output shape changes, a
+shadowed builtin must change the key, the calls to a logging Function
+must be the same in both modes (inputs bit for bit), and a Function may
+keep its inputs. The thread probe (the engine's `'probe'` entry) requires
+the C library on Octave's thread and on a worker thread created as the
+gateway's to give the same bits for 17 functions on more than 1e5 inputs,
+with the same rounding mode and MXCSR control bits, and the odd and even
+symmetries of those functions to hold. It also checks the engine cache and compiler record
 (including a second Octave process, which must reuse the engine and the
 record and whose path must stay unchanged; its engine lookup times are
 reported, and asserted (under 0.05 s once its functions are parsed) only

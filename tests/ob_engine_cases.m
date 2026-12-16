@@ -8,15 +8,24 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   %        'stage2' (clocks, Unit Delay, Discrete Integrator, Rate Transition
   %        and Limited Integrator models of Stage 2, root input tables, and
   %        Transport Delays with their capacity reruns and limits),
+  %        'functions' (user Functions of Stage 2 increment D, with their
+  %        error parity: the ob_test_engine_* functions must be on the path),
   %        'random' (count seeded random flat models), 'probe'
   %        (constant-libm patterns) or 'all' (everything but 'random' and
   %        'probe')
   %
+  %   files = ob_engine_cases ('function_files')
+  %
+  % returns the texts of the ob_test_engine_* user Functions by name (a
+  % struct); test_ob_engine writes them to a temporary folder on the path.
+  %
   % Each case has name, model, t, options and expect: 'accept' (the engine
-  % runs it, bit-identical to accelerate = true), 'R1'..'R10' (refused by
-  % the engine with that reason, see doc/CODEGEN.md; R5, R6 and R7 are
+  % runs it, bit-identical to accelerate = true), 'R1'..'R11' (refused by
+  % the engine with that reason, see doc/CODEGEN.md; R3, R5, R6 and R7 are
   % retired and no longer occur), 'true' (refused with
-  % accelerate = true's own message: the shared front end or require_subset)
+  % accelerate = true's own message: the shared front end, ob_accelerate_plan,
+  % or a user Function's value: another class at t(1), or another class or
+  % shape, or a nonfinite value, later)
   % or 'runtime' (both modes fail at run time with the same message); a
   % saved fixture without a recorded verdict has 'unrecorded' (a failure).
   % Needs ob_setup ('tests') and tests/benchmarks on the path.
@@ -26,9 +35,12 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
     case 'examples', cases = example_cases ();
     case 'fixtures', cases = fixture_cases ();
     case 'stage2', cases = stage2_cases ();
+    case 'functions', cases = function_cases ();
+    case 'function_files', cases = function_files ();
     case 'random', cases = random_cases (count, seed);
     case 'probe', cases = probe_cases ();
-    case 'all', cases = [benchmark_cases() core_cases() stage2_cases() example_cases() fixture_cases()];
+    case 'all', cases = [benchmark_cases() core_cases() stage2_cases() function_cases() example_cases() ...
+                         fixture_cases()];
     otherwise, error ('ob_engine_cases: unknown group %s', group);
   endswitch
 endfunction
@@ -43,11 +55,12 @@ endfunction
 
 function cases = benchmark_cases ()
   % ob_benchmark_models with the engine verdicts (Transport Delay accepted
-  % from Stage 2 increment C; user Functions R3 until increment D), and the
-  % dde and mackey models also with translate_functions = true.
+  % from Stage 2 increment C, user Functions from increment D), and the dde
+  % and mackey models also with translate_functions = true (a translated
+  % Function is R11 for now).
   verdicts = struct ('oscillator_rk4', 'accept', 'oscillator_ode45', 'accept', ...
                      'linear10_rk4', 'accept', 'dde_rk4', 'accept', 'dde_ode45', 'accept', ...
-                     'mackey_rk4', 'R3', 'mackey_ode45', 'R3', 'control_zc_ode45', 'R1', ...
+                     'mackey_rk4', 'accept', 'mackey_ode45', 'accept', 'control_zc_ode45', 'R1', ...
                      'conditional_rk4', 'R1');
   cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
   for c = ob_benchmark_models ()
@@ -55,7 +68,9 @@ function cases = benchmark_cases ()
     if (strncmp (c.name, 'dde_', 4) || strncmp (c.name, 'mackey_', 7))
       % The same model with translate_functions = true (Stage 2 targets).
       options = c.options; options.translate_functions = true;
-      cases(end+1) = entry ([c.name '_translate'], c.model, c.t, options, verdicts.(c.name));
+      verdict = verdicts.(c.name);
+      if (strncmp (c.name, 'mackey_', 7)), verdict = 'R11'; endif
+      cases(end+1) = entry ([c.name '_translate'], c.model, c.t, options, verdict);
     endif
   endfor
 endfunction
@@ -119,9 +134,10 @@ function cases = core_cases ()
   cases(end+1) = entry ('refuse_typed', ob_example (), 0:0.1:1, ...
                         struct ('solver', 'rk4', 'zero_crossings', true), 'R1');
   cases(end+1) = entry ('refuse_ode15s', ob_oscillator (), 0:0.1:1, struct ('solver', 'ode15s'), 'R2');
+  % A user Function (R3 is retired: Stage 2 increment D).
   user = ob_example ();
   user.blocks(2) = B ('Function', [], 'ob_demo_function');
-  cases(end+1) = entry ('refuse_user_function', user, 0:0.1:1, rk4, 'R3');
+  cases(end+1) = entry ('user_function', user, 0:0.1:1, rk4, 'accept');
   % A Transport Delay beside the oscillator (Stage 2 increment C; R4 for
   % this block is retired).
   delay = ob_oscillator ();
@@ -141,6 +157,88 @@ function cases = core_cases ()
   cases(end+1) = entry ('true_arity', bad, 0:0.1:1, rk4, 'true');
   cases(end+1) = entry ('true_tolerance', ob_oscillator (), 0:0.1:1, ...
                         struct ('solver', 'ode45', 'reltol', single (1e-6)), 'true');
+endfunction
+
+function cases = function_cases ()
+  % Stage 2 increment D: user Functions (Function blocks without a C
+  % mapping, called through the engine's host on Octave's thread), scalar
+  % and matrix, one and two inputs, under rk4 and ode45, inside Transport
+  % Delay and Limited Integrator reset models; and the error parity of a
+  % Function that fails, changes its class or shape, returns a nonfinite
+  % value, or starts with another class.  test_ob_accelerate's models
+  % (external_*) are repeated here.
+  cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
+  rk4 = struct ('solver', 'rk4');
+  ode45 = struct ('solver', 'ode45');
+  term.blocks = [B('Integrator', 0.5, 'x') B('Function', [], 'ob_bench_mackey_term') ...
+                 B('Gain', -0.1, 'Decay') B('Sum', [], 'Sum') B('Scope', [], 'Scope')];
+  term.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 4 2; 4 1 1 1; 1 1 5 1];
+  cases(end+1) = entry ('external_scalar', term, 0:0.5:20, rk4, 'accept');
+  cases(end+1) = entry ('external_scalar_ode45', term, 0:0.5:20, ode45, 'accept');
+  pair.blocks = [B('Time', [], 'T') B('Constant', [1 2; 3 4], 'C') B('Function', [], 'ob_test_engine_affine') ...
+                 B('Integrator', zeros (2), 'I') B('Scope', [], 'S')];
+  pair.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1; 4 1 5 1];
+  cases(end+1) = entry ('external_matrix_pair', pair, 0:0.1:1, rk4, 'accept');
+  cases(end+1) = entry ('external_matrix_pair_ode45', pair, 0:0.1:1, ode45, 'accept');
+  % A 30x30 signal: the per-model gateway runs this one on its worker
+  % thread and posts each call to Octave's thread; the engine runs every
+  % program with user Functions on Octave's thread.
+  large.blocks = [B('Constant', reshape (1:900, 30, 30) / 900, 'C') B('Function', [], 'ob_test_engine_double') ...
+                  B('Integrator', zeros (30), 'I') B('Scope', [], 'S')];
+  large.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1];
+  cases(end+1) = entry ('external_worker_thread', large, 0:0.25:1, rk4, 'accept');
+  % A Function of time into a Transport Delay, and one of the state.
+  delayed.blocks = [B('Time', [], 't') B('Function', [], 'ob_test_engine_wave') ...
+                    B('Transport Delay', [0.3 0.1], 'z') B('Integrator', 0, 'x') ...
+                    B('Function', [], 'ob_test_engine_double') B('Scope', [], 'y') B('Scope', [], 'y2')];
+  delayed.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 4 1 5 1; 3 1 6 1; 5 1 7 1];
+  cases(end+1) = entry ('function_delay_rk4', delayed, 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('function_delay_ode45', delayed, 0:0.1:3, ode45, 'accept');
+  % A Limited Integrator whose input is a Function of its state and whose
+  % reset is a Function of time (ob_demo_function, a damped sine).
+  reset.blocks = [B('Limited Integrator', struct ('initial', 0.25, 'lower', 0, 'upper', 0.9, ...
+                                                  'reset', 'either'), 'Limited') ...
+                  B('Function', [], 'ob_test_engine_decay') B('Time', [], 't') ...
+                  B('Function', [], 'ob_demo_function') B('Scope', [], 'Scope')];
+  reset.edges = [1 1 2 1; 2 1 1 1; 3 1 4 1; 4 1 1 2; 1 1 5 1];
+  cases(end+1) = entry ('function_reset_rk4', reset, 0:0.1:8, rk4, 'accept');
+  cases(end+1) = entry ('function_reset_ode45', reset, 0:0.1:8, ode45, 'accept');
+  % Error parity (test_ob_accelerate's late Functions of time): an error
+  % in the function is a run-time error; another class or shape, or a
+  % nonfinite value, later is unsupported, and another class at t(1) is
+  % refused before the run, in both modes with the same message.
+  late = ob_example ();
+  late.blocks(2) = B ('Function', [], 'ob_test_engine_fail');
+  cases(end+1) = entry ('function_fail_rk4', late, 0:0.25:1, rk4, 'runtime');
+  cases(end+1) = entry ('function_fail_ode45', late, 0:0.25:1, ode45, 'runtime');
+  for name = {'grow', 'complex', 'nan', 'single'}
+    late.blocks(2).name = ['ob_test_engine_' name{1}];
+    cases(end+1) = entry (['function_' name{1}], late, 0:0.25:1, rk4, 'true');
+  endfor
+endfunction
+
+function files = function_files ()
+  % The user Functions of function_cases and test_ob_engine's checks.
+  files = struct ( ...
+    'ob_test_engine_double', 'y = 2 * u;', ...
+    'ob_test_engine_affine', 'y = a .* b + [1 2; 3 4];', ...
+    'ob_test_engine_wave', 'y = sin (3 * u) + u / 4;', ...
+    'ob_test_engine_decay', 'y = 1 - 2 * u;', ...
+    'ob_test_engine_fail', ['if (u > 0.5), error (''ob_test_engine_fail: input %g is too large'', u); endif' ...
+                            "\n  y = 2 * u;"], ...
+    'ob_test_engine_grow', 'if (u > 0.5), y = [u u]; else y = u; endif', ...
+    'ob_test_engine_complex', 'y = sqrt (0.5 - u);', ...
+    'ob_test_engine_single', 'y = single (u);', ...
+    'ob_test_engine_nan', 'y = u; if (u > 0.5), y = NaN; endif', ...
+    'ob_test_engine_keep', ["persistent kept\n  if (nargin == 0), y = kept; kept = {}; return; endif\n" ...
+                            "  kept{end+1} = {a, b};\n  y = a .* b;"], ...
+    'ob_test_engine_log', ["persistent calls\n  if (nargin == 0), y = calls; calls = zeros (0, 1); return; endif\n" ...
+                           "  calls(end+1, 1) = u;\n  y = u - u ^ 3 / 3;"]);
+  for name = fieldnames (files)'
+    inputs = 'u';
+    if (any (strcmp (name{1}, {'ob_test_engine_affine', 'ob_test_engine_keep'}))), inputs = 'a, b'; endif
+    files.(name{1}) = sprintf ("function y = %s (%s)\n  %s\nendfunction\n", name{1}, inputs, files.(name{1}));
+  endfor
 endfunction
 
 function cases = stage2_cases ()
@@ -1063,7 +1161,7 @@ function cases = example_cases ()
     'ob_enabled_continuous_example', {{'R1', 'R1'}}, ...
     'ob_enabled_multirate_example', {{'R1', 'R1'}}, ...
     'ob_example', {{'accept', 'accept'}}, ...
-    'ob_function_example', {{'R3', 'R3'}}, ...
+    'ob_function_example', {{'accept', 'accept'}}, ...
     'ob_gated_outputs_example', {{'R1', 'R1'}}, ...
     'ob_input_example', {{'accept', 'accept'}}, ...
     'ob_linear_system_example', {{'accept', 'accept'}}, ...

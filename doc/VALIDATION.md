@@ -8,6 +8,45 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 2 increment D — 2026-12-16
+
+Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave
+11.3.0, GCC 15.2.0, on `perf/sl-16` (development, not a gate). The
+engine now runs user Functions (Function blocks without a C mapping;
+program `ext`, `ext_args` and `names`, opcode 17): Octave evaluates them
+through a port of the gateway's host (`ob_accel_serve`), on Octave's
+thread under the trap flag, with the output shapes of the interpreted
+initialization; programs without user Functions keep the worker thread.
+A Function that `translate_functions` would compile to C is refused
+(R11) for now, and R3 is retired. `ob_accelerate`'s front end moved
+verbatim into private files (`ob_accelerate_plan`,
+`ob_accelerate_translations`, `ob_accelerate_statics`,
+`ob_accelerate_shapes`) shared by both modes, and `ob_engine_build`
+builds the engine's program. `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 411 cases, 287 bit-identical to
+`accelerate = true` (the Mackey-Glass benchmarks, `ob_function_example`
+and 10 new user Function cases: scalar, matrix, two-input and 30x30
+Functions, in Transport Delay and Limited Integrator reset models, under
+rk4 and ode45), 103 refused with their recorded reason (the Mackey-Glass
+models with `translate_functions` now R11) and 30 failing alike in both
+modes, among them a failing Function (`OB_EXTERNAL_ERROR`) under both
+solvers, a Function that grows, turns complex or nonfinite later, and one
+that starts as single, each also with its exact message; opcodes 1 to 17
+were covered. A remembered program was rebuilt after an edit changed a
+Function's output shape, a user `tanh` shadowing the builtin changed the
+key, the calls of a logging Function were the same in both modes (inputs
+bit for bit, under rk4 and two ode45 settings), and a Function kept its
+matrix inputs intact. The thread probe gave identical bits for 17 C
+library functions on 110017 inputs on Octave's thread and on a worker
+thread, the same rounding mode (0) and MXCSR control bits (0x1F80), and
+exact odd and even symmetries, on all three machines. The validator
+rejected 38 targeted user Function corruptions and helper misuses with
+their own messages. The same counts held on the laptop, the desktop and
+Linux. On the desktop `test_ob_accelerate`,
+`test_ob_accelerate_translate`, `test_ob_error_identifiers`,
+`test_ob_docs` and `test_ob_help_text` passed, and the Linux accelerator
+stage passed (461 s).
+
 ## Precompiled engine, Stage 2 increment C — 2026-12-16
 
 Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave

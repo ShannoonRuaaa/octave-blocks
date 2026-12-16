@@ -6,23 +6,31 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % model     the model passed to ob_accelerate (unused beyond the plan; kept
   %           for symmetry with generate)
   % compiled  struct (flat, signal_map, paths) from ob_compile_model
-  % plan      ob_accelerate's require_subset plan (exporter, ids, ...)
+  % plan      ob_accelerate_plan's plan (exporter, ids, names, translations)
   % options   normalized solver options
   % build     optional struct: t (output times), scale (Transport Delay
   %           capacity scale, default 1), external_shapes (struct array
-  %           id/shape of user Functions) and libm_rule (default true;
+  %           id/shape of the plan's user Functions, from ob_accelerate_shapes;
+  %           required when plan.ids is not empty) and libm_rule (default true;
   %           test-only false disables the constant-libm refusal R9)
   %
   % code is the MEX input described in ob_engine_source (program format 2:
   % header, ops, pool, init, cont, steps, ode, clocks, clock_times, close,
-  % inherited, holds, resets, inputs, delays, delay_time, delay_shortest);
+  % inherited, holds, resets, inputs, delays, delay_time, delay_shortest,
+  % ext, ext_args, names);
   % generated holds the shapes, offsets and sample times that ob_accelerate's
   % result assembly needs (the same fields as the per-model export's);
   % summary lists the opcodes and function ids used (coverage tests); meta
   % holds delay_capacity (the Transport Delay history capacities, as the
   % per-model ob_delay_capacity table; empty without delays) and
   % delay_shortest (the shortest delay, empty without delays), calls (plan
-  % ids and names), translated and fold_blocks (empty).  The capacities are
+  % ids and names: the host order of the user Functions), translated (the
+  % ids of the blocks translate_functions computes in C; always empty, since
+  % such a block is refused for now) and fold_blocks (empty).  User Functions
+  % (plan.ids, Function blocks without a C mapping) are evaluated by Octave
+  % through the engine's host call (E_EXTERNAL records, the ext, ext_args
+  % and names tables), with the output shapes of build.external_shapes, as
+  % ob_codegen's external_shapes.  The capacities are
   % ob_codegen delay_info's for record times build.t and capacity scale
   % build.scale; histories over 2^28 bytes raise ob_codegen:CapacityExceeded
   % with ob_codegen's message (ob_accelerate words it as for accelerate =
@@ -71,8 +79,9 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % after the last one (or 0 under zero_after) and at every zoh hold; and so
   % are Transport Delay outputs: the static initial output while the
   % history is empty or before start + T.
-  % Only Time and what depends on it on every path is D: the output times
-  % are a run-time argument of the per-model MEX file.  sqrt, fabs, floor,
+  % Only Time, user Function outputs (computed by Octave at run time) and
+  % what depends on them on every path is D: the output times are a
+  % run-time argument of the per-model MEX file.  sqrt, fabs, floor,
   % ceil, round, sign, negation, the arithmetic operators, min, max, sum
   % and vec are exact, so folding them cannot change a result.
   build = build_options (build);
@@ -84,11 +93,6 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   endif
   if (strcmp (options.solver, 'ode15s'))
     refuse ('solver ode15s is not supported (rk4 and ode45 only)');
-  endif
-  if (! isempty (plan.ids))
-    id = plan.ids(1);
-    refuse ('Function ''%s'' (block %s) has no C mapping; user Functions are not supported yet', ...
-            plan.names{1}, location (paths, id));
   endif
   [order, edges, stateful] = ob_execution_order (flat);
   types = {flat.blocks.type};
@@ -121,7 +125,30 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
             types{outside});
   endif
   sources = ob_c_adjacency (n, edges);
-  [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources);
+  % User Functions (ob_codegen build_externals): the host evaluates the
+  % plan's Function blocks without a C mapping, in plan order, with the
+  % output shapes of the interpreted initialization.
+  external = struct ('ids', zeros (1, 0), 'shapes', {{}});
+  for item = reshape (build.external_shapes, 1, [])
+    external.ids(end+1) = item.id;
+    external.shapes{end+1} = double (item.shape);
+  endfor
+  [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources, external);
+  % translate_functions (ob_codegen split_translations): a candidate is
+  % computed in C only when its output and every input are 1x1; any other
+  % keeps the host call.
+  translated = zeros (1, 0); translated_text = {};
+  candidates = struct ('id', {}, 'expression', {});
+  if (isfield (plan, 'translations')), candidates = plan.translations; endif
+  for item = reshape (candidates, 1, [])
+    host = find (external.ids == item.id, 1);
+    if (isempty (host) || ! isequal (external.shapes{host}, [1 1]) ...
+        || ! all (cellfun (@(shape) isequal (shape, [1 1]), shapes(sources{item.id}))))
+      continue;
+    endif
+    translated(end+1) = item.id;
+    translated_text{end+1} = item.expression;
+  endfor
   % ob_codegen: Rate Transitions hold a state; a Transport Delay would not.
   stateful |= strcmp (types, 'Rate Transition');
   stateful(strcmp (types, 'Transport Delay')) = false;
@@ -244,7 +271,20 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
           cls(id) = P; origin(id) = first_constant (src([1 3]));
         endif
       case 'Function'
-        function_record ();
+        host = find (external.ids == id, 1);
+        slot = find (translated == id, 1);
+        if (! isempty (slot))
+          % translate_functions: not in the engine yet (R11).
+          refuse ('Function ''%s'' (block %s) was translated to the C expression %s, which the engine does not implement', ...
+                  block.name, location (paths, id), translated_text{slot});
+        elseif (! isempty (host))
+          % A user Function: the host calls the Octave function (D: its
+          % value is computed at run time on every path).
+          ops(:, k) = record (17, o, count, host - 1);
+          cls(id) = D;
+        else
+          function_record ();
+        endif
     endswitch
   endfor
   % Initial states (ob_model_init_inputs: memcpy from p<id>, stateful id order).
@@ -335,6 +375,20 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     sample_offset += capacity(k);
     value_offset += capacity(k) * sizes(id);
   endfor
+  % User Functions (ob_codegen external_declarations, host order = plan
+  % order): {block arity rows cols} with the output shape, each argument's
+  % {value offset rows cols} (the block's sources in port order), and the
+  % function names.
+  ext = zeros (4, 0); ext_args = zeros (3, 0); ext_names = cell (1, 0);
+  for k = 1:numel (external.ids)
+    id = external.ids(k);
+    src = reshape (sources{id}, 1, []);
+    ext(:, end+1) = [id - 1; numel(src); external.shapes{k}(1); external.shapes{k}(2)];
+    for s = src
+      ext_args(:, end+1) = [offsets(s); shapes{s}(1); shapes{s}(2)];
+    endfor
+    ext_names{end+1} = flat.blocks(id).name;
+  endfor
   solver = double (strcmp (options.solver, 'ode45'));
   code = struct ('header', int32 ([2 solver value_count state_size n]), 'ops', int32 (ops), ...
                  'pool', double ([pool{1:pool_count}]), 'init', int32 (init), ...
@@ -344,14 +398,15 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
                  'close', double (bound), 'inherited', int32 (inherited), 'holds', int32 (holds), ...
                  'resets', int32 (resets), 'inputs', int32 (input_table), ...
                  'delays', int32 (delay_table), 'delay_time', double (delay_time), ...
-                 'delay_shortest', double (delay_shortest));
+                 'delay_shortest', double (delay_shortest), 'ext', int32 (ext), ...
+                 'ext_args', int32 (ext_args), 'names', {ext_names});
   if (isempty (code.pool)), code.pool = zeros (1, 0); endif
   generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
   summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
                     'binary', unique (binary_ids), 'reduce', unique (reduce_ids));
   meta = struct ('delay_capacity', capacity, 'delay_shortest', delay_shortest, ...
                  'calls', struct ('ids', plan.ids, 'names', {plan.names}), ...
-                 'translated', zeros (1, 0), 'fold_blocks', zeros (1, 0));
+                 'translated', translated, 'fold_blocks', zeros (1, 0));
 
   function offset = add_pool (values)
     % Pool offset of values (a row of doubles) appended to the pool.

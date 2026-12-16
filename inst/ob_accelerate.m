@@ -131,16 +131,21 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % result.solver_options.accelerate ('engine').  The engine covers flat
   % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
-  % Integrator, Limited Integrator, Unit Delay, Discrete Integrator, Rate
-  % Transition, Transport Delay, Scope, Inport and Outport blocks (virtual
-  % subsystems are flattened), with explicit or inherited sample times and
-  % root input tables (model.inputs).  Transport Delay histories are sized
+  % user Functions, Integrator, Limited Integrator, Unit Delay, Discrete
+  % Integrator, Rate Transition, Transport Delay, Scope, Inport and Outport
+  % blocks (virtual subsystems are flattened), with explicit or inherited
+  % sample times and root input tables (model.inputs).  User Functions are
+  % evaluated by Octave as above (output shapes from the initialized
+  % interpreted context, the same calls in the same order, the same errors,
+  % one rebuild of a remembered program after OB_EXTERNAL_SHAPE), on
+  % Octave's thread.  Transport Delay histories are sized
   % and enlarged after OB_DELAY_OVERFLOW exactly as above (retries is
   % honoured; only the program is rebuilt, never the engine), and
   % info.delay_capacity and info.capacity_retries are those of accelerate =
   % true.  Every model accelerate = true
   % refuses is refused too, with the same identifier; the engine also
-  % refuses other block types, ode15s, user Functions, models that need
+  % refuses other block types, ode15s, user Functions that
+  % translate_functions compiles to C (for now), models that need
   % the typed exporter, and models where a C library function (sin, exp,
   % power, ...) reads a value that is constant on some path of the
   % per-model C, a state-like output or a root input alone included
@@ -152,7 +157,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % run again with accelerate = 'auto'.  info then has the fields above
   % (mex: the engine name, source: its C file, cache_hit: the engine was
   % already built, reused_export: the program came from this session,
-  % exporter 'engine', compile_time: the engine lookup or build), followed
+  % exporter 'engine', compile_time: the engine lookup or build,
+  % external_functions and translated_functions as above), followed
   % by mode ('engine'), program_time (the program builds, 0 when reused)
   % and engine_compiler (the compiler identity in the engine key).
   if (nargin < 2)
@@ -190,8 +196,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % User Function files that translate_functions may compile to C (none
   % when the option is off), read again on every call: their paths, texts
   % and translations are part of the export key.
-  translations = function_translations (model, options);
-  fingerprint = export_fingerprint (model, options, t, cache, translations);
+  [translations, names] = ob_accelerate_translations (model, options);
+  fingerprint = export_fingerprint (model, options, t, cache, translations, names);
   entry = [];
   % known: the memo entry's binary was just found, so the first pass of the
   % loop below need not look it up again.
@@ -202,7 +208,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   if (isempty (entry))
-    plan = require_subset (model, options, translations);
+    plan = ob_accelerate_plan (model, options, translations);
     entry = generate (model, options, t, cache, 1, plan, []);
   else
     info.reused_export = true;
@@ -264,7 +270,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       recent(strcmp (recent, fingerprint)) = [];
       clock = tic ();
       entry = generate (model, options, t, cache, entry.capacity_scale, ...
-                        require_subset (model, options, translations), []);
+                        ob_accelerate_plan (model, options, translations), []);
       info.reused_export = false;
       info.generate_time += toc (clock);
       continue;
@@ -301,7 +307,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
 
   clock = tic ();
   if (isempty (entry.statics))
-    entry.statics = statics_of (model, t, options);
+    entry.statics = ob_accelerate_statics (model, t, options);
   endif
   if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
     % Remember this (possibly enlarged) build for repeated calls.
@@ -326,10 +332,17 @@ function [result, info] = run_engine (model, t, options, retries)
   % result exactly as the per-model path does.  Programs are remembered by
   % the per-model export fingerprint (same inputs, accelerate = true), in a
   % memo of their own with the same 64-entry least-recently-used limit.
-  % OB_DELAY_OVERFLOW rebuilds only the program, with doubled Transport
-  % Delay capacities, up to retries times and the export size limit, as
-  % accelerate = true regenerates its source (the engine is never rebuilt);
-  % the enlarged program is remembered.
+  % The front end (ob_accelerate_plan, and with user Functions the
+  % interpreted initialization and the check of their output shapes) is
+  % the per-model path's.  OB_DELAY_OVERFLOW rebuilds only the program, with
+  % doubled Transport Delay capacities, up to retries times and the export
+  % size limit, as accelerate = true regenerates its source (the engine is
+  % never rebuilt); the enlarged program is remembered.  OB_EXTERNAL_SHAPE
+  % with a remembered program rebuilds it once from a fresh initialization
+  % (a user Function may have been edited), as accelerate = true does.  A
+  % program with user Functions gets the private helper ob_accelerate_call,
+  % which the engine calls for the copies of matrix inputs and for the
+  % message of a failed call.
   persistent memo recent
   if (isempty (memo)), memo = containers.Map (); recent = {}; endif
   cache = cache_directory ();
@@ -340,16 +353,16 @@ function [result, info] = run_engine (model, t, options, retries)
                  'compiler', '', 'compiler_note', '', 'mode', 'engine', 'program_time', 0, ...
                  'engine_compiler', '');
   clock = tic ();
-  translations = function_translations (model, options);
-  fingerprint = export_fingerprint (model, options, t, cache, translations);
+  [translations, names] = ob_accelerate_translations (model, options);
+  fingerprint = export_fingerprint (model, options, t, cache, translations, names);
   if (isKey (memo, fingerprint))
     entry = memo(fingerprint);
     info.reused_export = true;
     recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   else
-    [plan, compiled] = require_subset (model, options, translations);
+    [plan, compiled] = ob_accelerate_plan (model, options, translations);
     program_clock = tic ();
-    entry = engine_entry (model, compiled, plan, options, t, 1);
+    entry = engine_entry (model, compiled, plan, options, t, 1, []);
     info.program_time = toc (program_clock);
   endif
   info.generate_time = toc (clock);
@@ -364,17 +377,24 @@ function [result, info] = run_engine (model, t, options, retries)
 
   while (true)
     info.delay_capacity = entry.meta.delay_capacity;
+    % The Function blocks Octave evaluates at every evaluation, and those
+    % compiled to C (translate_functions), in host order.
+    translated = ismember (entry.meta.calls.ids, entry.meta.translated);
+    info.external_functions = entry.meta.calls.names(! translated);
+    info.translated_functions = entry.meta.calls.names(translated);
+    inputs = {entry.code, t};
+    if (! isempty (entry.code.ext)), inputs{3} = @ob_accelerate_call; endif
     clock = tic ();
     try
       try
-        [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+        [values, ticks, status, failed, steps, message, call] = feval (engine.name, inputs{:});
       catch err
         if (! strcmp (err.identifier, 'Octave:undefined-function') ...
             || isempty (strfind (err.message, engine.name)))
           rethrow (err);
         endif
         rehash ();
-        [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+        [values, ticks, status, failed, steps, message, call] = feval (engine.name, inputs{:});
       end_try_catch
     catch err
       if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
@@ -383,14 +403,31 @@ function [result, info] = run_engine (model, t, options, retries)
       rethrow (err);
     end_try_catch
     info.run_time = toc (clock);
+    if (status == 9 && info.reused_export)
+      % OB_EXTERNAL_SHAPE with a program from this session: it fixed the user
+      % Functions' output shapes when it was built, and a function may have
+      % been edited since.  Rebuild once from a fresh plan and interpreted
+      % initialization, at the same capacity scale (as accelerate = true).
+      remove (memo, fingerprint);
+      recent(strcmp (recent, fingerprint)) = [];
+      clock = tic ();
+      [plan, compiled] = ob_accelerate_plan (model, options, translations);
+      entry = engine_entry (model, compiled, plan, options, t, entry.capacity_scale, []);
+      info.reused_export = false;
+      info.program_time += toc (clock);
+      info.generate_time += toc (clock);
+      continue;
+    endif
     if (status != 5 || info.capacity_retries >= retries)
       break;
     endif
     % OB_DELAY_OVERFLOW: double every history and run again (the per-model
-    % path's loop, with the program in place of the source).
+    % path's loop, with the program in place of the source, reusing the
+    % interpreted initialization).
     clock = tic ();
     try
-      entry = engine_entry (model, entry.compiled, entry.plan, options, t, 2 * entry.capacity_scale);
+      entry = engine_entry (model, entry.compiled, entry.plan, options, t, 2 * entry.capacity_scale, ...
+                            entry.statics);
     catch err
       if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
       capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, ...
@@ -402,6 +439,11 @@ function [result, info] = run_engine (model, t, options, retries)
   endwhile
   if (status == 5)
     capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, '');
+  elseif (status == 9 || status == 10)
+    % OB_EXTERNAL_SHAPE, OB_EXTERNAL_NONFINITE: unsupported, as for
+    % accelerate = true (whose 'auto' falls back to ob_run).
+    unsupported ('Function ''%s'' %s (at t = %.17g, sample %d)', entry.meta.calls.names{call}, ...
+                 message, t(max (1, failed)), failed);
   elseif (status != 0)
     % status_text reads the shortest delay (OB_DELAY_SEGMENTS) and the
     % Function names (OB_EXTERNAL_ERROR) as the per-model entry holds them.
@@ -415,7 +457,7 @@ function [result, info] = run_engine (model, t, options, retries)
   clock = tic ();
   if (isempty (entry.statics))
     % The interpreted context of the per-model path (accelerate = true).
-    entry.statics = statics_of (model, t, setfield (options, 'accelerate', true));
+    entry.statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true));
   endif
   if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
     % Remember this (possibly enlarged) program for repeated calls.
@@ -431,18 +473,14 @@ function [result, info] = run_engine (model, t, options, retries)
   info.assemble_time = toc (clock);
 endfunction
 
-function entry = engine_entry (model, compiled, plan, options, t, scale)
+function entry = engine_entry (model, compiled, plan, options, t, scale, statics)
   % The engine program of a model for Transport Delay capacity scale
-  % scale.  Errors other than the engine's own refusals (the shared front
-  % end, the history size limit) are worded as generate words ob_codegen's.
-  try
-    [code, generated, unused_summary, meta] = ob_engine_program (model, compiled, plan, options, ...
-                                                                 struct ('t', t, 'scale', scale));
-  catch err
-    if (strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
-    unsupported ('%s', strrep (err.message, 'ob_codegen: ', ''));
-  end_try_catch
-  entry = struct ('code', code, 'generated', generated, 'statics', [], 'meta', meta, ...
+  % scale (ob_engine_build: statics and the output shape check of user
+  % Functions first, computed here when statics is empty; builder errors
+  % worded as generate words ob_codegen's).
+  [code, generated, unused_summary, meta, statics] = ob_engine_build (model, compiled, plan, options, ...
+                                                                       t, scale, statics);
+  entry = struct ('code', code, 'generated', generated, 'statics', statics, 'meta', meta, ...
                   'capacity_scale', scale, 'plan', plan, 'compiled', compiled);
 endfunction
 
@@ -677,19 +715,6 @@ function stamp = file_stamp (file)
   endif
 endfunction
 
-function statics = statics_of (model, t, options)
-  % The static result fields (order, signal map, compiled model, ...) come
-  % from an interpreted context that is only initialized, never stepped.
-  % Its current values also give the output shapes of user Functions, and
-  % its nested clocks (rates and paths only) the inner-clock schedule.
-  runtime = ob_runtime_init (model, t(1), options);
-  statics = struct ('order', runtime.order, 'signal_map', {runtime.signal_map}, ...
-                    'block_paths', {runtime.block_paths}, 'model', {runtime.model}, ...
-                    'rates', runtime.rates, 'events', {runtime.events}, ...
-                    'inherited', runtime.inherited, 'explicit', runtime.explicit, ...
-                    'current', {runtime.current}, 'nested_clocks', {runtime.nested_clocks});
-endfunction
-
 function entry = generate (model, options, t, cache, scale, plan, statics)
   % Generate the C source.  The CSV runner is omitted and the delay
   % histories are sized from t (times scale), so the source depends only on
@@ -703,17 +728,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an
     % initialized interpreted context (the C hook checks every later call).
-    if (isempty (statics)), statics = statics_of (model, t, options); endif
-    build.external_shapes = struct ('id', {}, 'shape', {});
-    for id = plan.ids
-      value = statics.current{id};
-      if (! isa (value, 'double') || ! isreal (value) || issparse (value) || ndims (value) != 2)
-        unsupported (['Function ''%s'' returned a %s value at t = %.17g; accelerated builds ' ...
-                      'need real double matrices'], statics.model.blocks(id).name, ...
-                     value_class (value), t(1));
-      endif
-      build.external_shapes(end+1) = struct ('id', id, 'shape', size (value));
-    endfor
+    if (isempty (statics)), statics = ob_accelerate_statics (model, t, options); endif
+    build.external_shapes = ob_accelerate_shapes (statics, plan.ids, t);
   endif
   if (! isempty (plan.translations))
     % Candidates for C translation (translate_functions).  They stay in
@@ -913,7 +929,7 @@ function capacity_error (t, failed, capacity, retries, detail)
          t(max (1, failed)), failed, capacity_text (capacity), retries, detail);
 endfunction
 
-function key = export_fingerprint (model, options, t, cache, translations)
+function key = export_fingerprint (model, options, t, cache, translations, names)
   % Byte-exact digest of the export inputs through Octave's binary format.
   % That format records whether a string was single- or double-quoted, so
   % the normalized solver name is hashed as character codes ('rk4' and the
@@ -926,7 +942,7 @@ function key = export_fingerprint (model, options, t, cache, translations)
   % How each Function name resolves now: whether a builtin is shadowed
   % decides between C math and an Octave call (ob_c_function), so an export
   % made before a user file appeared (or disappeared) is not reused.
-  names = reshape (unique (function_names (model)), 1, []);
+  % names: ob_accelerate_translations' unique row of Function names.
   resolution = cell (size (names));
   for k = 1:numel (names)
     resolution{k} = {exist(names{k}), function_file(names{k})};
@@ -951,52 +967,6 @@ function key = export_fingerprint (model, options, t, cache, translations)
   key = hash ('sha1', bytes);
 endfunction
 
-function names = function_names (model)
-  % Function and Multiple Function names, through every subsystem body.
-  names = {};
-  if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
-      || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
-    return;
-  endif
-  for k = 1:numel (model.blocks)
-    block = model.blocks(k);
-    if (any (strcmp (block.type, {'Function', 'Multiple Function'})))
-      if (isfield (block, 'name') && ischar (block.name) && isvarname (block.name))
-        names{end+1} = block.name;
-      endif
-    elseif (isfield (block, 'value') && isstruct (block.value))
-      names = [names function_names(block.value)];
-    endif
-  endfor
-endfunction
-
-function translations = function_translations (model, options)
-  % For translate_functions: each Function name's user file (path, text
-  % digest) and its C translation, or why there is none.  Empty when the
-  % option is off, so that nothing is read.
-  translations = struct ('name', {}, 'file', {}, 'digest', {}, 'ok', {}, 'reason', {}, ...
-                         'expression', {}, 'inputs', {});
-  if (! isfield (options, 'translate_functions') || ! options.translate_functions), return; endif
-  names = reshape (unique (function_names (model)), 1, []);
-  for k = 1:numel (names)
-    [file, reason] = ob_function_source (names{k});
-    digest = '';
-    translation = struct ('ok', false, 'reason', reason, 'expression', '', 'inputs', 0);
-    if (! isempty (file))
-      try
-        text = fileread (file);
-        digest = hash ('sha1', [file char(10) text]);
-        translation = ob_function_translate (names{k}, file, text);
-      catch err
-        translation.reason = ['cannot read the file: ' err.message];
-      end_try_catch
-    endif
-    translations(end+1) = struct ('name', names{k}, 'file', file, 'digest', digest, ...
-                                  'ok', translation.ok, 'reason', translation.reason, ...
-                                  'expression', translation.expression, 'inputs', translation.inputs);
-  endfor
-endfunction
-
 function file = function_file (name)
   try
     file = functions (str2func (name)).file;
@@ -1013,77 +983,11 @@ function yes = same_folder (folders, folder)
   endif
 endfunction
 
-function [plan, compiled] = require_subset (model, options, translations)
-  % Reject what the exporters or this gateway do not cover before
-  % generating or compiling anything, and choose the exporter.  translations
-  % (function_translations) marks the Functions without a C mapping that
-  % translate_functions may compile to C (plan.translations).  compiled
-  % (requested by the engine) holds ob_compile_model's flat, signal_map
-  % and paths.
-  if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
-      || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
-    error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
-  endif
-  if (nargout > 1)
-    [flat, signal_map, paths] = ob_compile_model (model);
-    compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths});
-  else
-    flat = ob_compile_model (model);
-  endif
-  types = {flat.blocks.type};
-  if (isempty (types))
-    unsupported ('the model has no blocks');
-  endif
-  typed = any (ismember (types, {'Conditional Subsystem', 'Multiple Function', 'Function Output'})) ...
-          || ob_has_continuous_control (model) || options.zero_crossings;
-  plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}, ...
-                 'translations', struct ('id', {}, 'name', {}, 'expression', {}, ...
-                                         'inputs', {}, 'digest', {}));
-  if (typed)
-    plan.exporter = 'typed';
-    return;
-  endif
-  if (! strcmp (options.solver, 'rk4') && ! (isa (options.reltol, 'double') ...
-      && isa (options.abstol, 'double') && isa (options.maxstep, 'double')))
-    % ob_run takes the Dormand-Prince path that the C port reproduces only
-    % for double settings; otherwise Octave's ode45 runs in their class.
-    unsupported ('%s C export needs double reltol, abstol and maxstep', options.solver);
-  endif
-  % Function blocks without a C mapping (ob_c_function) call Octave.
-  counts = accumarray (flat.edges(:,3), 1, [numel(types) 1]);
-  for id = find (strcmp (types, 'Function'))
-    name = flat.blocks(id).name;
-    try
-      ob_c_function (name, counts(id));
-    catch
-      if (! ischar (name) || ! isvarname (name))
-        unsupported ('Function block %d has no valid function name', id);
-      endif
-      plan.ids(end+1) = id;
-      plan.names{end+1} = name;
-      % A translation whose declared inputs match the block's.
-      k = find (strcmp ({translations.name}, name), 1);
-      if (! isempty (k) && translations(k).ok && translations(k).inputs == counts(id))
-        plan.translations(end+1) = struct ('id', id, 'name', name, ...
-                                           'expression', translations(k).expression, ...
-                                           'inputs', counts(id), 'digest', translations(k).digest);
-      endif
-    end_try_catch
-  endfor
-endfunction
-
 function guards = event_guards (model)
   % The typed exporter's static guard inventory, as ob_codegen_conditional
   % builds it: C record index i (zero-based) is guards(i+1), whose public
   % path, type, channel, side and boundary are those of ob_run's records.
   [unused, guards] = ob_c_event_inventory (ob_c_conditional_unit (model));
-endfunction
-
-function text = value_class (value)
-  text = class (value);
-  if (isnumeric (value) && ! isreal (value)), text = ['complex ' text]; endif
-  if (issparse (value)), text = ['sparse ' text]; endif
-  if (ndims (value) > 2), text = sprintf ('%d-D %s', ndims (value), text); endif
 endfunction
 
 function result = assemble (model, t, options, runtime, generated, values, ticks, steps, records)

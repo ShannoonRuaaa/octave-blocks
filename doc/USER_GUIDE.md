@@ -267,10 +267,12 @@ Octave version and compiler, the first time it is needed, and every later
 model and session reuses it, so a new model pays no compile. Its results are
 bit-identical to `accelerate = true` on the same toolchain. It covers flat
 rk4 and ode45 models of Constant, Time, Step, Gain, Sum, Product,
-Saturation, Dead Zone, Switch, builtin Functions, Integrator, Limited
-Integrator, Unit Delay, Discrete Integrator, Rate Transition, Scope, Inport
-and Outport blocks (virtual subsystems, sample times and root input tables
-included). Any other model is refused
+Saturation, Dead Zone, Switch, builtin Functions, user Functions (your own
+`.m` functions, which Octave evaluates during the run exactly as for
+`accelerate = true`; not yet with `translate_functions = true`), Integrator,
+Limited Integrator, Unit Delay, Discrete Integrator, Rate Transition,
+Transport Delay, Scope, Inport and Outport blocks (virtual subsystems,
+sample times and root input tables included). Any other model is refused
 with `octave_blocks:accelerate_unsupported`, before anything is built; there
 is no automatic fallback, so catch it and run with `'auto'`:
 

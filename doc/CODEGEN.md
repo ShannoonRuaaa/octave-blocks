@@ -308,10 +308,11 @@ its name with `autoload` rather than by adding the cache to the path
 (`addpath` rescans every path folder, about 0.15 s), so an engine run leaves
 the path unchanged. Old engines are never deleted automatically.
 
-- *Subset (Stage 1 and Stage 2 increments A, B and C).* Flat models of
+- *Subset (Stage 1 and Stage 2 increments A, B, C and D).* Flat models of
   Constant, Time, Step, Gain, Product, Sum, Saturation, Dead Zone, Switch,
   builtin Functions with a C mapping (the unary, binary and array functions
-  of the table above), Integrator, Limited Integrator (bounds, every reset
+  of the table above), user Functions without a C mapping (evaluated by
+  Octave, see *User Functions* below), Integrator, Limited Integrator (bounds, every reset
   mode), Unit Delay, Discrete Integrator, Rate Transition, Transport Delay,
   Scope, Inport and Outport blocks and root Inports (External Input blocks reading the
   `model.inputs` tables: `zoh`, `linear`, `zero_after` and `repeat_step`,
@@ -358,9 +359,10 @@ the path unchanged. Old engines are never deleted automatically.
   delay, the RK4 segment integrator seeded with the segment's initial
   values, the `ode45` adapter that records accepted interior points, and
   the success-path commit of the histories), operation by operation; the Dormand-Prince tables are spliced from
-  `ob_c_ode45_lines`, and the simulation runs on a new worker thread
-  exactly like the gateway's, so the floating-point environment is the
-  same. `test_ob_engine` checks the identity on its corpus and fails when an
+  `ob_c_ode45_lines`, and a program without user Functions runs on a new
+  worker thread exactly like the gateway's, so the floating-point
+  environment is the same (for one with user Functions see below).
+  `test_ob_engine` checks the identity on its corpus and fails when an
   emitter section the engine mirrors changes (digest gate).
 - *Compiler identity.* The engine key includes the C compiler (mkoctfile's
   `CC`, the file its program resolves to on `PATH`, and its
@@ -411,7 +413,11 @@ the path unchanged. Old engines are never deleted automatically.
   values and the constant pool, capacities of at least 2 whose histories
   follow each other, at most 2^28 history bytes, finite positive delays
   and `delay_shortest` their minimum; delay records naming a delay of
-  their width). A
+  their width) and the user Functions (`ext` entries naming a block, with
+  1 to 64 arguments and a nonnegative output shape, one `ext_args` column
+  per argument inside the values, one valid function name each; external
+  records naming an entry, with its output size, whose arguments are
+  computed before them). A
   bad program raises `octave_blocks:accelerate_engine_program`; it is
   never run.
 - *Refusals.* Every model `accelerate = true` refuses is refused too, with
@@ -422,8 +428,11 @@ the path unchanged. Old engines are never deleted automatically.
   "ob_accelerate: model is outside the accelerate='engine' subset:",
   models that need the typed exporter (conditional subsystems,
   multiple-output Functions, `zero_crossings = true`, continuous
-  controls); `ode15s`; user Functions without a C mapping; any other block
-  type (defensive: `require_subset` refuses them first) and an explicit sample time on a block other
+  controls); `ode15s`; a user Function that `translate_functions = true`
+  compiles to C in the per-model build ("Function '<name>' (block <path>)
+  was translated to the C expression <expression>, which the engine does
+  not implement", for now); any other block
+  type (defensive: `ob_accelerate_plan` refuses them first) and an explicit sample time on a block other
   than a Unit Delay, Discrete Integrator or Rate Transition (defensive); a Function
   whose C expression the engine does not know (a guard against emitter
   changes); more than 2^27 signal values; and models that break the
@@ -440,8 +449,9 @@ the path unchanged. Old engines are never deleted automatically.
   knot, 0 under `zero_after`), Transport Delay outputs (the literal
   initial output while the history is empty or before start + T), `sign`,
   Switch with a constant data input, `min`/`max` with a constant operand,
-  arithmetic on such values), or dynamic (Time and what depends on it on
-  every path; the output times are a run-time argument). State-like
+  arithmetic on such values), or dynamic (Time, user Function outputs and
+  what depends on them on every path; the output times are a run-time
+  argument, and Octave computes a user Function at run time). State-like
   outputs count as constant on some path because on the initialization
   path (`ob_model_init_inputs`) every state is the literal initial
   condition (a Limited Integrator's clipped one), and a Rate Transition
@@ -474,14 +484,75 @@ the path unchanged. Old engines are never deleted automatically.
   ```
 
 - *Errors at run time* (nonfinite signals, ode45 step failure, more than
-  1e6 delay segments in one output interval) raise
-  `octave_blocks:accelerate_runtime` with the per-model message; a
-  history that still overflows raises `octave_blocks:accelerate_capacity`
-  as above.
+  1e6 delay segments in one output interval, an error inside a user
+  Function) raise `octave_blocks:accelerate_runtime` with the per-model
+  message; a history that still overflows raises
+  `octave_blocks:accelerate_capacity` as above, and a user Function value
+  of another class or shape, or a nonfinite one, raises
+  `octave_blocks:accelerate_unsupported` with `accelerate = true`'s
+  message.
+- *User Functions (Stage 2 increment D).* A Function block without a C
+  mapping (the plan's `ids`, in plan order) is evaluated by Octave, as in
+  the per-model build: before the program is built, the model is
+  initialized in an interpreted context (`ob_accelerate_statics`, which
+  calls each user Function once at `t(1)`), and each block's value there
+  fixes its output shape, with `accelerate = true`'s check and message
+  (`ob_accelerate_shapes`: a real double matrix). The program lists the
+  Functions (`ext`: block, arity, output rows and columns; `ext_args`:
+  value offset, rows and columns of each argument, the block's sources in
+  port order; `names`) and an external record evaluates one. The engine's
+  host is the gateway's (`ob_accel_serve`, ported with only the table
+  substitutions): each argument is copied into a new array, a non-scalar
+  one again through `private/ob_accelerate_call.m` into storage Octave
+  owns (a function may keep its inputs); the call goes to the function by
+  name with `mexCallMATLAB` under the trap flag, and only a failed call is
+  repeated through the helper for its message. An error raises
+  `OB_EXTERNAL_ERROR` (`octave_blocks:accelerate_runtime`, "Function
+  '<name>' failed (OB_EXTERNAL_ERROR): <message>"); another class, a
+  complex value or another shape `OB_EXTERNAL_SHAPE`, and a NaN or Inf
+  element `OB_EXTERNAL_NONFINITE` (both `octave_blocks:accelerate_unsupported`
+  with the gateway's text and the time and sample); the first failing
+  Function is reported. A program remembered in this session that meets
+  `OB_EXTERNAL_SHAPE` (the function may have been edited) is rebuilt once
+  from a fresh initialization, at the same Transport Delay capacity, as
+  `accelerate = true` regenerates its source. The engine takes the helper
+  as a third argument exactly when the program has user Functions.
+- *Threads and callbacks.* Octave code may run only on Octave's thread. The
+  gateway runs small models there and posts each call from its worker
+  thread to Octave's thread in larger ones (more than 256 KB of estimated
+  stack); the engine keeps nothing model-sized on its stack, so it runs
+  every program with user Functions on Octave's thread (the trap flag set
+  first; every buffer is allocated before the run, so a failed call never
+  unwinds through the simulation) and every other program on the worker
+  thread as before. Either way, every call is made on Octave's thread, in
+  the same order with the same inputs (`test_ob_engine` compares the call
+  sequences bit for bit, rejected `ode45` steps included). The arithmetic
+  is the same on both threads: the MXCSR control bits (rounding, flush to
+  zero, denormals are zero, exception masks) are equal on Octave's thread
+  and on a new thread (on Windows the two registers differ only in a status
+  flag), the x64 C library does not depend on the x87 control word (which
+  differs), and the C library gave identical results for 16 functions on
+  2e5 inputs on both threads. The engine's diagnostic entry
+  `s = ob_engine_<key> ('probe', x)` (`x` a real double row) keeps this
+  checked on every platform: it returns the results of `sin`, `cos`, `tan`,
+  `asin`, `acos`, `atan`, `sinh`, `cosh`, `tanh`, `exp`, `log`, `log10`,
+  `sqrt`, `pow (x, 3)`, `pow (x, 10)`, `atan2 (x, 0.7)` and `hypot (x, 0.7)`
+  computed on Octave's thread (`main`, 17 x `numel (x)`) and on a worker
+  thread created as the gateway creates it (`worker`), the rounding mode
+  (`fegetround`) and the MXCSR control bits (`_mm_getcsr` without the six
+  status flags; -1 outside x86) of both (`round_main`, `round_worker`,
+  `control_main`, `control_worker`); `test_ob_engine` requires identical
+  bits over more than 1e5 inputs and the odd and even symmetries of those
+  functions.
+- *Refusal codes.* `tests/ob_engine_cases.m` names the engine's own
+  refusals R1 to R11. R3 (user Functions) is retired with increment D, as
+  R5, R6 and R7 were before it; R11 is the translated Function above.
 - *info.* `ob_accelerate`'s second output has the per-model fields in the
   same order (`mex` is the engine name, `source` its C file, `cache_hit`
   says whether the engine was already built, `reused_export` whether the
   program came from this session, `exporter` is `'engine'`,
+  `external_functions` and `translated_functions` as for
+  `accelerate = true` (the latter always empty for now),
   `compile_time` covers the engine lookup or build, `delay_capacity` and
   `capacity_retries` as for `accelerate = true`), followed by `mode`
   (`'engine'`), `program_time` (the program builds, 0 when reused) and
@@ -735,7 +806,9 @@ C export and the accelerator refuse what they cannot run with an identified
 error instead of substituting another computation.
 `test_ob_error_identifiers` fails on any unidentified `error` call in
 `ob_codegen`, its subset checks, `ob_accelerate`, the generated Octave
-runs (`ob_octave_codegen`), the engine program builder and source (`ob_engine_program`, `ob_engine_source`) and the runtime support check, and on any identifier missing from this table or from
+runs (`ob_octave_codegen`), the accelerator front end (`ob_accelerate_plan`,
+`ob_accelerate_shapes`), the engine program builder and source
+(`ob_engine_build`, `ob_engine_program`, `ob_engine_source`) and the runtime support check, and on any identifier missing from this table or from
 [SIMULINK_API.md](SIMULINK_API.md#error-identifiers).
 
 | Identifier | Raised when |
@@ -755,7 +828,7 @@ runs (`ob_octave_codegen`), the engine program builder and source (`ob_engine_pr
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
 | `octave_blocks:accelerate_engine_program` | the precompiled engine (`accelerate = 'engine'`) is given a program that fails its validation (an internal error; the program is not run) |
 | `octave_blocks:accelerate_engine_compiler` | (warning) the C compiler could not be identified, so the engine is built for this session only |
-| `octave_blocks:accelerate` | a compiled accelerator or engine MEX file is called directly with the wrong arguments (no program, or a time vector that is empty, not real double or not dense) |
+| `octave_blocks:accelerate` | a compiled accelerator or engine MEX file is called directly with the wrong arguments (no program, or a time vector that is empty, not real double or not dense; an engine program with user Functions without the call helper, one without them with a helper, or a helper that is not a function handle; an unknown engine entry, or a `'probe'` argument that is not a real double row) |
 | `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.2.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |

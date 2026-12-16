@@ -125,12 +125,29 @@ endfunction
  *               context's history storage)
  *   delay_time  double [T per delay]
  *   delay_shortest double min (delay_time) (empty without delays)
+ *   ext         int32 4 x x {block, arity, rows, cols}: user Functions (Function
+ *               blocks without a C mapping) in host order, with their output
+ *               shape
+ *   ext_args    int32 3 x (sum of arities) {value offset, rows, cols}: their
+ *               arguments (the blocks' sources), host order
+ *   names       cell 1 x x of function names
+ * A program with user Functions takes a third argument, the private
+ * helper ob_accelerate_call (a function handle):
+ *
+ *   [...] = ob_engine_<key> (program, t, helper)
+ *
  * The outputs are those of the per-model accelerator gateway: values
  * (value_count x numel (t)), ticks (clock count x numel (t): the tick
- * counters of the clocks after each sample), status (0, 1, 2, 3, 5, 6 or
- * 7; -1 without a worker thread), failed (one-based sample of a failure, 0
- * on success), steps (integration steps), message (''), call (0) and log
- * (0 x 5).
+ * counters of the clocks after each sample), status (0, 1, 2, 3, 5, 6, 7,
+ * or 8, 9, 10 for a user Function that failed, returned another class or
+ * shape, or a nonfinite value; -1 without a worker thread), failed
+ * (one-based sample of a failure, 0 on success), steps (integration
+ * steps), message (the user Function failure's text, '' otherwise), call
+ * (its one-based host index, 0 otherwise) and log (0 x 5).
+ *
+ *   s = ob_engine_<key> ('probe', x)
+ *
+ * is a diagnostic entry (see e_probe).
  *
  * Every routine below mirrors the C that ob_codegen, ob_c_input_lines,
  * ob_c_schedule_lines, ob_c_major_step, ob_c_delay_lines, ob_c_ode45_lines
@@ -146,8 +163,15 @@ endfunction
  * ported (ob_delay_finish clears the slots pruned by the step and moves
  * delay_base to the head; ob_delay_finish_init clears the unused slots and
  * the jump scratch): ob_delay_append's overflow test reads delay_base, so
- * it is part of the result.  The simulation runs on a new worker
- * thread exactly like the gateway's (same floating-point environment); the
+ * it is part of the result.  A program without user Functions runs on a
+ * new worker thread exactly like the gateway's (same floating-point
+ * environment).  A program with user Functions runs on Octave's thread
+ * under the trap flag, calling each Function directly (the gateway's
+ * main-thread case; the gateway uses a worker only when its stack-held
+ * context is large, and the engine keeps nothing model-sized on the
+ * stack): every call is made on Octave's thread in both, in the same
+ * order, and the MXCSR control bits and the C library results are the same
+ * on both threads (the 'probe' entry checks it).  The
  * program is validated, and every buffer and output allocated, on Octave's
  * thread before it starts.  A program that fails validation raises
  * octave_blocks:accelerate_engine_program and never runs.  Everything is
@@ -159,6 +183,11 @@ endfunction
 #include <float.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <fenv.h>
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#include <xmmintrin.h>
+#define E_HAVE_MXCSR 1
+#endif
 #include "mex.h"
 #if defined(_WIN32)
 /* The Win32 declarations the gateway uses, copied from the mingw-w64
@@ -219,16 +248,19 @@ __declspec (dllimport) WINBOOL WINAPI CloseHandle (HANDLE hObject); /* handleapi
 typedef char e_int_is_32_bits[sizeof(int) == 4 ? 1 : -1];
 
 enum { OB_OK = 0, OB_BAD_ARGUMENT = 1, OB_NONFINITE = 2, OB_INPUT_ERROR = 3, OB_DELAY_OVERFLOW = 5,
-       OB_DELAY_SEGMENTS = 6, OB_STEP_FAILED = 7 };
+       OB_DELAY_SEGMENTS = 6, OB_STEP_FAILED = 7, OB_EXTERNAL_ERROR = 8, OB_EXTERNAL_SHAPE = 9,
+       OB_EXTERNAL_NONFINITE = 10 };
 enum { E_FORMAT = 2, E_FIELDS = 10, E_VALUE_LIMIT = 134217728 };
 /* Transport Delay histories: at most 2^28 bytes (ob_codegen delay_info). */
 #define E_HISTORY_LIMIT 268435456LL
 enum { E_CONST = 1, E_TIME = 2, E_STEP = 3, E_STATE = 4, E_COPY = 5, E_MUL = 6, E_BINARY = 7,
        E_UNARY = 8, E_SAT = 9, E_DEADZONE = 10, E_SWITCH = 11, E_REDUCE = 12, E_RATE = 13,
-       E_LIMITED = 14, E_INPUT = 15, E_DELAY = 16 };
+       E_LIMITED = 14, E_INPUT = 15, E_DELAY = 16, E_EXTERNAL = 17 };
 /* Rows of the int32 tables. */
 enum { E_INIT_ROWS = 3, E_CONT_ROWS = 8, E_CLOCK_ROWS = 5, E_HOLD_ROWS = 2, E_RESET_ROWS = 5,
-       E_INPUT_ROWS = 8, E_DELAY_ROWS = 7 };
+       E_INPUT_ROWS = 8, E_DELAY_ROWS = 7, E_EXT_ROWS = 4, E_ARG_ROWS = 3 };
+/* User Functions: at most 64 arguments each (the host's pointer slots). */
+enum { E_ARITY_LIMIT = 64 };
 /* Clock and inherited kinds; reset modes. */
 enum { E_UNIT_DELAY = 0, E_DISCRETE_INTEGRATOR = 1, E_RATE_TRANSITION = 2 };
 enum { E_RISING = 1, E_FALLING = 2, E_EITHER = 3, E_LEVEL = 4, E_LEVEL_HOLD = 5 };
@@ -237,6 +269,7 @@ enum { E_RISING = 1, E_FALLING = 2, E_EITHER = 3, E_LEVEL = 4, E_LEVEL_HOLD = 5 
 /* OB_ENGINE_ODE45_TABLES */
 
 typedef struct e_model e_model;
+typedef struct ob_accel_host ob_accel_host;
 
 typedef struct {
   const int *ops; size_t nops;
@@ -268,6 +301,20 @@ typedef struct {
   double *rhs_v, *out_v, *probe_v, *probe_state, *k1, *k2, *k3, *k4, *stage, *ode_state, *ode, *input;
   double *seg_initial, *seg_final, *point_values, *point_state, *point_y, *row;
   unsigned char *hit, *saturated;
+  /* User Functions (the per-model ob_external_name, _arity, _rows and _cols
+     tables): ext {block, arity, rows, cols} per host index, ext_args {value
+     offset, rows, cols} per argument (arg_start: each host index's first
+     column), names (C strings); arguments (an E_EXTERNAL record's input
+     pointers, the emitted code's arguments[]) and slots (ob_accel_serve's
+     in[]: the helper, the name and arity inputs) are scratch; host serves
+     the calls (Octave's thread). */
+  const int *ext; size_t next;
+  const int *ext_args; size_t nargs;
+  size_t *arg_start;
+  char **names;
+  const double **arguments;
+  mxArray **slots;
+  ob_accel_host *host;
 } e_program;
 
 /* ob_model: the context fields of the flat subset (heap arrays), the
@@ -699,6 +746,103 @@ static void e_delay_commit_init(const e_program *p, e_model *model) {
   memset(model->delay_jump, 0, p->delay_jumps*sizeof(double));
 }
 
+/* ---- user Functions (the gateway's external_lines, ob_accelerate_gateway) ----
+   The host side of ob_external_call, ported with only these substitutions:
+   the program's ext, ext_args and names tables for ob_external_arity,
+   ob_external_rows, ob_external_cols and ob_external_name, and the
+   program's slots (arity + 2 pointers) for in[OB_EXTERNAL_WIDTH + 1].  A
+   program with user Functions always runs on Octave's thread (the
+   gateway's main-thread case: no worker, no handshake), so ob_external_call
+   serves each call directly.  The host lives in the program, not in a
+   static, so a Function that runs another engine program does not
+   disturb this one. */
+struct ob_accel_host {
+  const mxArray *helper;
+  size_t index; const double *const *inputs; double *output; int status;
+  size_t failed; char message[1024];
+  const e_program *program;
+};
+/* Main thread: evaluate one Function block. */
+static void ob_accel_serve(ob_accel_host *host) {
+  const e_program *p = host->program;
+  const int *x = p->ext + E_EXT_ROWS*host->index;
+  const int *args = p->ext_args + E_ARG_ROWS*p->arg_start[host->index];
+  const size_t index = host->index, arity = (size_t)x[1];
+  const size_t rows = (size_t)x[2], cols = (size_t)x[3];
+  mxArray **in = p->slots, *out[2] = {NULL, NULL};
+  in[0] = (mxArray *)host->helper;
+  in[1] = NULL;
+  for (size_t k = 0; k < arity; ++k) {
+    const size_t r = (size_t)args[E_ARG_ROWS*k + 1], c = (size_t)args[E_ARG_ROWS*k + 2];
+    in[2+k] = mxCreateDoubleMatrix(r, c, mxREAL);
+    memcpy(mxGetPr(in[2+k]), host->inputs[k], r*c*sizeof(double));
+    if (r*c > 1) {
+      /* mexCallMATLAB lends a non-scalar input's buffer to the function
+         instead of copying it: a function that kept the input (in a
+         persistent, a global or a handle) would read freed memory once
+         the array is destroyed below.  The helper returns a copy that
+         Octave owns; if that fails the array is passed as before. */
+      mxArray *own_in[3], *own[1] = {NULL};
+      own_in[0] = (mxArray *)host->helper; own_in[1] = mxCreateLogicalScalar(1); own_in[2] = in[2+k];
+      if (mexCallMATLAB(1, own, 3, own_in, "feval") != 0 && own[0]) { mxDestroyArray(own[0]); own[0] = NULL; }
+      if (own[0]) { mxDestroyArray(in[2+k]); in[2+k] = own[0]; }
+      mxDestroyArray(own_in[1]);
+    }
+  }
+  host->status = OB_OK;
+  /* Under the trap flag a failing call returns nonzero instead of
+     throwing; the helper then repeats it and returns its message. */
+  if (mexCallMATLAB(1, out, (int)arity, in + 2, p->names[index]) != 0) {
+    if (out[0]) { mxDestroyArray(out[0]); out[0] = NULL; }
+    in[1] = mxCreateString(p->names[index]);
+    if (mexCallMATLAB(2, out, (int)(2 + arity), in, "feval") != 0) out[0] = out[1] = NULL;
+    if (!out[1]) {
+      host->status = OB_EXTERNAL_ERROR;
+      snprintf(host->message, sizeof(host->message), "the call failed");
+    } else if (mxGetNumberOfElements(out[1]) > 0) {
+      host->status = OB_EXTERNAL_ERROR;
+      if (mxGetString(out[1], host->message, sizeof(host->message)) != 0)
+        host->message[sizeof(host->message) - 1] = 0;
+    }
+  }
+  if (host->status == OB_OK) {
+    if (!out[0] || !mxIsDouble(out[0]) || mxIsComplex(out[0]) || mxIsSparse(out[0])
+        || mxGetNumberOfDimensions(out[0]) != 2 || mxGetM(out[0]) != rows || mxGetN(out[0]) != cols) {
+      host->status = OB_EXTERNAL_SHAPE;
+      char size[96] = "", part[32];
+      if (out[0]) {
+        const mwSize *dims = mxGetDimensions(out[0]);
+        for (mwSize d = 0; d < mxGetNumberOfDimensions(out[0]) && strlen(size) + 24 < sizeof(size); ++d) {
+          snprintf(part, sizeof(part), d ? "x%lu" : "%lu", (unsigned long)dims[d]);
+          strcat(size, part);
+        }
+      }
+      snprintf(host->message, sizeof(host->message), "returned %s%s %s value; the compiled model needs a real double %lux%lu matrix",
+               out[0] && mxIsComplex(out[0]) ? "a complex " : "a ", out[0] ? mxGetClassName(out[0]) : "no", size,
+               (unsigned long)rows, (unsigned long)cols);
+    } else {
+      /* ob_run keeps NaN/Inf results (a Scope accepts them), but the compiled
+         model stops on any nonfinite signal: unsupported, so that
+         accelerate='auto' falls back to the interpreter. */
+      const double *result = mxGetPr(out[0]);
+      for (size_t i = 0; i < rows*cols; ++i) if (!isfinite(result[i])) { host->status = OB_EXTERNAL_NONFINITE; break; }
+      if (host->status == OB_OK) memcpy(host->output, result, rows*cols*sizeof(double));
+      else snprintf(host->message, sizeof(host->message), "returned a nonfinite value; the compiled model needs finite signals");
+    }
+  }
+  if (host->status != OB_OK && !host->failed) host->failed = index + 1;
+  if (in[1]) mxDestroyArray(in[1]);
+  for (size_t k = 2; k < 2 + arity; ++k) mxDestroyArray(in[k]);
+  for (size_t k = 0; k < 2; ++k) if (out[k]) mxDestroyArray(out[k]);
+}
+/* Simulation side: always on Octave's thread here. */
+static int ob_external_call(const e_program *p, size_t index, const double *const *inputs, double *output) {
+  ob_accel_host *host = p->host;
+  host->index = index; host->inputs = inputs; host->output = output;
+  ob_accel_serve(host);
+  return host->status;
+}
+
 /* ob_eval: hit (NULL outside accepted hits) and sampled_state as emitted;
    the root inputs are read once, before the blocks. */
 static int e_eval(const e_program *p, double time, const double *state, double *v, int side,
@@ -763,6 +907,17 @@ static int e_eval(const e_program *p, double time, const double *state, double *
         break;
       case E_INPUT: memcpy(out, p->input + r[3], n * sizeof(double)); break;
       case E_DELAY: ob_delay_output(p, p->model, (size_t)r[3], time, left, out); break;
+      case E_EXTERNAL: {
+        /* A user Function: arguments are the block's sources in this
+           evaluation's values, as the emitted arguments[]. */
+        const size_t host = (size_t)r[3], arity = (size_t)p->ext[E_EXT_ROWS*host + 1];
+        const int *args = p->ext_args + E_ARG_ROWS*p->arg_start[host];
+        const double **arguments = p->arguments;
+        for (size_t k = 0; k < arity; ++k) arguments[k] = v + args[E_ARG_ROWS*k];
+        const int external_status = ob_external_call(p, host, arguments, out);
+        if (external_status != OB_OK) return external_status;
+        break;
+      }
       default: {
         /* E_LIMITED: Octave min (max (x, lower), upper), ties and zeros included. */
         const double *s = state + r[3], *lo = p->pool + r[4], *hi = lo + n;
@@ -1530,6 +1685,86 @@ static int ob_accel_launch(ob_accel_job *job) {
 #endif
 }
 
+/* ---- diagnostic probe: s = ob_engine_<key> ('probe', x) ----
+   The C library on Octave's thread and on a worker thread created exactly
+   as ob_accel_launch creates it, for the real double row x: 17 functions
+   (sin cos tan asin acos atan sinh cosh tanh exp log log10 sqrt pow(x,3)
+   pow(x,10) atan2(x,0.7) hypot(x,0.7), the constants volatile so that the
+   compiler can neither fold nor rewrite a call), the rounding mode
+   (fegetround) and the MXCSR control bits (x86 and x64: the register
+   without its six status flags; -1 elsewhere).  A program with user
+   Functions runs on Octave's thread while a per-model file may run on its
+   worker; test_ob_engine checks with this entry that both threads give
+   the same bits. */
+static volatile double e_probe_three = 3.0, e_probe_ten = 10.0, e_probe_other = 0.7;
+enum { E_PROBE_FUNCTIONS = 17 };
+typedef struct {
+  const double *x; size_t count;
+  double *values; double round, control;
+} e_probe_job;
+static void e_probe_run(e_probe_job *job) {
+  for (size_t i = 0; i < job->count; ++i) {
+    const double a = job->x[i];
+    double *out = job->values + E_PROBE_FUNCTIONS*i;
+    out[0] = sin(a); out[1] = cos(a); out[2] = tan(a); out[3] = asin(a); out[4] = acos(a);
+    out[5] = atan(a); out[6] = sinh(a); out[7] = cosh(a); out[8] = tanh(a); out[9] = exp(a);
+    out[10] = log(a); out[11] = log10(a); out[12] = sqrt(a); out[13] = pow(a, e_probe_three);
+    out[14] = pow(a, e_probe_ten); out[15] = atan2(a, e_probe_other); out[16] = hypot(a, e_probe_other);
+  }
+  job->round = (double)fegetround();
+#ifdef E_HAVE_MXCSR
+  job->control = (double)(_mm_getcsr() & 0xFFC0u);
+#else
+  job->control = -1.0;
+#endif
+}
+#if defined(_WIN32)
+static DWORD WINAPI e_probe_thread(LPVOID job) { e_probe_run((e_probe_job *)job); return 0; }
+#elif defined(OB_ACCEL_PTHREAD)
+static void *e_probe_thread(void *job) { e_probe_run((e_probe_job *)job); return NULL; }
+#endif
+/* ob_accel_launch with the probe's thread routine. */
+static int e_probe_launch(e_probe_job *job) {
+#if defined(_WIN32)
+  HANDLE thread = CreateThread(NULL, ob_accel_stack, e_probe_thread, job, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+  if (!thread) return 0;
+  WaitForSingleObject(thread, INFINITE);
+  CloseHandle(thread);
+  return 1;
+#elif defined(OB_ACCEL_PTHREAD)
+  pthread_attr_t attr; pthread_t thread; int ok = 0;
+  if (pthread_attr_init(&attr)) return 0;
+  if (!pthread_attr_setstacksize(&attr, ob_accel_stack) && !pthread_create(&thread, &attr, e_probe_thread, job)) {
+    pthread_join(thread, NULL); ok = 1;
+  }
+  pthread_attr_destroy(&attr);
+  return ok;
+#else
+  e_probe_run(job); return 1;
+#endif
+}
+static void e_probe(int nlhs, mxArray *plhs[], const mxArray *x) {
+  static const char *fields[] = {"main", "worker", "round_main", "round_worker", "control_main", "control_worker"};
+  (void)nlhs;
+  if (!mxIsDouble(x) || mxIsComplex(x) || mxIsSparse(x) || mxGetNumberOfDimensions(x) != 2 || mxGetM(x) != 1)
+    mexErrMsgIdAndTxt("octave_blocks:accelerate", "the probe needs a real double row");
+  const size_t count = mxGetN(x);
+  mxArray *main_values = mxCreateDoubleMatrix(E_PROBE_FUNCTIONS, count, mxREAL);
+  mxArray *worker_values = mxCreateDoubleMatrix(E_PROBE_FUNCTIONS, count, mxREAL);
+  e_probe_job main_job = {mxGetPr(x), count, mxGetPr(main_values), 0.0, 0.0};
+  e_probe_job worker_job = {mxGetPr(x), count, mxGetPr(worker_values), NAN, NAN};
+  e_probe_run(&main_job);
+  if (!e_probe_launch(&worker_job)) { mxDestroyArray(worker_values); worker_values = mxCreateDoubleMatrix(0, 0, mxREAL); }
+  mxArray *s = mxCreateStructMatrix(1, 1, 6, fields);
+  mxSetField(s, 0, "main", main_values);
+  mxSetField(s, 0, "worker", worker_values);
+  mxSetField(s, 0, "round_main", mxCreateDoubleScalar(main_job.round));
+  mxSetField(s, 0, "round_worker", mxCreateDoubleScalar(worker_job.round));
+  mxSetField(s, 0, "control_main", mxCreateDoubleScalar(main_job.control));
+  mxSetField(s, 0, "control_worker", mxCreateDoubleScalar(worker_job.control));
+  plhs[0] = s;
+}
+
 /* ---- program loader and validator (Octave's thread, before any run) ---- */
 
 static void e_fail(const char *what) {
@@ -1685,6 +1920,16 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
       if (r[3] < 0 || (long long)r[3] >= (long long)p->ndelays) e_fail_at("op", pc, "delay outside the delays");
       if (n != (long long)e_delay(p, (size_t)r[3])[0]) e_fail_at("op", pc, "count must be the delay width");
       break;
+    case E_EXTERNAL: {
+      used = 4;
+      if (r[3] < 0 || (long long)r[3] >= (long long)p->next) e_fail_at("op", pc, "user Function outside the ext table");
+      const int *x = p->ext + E_EXT_ROWS*(size_t)r[3];
+      if (n != (long long)x[2] * (long long)x[3]) e_fail_at("op", pc, "count must be the Function's output size");
+      const int *args = p->ext_args + E_ARG_ROWS*p->arg_start[r[3]];
+      for (int k = 0; k < x[1]; ++k)
+        e_need_source(written, args[E_ARG_ROWS*k], (long long)args[E_ARG_ROWS*k + 1] * args[E_ARG_ROWS*k + 2], nv, pc);
+      break;
+    }
     default:
       e_fail_at("op", pc, "unknown opcode");
   }
@@ -1832,6 +2077,56 @@ static void e_validate_delays(e_program *p, const mxArray *delay_time, const mxA
   p->delay_jumps = (size_t)jumps; p->delay_row = (size_t)row;
 }
 
+/* User Functions: ext {block, arity, rows, cols} with a block inside the
+   blocks, an arity of 1 to 64 and a nonnegative output shape; one ext_args
+   column {value offset, rows, cols} per argument (host order), each inside
+   the values; one valid function name (a letter, then letters, digits or
+   underscores, at most 63 characters) per entry in the names cell.  Sets
+   arg_start, the C strings of the names and the call scratch. */
+static void e_validate_ext(e_program *p, const mxArray *ext, const mxArray *ext_args, const mxArray *names) {
+  const long long nv = (long long)p->nvalues;
+  long long total = 0, widest = 1;
+  p->ext = (const int *)mxGetData(ext); p->next = mxGetNumberOfElements(ext) / E_EXT_ROWS;
+  p->ext_args = (const int *)mxGetData(ext_args); p->nargs = mxGetNumberOfElements(ext_args) / E_ARG_ROWS;
+  if (!names) e_fail("field names is missing");
+  if (!mxIsCell(names)) e_fail("field names must be a cell array of function names");
+  if (mxGetNumberOfElements(names) != p->next) e_fail("names needs one function name per ext entry");
+  p->arg_start = (size_t *)mxCalloc(p->next ? p->next : 1, sizeof(size_t));
+  p->names = (char **)mxCalloc(p->next ? p->next : 1, sizeof(char *));
+  for (size_t k = 0; k < p->next; ++k) {
+    const int *x = p->ext + E_EXT_ROWS*k;
+    if (x[0] < 0 || (long long)x[0] >= (long long)p->nblocks) e_fail_at("ext", k, "block outside the blocks");
+    if (x[1] < 1 || x[1] > E_ARITY_LIMIT) e_fail_at("ext", k, "arity outside 1..64");
+    if (x[2] < 0 || x[3] < 0) e_fail_at("ext", k, "output shape must be nonnegative");
+    p->arg_start[k] = (size_t)total;
+    total += x[1];
+    if (x[1] > widest) widest = x[1];
+  }
+  if (total != (long long)p->nargs) e_fail("ext_args needs one column per argument");
+  for (size_t k = 0; k < p->nargs; ++k) {
+    const int *a = p->ext_args + E_ARG_ROWS*k;
+    if (a[1] < 0 || a[2] < 0) e_fail_at("ext_args", k, "argument shape must be nonnegative");
+    if (!e_range(a[0], (long long)a[1] * a[2], nv)) e_fail_at("ext_args", k, "argument outside the values");
+  }
+  for (size_t k = 0; k < p->next; ++k) {
+    const mxArray *name = mxGetCell(names, k);
+    int valid = name && mxIsChar(name) && mxGetNumberOfDimensions(name) == 2 && mxGetM(name) == 1
+                && mxGetN(name) >= 1 && mxGetN(name) <= 63;
+    if (valid) {
+      p->names[k] = mxArrayToString(name);
+      const char *c = p->names[k];
+      valid = c && strlen(c) == mxGetN(name)
+              && ((c[0] >= 'A' && c[0] <= 'Z') || (c[0] >= 'a' && c[0] <= 'z'));
+      for (size_t i = 1; valid && c[i]; ++i)
+        valid = (c[i] >= 'A' && c[i] <= 'Z') || (c[i] >= 'a' && c[i] <= 'z') || (c[i] >= '0' && c[i] <= '9')
+                || c[i] == '_';
+    }
+    if (!valid) e_fail_at("names", k, "not a valid function name");
+  }
+  p->arguments = (const double **)mxCalloc((size_t)widest, sizeof(double *));
+  p->slots = (mxArray **)mxCalloc((size_t)widest + 2, sizeof(mxArray *));
+}
+
 static void e_load(e_program *p, const mxArray *s) {
   if (!mxIsStruct(s) || mxGetNumberOfElements(s) != 1) e_fail("expected a scalar struct");
   const mxArray *header = e_field(s, "header", mxINT32_CLASS, 0);
@@ -1851,6 +2146,9 @@ static void e_load(e_program *p, const mxArray *s) {
   const mxArray *delays = e_field(s, "delays", mxINT32_CLASS, E_DELAY_ROWS);
   const mxArray *delay_time = e_field(s, "delay_time", mxDOUBLE_CLASS, 0);
   const mxArray *delay_shortest = e_field(s, "delay_shortest", mxDOUBLE_CLASS, 0);
+  const mxArray *ext = e_field(s, "ext", mxINT32_CLASS, E_EXT_ROWS);
+  const mxArray *ext_args = e_field(s, "ext_args", mxINT32_CLASS, E_ARG_ROWS);
+  const mxArray *names = mxGetField(s, 0, "names");
   if (mxGetNumberOfElements(header) != 5) e_fail("header needs 5 elements");
   if (mxGetNumberOfElements(steps) && mxGetM(steps) != 1) e_fail("steps must be a row");
   if (mxGetNumberOfElements(ode) != 3) e_fail("ode needs 3 elements");
@@ -1886,6 +2184,8 @@ static void e_load(e_program *p, const mxArray *s) {
   e_validate_inputs(p);
   /* Delays before the ops: E_DELAY records name delays. */
   e_validate_delays(p, delay_time, delay_shortest);
+  /* User Functions before the ops: E_EXTERNAL records name them. */
+  e_validate_ext(p, ext, ext_args, names);
   /* Single assignment in execution order: every op writes values nobody
      wrote before and reads only values already computed. */
   unsigned char *written = (unsigned char *)mxCalloc(p->nvalues, 1);
@@ -1958,14 +2258,28 @@ static void e_load(e_program *p, const mxArray *s) {
 
 void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   const int outputs = nlhs > 1 ? nlhs : 1;
-  if (nrhs != 2)
-    mexErrMsgIdAndTxt("octave_blocks:accelerate", "expected a program and a nonempty real double time vector");
+  if (nrhs == 2 && mxIsChar(prhs[0])) {
+    char entry[8] = "";
+    if (mxGetString(prhs[0], entry, sizeof(entry)) != 0 || strcmp(entry, "probe") != 0)
+      mexErrMsgIdAndTxt("octave_blocks:accelerate", "unknown engine entry (expected 'probe')");
+    e_probe(nlhs, plhs, prhs[1]);
+    return;
+  }
+  if (nrhs != 2 && nrhs != 3)
+    mexErrMsgIdAndTxt("octave_blocks:accelerate", "expected a program, a nonempty real double time vector "
+                      "and, for a program with user Functions, the call helper");
   e_program p;
   memset(&p, 0, sizeof(p));
   e_load(&p, prhs[0]);
   if (!mxIsDouble(prhs[1]) || mxIsComplex(prhs[1]) || mxIsSparse(prhs[1])
       || mxGetNumberOfElements(prhs[1]) == 0)
     mexErrMsgIdAndTxt("octave_blocks:accelerate", "expected a nonempty real double time vector");
+  /* The helper (ob_accelerate_call) comes exactly with user Functions. */
+  if ((nrhs == 3) != (p.next > 0))
+    mexErrMsgIdAndTxt("octave_blocks:accelerate", p.next ? "a program with user Functions needs the call helper"
+                      : "a program without user Functions takes no call helper");
+  if (nrhs == 3 && !mxIsFunctionHandle(prhs[2]))
+    mexErrMsgIdAndTxt("octave_blocks:accelerate", "the call helper must be a function handle");
   const size_t count = mxGetNumberOfElements(prhs[1]);
   mxArray *results[8];
   results[0] = mxCreateDoubleMatrix(p.nvalues, count, mxREAL);
@@ -1997,7 +2311,21 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   job.times = mxGetPr(prhs[1]); job.count = count;
   job.values = mxGetPr(results[0]); job.ticks = mxGetPr(results[1]);
   job.status = OB_OK; job.failed = 0; job.steps = 0.0;
-  if (!ob_accel_launch(&job)) { job.status = -1; job.failed = 1; }
+  const char *message = "";
+  double call = 0.0;
+  ob_accel_host host;
+  memset(&host, 0, sizeof(host));
+  if (p.next) {
+    /* User Functions: Octave's thread, as the gateway's main-thread case
+       (every buffer is on the heap, so the run needs no large stack).
+       Under the trap flag a failing call returns instead of unwinding
+       through the simulation. */
+    host.helper = prhs[2]; host.program = &p;
+    p.host = &host;
+    mexSetTrapFlag(1);
+    ob_accel_run(&job);
+    if (host.failed) { message = host.message; call = (double)host.failed; }
+  } else if (!ob_accel_launch(&job)) { job.status = -1; job.failed = 1; }
   mxFree(buffers);
   mxFree(flags);
   mxFree(positions);
@@ -2006,8 +2334,13 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   results[2] = mxCreateDoubleScalar((double)job.status);
   results[3] = mxCreateDoubleScalar((double)job.failed);
   results[4] = mxCreateDoubleScalar(job.steps);
-  results[5] = mxCreateString("");
-  results[6] = mxCreateDoubleScalar(0.0);
+  results[5] = mxCreateString(message);
+  results[6] = mxCreateDoubleScalar(call);
+  for (size_t k = 0; k < p.next; ++k) mxFree(p.names[k]);
+  mxFree(p.names);
+  mxFree(p.arg_start);
+  mxFree((void *)p.arguments);
+  mxFree(p.slots);
   results[7] = mxCreateDoubleMatrix(0, 5, mxREAL);
   /* Octave provides only max (nlhs, 1) output slots. */
   for (int k = 0; k < 8; ++k) {
