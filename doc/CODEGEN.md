@@ -427,7 +427,9 @@ the path unchanged. Old engines are never deleted automatically.
   Integrator entries with bounds in the constant pool and a reset entry
   for a level reset), the clocks and inherited discrete states (blocks
   increasing, known kinds, finite positive periods, offsets in [0,
-  period), the `ob_time_close` bound exactly when there is a clock), the
+  period), the `ob_time_close` bound exactly when there is a clock, finite
+  and nonnegative: it is 0 when `min (periods) / 16` underflows, as in the
+  per-model C), the
   holds (a major-step hold needs a clock), the resets (known modes) and
   the input tables (knots and values inside the constant pool, knots
   finite and nondecreasing, values finite, flags 0 or 1, a repeating table
@@ -438,7 +440,8 @@ the path unchanged. Old engines are never deleted automatically.
   follow each other, at most 2^28 history bytes, finite positive delays
   and `delay_shortest` their minimum; delay records naming a delay of
   their width) and the user Functions (`ext` entries naming a block, with
-  1 to 64 arguments and a nonnegative output shape, one `ext_args` column
+  at least one argument (the call scratch is sized from the widest
+  Function) and a nonnegative output shape, one `ext_args` column
   per argument inside the values, one valid function name each; external
   records naming an entry, with its output size, whose arguments are
   computed before them) and the translated Functions (translated records
@@ -464,7 +467,8 @@ the path unchanged. Old engines are never deleted automatically.
   whose C expression the engine does not know (a guard against emitter
   changes); a translated Function whose C expression is outside the
   engine's expression grammar (a guard against translator changes); more
-  than 2^27 signal values; and models that break the constant-libm rule
+  than 2^27 signal values; a block with an empty output (a user Function
+  that returns an empty matrix); and models that break the constant-libm rule
   or the translated-power rule below. The table lists every reason in the
   order the builder checks them (the first one met is raised); each
   message starts with the prefix above.
@@ -479,6 +483,7 @@ the path unchanged. Old engines are never deleted automatically.
   | R8 | "Function '<name>' (block <path>) maps to the C expression <expression>, which the engine does not implement" |
   | R9 | "Function '<name>' (block <path>) would call the C library on a value that is constant at compile time, or constant on some paths, in the per-model C (from block <path>); GCC may evaluate that call itself, so the engine could differ from accelerate=true in the last bit (constant-libm rule)" |
   | R10 | "the model has <n> signal values, more than the engine's limit of 134217728" |
+  | R14 | "block <path> (<type>) has an empty <rows>x<cols> output; the engine needs signals with at least one element" (a user Function that returns an empty matrix, and the blocks it feeds; the first in execution order) |
   | R11 | "Function '<name>' (block <path>) was translated to the C expression <expression>, which the engine does not implement" |
   | R12 | "Function '<name>' (block <path>) raises to a power in its translated C where the exponent may be -1, 0, 1 or 2 (or: the base may be 1 and the exponent is not constant) at compile time in the per-model C; GCC may then replace the C library call by an expansion that the library does not match, so the engine could differ from accelerate=true in the last bit (translated-power rule; translate_functions = false avoids it)" |
   | R13 | "Function '<name>' (block <path>) raises <a> to the power <b> in its translated C, which GCC may evaluate exactly as <value> in the per-model C, but this C library returns <value>; the engine could differ from accelerate=true in the last bit (constant-libm rule)" |
@@ -486,9 +491,9 @@ the path unchanged. Old engines are never deleted automatically.
   The shared front end comes first (the same identifier and message as
   `accelerate = true`): `ob_accelerate_plan` and the class and shape check
   of user Function values at `t(1)`. The builder then checks R1, R2, R4,
-  the shapes of `ob_c_shapes` (`accelerate = true`'s message), R10, the
-  Transport Delay size limit (`accelerate = true`'s message), and R8, R9,
-  R11 and R12 per block in execution order. R13 is the documented exception: the
+  the shapes of `ob_c_shapes` (`accelerate = true`'s message), R10, R14,
+  the Transport Delay size limit (`accelerate = true`'s message), and R8,
+  R9, R11 and R12 per block in execution order. R13 is the documented exception: the
   engine decides it after its lookup (which may build the
   model-independent engine once) and before it runs anything, and the
   program is not remembered.
@@ -504,9 +509,23 @@ the path unchanged. Old engines are never deleted automatically.
   knot, 0 under `zero_after`), Transport Delay outputs (the literal
   initial output while the history is empty or before start + T), `sign`,
   Switch with a constant data input, `min`/`max` with a constant operand,
-  arithmetic on such values), or dynamic (Time, user Function outputs and
-  what depends on them on every path; the output times are a run-time
-  argument, and Octave computes a user Function at run time). State-like
+  arithmetic on such values; Time as well when the model has a Step block
+  or a root input table, see below), or dynamic (Time otherwise, user
+  Function outputs and what depends on them on every path; the output
+  times are a run-time argument, and Octave computes a user Function at
+  run time). Time is constant on some path when a literal time reaches the
+  evaluation: a Step's `left && time == T` branch and its split ends
+  (`time = T`), and an input table's knots (the one-knot and `zero_after`
+  comparisons, knot split ends such as the first knot). GCC threads the
+  evaluation along such a branch and folds a C library call on time there:
+  in a reduced fuzzer model (three Integrators `x' = g x + tanh (t)`, a
+  Switch of `x1` and `t`, a Step at `0.77705892005121802` connected to
+  nothing, `rk4`) the per-model C stored the folded `tanh (T)`
+  (`0x3fe4d51e2a7164d9`; the library gives `...d8`) on the Step branch,
+  and `x2` differed in the last bit at `t = 0.82736645829487565`. A C
+  library call on time, or a translated power of it, is then refused (R9
+  or R12, from the first Step or External Input block); one on a user
+  Function of time is not. State-like
   outputs count as constant on some path because on the initialization
   path (`ob_model_init_inputs`) every state is the literal initial
   condition (a Limited Integrator's clipped one), and a Rate Transition
@@ -683,7 +702,7 @@ the path unchanged. Old engines are never deleted automatically.
   bits over more than 1e5 inputs and the odd and even symmetries of those
   functions.
 - *Refusal codes.* `tests/ob_engine_cases.m` names the engine's own
-  refusals R1 to R13 of the table above. R3 (user Functions) is retired
+  refusals R1 to R14 of the table above. R3 (user Functions) is retired
   with increment D, as R5, R6 and R7 were before it.
 - *info.* `ob_accelerate`'s second output has the per-model fields in the
   same order (`mex` is the engine name, `source` its C file, `cache_hit`

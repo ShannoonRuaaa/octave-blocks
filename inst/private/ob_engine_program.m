@@ -60,7 +60,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   %
   % Models outside the subset raise octave_blocks:accelerate_unsupported
   % with the prefix "ob_accelerate: model is outside the accelerate='engine'
-  % subset: ".  Errors of the shared front end (algebraic loops, shapes,
+  % subset: " (a block with an empty output included: every record writes
+  % at least one value).  Errors of the shared front end (algebraic loops, shapes,
   % Function mappings) are raised as they are; ob_accelerate converts them
   % exactly as for accelerate = true.
   %
@@ -87,7 +88,11 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % history is empty or before start + T.
   % Only Time, user Function outputs (computed by Octave at run time) and
   % what depends on them on every path is D: the output times are a
-  % run-time argument of the per-model MEX file.  sqrt, fabs, floor,
+  % run-time argument of the per-model MEX file.  Time is P, though, in a
+  % model with a Step or a root input table: a literal time reaches ob_eval
+  % there (the Step's left && time == T branch, Step and knot split ends,
+  % the one-knot and zero_after comparisons), and GCC threads ob_eval along
+  % such a branch (a fuzzer model stored the folded tanh (T)).  sqrt, fabs, floor,
   % ceil, round, sign, negation, the arithmetic operators, min, max, sum
   % and vec are exact, so folding them cannot change a result.
   %
@@ -182,6 +187,14 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   if (value_count > limit)
     refuse ('the model has %d signal values, more than the engine''s limit of %d', value_count, limit);
   endif
+  % Every record writes at least one value: a block with an empty output
+  % (a user Function returning an empty matrix, and the blocks it feeds)
+  % is refused, the first in execution order (R14).
+  empty = order(find (sizes(order) == 0, 1));
+  if (! isempty (empty))
+    refuse ('block %s (%s) has an empty %dx%d output; the engine needs signals with at least one element', ...
+            location (paths, empty), types{empty}, shapes{empty}(1), shapes{empty}(2));
+  endif
   limited = find (strcmp (types, 'Limited Integrator'));
   delays = find (strcmp (types, 'Transport Delay'));
   parameters = cell (1, n);
@@ -220,6 +233,15 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   S = 0; P = 1; D = 2;
   cls = D * ones (1, n);
   origin = zeros (1, n);
+  % Time is constant on some path of the per-model C when a literal time
+  % reaches ob_eval: a Step's (left && time == T) branch and its split ends
+  % (time = T), and an input table's knots (one-knot and zero_after
+  % comparisons, knot split ends such as the first knot).  GCC may thread
+  % ob_eval along such a path and fold a C library call on time there, so
+  % Time is then P, from the first Step or External Input block (the Time
+  % block itself for an input table no block reads).
+  time_origin = find (strcmp (types, 'Step') | strcmp (types, 'External Input'), 1);
+  if (isempty (time_origin) && ! isempty (inputs)), time_origin = -1; endif
   kset = cell (1, n);
   known = false (1, n);
   % translate_functions: the expression VM (vm, 2 x L {op, arg}) and the
@@ -244,6 +266,11 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
         constants (id, block.value);
       case 'Time'
         ops(:, k) = record (2, o, 1);
+        if (! isempty (time_origin))
+          % P (a literal time on some path; K unknown).
+          cls(id) = P; origin(id) = time_origin;
+          if (time_origin < 0), origin(id) = id; endif
+        endif
       case 'Step'
         endpoint = isfield (flat, 'step_endpoint') && flat.step_endpoint;
         ops(:, k) = record (3, o, 1, add_pool (block.value(1:3)(:)'), endpoint);

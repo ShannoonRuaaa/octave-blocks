@@ -275,8 +275,6 @@ enum { E_INIT_ROWS = 3, E_CONT_ROWS = 8, E_CLOCK_ROWS = 5, E_HOLD_ROWS = 2, E_RE
 /* Translated expressions (E_TRANSLATED): VM ops and the stack capacity. */
 enum { V_LIT = 1, V_IN = 2, V_ADD = 3, V_SUB = 4, V_MUL = 5, V_DIV = 6, V_NEG = 7, V_CALL1 = 8,
        V_POW = 9, V_MIN = 10, V_MAX = 11, V_HYPOT = 12, V_ATAN2 = 13, E_VM_STACK = 256 };
-/* User Functions: at most 64 arguments each (the host's pointer slots). */
-enum { E_ARITY_LIMIT = 64 };
 /* Clock and inherited kinds; reset modes. */
 enum { E_UNIT_DELAY = 0, E_DISCRETE_INTEGRATOR = 1, E_RATE_TRANSITION = 2 };
 enum { E_RISING = 1, E_FALLING = 2, E_EITHER = 3, E_LEVEL = 4, E_LEVEL_HOLD = 5 };
@@ -2249,7 +2247,8 @@ static void e_validate_delays(e_program *p, const mxArray *delay_time, const mxA
 }
 
 /* User Functions: ext {block, arity, rows, cols} with a block inside the
-   blocks, an arity of 1 to 64 and a nonnegative output shape; one ext_args
+   blocks, an arity of at least 1 (the scratch is sized from the widest)
+   and a nonnegative output shape; one ext_args
    column {value offset, rows, cols} per argument (host order), each inside
    the values; one valid function name (a letter, then letters, digits or
    underscores, at most 63 characters) per entry in the names cell.  Sets
@@ -2267,7 +2266,7 @@ static void e_validate_ext(e_program *p, const mxArray *ext, const mxArray *ext_
   for (size_t k = 0; k < p->next; ++k) {
     const int *x = p->ext + E_EXT_ROWS*k;
     if (x[0] < 0 || (long long)x[0] >= (long long)p->nblocks) e_fail_at("ext", k, "block outside the blocks");
-    if (x[1] < 1 || x[1] > E_ARITY_LIMIT) e_fail_at("ext", k, "arity outside 1..64");
+    if (x[1] < 1) e_fail_at("ext", k, "arity must be positive");
     if (x[2] < 0 || x[3] < 0) e_fail_at("ext", k, "output shape must be nonnegative");
     p->arg_start[k] = (size_t)total;
     total += x[1];
@@ -2398,7 +2397,9 @@ static void e_load(e_program *p, const mxArray *s) {
   if (mxGetNumberOfElements(close) != (p->nclocks ? 1u : 0u)) e_fail("close must have one element exactly when there are clocks");
   if (p->nclocks) {
     p->close = mxGetPr(close)[0];
-    if (!isfinite(p->close) || !(p->close > 0.0)) e_fail("close must be finite and positive");
+    /* 0 when min (periods) / 16 underflows: the per-model C prints 0 and
+       ob_time_close then accepts equal times only. */
+    if (!isfinite(p->close) || !(p->close >= 0.0)) e_fail("close must be finite and nonnegative");
   }
   int major = 0;
   for (size_t k = 0; k < p->nholds; ++k) {

@@ -52,13 +52,16 @@ path), translated Functions (`translate_functions = true`: every VM op and
 C call, dense grids through the power, rounding and tie cases, NaN
 fallbacks to Octave, in delay and reset models), benchmark models (the dde
 and mackey models also translated), examples, every saved fixture, the
-constant-libm, translated-power and fold probes and seeded random models): every accepted case must be
+constant-libm, translated-power and fold probes (C library calls on time
+in models with a Step or an input table included) and seeded random
+models): every accepted case must be
 bit-identical, every refused case must give the recorded reason, and both
 modes must fail alike where they fail. Hand-built refusals must give
 their exact message, and so must user Function failures; a remembered
 program must be rebuilt after a Function's output shape changes, a
 shadowed builtin must change the key, the calls to a logging Function
-must be the same in both modes (inputs bit for bit), and a Function may
+must be the same in both modes (inputs bit for bit; Integrator, Transport
+Delay and Limited Integrator reset feedback, rk4 and ode45), and a Function may
 keep its inputs. Doctored translations must be refused (R11) with their
 exact text; a fold row the C library does not match must stop the engine
 before it runs (status 11) and read as R13; translated Functions that fall
@@ -83,7 +86,11 @@ record the new digest). A fixture added under `fixtures/models/` needs a
 verdict in `ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the
 number of random models of each stream (Stage-1 blocks, and Stage-2 blocks
 with random rates, bounds, resets, root input tables and Transport
-Delays) and `OB_ENGINE_VALIDATOR_COUNT`
+Delays; with a Step or an input table, time reaches the C library calls
+through a user Function, which is dynamic on every path; a third stream
+adds a Step at an output time beside C library calls on time, which must
+be refused, R9, and up to ten of them are also run with the rule off and
+reported) and `OB_ENGINE_VALIDATOR_COUNT`
 (default 2000) the number of random program mutations.
 
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
