@@ -21,18 +21,24 @@ function test_ob_simulink_edge_cases (file, strict)
   % 2. Octave Blocks against Simulink, when simulink-edge-cases-reference.json
   %    is found (ob_test_reference, so OB_REFERENCE_DIR applies).  Per case
   %    the class is 'N' (agree within the tolerance), 'E' (Simulink rejects
-  %    the case too), 'default' (default solver settings: Octave
-  %    interpolated onto Simulink's tout, 1e-3 relative), 'exact'
-  %    (Simulink-only case against the analytic value), 'vdp45' (Simulink
-  %    ode45 against Simulink ode15s) or 'pending' (not yet classified:
-  %    the measured gap is logged, never asserted).
-  %    The comparison is strict (a disagreement fails) only when the file
-  %    is recorded in tests/reference.  Until then it is provisional: a
-  %    disagreement is printed and logged as 'pending', so the Simulink
-  %    accuracy workflow can show the live comparison
-  %    (doc/REFERENCE_EVIDENCE.md#live-simulink-ci) before the file is
-  %    recorded and every pending case is classified as N, E or a
-  %    documented difference (doc/COMPATIBILITY_GAPS.md).
+  %    the case too), 'D' (a documented difference: the expectation names
+  %    the doc entry, {file under doc/, phrase it contains}, and pins
+  %    Simulink's recorded outcome, a value 'sy' at the times 'st' within
+  %    'stol', a rejection matching 'sreject', or linmod matrices
+  %    'slinmod', so a change on either side fails; the measured gap is
+  %    logged), 'default' (default solver settings: Octave interpolated
+  %    onto Simulink's tout, 1e-3 relative), 'exact' (Simulink-only case
+  %    against the analytic value), 'vdp45' (Simulink ode45 against
+  %    Simulink ode15s) or 'pending' (not yet classified: the measured gap
+  %    is logged, never asserted; not allowed in strict mode).
+  %    The comparison is strict (a disagreement or an unclassified case
+  %    fails) when the file is recorded in tests/reference, which it is
+  %    (GitHub run 49829098467, doc/REFERENCE_EVIDENCE.md#edge-case-producer).
+  %    Without the recorded file it is provisional: a disagreement is
+  %    printed and logged as 'pending'.  The library defaults of five
+  %    blocks are compared too: every dialog value both products report
+  %    must be equal (strict mode); Simulink-only values are listed as not
+  %    modelled and Octave-only ones as Octave extensions.
   % Every comparison is logged through ob_test_accuracy (suite
   % test_ob_simulink_edge_cases for Simulink, and
   % test_ob_simulink_edge_cases:analytic for check 1).
@@ -91,7 +97,7 @@ function run_edge_cases (file, strict)
   require_ida = ! any (strcmp (getenv ('OB_REQUIRE_IDA'), {'', '0'}));
   have_ida = ob_ode15s_available ();
   counts = struct ('ran', 0, 'rejected', 0, 'skipped', 0, 'simulink_only', 0, ...
-                   'agree', 0, 'parity', 0, 'pending', 0, 'disagree', 0);
+                   'agree', 0, 'parity', 0, 'documented', 0, 'pending', 0, 'disagree', 0);
   disagreements = {};
   for k = 1:numel (cases)
     c = cases(k);
@@ -137,8 +143,14 @@ function run_edge_cases (file, strict)
       case 'parity'
         counts.parity += 1;
         ob_test_accuracy (suite, c.id, 'error-parity', NaN, NaN, detail);
+      case 'documented'
+        counts.documented += 1;
+        ob_test_accuracy (suite, c.id, 'documented', gap, x.stol, detail);
       case 'pending'
         counts.pending += 1;
+        if (strict)
+          failures{end+1} = sprintf ('%s: not classified against the recorded Simulink file', c.id); %#ok<AGROW>
+        endif
         ob_test_accuracy (suite, c.id, 'pending', gap, x.stol, ['not classified (' c.hint '): ' detail]);
       otherwise
         counts.disagree += 1;
@@ -152,15 +164,19 @@ function run_edge_cases (file, strict)
     endswitch
   endfor
 
+  library_line = '';
   if (! isempty (ref) && isfield (ref, 'library'))
-    check_library (ref.library, suite);
+    [problems, library_line] = check_library (ref.library, suite, strict);
+    failures = [failures, problems];
   endif
 
   printf (['Edge cases: %d in the table; Octave Blocks: %d ran, %d rejected as expected, %d Simulink-only, ' ...
            '%d skipped\n'], numel (cases), counts.ran, counts.rejected, counts.simulink_only, counts.skipped);
   if (! isempty (ref))
-    printf ('Against Simulink: %d agree, %d error parity, %d pending classification, %d disagree\n', ...
-            counts.agree, counts.parity, counts.pending, counts.disagree);
+    printf (['Against Simulink: %d agree, %d error parity, %d documented differences, ' ...
+             '%d pending classification, %d disagree\n'], ...
+            counts.agree, counts.parity, counts.documented, counts.pending, counts.disagree);
+    if (! isempty (library_line)), printf ('%s\n', library_line); endif
     if (! isempty (disagreements) && ! strict)
       printf ('PROVISIONAL disagreements (not failing until the reference is recorded):\n');
       printf ('  %s\n', disagreements{:});
@@ -315,12 +331,29 @@ endfunction
 % ---- 2. Octave Blocks against Simulink ------------------------------------
 
 function [verdict, gap, detail] = compare_simulink (x, r, s, ref)
-  % verdict: 'agree', 'parity', 'pending' or 'disagree'.
+  % verdict: 'agree', 'parity', 'documented', 'pending' or 'disagree'.
   gap = NaN;
   [same, gap, detail] = measure (x, r, s, ref);
   switch (x.sim)
     case 'pending'
       verdict = 'pending';
+    case 'D'
+      % A documented difference: the doc entry exists, Simulink's recorded
+      % outcome equals its pin (the Octave side was checked against its
+      % own pin above), and the measured gap stays within dmax if given.
+      verdict = 'disagree';
+      problem = documented_in (x.doc);
+      [pinned, pin_detail] = simulink_pin (x, s);
+      if (! isempty (problem))
+        detail = problem;
+      elseif (! pinned)
+        detail = ['the documented difference changed: ' pin_detail];
+      elseif (! isempty (x.dmax) && ! (gap <= x.dmax))
+        detail = sprintf ('Octave vs Simulink gap %.3g exceeds the documented %.3g', gap, x.dmax);
+      else
+        verdict = 'documented';
+        detail = sprintf ('%s "%s"; %s; measured: %s', x.doc{1}, x.doc{2}, pin_detail, detail);
+      endif
     case 'E'
       if (! s.ok)
         verdict = 'parity';
@@ -397,6 +430,73 @@ function [same, gap, detail] = measure (x, r, s, ref)
     return;
   endif
   [same, gap, detail] = trace_gap (ts, ys, sb, r.t, r.y, x.stol, x.rel, 'Octave', r.y_signbit);
+  if (isfield (r.extra, 'y_imag_text'))
+    % Simulink logs real signals; a complex Octave output never agrees,
+    % whatever its real part.
+    same = false;
+    detail = ['Octave output is complex (Simulink real); real parts: ' detail];
+  endif
+endfunction
+
+function [ok, detail] = simulink_pin (x, s)
+  % Simulink's recorded outcome of a documented difference against its pin
+  % (exact, with NaN, Inf and the sign of zero, unless stol is given).
+  ok = false;
+  if (isnan (x.stol)), x.stol = 0; endif
+  if (! isempty (x.sreject))
+    if (s.ok)
+      detail = 'Simulink runs the case (pinned: a rejection)';
+    elseif (isempty (regexp (s.identifier, x.sreject, 'once')) && isempty (regexp (s.error, x.sreject, 'once')))
+      detail = sprintf ('Simulink rejects with %s "%s", pinned /%s/', s.identifier, first_line (s.error), x.sreject);
+    else
+      ok = true;
+      detail = sprintf ('Simulink rejects (%s)', s.identifier);
+    endif
+    return;
+  endif
+  if (! s.ok)
+    detail = ['Simulink rejects the case (pinned: it runs): ' first_line(s.error)];
+    return;
+  endif
+  switch (s.action)
+    case 'add_block'
+      ok = true; detail = 'Simulink adds the block';
+      return;
+    case 'linmod'
+      for m = {'A', 'B', 'C', 'D'}
+        a = double (s.extra.(m{1})); b = x.slinmod.(m{1});
+        if (! isequal (size (a), size (b)) || ! (max (abs (a(:) - b(:))) <= x.stol))
+          detail = sprintf ('Simulink linmod %s is %s, pinned %s', m{1}, mat2str (a), mat2str (b));
+          return;
+        endif
+      endfor
+      ok = true; detail = 'Simulink linmod as pinned';
+      return;
+  endswitch
+  if (! isempty (x.sclass) && ! strcmp (s.y_class, x.sclass))
+    detail = sprintf ('Simulink output class %s, pinned %s', s.y_class, x.sclass);
+    return;
+  endif
+  [ts, ys, sb] = simulink_trace (s);
+  st = x.st;
+  if (isempty (st)), st = x.t; endif
+  [ok, unused, detail] = trace_gap (ts, ys, sb, st, x.sy, x.stol, false, 'pinned Simulink value');
+  if (ok), detail = ['Simulink as pinned (' detail ')']; endif
+endfunction
+
+function problem = documented_in (doc)
+  % doc = {file under doc/, phrase}: the entry that documents a difference.
+  problem = '';
+  if (! iscell (doc) || numel (doc) != 2)
+    problem = 'a documented difference needs its doc entry {file, phrase}';
+    return;
+  endif
+  file = fullfile (fileparts (fileparts (mfilename ('fullpath'))), 'doc', doc{1});
+  if (! exist (file, 'file'))
+    problem = sprintf ('doc/%s does not exist', doc{1});
+  elseif (isempty (strfind (fileread (file), doc{2})))
+    problem = sprintf ('doc/%s does not mention "%s"', doc{1}, doc{2});
+  endif
 endfunction
 
 function [same, gap, detail] = trace_gap (ts, ys, sb, to, yo, tol, rel, label, sbo)
@@ -449,10 +549,15 @@ function [t, y, sb] = simulink_trace (s)
   y(sb & y == 0) = -0;
 endfunction
 
-function check_library (library, suite)
+function [failures, summary] = check_library (library, suite, strict)
   % Library defaults audit: Simulink's dialog values of five blocks against
-  % what Octave Blocks reports for the same blocks.  Reported (pending),
-  % not asserted, until the recorded file lists the known differences.
+  % what Octave Blocks reports for the same blocks.  The BlockType and
+  % every dialog value that both report must be equal (a failure in strict
+  % mode); Simulink values Octave Blocks does not expose (data types,
+  % state storage, code generation, reset and enable options) are listed
+  % as not modelled, and Octave-only values (FIR FrameSize) as Octave
+  % extensions.
+  failures = {};
   names = fieldnames (library)';
   octave = struct ();
   try
@@ -460,29 +565,54 @@ function check_library (library, suite)
   catch failure
     octave = struct ('failure', failure.message);
   end_try_catch
+  equal_blocks = 0;
   for k = 1:numel (names)
     s = library.(names{k});
-    note = '';
+    problem = ''; note = ''; shared = {};
     if (! s.ok)
-      note = ['Simulink: ' first_line(s.error)];
+      problem = ['Simulink: ' first_line(s.error)];
     elseif (isfield (octave, 'failure'))
-      note = ['Octave: ' first_line(octave.failure)];
+      problem = ['Octave: ' first_line(octave.failure)];
     elseif (! isfield (octave, names{k}) || ! octave.(names{k}).ok)
-      note = 'Octave Blocks does not add the block';
-      if (isfield (octave, names{k})), note = [note ': ' first_line(octave.(names{k}).error)]; endif
+      problem = 'Octave Blocks does not add the block';
+      if (isfield (octave, names{k})), problem = [problem ': ' first_line(octave.(names{k}).error)]; endif
     else
-      sp = s.parameters; op = octave.(names{k}).parameters;
-      keys = fieldnames (sp)';
+      o = octave.(names{k});
+      sp = s.parameters; op = o.parameters;
+      skeys = fieldnames (sp)'; okeys = fieldnames (op)';
+      shared = intersect (skeys, okeys);
       differ = {};
-      for j = 1:numel (keys)
-        if (! isfield (op, keys{j}) || ! strcmp (op.(keys{j}), sp.(keys{j})))
-          differ{end+1} = keys{j}; %#ok<AGROW>
+      for j = 1:numel (shared)
+        if (! strcmp (op.(shared{j}), sp.(shared{j})))
+          differ{end+1} = sprintf ('%s (Simulink ''%s'', Octave ''%s'')', shared{j}, sp.(shared{j}), op.(shared{j})); %#ok<AGROW>
         endif
       endfor
-      note = sprintf ('%d of %d dialog values differ: %s', numel (differ), numel (keys), strjoin (differ, ', '));
+      if (! strcmp (o.block_type, s.block_type))
+        differ{end+1} = sprintf ('BlockType (Simulink %s, Octave %s)', s.block_type, o.block_type);
+      endif
+      if (isempty (shared))
+        problem = 'no dialog value in common';
+      elseif (! isempty (differ))
+        problem = sprintf ('%d dialog value(s) differ: %s', numel (differ), strjoin (differ, '; '));
+      endif
+      note = sprintf ('BlockType %s and %d shared dialog values equal (%s); not modelled: %d (%s)', ...
+                      s.block_type, numel (shared), strjoin (shared, ', '), numel (setdiff (skeys, okeys)), ...
+                      strjoin (setdiff (skeys, okeys), ', '));
+      extensions = setdiff (okeys, skeys);
+      if (! isempty (extensions)), note = [note '; Octave extensions: ' strjoin(extensions, ', ')]; endif
     endif
-    ob_test_accuracy (suite, ['library ' names{k}], 'pending', NaN, NaN, note);
+    id = ['library ' names{k}];
+    if (isempty (problem))
+      equal_blocks += 1;
+      ob_test_accuracy (suite, id, 'match', 0, 0, note);
+    elseif (strict)
+      failures{end+1} = sprintf ('%s: %s', id, problem); %#ok<AGROW>
+      ob_test_accuracy (suite, id, 'match', Inf, 0, ['FAILED: ' problem]);
+    else
+      ob_test_accuracy (suite, id, 'pending', NaN, NaN, ['provisional: ' problem]);
+    endif
   endfor
+  summary = sprintf ('Library defaults: %d of %d blocks equal on every shared dialog value', equal_blocks, numel (names));
 endfunction
 
 % ---- Expectations -----------------------------------------------------------
@@ -493,6 +623,14 @@ function x = expectations ()
   % column relative); R: Octave rejects with a message matching the pattern
   % (and the identifier, when given); S: Simulink-only case.  The fifth
   % argument is the Simulink class (see the header).
+  % Simulink's outcomes pinned below ('sy', 'sreject', 'slinmod') are those
+  % of simulink-edge-cases-reference.json (GitHub run 49829098467).  Doc
+  % entries of the documented differences ('D'):
+  limits_doc = {'LIMITATIONS.md', 'Saturation, Dead Zone and Switch parameters'};
+  nonfinite_doc = {'LIMITATIONS.md', '| Nonfinite signals |'};
+  signed_doc = {'LIMITATIONS.md', '| Signed zeros |'};
+  domain_doc = {'LIMITATIONS.md', '| Real domains of math blocks |'};
+  grid_doc = {'LIMITATIONS.md', '| Run interval and fixed-step grid |'};
   x = {};
   % ---- A. Saturation, Dead Zone, Switch
   t = tg (0, 0.25, 1.5); u = t - 0.5;
@@ -500,15 +638,19 @@ function x = expectations ()
   x{end+1} = V ('sat_at_limits', t, [min(max(u, -0.25), 0.5), u], 0, 'N');
   finite = 'Saturation\) needs a nonempty finite real numeric value';
   ordered = 'value must be ordered \[lower upper\] limits';
-  x{end+1} = R ('sat_inf_upper', finite, '', 'pending');
-  x{end+1} = R ('sat_neg_inf_lower', finite, '', 'pending');
+  t = tg (0, 0.25, 1);
+  x{end+1} = R ('sat_inf_upper', finite, '', 'D', 'doc', limits_doc, 'st', t, 'sy', min (max (t, 0.5), Inf));
+  x{end+1} = R ('sat_neg_inf_lower', finite, '', 'D', 'doc', limits_doc, 'st', t, 'sy', min (t, 0.5));
   x{end+1} = R ('sat_lower_gt_upper', ordered, '', 'E');
-  x{end+1} = R ('sat_vector_limits', ordered, '', 'pending');
-  x{end+1} = R ('sat_vector_limits_scalar_in', ordered, '', 'pending');
+  x{end+1} = R ('sat_vector_limits', ordered, '', 'D', 'doc', limits_doc, 'st', [0; 0.5; 1], ...
+                'sy', repmat ([-1 1 3], 3, 1));
+  x{end+1} = R ('sat_vector_limits_scalar_in', ordered, '', 'D', 'doc', limits_doc, 'st', t, ...
+                'sy', [min(max(t, 0), 0.5), min(max(t, 0.25), 1)]);
   t = tg (0, 0.25, 2); u = t - 1;
   x{end+1} = V ('dz_edges', t, [dead_zone(u, -0.5, 0.5), u], 0, 'N');
   x{end+1} = V ('dz_zero_width', t, dead_zone (u, 0, 0), 0, 'N');
-  x{end+1} = R ('dz_inverted', ['Dead Zone\) ' ordered], '', 'pending');
+  x{end+1} = R ('dz_inverted', ['Dead Zone\) ' ordered], '', 'E', ...
+                'note', 'Simulink: LowerValue <= UpperValue (Simulink:dialog:ParameterCrossValidationFailure)');
   criteria = {'ge', 'gt', 'ne'};
   thresholds = [0 1];
   controls = [-1, -0, 0, eps, 1];
@@ -528,98 +670,148 @@ function x = expectations ()
       endfor
     endfor
   endfor
-  x{end+1} = R ('sw_vector_u2', 'control input 2 must be scalar or match the data shape', '', 'pending', ...
-                'note', 'Simulink expands scalar data to the vector control');
-  x{end+1} = R ('sw_nan_threshold', 'Switch\) needs a nonempty finite real numeric value', '', 'pending');
+  % Simulink expands the scalar data inputs to the vector control.
+  x{end+1} = R ('sw_vector_u2', 'control input 2 must be scalar or match the data shape', '', 'D', ...
+                'doc', limits_doc, 'st', t, 'sy', repmat ([3 1 1], 3, 1));
+  x{end+1} = R ('sw_nan_threshold', 'Switch\) needs a nonempty finite real numeric value', '', 'E');
   x{end+1} = V ('sat_vector_in', t, repmat ([-0.25 -0.25 0 0.5 0.5], 3, 1), 0, 'N');
   x{end+1} = V ('dz_vector_in', t, repmat ([-0.5 0 0 0 0.5], 3, 1), 0, 'N');
   x{end+1} = V ('sw_vec_ge', t, repmat ([4 2 3], 3, 1), 0, 'N');
   x{end+1} = V ('sw_vec_gt', t, repmat ([4 5 3], 3, 1), 0, 'N');
   x{end+1} = V ('sw_vec_ne', t, repmat ([1 5 3], 3, 1), 0, 'N');
   nonfinite = @(type, port) sprintf ('%s block \\d+ input %d must be a nonempty finite real numeric matrix', type, port);
-  x{end+1} = R ('nan_sat', nonfinite ('Saturation', 1), '', 'pending');
-  x{end+1} = R ('nan_dz', nonfinite ('Dead Zone', 1), '', 'pending');
-  x{end+1} = R ('nan_sw_data', nonfinite ('Switch', 1), '', 'pending');
-  x{end+1} = R ('nan_sw_ctrl', nonfinite ('Switch', 2), '', 'pending');
-  x{end+1} = R ('nan_inf_sat', nonfinite ('Saturation', 1), '', 'pending');
-  x{end+1} = R ('nan_inf_dz', nonfinite ('Dead Zone', 1), '', 'pending');
-  x{end+1} = R ('nan_inf_div_sat', nonfinite ('Saturation', 1), '', 'pending');
-  x{end+1} = R ('nan_inf_sw_ctrl', nonfinite ('Switch', 2), '', 'pending');
+  % Simulink propagates NaN through Saturation and Dead Zone, clamps +-Inf
+  % in Saturation, passes -Inf through Dead Zone, and with u2 >= Threshold
+  % a NaN or -Inf control selects input 3.  (Outputs: the block, then its
+  % non-finite source.)
+  t = [0; 0.5; 1];
+  row = @(v) repmat (v, 3, 1);
+  x{end+1} = R ('nan_sat', nonfinite ('Saturation', 1), '', 'D', 'doc', nonfinite_doc, 'st', t, 'sy', row ([NaN NaN]));
+  x{end+1} = R ('nan_dz', nonfinite ('Dead Zone', 1), '', 'D', 'doc', nonfinite_doc, 'st', t, 'sy', row ([NaN NaN]));
+  x{end+1} = R ('nan_sw_data', nonfinite ('Switch', 1), '', 'D', 'doc', nonfinite_doc, 'st', t, 'sy', row (NaN));
+  x{end+1} = R ('nan_sw_ctrl', nonfinite ('Switch', 2), '', 'D', 'doc', nonfinite_doc, 'st', t, 'sy', row (3));
+  x{end+1} = R ('nan_inf_sat', nonfinite ('Saturation', 1), '', 'D', 'doc', nonfinite_doc, 'st', t, ...
+                'sy', row ([-0.5 -Inf]));
+  x{end+1} = R ('nan_inf_dz', nonfinite ('Dead Zone', 1), '', 'D', 'doc', nonfinite_doc, 'st', t, 'sy', row ([-Inf -Inf]));
+  x{end+1} = R ('nan_inf_div_sat', nonfinite ('Saturation', 1), '', 'D', 'doc', nonfinite_doc, 'st', t, ...
+                'sy', row ([0.5 Inf]));
+  x{end+1} = R ('nan_inf_sw_ctrl', nonfinite ('Switch', 2), '', 'D', 'doc', nonfinite_doc, 'st', t, 'sy', row (3));
   t = (0:0.1:1)';
   x{end+1} = V ('zc_sat_ode45', t, sat_integral (t, 0.5), 1e-9, 'N');
   x{end+1} = V ('zc_switch_ode45', t, max (0, t - 0.5), 1e-9, 'N');
   x{end+1} = V ('zc_sat_ode4', tg (0, 0.1, 1), sat_integral (t, 0.5), 1e-12, 'N');
-  % Pinned: Octave's RK4 end stage at the switch instant t = 0.5 already
-  % sees u = 1, which adds h/6 from t = 0.5 on.
+  % Octave's RK4 end stage at the switch instant t = 0.5 already sees
+  % u = 1, which adds h/6 from t = 0.5 on; Simulink's ode4 does the same
+  % (run 49829098467: gap 6.9e-17).
   x{end+1} = V ('zc_switch_ode4', tg (0, 0.1, 1), max (0, t - 0.5) + (t >= 0.5 - 1e-9) * 0.1 / 6, 1e-12, ...
-                'pending', 'note', 'pinned: RK4 end stage at the switch instant adds h/6');
+                'N', 'stol', 1e-15, 'note', 'RK4 end stage at the switch instant adds h/6, as in Simulink ode4');
   x{end+1} = V ('zc_sat_vector_ode45', t, [sat_integral(t, 0.5), sat_integral(2 * t, 0.5) / 2], 1e-9, 'N');
 
   % ---- B. Sources and the time grid
   t = tg (0, 0.25, 2);
   x{end+1} = V ('step_t0', t, [ones(size (t)), t], 1e-12, 'N');
-  x{end+1} = V ('step_at_stop', t, [double(t >= 2), zeros(size (t))], 1e-12, 'N');
+  % Simulink's ode4 k4 stage at t = 2 sees the new Step value: + h/6.
+  x{end+1} = V ('step_at_stop', t, [double(t >= 2), zeros(size (t))], 1e-12, 'D', 'stol', 1e-15, ...
+                'doc', {'ADVANCED_EXTENSIONS.md', 'ode4 with a Step transition exactly on the grid'}, ...
+                'sy', [double(t >= 2), (t >= 2) * 0.25 / 6]);
   x{end+1} = V ('step_after_stop', t, zeros (numel (t), 2), 1e-12, 'N');
   t = tg (1, 0.25, 3);
   x{end+1} = V ('step_before_start', t, [ones(size (t)), t - 1], 1e-12, 'N');
-  t = tg (0, 0.1, 1.05);
-  x{end+1} = V ('grid_stop_not_multiple', t, [t t], 1e-12, 'pending', 'note', 'tout ends with StopTime 1.05');
-  t = tg (0, 0.3, 1);
-  x{end+1} = V ('grid_h_not_divisor', t, [t t], 1e-12, 'pending', 'note', 'tout ends with StopTime 1');
+  % Fixed-step runs end exactly at StopTime in Octave Blocks; Simulink ends
+  % at the last multiple of FixedStep not after StopTime.
+  t = tg (0, 0.1, 1.05); ts = t(1:end-1);
+  x{end+1} = V ('grid_stop_not_multiple', t, [t t], 1e-12, 'D', 'stol', 1e-15, 'note', 'tout ends with StopTime 1.05', ...
+                'doc', grid_doc, 'st', ts, 'sy', [ts ts]);
+  t = tg (0, 0.3, 1); ts = t(1:end-1);
+  x{end+1} = V ('grid_h_not_divisor', t, [t t], 1e-12, 'D', 'stol', 1e-15, 'note', 'tout ends with StopTime 1', ...
+                'doc', grid_doc, 'st', ts, 'sy', [ts ts]);
   t = [0; 1];
-  x{end+1} = V ('grid_h_gt_span', t, [t t], 1e-12, 'pending', 'note', 'one step to StopTime');
-  x{end+1} = R ('grid_start_eq_stop', 'settings must be finite \[start stop step\], stop > start', '', 'E');
+  x{end+1} = V ('grid_h_gt_span', t, [t t], 1e-12, 'D', 'stol', 0, 'note', 'one step to StopTime', ...
+                'doc', grid_doc, 'st', 0, 'sy', [0 0]);
+  % Simulink runs a zero-length interval and logs one sample at StartTime.
+  x{end+1} = R ('grid_start_eq_stop', 'settings must be finite \[start stop step\], stop > start', '', 'D', ...
+                'doc', grid_doc, 'st', 1, 'sy', [1 0]);
   t = tg (0, 0.25, 2);
-  x{end+1} = V ('grid_timespan_scalar', t, [t t], 1e-12, 'pending', 'note', 'sim (model, 2) stops at 2');
+  x{end+1} = V ('grid_timespan_scalar', t, [t t], 1e-12, 'N', 'stol', 0, 'note', 'sim (model, 2) stops at 2');
   t = tg (0, 0.3, 1.5);
   x{end+1} = V ('grid_discrete_auto', t, (1:6)', 0, 'N');
   x{end+1} = V ('grid_discrete_auto_ode4', t, (1:6)', 0, 'N');
   t = tg (1e6, 0.1, 1e6 + 1);
   x{end+1} = V ('grid_large_origin', t, [t, t - 1e6], 1e-9, 'N', 'rel', true, 'ttol', 1e-9);
   t = [0; 0.5; 0.7; 2];
-  x{end+1} = V ('grid_output_times_beyond', t, [t t], 1e-9, 'pending', ...
-                'note', 'pinned: Octave Blocks extends the run to the last output time');
+  % Octave Blocks passes output times to sim as a time vector, which sets
+  % the run to [0 2]; Simulink's OutputTimes beyond StopTime 1 is an error.
+  x{end+1} = V ('grid_output_times_beyond', t, [t t], 1e-9, 'D', ...
+                'note', 'pinned: Octave Blocks extends the run to the last output time', ...
+                'doc', grid_doc, 'sreject', 'Simulink:ConfigSet:OutputTimesOutOfBounds');
 
   % ---- C. Transport Delay
   delay_positive = 'Transport Delay delay must be a positive finite real scalar';
-  x{end+1} = R ('td_zero_delay', delay_positive, '', 'pending');
+  t = tg (0, 0.1, 1);
+  % Simulink: delay 0 is a direct feedthrough (with a warning).
+  x{end+1} = R ('td_zero_delay', delay_positive, '', 'D', 'stol', 1e-15, 'st', t, 'sy', [t, t.^2 / 2], ...
+                'doc', {'LIMITATIONS.md', 'A Transport Delay of 0'});
   x{end+1} = R ('td_negative_delay', delay_positive, '', 'E');
   t = tg (0, 0.1, 2);
   x{end+1} = V ('td_beyond_horizon', t, [3 * ones(size (t)), 3 * t], 1e-12, 'N');
   t = tg (0, 0.1, 1);
   d = max (0, t - 0.1);
-  x{end+1} = V ('td_delay_eq_h', t, [d, d.^2 / 2], 1e-12, 'pending', 'note', 'analytic; exact Hermite history');
+  x{end+1} = V ('td_delay_eq_h', t, [d, d.^2 / 2], 1e-12, 'N', 'stol', 1e-15, 'note', 'analytic; exact Hermite history');
   d = max (0, t - 0.3);
-  x{end+1} = V ('td_delay_eq_3h', t, [d, d.^2 / 2], 1e-12, 'pending', 'note', 'analytic; exact Hermite history');
-  x{end+1} = V ('td_quadratic_offgrid', t, max (0, t - 0.25).^2, 1e-12, 'pending', 'note', ...
-                ['analytic; cubic Hermite history (Simulink interpolates linearly: ' ...
-                 'ADVANCED_EXTENSIONS.md, Comparison with Simulink)']);
+  x{end+1} = V ('td_delay_eq_3h', t, [d, d.^2 / 2], 1e-12, 'N', 'stol', 1e-15, 'note', 'analytic; exact Hermite history');
+  % Simulink interpolates the history linearly: s (h - s) = 0.0025 more
+  % from t = 0.3 on (s = 0.05).
+  x{end+1} = V ('td_quadratic_offgrid', t, max (0, t - 0.25).^2, 1e-12, 'D', 'stol', 1e-15, ...
+                'note', 'analytic; cubic Hermite history', ...
+                'doc', {'ADVANCED_EXTENSIONS.md', '| History interpolation | Linear | Cubic Hermite |'}, ...
+                'sy', max (0, t - 0.25).^2 + 0.0025 * (t > 0.25));
   t = tg (0, 0.1, 0.5);
   K = [1 2; 3 4]; before = t < 0.2 - 1e-9;
-  x{end+1} = V ('td_matrix_ic', t, before * K(:)' + (! before) .* ((t - 0.2) * K(:)'), 1e-12, 'pending', ...
-                'note', 'Octave outputs u(t0) at t0 + T (right-continuous)');
+  % Simulink holds InitialOutput until t exceeds T = 0.2.
+  through = t < 0.2 + 1e-9;
+  x{end+1} = V ('td_matrix_ic', t, before * K(:)' + (! before) .* ((t - 0.2) * K(:)'), 1e-12, 'D', 'stol', 1e-15, ...
+                'note', 'Octave outputs u(t0) at t0 + T (right-continuous)', ...
+                'doc', {'ADVANCED_EXTENSIONS.md', '| Sample at exactly `start + T` |'}, ...
+                'sy', through * K(:)' + (! through) .* ((t - 0.2) * K(:)'));
 
   % ---- D. States
   IC = [1 2; 3 4]; U = [1 -1; 0.5 2];
   t = tg (0, 0.25, 1);
   x{end+1} = V ('int_matrix_ic_ode4', t, IC(:)' + t * U(:)', 1e-12, 'N');
   x{end+1} = V ('int_matrix_ic_ode45', t, IC(:)' + t * U(:)', 1e-8, 'N');
-  x{end+1} = V ('int_limit_equal', t, 0.5 * ones (size (t)), 0, 'pending', 'note', 'the initial condition is clipped');
-  x{end+1} = V ('int_limit_inf', t, -t, 1e-12, 'pending');
+  x{end+1} = V ('int_limit_equal', t, 0.5 * ones (size (t)), 0, 'D', 'note', 'the initial condition is clipped', ...
+                'doc', {'SIMULINK_API.md', '`LowerSaturationLimit` equal to `UpperSaturationLimit`'}, ...
+                'sreject', 'SimulinkBlocks:Integrator:InvalidParameter');
+  x{end+1} = V ('int_limit_inf', t, -t, 1e-12, 'N', 'stol', 0);
   t = tg (0, 0.25, 2);
-  x{end+1} = V ('int_limit_upper_inf', t, max (0, 1 - t), 1e-12, 'pending');
+  % Simulink gates each RK4 stage on its own state and reaches the bound
+  % one step later: 1/24 at t = 1.
+  x{end+1} = V ('int_limit_upper_inf', t, max (0, 1 - t), 1e-12, 'D', 'stol', 1e-15, ...
+                'doc', {'ADVANCED_EXTENSIONS.md', '| ode4 step that reaches a limit |'}, ...
+                'sy', max (0, 1 - t) + (abs (t - 1) < 1e-9) / 24);
   t = tg (0, 0.25, 1);
   x{end+1} = V ('ud_matrix_ic', t, [IC(:)'; repmat([5 7 6 8], 4, 1)], 0, 'N');
   t = tg (0, 0.1, 2);
-  x{end+1} = V ('ud_offset', t, 1 + max (0, floor ((t - 0.3) / 0.5 + 1e-9)), 0, 'N');
+  % Octave Blocks computes the Sum from its inputs' initial values at every
+  % output time; in Simulink it inherits the Unit Delay's [0.5 0.3] rate and
+  % outputs 0 until its first hit at 0.3.
+  counter = 1 + max (0, floor ((t - 0.3) / 0.5 + 1e-9));
+  x{end+1} = V ('ud_offset', t, counter, 0, 'D', ...
+                'doc', {'LIMITATIONS.md', '| Sample-time inheritance |'}, 'sy', counter .* (t >= 0.3 - 1e-9));
   x{end+1} = V ('dti_offset', t, 0.4 * max (0, floor ((t - 0.1) / 0.4 + 1e-9)), 1e-12, 'N');
   t = tg (0, 0.25, 2); k = round (t / 0.25);
   x{end+1} = V ('dly_length3', t, [(k >= 3) .* (k - 2) - (k < 3), k + 1], 0, 'N');
-  x{end+1} = R ('dly_length0', 'DelayLength must be a positive integer', 'ob_simulink:InvalidParameter', 'pending');
+  % Simulink: DelayLength 0 is a direct feedthrough.
+  x{end+1} = R ('dly_length0', 'DelayLength must be a positive integer', 'ob_simulink:InvalidParameter', 'D', ...
+                'doc', {'SIMULINK_API.md', 'a zero or non-integer length is refused'}, ...
+                'st', tg (0, 0.25, 1), 'sy', (1:5)');
   t = tg (0, 0.25, 1.5);
   x{end+1} = V ('mem_counter', t, [5; (1:6)'], 0, 'N');
+  % Simulink: the input at the previous major step, InitialCondition 5 first.
+  t = tg (0, 0.25, 1);
   x{end+1} = R ('mem_continuous', 'Memory is supported only in discrete models', 'ob_simulink:UnsupportedFeature', ...
-                'pending');
+                'D', 'doc', {'LIMITATIONS.md', 'Memory runs only in models without continuous states'}, ...
+                'st', t, 'sy', [5; t(1:end-1)]);
 
   % ---- E. Solvers
   t = (0:0.01:1)';
@@ -646,8 +838,12 @@ function x = expectations ()
     endif
   endfor
   ta = (0:0.04:2)';
-  x{end+1} = V ('solver_fixedstepauto', ta, 1 - exp (-ta), 1e-6, 'pending', ...
-                'note', 'Octave Blocks: 50 steps of 0.04');
+  % Simulink R2026b picks ode3 (Bogacki-Shampine) at the same step 0.04;
+  % Octave Blocks runs RK4.  The gap (1.02e-6 recorded) is bounded.
+  x{end+1} = V ('solver_fixedstepauto', ta, 1 - exp (-ta), 1e-6, 'D', 'stol', 1e-14, ...
+                'note', 'Octave Blocks: 50 steps of 0.04', 'dmax', 1.1e-6, ...
+                'doc', {'LIMITATIONS.md', 'Simulink R2026b picks `ode3` for `FixedStepAuto`'}, ...
+                'sy', bogacki_shampine (@(y) 1 - y, 0, ta));
   x{end+1} = V ('tol_tight', t, first_order, 1e-6, 'N');
   x{end+1} = V ('tol_loose', t, first_order, 1e-2, 'N');
   x{end+1} = S ('tol_maxstep_tiny', 'exact', 't', (0:0.01:0.05)', 'y', 1 - exp (-(0:0.01:0.05)'), 'stol', 1e-6);
@@ -667,11 +863,21 @@ function x = expectations ()
   t = tg (0, 0.1, 1);
   x{end+1} = V ('ext_extrapolation', t, (t - 0.2) / 0.3, 1e-12, 'N');
   t = tg (0, 0.25, 1);
-  x{end+1} = V ('ext_repeated_time', t, [double(t >= 0.5), max(0, t - 0.5)], 1e-12, 'pending', ...
-                'note', 'the later sample of a repeated time wins');
-  x{end+1} = V ('ext_struct_matrix', t, [1 3 2 4] + 4 * t, 1e-12, 'N');
-  x{end+1} = R ('ext_untimed_struct', 'structure without time', 'ob_simulink:UnsupportedFeature', 'pending');
-  x{end+1} = S ('ext_timeseries', 'pending');
+  % Octave Blocks splits the RK4 step at the jump (exact integral);
+  % Simulink's k4 stage at t = 0.5 samples the later row: + 1/24 from 0.5.
+  x{end+1} = V ('ext_repeated_time', t, [double(t >= 0.5), max(0, t - 0.5)], 1e-12, 'D', 'stol', 1e-15, ...
+                'note', 'output column: the later sample of a repeated time wins; integral exact', ...
+                'doc', {'LIMITATIONS.md', '| Input knots under fixed-step solvers |'}, ...
+                'sy', [double(t >= 0.5), (t >= 0.5) .* (t - 0.5 + 1/24)]);
+  % Simulink rejects this documented M-by-N-by-T structure (2x2x2 values,
+  % 2 time points); Octave Blocks reads it.
+  x{end+1} = V ('ext_struct_matrix', t, [1 3 2 4] + 4 * t, 1e-12, 'D', ...
+                'doc', {'LIMITATIONS.md', 'whose number of time points equals the first matrix dimension'}, ...
+                'sreject', 'Simulink:SimInput:NonDatasetRootInportError');
+  % Both reject: Simulink because In1 interpolates (with Interpolate off
+  % it would play the samples per step), Octave Blocks always.
+  x{end+1} = R ('ext_untimed_struct', 'structure without time', 'ob_simulink:UnsupportedFeature', 'E');
+  x{end+1} = S ('ext_timeseries', 'exact', 't', t, 'y', t, 'stol', 0);
   t = tg (0, 0.1, 1.5);
   x{end+1} = V ('fws_interp_extrap', t, 1 + 2 * t, 1e-12, 'N');
   x{end+1} = V ('fws_interp_hold', t, 1 + 2 * min (t, 1), 1e-12, 'N');
@@ -689,7 +895,7 @@ function x = expectations ()
   y1 = 0.2 * max (0, floor (t / 0.2 + 1e-9) - 1);
   y2 = 0.3 * max (0, floor (t / 0.3 + 1e-9) - 1);
   x{end+1} = V ('mr_two_rates', t, [y1 y2], 1e-12, 'N');
-  x{end+1} = V ('mr_two_rates_sum', t, [y1 y2 y1 + y2], 1e-12, 'pending');
+  x{end+1} = V ('mr_two_rates_sum', t, [y1 y2 y1 + y2], 1e-12, 'N', 'stol', 1e-15);
   n1 = max (0, floor ((t - 0.1) / 0.2 + 1e-9) + 1);
   n2 = max (0, floor ((t - 0.1) / 0.3 + 1e-9) + 1);
   x{end+1} = V ('mr_offsets', t, [(n1 >= 2) .* (0.1 + 0.2 * (n1 - 2)), (n2 >= 2) .* (0.1 + 0.3 * (n2 - 2))], ...
@@ -702,68 +908,110 @@ function x = expectations ()
   x{end+1} = R ('mps_nan_control', 'input 2 must be a nonempty finite real numeric matrix', '', 'E');
   x{end+1} = V ('mps_control_below_int', t, 10 * ones (3, 1), 0, 'N');
   x{end+1} = V ('mps_control_negzero', t, 10 * ones (3, 1), 0, 'N');
-  x{end+1} = R ('minmax_nan_max', 'input 1 must be a nonempty finite real numeric matrix', '', 'pending');
-  x{end+1} = R ('minmax_nan_min', 'input 1 must be a nonempty finite real numeric matrix', '', 'pending');
-  for id = {'minmax_zeros_max', 'minmax_zeros_min', 'minmax_zeros_max_rev'}
-    x{end+1} = V (id{1}, t, zeros (3, 1), 0, 'pending', 'note', 'pinned: +0'); %#ok<AGROW>
-  endfor
+  % Simulink's MinMax ignores a NaN input (unless all are NaN): max/min(NaN, 1) = 1.
+  x{end+1} = R ('minmax_nan_max', 'input 1 must be a nonempty finite real numeric matrix', '', 'D', ...
+                'doc', nonfinite_doc, 'st', t, 'sy', ones (3, 1));
+  x{end+1} = R ('minmax_nan_min', 'input 1 must be a nonempty finite real numeric matrix', '', 'D', ...
+                'doc', nonfinite_doc, 'st', t, 'sy', ones (3, 1));
+  % Signed zeros: both give +0 for max(-0, +0) and min(-0, +0); for
+  % max(+0, -0) Simulink returns the later input, -0, and Octave Blocks +0
+  % (its scalar expansion adds +0, and max keeps the earlier input on ties).
+  x{end+1} = V ('minmax_zeros_max', t, zeros (3, 1), 0, 'N', 'note', 'both +0');
+  x{end+1} = V ('minmax_zeros_min', t, zeros (3, 1), 0, 'N', 'note', 'both +0');
+  x{end+1} = V ('minmax_zeros_max_rev', t, zeros (3, 1), 0, 'D', 'note', 'pinned: +0', ...
+                'doc', signed_doc, 'sy', -zeros (3, 1));
 
   % ---- I. Math domain grid
   c = @(v) v * ones (3, 1);
-  x{end+1} = V ('math_sqrt_neg', t, c (0), 0, 'pending', 'imag', 1, 'note', 'Octave returns 0+1i');
-  x{end+1} = V ('math_sqrt_negzero', t, c (-0), 0, 'N');
+  % Outside the real domain Octave's sqrt, log and asin return complex
+  % values; Simulink keeps the signal real (NaN, NaN, and asin of the input
+  % saturated to 1) and warns.
+  x{end+1} = V ('math_sqrt_neg', t, c (0), 0, 'D', 'imag', 1, 'note', 'Octave returns 0+1i', ...
+                'doc', domain_doc, 'sy', c (NaN));
+  % Simulink's Sqrt outputs +0 for a constant -0 input.
+  x{end+1} = V ('math_sqrt_negzero', t, c (-0), 0, 'D', 'doc', signed_doc, 'sy', c (0));
   x{end+1} = V ('math_log_zero', t, c (-Inf), 0, 'N');
-  x{end+1} = V ('math_log_neg', t, c (0), 0, 'pending', 'imag', pi, 'note', 'Octave returns 0+pi i');
+  x{end+1} = V ('math_log_neg', t, c (0), 0, 'D', 'imag', pi, 'note', 'Octave returns 0+pi i', ...
+                'doc', domain_doc, 'sy', c (NaN));
   x{end+1} = V ('math_exp_overflow', t, c (Inf), 0, 'N');
   x{end+1} = R ('math_reciprocal_negzero', 'Math function ''reciprocal'' is not on the Octave path', ...
-                'ob_simulink:InvalidParameter', 'pending');
-  x{end+1} = V ('math_asin_domain', t, c (pi / 2), 1e-15, 'pending', 'imag', -acosh (1.5), ...
-                'note', 'Octave returns pi/2 - acosh(1.5) i');
+                'ob_simulink:InvalidParameter', 'D', 'doc', {'LIMITATIONS.md', '| Math Function operators |'}, ...
+                'st', t, 'sy', c (-Inf));
+  x{end+1} = V ('math_asin_domain', t, c (pi / 2), 1e-15, 'D', 'imag', -acosh (1.5), ...
+                'note', 'Octave returns pi/2 - acosh(1.5) i', 'doc', domain_doc, 'stol', 0, 'sy', c (pi / 2));
   x{end+1} = V ('math_div_00', t, c (NaN), 0, 'N');
   x{end+1} = V ('math_div_10', t, c (Inf), 0, 'N');
   x{end+1} = V ('math_div_m10', t, c (-Inf), 0, 'N');
-  x{end+1} = V ('math_atan2_mz_mz', t, c (-pi), 0, 'N');
-  x{end+1} = V ('math_atan2_pz_mz', t, c (pi), 0, 'N');
-  x{end+1} = V ('math_atan2_mz_pz', t, c (-0), 0, 'N');
-  x{end+1} = V ('math_round_p25', t, c (3), 0, 'N');
-  x{end+1} = V ('math_round_m25', t, c (-3), 0, 'N');
-  x{end+1} = V ('math_round_m05', t, c (-1), 0, 'N');
-  x{end+1} = V ('math_round_m04', t, c (-0), 0, 'N');
+  % Simulink's atan2 returns +0 whenever both inputs are zero; Octave
+  % Blocks follows IEEE 754 (-pi, pi, -0).
+  x{end+1} = V ('math_atan2_mz_mz', t, c (-pi), 0, 'D', 'doc', signed_doc, 'sy', c (0));
+  x{end+1} = V ('math_atan2_pz_mz', t, c (pi), 0, 'D', 'doc', signed_doc, 'sy', c (0));
+  x{end+1} = V ('math_atan2_mz_pz', t, c (-0), 0, 'D', 'doc', signed_doc, 'sy', c (0));
+  % Simulink's Fcn block does not accept round (Simulink:blocks:FcnBlkSyntaxErr);
+  % Octave Blocks' Fcn calls any Octave function.  The Octave side keeps
+  % its analytic ties-away-from-zero values; Simulink's Rounding Function
+  % gives round(2.5) = 3 (math_rounding_block).
+  fcn_doc = {'LIMITATIONS.md', 'Simulink''s Fcn block rejects'};
+  fcn_syntax = 'Simulink:blocks:FcnBlkSyntaxErr';
+  x{end+1} = V ('math_round_p25', t, c (3), 0, 'D', 'doc', fcn_doc, 'sreject', fcn_syntax);
+  x{end+1} = V ('math_round_m25', t, c (-3), 0, 'D', 'doc', fcn_doc, 'sreject', fcn_syntax);
+  x{end+1} = V ('math_round_m05', t, c (-1), 0, 'D', 'doc', fcn_doc, 'sreject', fcn_syntax);
+  x{end+1} = V ('math_round_m04', t, c (-0), 0, 'D', 'doc', fcn_doc, 'sreject', fcn_syntax);
   x{end+1} = R ('math_rounding_block', 'Rounding Function'' is not supported', 'ob_simulink:UnsupportedBlock', ...
-                'pending');
+                'D', 'doc', {'LIMITATIONS.md', '| Math Function operators |'}, 'st', t, 'sy', c (3));
 
   % ---- J. Data types (pinned Octave Blocks results)
-  x{end+1} = V ('dtype_int8_gain', t, c (127), 0, 'pending', 'class', 'int8', 'note', 'pinned: int8 saturates');
-  x{end+1} = V ('dtype_uint8_sum', t, c (255), 0, 'pending', 'class', 'uint8', 'note', 'pinned: uint8 saturates');
-  x{end+1} = R ('dtype_bool_gain', 'Constant\) needs a nonempty finite real numeric value', '', 'pending');
-  x{end+1} = V ('dtype_single_gain', t, c (double (2 * single (1/3))), 0, 'pending', 'class', 'single');
+  % Simulink applies its data-type rules: Gain gives a double 200, the
+  % uint8 Sum wraps to 44 (with a warning), a logical Constant runs.
+  dtype_doc = {'LIMITATIONS.md', '| Non-double data types |'};
+  x{end+1} = V ('dtype_int8_gain', t, c (127), 0, 'D', 'class', 'int8', 'note', 'pinned: int8 saturates', ...
+                'doc', dtype_doc, 'sclass', 'double', 'sy', c (200));
+  x{end+1} = V ('dtype_uint8_sum', t, c (255), 0, 'D', 'class', 'uint8', 'note', 'pinned: uint8 saturates', ...
+                'doc', dtype_doc, 'sclass', 'uint8', 'sy', c (44));
+  x{end+1} = R ('dtype_bool_gain', 'Constant\) needs a nonempty finite real numeric value', '', 'D', ...
+                'doc', dtype_doc, 'st', t, 'sy', c (2));
+  x{end+1} = V ('dtype_single_gain', t, c (double (2 * single (1/3))), 0, 'N', 'class', 'single');
 
   % ---- K. Algebraic loops
   x{end+1} = V ('loop_simple', t, c (2/3), 1e-10, 'N');
   x{end+1} = R ('loop_singular', 'singular algebraic Jacobian', '', 'E');
+  % Simulink solves these loops (with an algebraic-loop warning).
+  loop_doc = {'LIMITATIONS.md', '| Algebraic loops |'};
   unsupported = 'algebraic loop contains unsupported block \d+ ''Sat'' \(Saturation\)';
-  x{end+1} = R ('loop_sat_inactive', unsupported, '', 'pending');
-  x{end+1} = R ('loop_sat_active', unsupported, '', 'pending');
-  x{end+1} = R ('loop_matrix_gain', 'output shape must match algebraic_initial', '', 'pending');
+  x{end+1} = R ('loop_sat_inactive', unsupported, '', 'D', 'doc', loop_doc, 'st', t, 'sy', c (2/3), 'stol', 1e-15);
+  x{end+1} = R ('loop_sat_active', unsupported, '', 'D', 'doc', loop_doc, 'st', t, 'sy', c (0.5), 'stol', 1e-15);
+  x{end+1} = R ('loop_matrix_gain', 'output shape must match algebraic_initial', '', 'D', 'doc', loop_doc, ...
+                'st', t, 'sy', 0.75 * ones (3, 2), 'stol', 1e-15);
 
   % ---- L. Conditional subsystems and resets
   t = tg (0, 0.25, 1);
   x{end+1} = V ('reset_at_start_rising', t, t, 1e-12, 'N');
   x{end+1} = V ('reset_at_start_either', t, t, 1e-12, 'N');
   x{end+1} = R ('fcall_add_block', 'Function-Call Subsystem'' is not supported', 'ob_simulink:UnsupportedBlock', ...
-                'pending');
+                'D', 'doc', {'LIMITATIONS.md', '| Function-call and broader subsystem families |'});
   t = tg (0, 0.1, 1);
-  x{end+1} = V ('plateau_enable_ode4', t, t .* (t > 0.5 + 1e-6), 1e-12, 'pending');
-  x{end+1} = V ('plateau_enable_ode45', (0:0.1:1)', t .* (t > 0.5 + 1e-6), 1e-12, 'pending');
-  x{end+1} = V ('plateau_trigger_ode4', t, 0.5 * (t >= 0.5 - 1e-9), 1e-12, 'pending');
-  x{end+1} = V ('plateau_trigger_ode45', (0:0.1:1)', 0.5 * (t >= 0.5 - 1e-9), 1e-12, 'pending');
-  x{end+1} = R ('venable_vector', 'conditional control must be a finite real scalar', '', 'pending');
+  % Sampled controls on a 1e-9 zero plateau: both agree for Enable and
+  % under ode4 for Trigger; under ode45 with zero-crossing detection
+  % Simulink also executes on the departure from the plateau.
+  x{end+1} = V ('plateau_enable_ode4', t, t .* (t > 0.5 + 1e-6), 1e-12, 'N', 'stol', 0);
+  x{end+1} = V ('plateau_enable_ode45', (0:0.1:1)', t .* (t > 0.5 + 1e-6), 1e-12, 'N', 'stol', 1e-15);
+  x{end+1} = V ('plateau_trigger_ode4', t, 0.5 * (t >= 0.5 - 1e-9), 1e-12, 'N', 'stol', 0);
+  x{end+1} = V ('plateau_trigger_ode45', (0:0.1:1)', 0.5 * (t >= 0.5 - 1e-9), 1e-12, 'D', 'stol', 1e-15, ...
+                'doc', {'CONDITIONAL.md', 'executes again when the control leaves the plateau'}, ...
+                'sy', 0.5 * (t >= 0.5 - 1e-9) + 1e-9 * (t >= 0.6 - 1e-9));
+  % Simulink executes when any element of the vector enable is positive.
+  x{end+1} = R ('venable_vector', 'conditional control must be a finite real scalar', '', 'D', ...
+                'doc', {'CONDITIONAL.md', 'any element of a vector enable'}, 'st', tg (0, 0.25, 1), ...
+                'sy', tg (0, 0.25, 1));
 
   % ---- M. Linearization
+  % Simulink's linmod drops the delay (Pade order 0) and freezes discrete
+  % states with a warning; ob_linearize refuses both.
+  linmod_doc = {'COMPATIBILITY_GAPS.md', 'Simulink''s `linmod` instead'};
   x{end+1} = R ('linmod_transport_delay', 'TD \(Transport Delay\) holds discrete, delay or conditional state', ...
-                'ob_linearize:unsupported', 'pending');
+                'ob_linearize:unsupported', 'D', 'doc', linmod_doc, 'slinmod', struct ('A', 0, 'B', 1, 'C', 1, 'D', 0));
   x{end+1} = R ('linmod_unit_delay', 'UD \(Unit Delay\) holds discrete, delay or conditional state', ...
-                'ob_linearize:unsupported', 'pending');
+                'ob_linearize:unsupported', 'D', 'doc', linmod_doc, 'slinmod', struct ('A', 0, 'B', 0, 'C', 1, 'D', 0));
   x{end+1} = expect ('linmod_switch_threshold', 'value', 'linmod', struct ('A', -1, 'B', 1, 'C', 1, 'D', 0), ...
                      'tol', 1e-8, 'sim', 'N', 'stol', 1e-8);
   x = [x{:}];
@@ -772,7 +1020,8 @@ endfunction
 function x = expect (id, kind, varargin)
   x = struct ('id', id, 'octave', kind, 't', [], 'y', [], 'tol', 0, 'rel', false, 'ttol', 1e-12, ...
               'imag', [], 'class', '', 'warn', '', 'warn_id', '', 'nowarn', '', 'pattern', '', ...
-              'identifier', '', 'linmod', [], 'sim', 'pending', 'stol', NaN, 'ida', false, 'note', '');
+              'identifier', '', 'linmod', [], 'sim', 'pending', 'stol', NaN, 'ida', false, 'note', '', ...
+              'doc', {{}}, 'st', [], 'sy', [], 'sclass', '', 'sreject', '', 'slinmod', [], 'dmax', []);
   for k = 1:2:numel (varargin)
     x.(varargin{k}) = varargin{k + 1};
   endfor
@@ -815,6 +1064,18 @@ endfunction
 function y = sat_integral (u, upper)
   % Integral over [0, t] of min (s, upper) for the input u = s (ramp).
   y = (u <= upper) .* u.^2 / 2 + (u > upper) .* (upper^2 / 2 + upper * (u - upper));
+endfunction
+
+function y = bogacki_shampine (f, y0, t)
+  % Fixed-step ode3 (Simulink's Bogacki-Shampine tableau) on y' = f(y).
+  y = zeros (numel (t), 1); y(1) = y0;
+  for k = 1:numel (t) - 1
+    h = t(k + 1) - t(k);
+    k1 = f (y(k));
+    k2 = f (y(k) + h / 2 * k1);
+    k3 = f (y(k) + 3 * h / 4 * k2);
+    y(k + 1) = y(k) + h * (2 * k1 + 3 * k2 + 4 * k3) / 9;
+  endfor
 endfunction
 
 function y = vdp_reference ()
