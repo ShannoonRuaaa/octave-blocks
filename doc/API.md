@@ -165,6 +165,8 @@ release.
 | `ob_sign` | stable | `inst/` |
 | `ob_signal_values` | stable | `inst/` |
 | `ob_simulink_setup` | stable | `inst/` |
+| `ob_simulink_atan2` | experimental | `inst/` |
+| `ob_simulink_sqrt` | experimental | `inst/` |
 | `ob_simulink` | stable | `inst/` |
 | `ob_state_space` | stable | `inst/` |
 | `ob_stepinfo` | stable | `inst/` |
