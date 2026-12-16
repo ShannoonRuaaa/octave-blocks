@@ -53,7 +53,7 @@ function test_ob_engine (mode = 'direct')
     check_run_path ();
     tally = check_functions (tally);
     tally = check_translated (tally, engine);
-    check_probe (engine);
+    check_probe (engine, fuzz);
     check_thread_probe (engine);
     check_validator (engine, mutations);
     report_timing ();
@@ -313,6 +313,7 @@ function text = reason_text (reason)
     case 'R11', text = 'was translated to the C expression';
     case 'R12', text = '(translated-power rule; translate_functions = false avoids it)';
     case 'R13', text = 'which GCC may evaluate exactly as';
+    case 'R14', text = 'output; the engine needs signals with at least one element';
   endswitch
 endfunction
 
@@ -492,8 +493,9 @@ function write_text (file, text)
 endfunction
 
 function tally = check_corpus (tally, fuzz, mode)
-  cases = [ob_engine_cases('all') ob_engine_cases('probe') ob_engine_cases('random', fuzz, 1)];
-  printf ('Engine corpus: %d cases (%d random in two streams, seed 1)\n', numel (cases), 2 * fuzz);
+  cases = [ob_engine_cases('all') ob_engine_cases('probe') ob_engine_cases('random', fuzz, 1) ...
+           ob_engine_cases('random3', fuzz, 1)];
+  printf ('Engine corpus: %d cases (%d random in three streams, seed 1)\n', numel (cases), 3 * fuzz);
   ops = []; unary = []; binary = []; reduce = []; vm = []; calls = [];
   failures = {};
   for c = cases
@@ -798,7 +800,7 @@ function check_thread_probe (engine)
           numel (x), s.round_main, s.control_main);
 endfunction
 
-function check_probe (engine)
+function check_probe (engine, fuzz)
   % Constant-libm probe: each pattern is run by the engine directly against
   % the per-model MEX's raw output.  A refused pattern (R9, and R12 of the
   % translated-power rule) is built with the rules off (informational:
@@ -806,8 +808,10 @@ function check_probe (engine)
   % is built with the rules on and must be identical.  Translated patterns
   % (translate_functions) take the front end of run_engine (plan, the
   % interpreted initialization) and the call helper.
+  % Some random3 models (a Step at an output time beside C library calls
+  % on time) are run with the rule off as well (evidence, reported only).
   failures = {};
-  for c = ob_engine_cases ('probe')
+  for c = [ob_engine_cases('probe') ob_engine_cases('random3', min (fuzz, 10), 1)]
     if (! any (strcmp (c.expect, {'R9', 'R12', 'accept'}))), continue; endif
     accepted = strcmp (c.expect, 'accept');
     options = ob_solver_options (c.options);
@@ -1038,8 +1042,8 @@ function check_validator_ext (engine)
   for value = {-1, N}
     p = m; p.ext(1) = value{1}; checks(end+1, :) = {p, 'ext entry 1: block outside the blocks'};
   endfor
-  for value = {0, 65, -1}
-    p = m; p.ext(2) = value{1}; checks(end+1, :) = {p, 'ext entry 1: arity outside 1..64'};
+  for value = {0, -1, -65}
+    p = m; p.ext(2) = value{1}; checks(end+1, :) = {p, 'ext entry 1: arity must be positive'};
   endfor
   for row = [3 4]
     p = m; p.ext(row) = -1; checks(end+1, :) = {p, 'ext entry 1: output shape must be nonnegative'};
@@ -1292,8 +1296,8 @@ function check_validator_stage2 (engine, plan)
   for value = {zeros(1, 0), [1 2]}
     p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must have one element exactly when there are clocks'};
   endfor
-  for value = {0, -1, Inf, NaN}
-    p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must be finite and positive'};
+  for value = {-1, -realmin, -Inf, Inf, NaN}
+    p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must be finite and nonnegative'};
   endfor
   % Holds.
   p = m; p.holds(1, 1) = N; checks(end+1, :) = {p, 'holds entry 1: block outside the blocks'};

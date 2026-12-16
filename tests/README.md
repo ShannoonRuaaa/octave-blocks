@@ -52,7 +52,9 @@ path), translated Functions (`translate_functions = true`: every VM op and
 C call, dense grids through the power, rounding and tie cases, NaN
 fallbacks to Octave, in delay and reset models), benchmark models (the dde
 and mackey models also translated), examples, every saved fixture, the
-constant-libm, translated-power and fold probes and seeded random models): every accepted case must be
+constant-libm, translated-power and fold probes (C library calls on time
+in models with a Step or an input table included) and seeded random
+models): every accepted case must be
 bit-identical, every refused case must give the recorded reason, and both
 modes must fail alike where they fail. Hand-built refusals must give
 their exact message, and so must user Function failures; a remembered
@@ -83,7 +85,11 @@ record the new digest). A fixture added under `fixtures/models/` needs a
 verdict in `ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the
 number of random models of each stream (Stage-1 blocks, and Stage-2 blocks
 with random rates, bounds, resets, root input tables and Transport
-Delays) and `OB_ENGINE_VALIDATOR_COUNT`
+Delays; with a Step or an input table, time reaches the C library calls
+through a user Function, which is dynamic on every path; a third stream
+adds a Step at an output time beside C library calls on time, which must
+be refused, R9, and up to ten of them are also run with the rule off and
+reported) and `OB_ENGINE_VALIDATOR_COUNT`
 (default 2000) the number of random program mutations.
 
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to

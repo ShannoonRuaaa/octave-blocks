@@ -11,9 +11,11 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   %        'functions' (user Functions of Stage 2 increments D and E, with
   %        their error parity, also translated with translate_functions: the
   %        ob_test_engine_* functions must be on the path),
-  %        'random' (count seeded random flat models), 'probe'
-  %        (constant-libm, translated-power and fold patterns) or 'all' (everything but 'random' and
-  %        'probe')
+  %        'random' (count seeded random flat models), 'random3' (count
+  %        seeded random models with a Step at an output time beside C
+  %        library calls on time: refused, R9), 'probe'
+  %        (constant-libm, translated-power and fold patterns) or 'all' (everything but 'random',
+  %        'random3' and 'probe')
   %
   %   files = ob_engine_cases ('function_files')
   %
@@ -21,7 +23,7 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   % struct); test_ob_engine writes them to a temporary folder on the path.
   %
   % Each case has name, model, t, options and expect: 'accept' (the engine
-  % runs it, bit-identical to accelerate = true), 'R1'..'R12' (refused by
+  % runs it, bit-identical to accelerate = true), 'R1'..'R14' (refused by
   % the engine with that reason, see doc/CODEGEN.md; R3, R5, R6 and R7 are
   % retired and no longer occur), 'true' (refused with
   % accelerate = true's own message: the shared front end, ob_accelerate_plan,
@@ -39,6 +41,7 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
     case 'functions', cases = function_cases ();
     case 'function_files', cases = function_files ();
     case 'random', cases = random_cases (count, seed);
+    case 'random3', cases = step_time_cases (count, seed);
     case 'probe', cases = probe_cases ();
     case 'all', cases = [benchmark_cases() core_cases() stage2_cases() function_cases() example_cases() ...
                          fixture_cases()];
@@ -259,6 +262,22 @@ function cases = function_cases ()
   cases(end+1) = entry ('translated_not_scalar', wide, 0:0.1:1, translate (rk4), 'accept');
   cases(end+1) = entry ('translated_log_zero', translated_model ('ob_test_engine_tr_log', 1, 0), 0:0.25:1, ...
                         translate (rk4), 'true');
+  % A Function with an empty output (and the blocks it feeds) is refused
+  % before the engine is used (R14); one with 65 inputs runs (the engine
+  % sizes its call scratch from the widest Function).
+  empty.blocks = [B('Time', [], 't') B('Function', [], 'ob_test_engine_empty') B('Scope', [], 'e') ...
+                  B('Integrator', 0, 'x') B('Scope', [], 'y')];
+  empty.edges = [1 1 2 1; 2 1 3 1; 1 1 4 1; 4 1 5 1];
+  cases(end+1) = entry ('function_empty', empty, 0:0.25:1, rk4, 'R14');
+  summed.blocks = [B('Time', [], 't') B('Function', [], 'ob_test_engine_empty') B('Function', [], 'sum') ...
+                   B('Scope', [], 'e') B('Integrator', 0, 'x') B('Scope', [], 'y')];
+  summed.edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 1 1 5 1; 5 1 6 1];
+  cases(end+1) = entry ('function_empty_sum_ode45', summed, 0:0.25:1, ode45, 'R14');
+  many.blocks = [B('Time', [], 't') B('Function', [], 'ob_test_engine_many') B('Integrator', 0, 'x') ...
+                 B('Scope', [], 'y')];
+  many.edges = [ones(65, 1) ones(65, 1) 2 * ones(65, 1) (1:65)'; 2 1 3 1; 3 1 4 1];
+  cases(end+1) = entry ('function_many_inputs', many, 0:0.1:1, rk4, 'accept');
+  cases(end+1) = entry ('function_many_inputs_ode45', many, 0:0.1:1, ode45, 'accept');
 endfunction
 
 function model = translated_model (name, gain, bias, state = false)
@@ -338,12 +357,18 @@ function files = function_files ()
     'ob_test_engine_tr_cosneg', 'y = cos (-u);', ...
     'ob_test_engine_tr_negsin', 'y = -sin (u * 2);', ...
     'ob_test_engine_tr_hypotneg', 'y = hypot (-a, b);', ...
-    'ob_test_engine_tr_neg4', 'y = (-u) ^ 4;');
+    'ob_test_engine_tr_neg4', 'y = (-u) ^ 4;', ...
+    ... % Fixes: an empty output (refused, R14), 65 inputs (no arity limit) and a
+    ... % pass-through (a user Function output is dynamic on every path).
+    'ob_test_engine_empty', 'y = zeros (0, 1) * u;', ...
+    'ob_test_engine_many', 'y = varargin{1} + 2 * varargin{end} + numel (varargin);', ...
+    'ob_test_engine_pass', 'y = u;');
   pairs = {'ob_test_engine_affine', 'ob_test_engine_keep', 'ob_test_engine_tr_pair', 'ob_test_engine_tr_min', ...
            'ob_test_engine_tr_max', 'ob_test_engine_tr_hypotneg'};
   for name = fieldnames (files)'
     inputs = 'u';
     if (any (strcmp (name{1}, pairs))), inputs = 'a, b'; endif
+    if (strcmp (name{1}, 'ob_test_engine_many')), inputs = 'varargin'; endif
     files.(name{1}) = sprintf ("function y = %s (%s)\n  %s\nendfunction\n", name{1}, inputs, files.(name{1}));
   endfor
 endfunction
@@ -566,6 +591,13 @@ function cases = stage2_cases ()
                  B('Transport Delay', [0.5 0], 'd') B('Scope', [], 's')];
   wide.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1; 4 1 5 1];
   cases(end+1) = entry ('delay_size_limit', wide, [0 1], rk4, 'true');
+  % A sample period whose ob_time_close bound (period / 16) underflows to
+  % 0: the per-model C prints 0 and accepts equal times only.
+  tiny_clock.blocks = [B('Time', [], 't') B('Unit Delay', 0.5, 'z') B('Scope', [], 'y')];
+  tiny_clock.edges = [1 1 2 1; 2 1 3 1];
+  tiny_clock.sample_times = [0 0; 2e-323 0; 0 0];
+  cases(end+1) = entry ('clock_underflow_close', tiny_clock, [0 1e-322], rk4, 'accept');
+  cases(end+1) = entry ('clock_underflow_close_ode45', tiny_clock, [0 4e-323 1e-322], ode45, 'accept');
 endfunction
 
 function model = delay_mixed_model ()
@@ -1134,15 +1166,16 @@ function cases = probe_cases ()
   plus_time.edges = [1 1 5 1; 4 1 5 2; 5 1 2 1; 2 1 1 1; 2 1 3 1];
   cases(end+1) = entry ('init_sin_plus_time_rk4', plus_time, 0:0.25:1, rk4, 'accept');
   cases(end+1) = entry ('init_sin_plus_time_ode45', plus_time, 0:0.25:1, struct ('solver', 'ode45'), 'accept');
-  % sin (Time) with a Step split at a literal time, both solvers.
+  % sin (Time) with a Step split at a literal time, both solvers: Time is
+  % constant on some path once the model has a Step (see time_step_*).
   split = libm_model ('Time', 'sin');
   split.blocks(end+1) = B ('Step', [0.4 0 1], 'u');
   split.blocks(end+1) = B ('Sum', [], 'x + u');
   n = numel (split.blocks);
   split.edges(split.edges(:, 1) == 3 & split.edges(:, 3) == 2, :) = [];
   split.edges(end+1:end+3, :) = [3 1 n 1; n-1 1 n 2; n 1 2 1];
-  cases(end+1) = entry ('sin_time_split_rk4', split, t, rk4, 'accept');
-  cases(end+1) = entry ('sin_time_split_ode45', split, t, struct ('solver', 'ode45'), 'accept');
+  cases(end+1) = entry ('sin_time_split_rk4', split, t, rk4, 'R9');
+  cases(end+1) = entry ('sin_time_split_ode45', split, t, struct ('solver', 'ode45'), 'R9');
   both = libm_model ('Time', 'sin');
   both.blocks(end+1) = B ('Function', [], 'cos');
   both.edges(end+1, :) = [4 1 numel(both.blocks) 1];
@@ -1175,7 +1208,7 @@ function cases = probe_cases ()
   % Increment B: an External Input is P (a static knot table, read with a
   % constant row for one knot, before the first and after the last knot,
   % and 0 under zero_after).  A C library call on the input alone is
-  % refused; the input plus time is accepted.
+  % refused; the input plus a user Function of time is accepted.
   for kind = {'input_one', 'input_knots', 'input_zero_after'}
     for j = 1:numel (values)
       v = values{j};
@@ -1188,6 +1221,39 @@ function cases = probe_cases ()
   endfor
   cases(end+1) = entry ('seed_input_knots_sin_ode45', input_seed_model ('input_knots', 'sin', ...
                         0.45096773443085603), 0:0.25:1, struct ('solver', 'ode45'), 'R9');
+  % Time is constant on some path of the per-model C when the model has a
+  % Step or an input table: a literal time reaches ob_eval (the Step's
+  % left && time == T branch, Step and knot split ends, the one-knot and
+  % zero_after comparisons).  GCC threaded ob_eval along the Step branch
+  % of this reduced fuzzer model (random_202_163) and evaluated tanh (T)
+  % itself: x2 differed in the last bit at t = 0.827...  A C library call
+  % on time is refused there (R9, also translated powers: R9 for t^3, R12
+  % for 2^t); on a user Function of time (dynamic on every path) it runs.
+  cases(end+1) = entry ('time_step_tanh_rk4', step_tanh_model (), ...
+                        [-0.80060331335201962 -0.58354613209214534 -0.42746582081133122 0.087324489337602396 ...
+                         0.30769859359363183 0.59800413727210144 0.69066141323039831 0.82736645829487565], ...
+                        rk4, 'R9');
+  zero_step = libm_model ('Time', 'sin');
+  zero_step.blocks(end+1) = B ('Step', [0 0 1], 'u');
+  cases(end+1) = entry ('time_step_zero_sin', zero_step, -0.6:0.15:0.9, rk4, 'R9');
+  for kind = {'input_one', 'input_knots', 'input_zero_after'}
+    cases(end+1) = entry (sprintf ('time_%s_sin', kind{1}), input_seed_model (kind{1}, 'sin', 0.25, 'time'), ...
+                          0:0.25:1, rk4, 'R9');
+  endfor
+  passed = step_tanh_model (true);
+  grid = sort ([0:0.05:1 0.77705892005121802]);
+  cases(end+1) = entry ('time_step_pass_tanh_rk4', passed, grid, rk4, 'accept');
+  cases(end+1) = entry ('time_step_pass_tanh_ode45', passed, grid, struct ('solver', 'ode45'), 'accept');
+  stepped = translated_model ('ob_test_engine_tr_p3', 40, -20);
+  stepped.blocks(5).name = 'abs';
+  stepped.blocks(end+1) = B ('Step', [0.5 0 1], 'u');
+  cases(end+1) = entry ('time_step_translated_p3', stepped, 0:0.01:1, ...
+                        struct ('solver', 'rk4', 'translate_functions', true), 'R9');
+  stepped = translated_model ('ob_test_engine_tr_2u', 40, -20);
+  stepped.blocks(5).name = 'abs';
+  stepped.blocks(end+1) = B ('Step', [0.5 0 1], 'u');
+  cases(end+1) = entry ('time_step_translated_2u', stepped, 0:0.01:1, ...
+                        struct ('solver', 'rk4', 'translate_functions', true), 'R12');
   % Increment E: translated expressions (translate_functions; the
   % ob_test_engine_tr_* files must be on the path).  The translated-power
   % rule (R12): an exponent that may be -1, 0, 1 or 2 (GCC expands pow
@@ -1225,7 +1291,8 @@ endfunction
 
 function model = input_seed_model (kind, name, value, plus_time = false)
   % Inport (one knot, three zoh knots, or a linear zero_after table) ->
-  % [+ Time] -> name -> Scope, an Integrator of the input beside it.
+  % [+ a user Function of Time] -> name -> Scope, an Integrator of the
+  % input beside it; plus_time 'time': Time -> name instead.
   switch (kind)
     case 'input_one', signal = ob_input_signal (0, value);
     case 'input_knots', signal = ob_input_signal ([0; 0.3; 0.7], [value; value + 0.1; value - 0.2]);
@@ -1235,16 +1302,44 @@ function model = input_seed_model (kind, name, value, plus_time = false)
   model.blocks = [B('Inport', 1, 'u') B('Time', [], 't') B('Integrator', 0, 'x') B('Scope', [], 'x scope')];
   model.edges = [1 1 3 1; 3 1 4 1];
   source = 1;
-  if (plus_time)
-    model.blocks(end+1) = B ('Sum', [], 'u + t');
-    model.edges(end+1:end+2, :) = [1 1 5 1; 2 1 5 2];
-    source = 5;
+  if (ischar (plus_time))
+    source = 2;
+  elseif (plus_time)
+    model.blocks(end+1:end+2) = [B('Function', [], 'ob_test_engine_pass') B('Sum', [], 'u + t')];
+    model.edges(end+1:end+3, :) = [2 1 5 1; 1 1 6 1; 5 1 6 2];
+    source = 6;
   endif
   model.blocks(end+1) = B ('Function', [], name);
   f = numel (model.blocks);
   model.blocks(end+1) = B ('Scope', [], 'y');
   model.edges(end+1:end+2, :) = [source 1 f 1; f 1 f+1 1];
   model.inputs = {signal};
+endfunction
+
+function model = step_tanh_model (passed = false)
+  % The reduced fuzzer model random_202_163: three Integrators x_k' =
+  % g_k x_k + tanh (t), a Switch (x1, t, t) and a Step connected to
+  % nothing; passed: tanh of a user Function of time instead.
+  model.blocks = [B('Time', [], 't') B('Integrator', 0.20377225397690316, 'x1') ...
+                  B('Integrator', -0.20786366382792418, 'x2') B('Integrator', 0.30290092130261159, 'x3') ...
+                  B('Switch', -1.109836905201796, 'sw') ...
+                  B('Step', [0.77705892005121802 0.65291403356365096 2.5148941011070867], 'u')];
+  model.edges = [2 1 5 1; 1 1 5 2; 1 1 5 3];
+  time = 1;
+  if (passed)
+    model.blocks(end+1) = B ('Function', [], 'ob_test_engine_pass');
+    time = numel (model.blocks);
+    model.edges(end+1, :) = [1 1 time 1];
+  endif
+  gains = [-0.5153172173349404 -1.4306998211029469 -1.2146675502238293];
+  for k = 1:3
+    model.blocks(end+1:end+3) = [B('Gain', gains(k), 'g') B('Function', [], 'tanh') B('Sum', [], 'dx')];
+    g = numel (model.blocks) - 2;
+    model.edges(end+1:end+5, :) = [k+1 1 g 1; time 1 g+1 1; g 1 g+2 1; g+1 1 g+2 2; g+2 1 k+1 1];
+  endfor
+  model.blocks(end+1) = B ('Scope', [], 'out');
+  model.edges(end+1, :) = [5 1 numel(model.blocks) 1];
+  model.edges = sortrows (model.edges, [3 4]);
 endfunction
 
 function model = seed_model (seed, name, value, plus_time = false)
@@ -1402,12 +1497,32 @@ function cases = random_cases (count, seed)
   endfor
 endfunction
 
+function cases = step_time_cases (count, seed)
+  % Seeded random Stage-1 models as random_cases makes them, with Time used
+  % directly and one more Step whose time is one of the output times (the
+  % per-model C evaluates there with left = 1): Time is constant on some
+  % path, and the C library calls on it (at least the tanh of the
+  % Integrator feedback) are refused (R9).  test_ob_engine also runs some
+  % of them with the rule off (evidence, reported only).
+  state = rand ('state');
+  rand ('state', seed + 104729);
+  randn_state = randn ('state');
+  randn ('state', seed + 104729);
+  unwind = onCleanup (@() restore_random (state, randn_state));
+  cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
+  for c = 1:count
+    [model, t, options] = random_model (false, true);
+    model.blocks(end+1) = B ('Step', [t(randi (numel (t))) random_values([1 2])], 'grid step');
+    cases(end+1) = entry (sprintf ('random3_%d_%d', seed, c), model, t, options, 'R9');
+  endfor
+endfunction
+
 function restore_random (state, randn_state)
   rand ('state', state);
   randn ('state', randn_state);
 endfunction
 
-function [model, t, options] = random_model (stage2)
+function [model, t, options] = random_model (stage2, raw_time = false)
   shapes = {[1 1], [1 1], [1 1], [1 1], [1 1], [1 1], [1 1], [2 1], [1 3], [2 3]};
   shape = shapes{randi (numel (shapes))};
   blocks = [B('Time', [], 't')];
@@ -1585,6 +1700,15 @@ function [model, t, options] = random_model (stage2)
   endfor
   blocks(end+1) = B ('Scope', [], 'out');
   edges(end+1, :) = [signals(end).id 1 numel(blocks) 1];
+  if (! raw_time && (any (strcmp ({blocks.type}, 'Step')) || ! isempty (tables)))
+    % Time is constant on some path of the per-model C once the model has
+    % a Step or an input table (a literal time reaches ob_eval), so the
+    % dynamic signals start from a user Function of time instead (computed
+    % by Octave at run time: dynamic on every path).
+    blocks(end+1) = B ('Function', [], 'ob_test_engine_pass');
+    edges(edges(:, 1) == 1, 1) = numel (blocks);
+    edges(end+1, :) = [1 1 numel(blocks) 1];
+  endif
   model = struct ('blocks', blocks, 'edges', sortrows (edges, [3 4]));
   if (stage2)
     model.sample_times = zeros (numel (blocks), 2);

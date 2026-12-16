@@ -70,7 +70,9 @@ Octave Blocks 1.2.0 (unreleased)
     the literal initial value when the per-model C initializes; GCC may
     round such a compile-time call differently), of a Transport Delay
     output alone (its literal initial output) or of a root input alone (a
-    static table), and translated Functions that raise to a power whose
+    static table), or of time in a model with a Step or a root input table
+    (a literal time reaches the evaluation there), blocks with an empty
+    output, and translated Functions that raise to a power whose
     exponent may be -1, 0, 1 or 2, or whose base may be 1, at compile time
     (GCC expands such powers), are refused with
     octave_blocks:accelerate_unsupported before anything is

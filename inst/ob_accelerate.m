@@ -151,9 +151,10 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % refuses other block types, ode15s, models that need the typed
   % exporter, models where a C library function (sin, exp, power, ...)
   % reads a value that is constant on some path of the per-model C, a
-  % state-like output or a root input alone included (GCC may evaluate
-  % such a call itself, which the engine cannot reproduce: the
-  % constant-libm rule), and translated Functions that raise to a power
+  % state-like output or a root input alone included, and time in a model
+  % with a Step or a root input table (GCC may evaluate such a call
+  % itself, which the engine cannot reproduce: the constant-libm rule),
+  % blocks with an empty output, and translated Functions that raise to a power
   % whose exponent may be -1, 0, 1 or 2, or whose base may be 1, at
   % compile time (GCC expands such powers: the translated-power rule), all with
   % octave_blocks:accelerate_unsupported and a reason after "model is
