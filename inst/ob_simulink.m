@@ -71,6 +71,7 @@ function varargout = ob_simulink (command, varargin)
         error ('ob_simulink:NameInUse', 'new_system: a system named ''%s'' is already loaded', name);
       endif
       systems(end+1) = new_entry (name, empty_model (), default_params (), '');
+      mlock ();  % Keep unsaved systems across path changes and function clears.
       if (nargout > 0), varargout{1} = name; endif
     case 'load_system'
       file = varargin{1};
@@ -90,6 +91,7 @@ function varargout = ob_simulink (command, varargin)
         for id = from_workspace_ids (model), model.blocks(id).type = 'Constant'; model.blocks(id).value = 0; endfor
         systems(end+1) = new_entry (name, model, params, file);
       endif
+      mlock ();  % Keep unsaved systems across path changes and function clears.
       if (nargout > 0), varargout{1} = name; endif
     case 'open_system'
       index = require_entry (systems, varargin{1});
@@ -124,6 +126,7 @@ function varargout = ob_simulink (command, varargin)
                name, name, name);
       endif
       systems(index) = [];
+      if (isempty (systems)), munlock (); endif
     case 'bdclose'
       if (isempty (varargin) || strcmp (varargin{1}, 'all'))
         systems = systems([]);
@@ -131,6 +134,7 @@ function varargout = ob_simulink (command, varargin)
         index = find_entry (systems, root_name (varargin{1}));
         if (! isempty (index)), systems(index) = []; endif
       endif
+      if (isempty (systems)), munlock (); endif
     case 'save_system'
       index = require_entry (systems, varargin{1});
       file = systems(index).file;
