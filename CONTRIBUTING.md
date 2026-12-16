@@ -203,7 +203,14 @@ solver settings. Write it in syntax that MATLAB also accepts (no `#`
 comments, no `!`, `++` or `+=` operators, no double-quoted strings) and check it with
 `__parse_file__`. In Octave, `ob_edge_case_models ('run', id)` shows what
 Octave Blocks does; the Simulink value comes only from rerunning
-`reference_ob_simulink_edge_cases` in MATLAB.
+`reference_ob_simulink_edge_cases` in MATLAB (or the live workflow).
+A new case then needs an expectation in `test_ob_simulink_edge_cases.m`
+with its class against the recorded file: `N` with the tightest tolerance
+the recorded gap supports, `E`, or `D` with the doc entry that describes the
+difference and Simulink's recorded outcome pinned (`sy`, `sreject` or
+`slinmod`). The suite fails on an unclassified (`pending`) case once the
+file is recorded. Changing a case's model or its `hint` changes the
+producer output, so the file must be re-recorded.
 
 ## Good first contributions
 

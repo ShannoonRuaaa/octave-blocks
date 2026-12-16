@@ -65,7 +65,9 @@ uses these files:
   in Simulink. `test_ob_simulink_edge_cases.m` (stage `reference-edge`)
   checks every case against its expectation and, when
   `simulink-edge-cases-reference.json` is readable, against Simulink:
-  provisionally while the file is not recorded, strictly once it is
+  strictly, since the file is recorded (N agreement, E error parity or a
+  D documented difference with Simulink's outcome pinned; no case may stay
+  pending), or provisionally for a file outside `reference/`
   (`test_ob_simulink_edge_cases (file, strict)` overrides both).
 - `ob_reference_drift.m` compares those files with `reference/` and writes
   `drift.md` and `drift.json`.

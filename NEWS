@@ -24,6 +24,13 @@ Octave Blocks 1.2.0 (unreleased)
     path"), so only the message changes there. The other operators still
     call the Octave function of the same name.
 
+ ** Simulink edge-case reference: tests/reference now holds
+    simulink-edge-cases-reference.json, recorded in Simulink R2026b.
+    All 175 cases now have strict comparisons. The command API accepts
+    equal start and stop times, initializes inherited offset arithmetic
+    at zero, and matches ode4 Step endpoints and signed-zero cases in
+    Sqrt and atan2. Native RK4 retains its left-limit default.
+
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
     without a compiler. Results match the interpreted run bit for bit

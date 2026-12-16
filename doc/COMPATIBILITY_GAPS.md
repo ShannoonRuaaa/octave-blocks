@@ -122,15 +122,17 @@ or REA work should answer a specific unresolved compatibility question and retai
 reproducible evidence; static inspection cannot substitute for runtime results.
 
 Live traces cover only the recorded scenarios. Unverified cases include
-function-call triggers, very short shared zero plateaus or large time
-offsets on Enable and Trigger, and generated C compared with Simulink Coder.
-The edge-case producer (`reference_ob_simulink_edge_cases.m`, 175 cases of
-limits, non-finite values, time grids, solvers, data types, algebraic loops
-and these conditional cases) is written but not yet recorded, so none of
-its Octave results is a verified agreement. `test_ob_simulink_edge_cases`
-checks the Octave side against analytic or pinned values; the cases it
-marks `pending` (about a third) have no Simulink classification yet and
-are neither agreements nor documented differences.
+function-call triggers, very short shared zero plateaus under continuous
+controls, large time offsets on Enable and Trigger, and generated C
+compared with Simulink Coder. The edge-case file
+(`simulink-edge-cases-reference.json`, 175 cases of limits, non-finite
+values, time grids, solvers, data types, algebraic loops, sampled
+conditional plateaus and linearization, recorded on 2026-12-16 with MATLAB R2026b) is compared strictly by `test_ob_simulink_edge_cases`: 123 cases
+agree, 7 are rejected by both, and 45 are documented differences with
+Simulink's outcome pinned (most in [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds));
+none is pending. The five library blocks it records (Discrete and Commonly
+Used Delay, Memory, From Workspace, Discrete FIR Filter) agree on every
+dialog value Octave Blocks exposes.
 Regenerate a reference with its `reference_ob_*.m` producer
 in MATLAB before making a new claim, and keep those evidence gaps distinct from
 missing runtime, editor or code-generation functionality.

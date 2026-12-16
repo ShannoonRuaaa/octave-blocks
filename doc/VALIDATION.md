@@ -198,17 +198,20 @@ sign of zero, unless a tolerance is given), pinned Octave Blocks values
 where no closed form exists (complex outputs, saturated integers, the
 default-settings grid), output classes, warnings and their identifiers,
 and the rejections with their messages. These rows are logged under
-`test_ob_simulink_edge_cases:analytic`. When
-`simulink-edge-cases-reference.json` is readable it also compares each
-case with Simulink by its class: `N` (agree within a tolerance), `E` (both
-reject), `default` (default solver settings, compared on Simulink's time
-grid at 1e-3 relative) or a documented difference (`D`) with a pinned Simulink result and
-a link to the relevant limitation. The recorded and fresh comparisons
-both fail on unclassified cases or changes to either side of a documented
-difference. The four rounding cases also check the Simulink Fcn parser
-rejection independently of the numeric Rounding Function result. A table entry without
-an expectation, or a reference whose case list differs from the table,
-fails the suite.
+`test_ob_simulink_edge_cases:analytic`. It then compares each case with
+`simulink-edge-cases-reference.json` by its class: `N` (agree within a
+tolerance), `E` (both reject), `D` (a documented difference: the doc
+entry, a file under `doc/` and a phrase in it, must exist, and Simulink's
+recorded outcome must equal its pin, a value within a tolerance, a
+rejection or linmod matrices; the measured gap is logged as
+`documented`), `default` (default solver settings, compared on
+Simulink's time grid at 1e-3 relative) or, for the Simulink-only cases,
+`exact` and `vdp45`. The file is recorded in `tests/reference`, so the
+comparison is strict: a disagreement, a changed pin or an unclassified
+(`pending`) case fails. The fresh overlay is also strict. An explicit false second argument permits exploratory comparisons. The library defaults of five blocks must agree on
+the BlockType and every dialog value both products report. A table entry
+without an expectation, or a reference whose case list differs from the
+table, fails the suite.
 
 On 2026-12-16, in WSL (Octave 11.3.0), the suite passed without a Simulink
 file in 30 s (175 cases: 135 ran, 36 rejected as expected, 4 Simulink
@@ -222,31 +225,25 @@ the suite, both in the scalar path and in the vector path
 (`ob_control_output`) alone; linear instead of cubic Hermite history
 interpolation in the Transport Delay failed `td_quadratic_offgrid`.
 
-Edge-case models on 2026-12-16 (Octave 11.3.0). The Simulink side is not
-recorded yet ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer)),
-so nothing below is a comparison with Simulink, and no agreement is
-claimed:
+Edge cases against Simulink, 2026-12-16. The workflow's first live run
+(GitHub run 49829098467, MATLAB R2026b Update 1 on `GLNXA64`) recorded
+`simulink-edge-cases-reference.json`
+([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer)). Its
+provisional comparison found 98 agreements, 4 error parities, 61 pending
+cases and 12 disagreements. The revised suite compares all 175 cases strictly. It checks the original
+Simulink Fcn syntax rejection separately from the four numeric rounding
+results. Matrix input uses explicit dimensions in Simulink. The command
+API supports a single initial sample, zero output until an inherited
+offset clock first fires, the ode4 endpoint value of a Step, and positive
+zero for Sqrt of negative zero and atan2 at the origin.
 
-- `ob_edge_case_models` ran its 164 Octave-side cases on a Windows laptop
-  (243 s, a loaded machine), on a Windows desktop (37 s) and in WSL
-  (Ubuntu 26.04, 26 s). The Windows and Linux runs gave the same outputs to
-  17 significant digits, the same warnings and the same errors, and left no
-  system loaded.
-- Octave Blocks ran 128 cases and rejected 36. 28 of the rejections carry
-  no error identifier: they come from the model validator and the run-time
-  input checks (`ob_validate_model`, `ob_validate_config`, `ob_run`).
-- When the Simulink file is recorded, these Octave results need an
-  expectation each. Behaviours to classify: Saturation, Dead Zone, Switch,
-  MinMax and Multiport Switch stop on NaN or Inf inputs; non-finite,
-  inverted or vector Saturation limits, an inverted Dead Zone, a NaN
-  Threshold, a zero or negative Transport Delay, DelayLength 0, StartTime =
-  StopTime, a boolean Constant, a vector enable and a vector Switch control
-  with scalar data are refused; algebraic loops through a Saturation, and
-  a 2x2 loop without a matching `algebraic_initial`, are refused;
-  `sqrt(-1)`, `log(-1)` and `asin(1.5)` give complex outputs; int8 and
-  uint8 overflow saturates (127, 255); `min(-0, +0)` gives +0; output
-  times beyond StopTime extend the run to the last time; `reciprocal` and
-  the Rounding Function block are not available.
+The Commonly Used Blocks Delay defaults to one step. The Discrete library
+Delay retains its two-step default. Math Function rejects the unsupported
+square operator to avoid invoking the signal package square wave.
+See [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds) and
+[SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink) for cases that
+still differ. Several model validation and runtime errors still lack
+identifiers. The edge suite checks their messages.
 
 ## Rate Transition transfers — 2026-12-14
 
