@@ -133,15 +133,15 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
   % Integrator, Limited Integrator, Unit Delay, Discrete Integrator, Rate
   % Transition, Scope, Inport and Outport blocks (virtual subsystems are
-  % flattened), with explicit or inherited sample times, without root
-  % input tables.  Every model accelerate = true
+  % flattened), with explicit or inherited sample times and root input
+  % tables (model.inputs).  Every model accelerate = true
   % refuses is refused too, with the same identifier; the engine also
   % refuses other block types, ode15s, user Functions, models that need
   % the typed exporter, and models where a C library function (sin, exp,
   % power, ...) reads a value that is constant on some path of the
-  % per-model C, a state-like output alone included (GCC may evaluate
-  % such a call itself, which the engine cannot reproduce: the
-  % constant-libm rule), all with
+  % per-model C, a state-like output or a root input alone included
+  % (GCC may evaluate such a call itself, which the engine cannot
+  % reproduce: the constant-libm rule), all with
   % octave_blocks:accelerate_unsupported and a reason after "model is
   % outside the accelerate='engine' subset".  There is no automatic
   % fallback (ob_run rethrows it); to fall back, catch that identifier and

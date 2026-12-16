@@ -308,14 +308,16 @@ its name with `autoload` rather than by adding the cache to the path
 (`addpath` rescans every path folder, about 0.15 s), so an engine run leaves
 the path unchanged. Old engines are never deleted automatically.
 
-- *Subset (Stage 1 and Stage 2 increment A).* Flat models of Constant,
-  Time, Step, Gain, Product, Sum, Saturation, Dead Zone, Switch, builtin
-  Functions with a C mapping (the unary, binary and array functions of the
-  table above), Integrator, Limited Integrator (bounds, every reset mode),
-  Unit Delay, Discrete Integrator, Rate Transition, Scope, Inport and
-  Outport blocks, with virtual subsystems flattened and no root input
-  tables, under `rk4` or `ode45` (double tolerances; Step times split
-  integration intervals exactly as in the per-model C). Explicit sample
+- *Subset (Stage 1 and Stage 2 increments A and B).* Flat models of
+  Constant, Time, Step, Gain, Product, Sum, Saturation, Dead Zone, Switch,
+  builtin Functions with a C mapping (the unary, binary and array functions
+  of the table above), Integrator, Limited Integrator (bounds, every reset
+  mode), Unit Delay, Discrete Integrator, Rate Transition, Scope, Inport
+  and Outport blocks and root Inports (External Input blocks reading the
+  `model.inputs` tables: `zoh`, `linear`, `zero_after` and `repeat_step`,
+  scalar or matrix, several ports), with virtual subsystems flattened,
+  under `rk4` or `ode45` (double tolerances; Step times and input knots
+  split integration intervals exactly as in the per-model C). Explicit sample
   times (with offsets, several rates, the clock tick counters of
   `ob_c_schedule_lines`), inherited Unit Delays and Discrete Integrators,
   inherited Rate Transition output holds and major-step holds (an
@@ -326,7 +328,12 @@ the path unchanged. Old engines are never deleted automatically.
   and NaN payloads count, in the same field order), except
   `result.solver_options.accelerate` (`'engine'`). Each engine routine is a
   hand port of the C the flat exporter emits (evaluation, `ob_multiply`,
-  the input broadcasts, RK4 with and without Limited Integrators, the
+  the input broadcasts, the static-table branch of `ob_read_inputs` and
+  `ob_next_input_boundary` from `ob_c_input_lines` (`ob_repeat_tick`,
+  `ob_input_upper_bound` with the same `bsearch`, `ob_sample_input`; the
+  input-provider branch is unreachable from `ob_accelerate`, whose gateway
+  always calls `ob_model_init`, and is not ported), RK4 with and without
+  Limited Integrators, the
   Dormand-Prince kernel and its adapter (clamping and level resets),
   `ob_time_close`, `ob_tick_time`, `ob_process_hits`, the reset lines,
   `ob_model_outputs`, init and step with its clock and major-step bounds),
@@ -375,7 +382,11 @@ the path unchanged. Old engines are never deleted automatically.
   for a level reset), the clocks and inherited discrete states (blocks
   increasing, known kinds, finite positive periods, offsets in [0,
   period), the `ob_time_close` bound exactly when there is a clock), the
-  holds (a major-step hold needs a clock) and the resets (known modes). A
+  holds (a major-step hold needs a clock), the resets (known modes) and
+  the input tables (knots and values inside the constant pool, knots
+  finite and nondecreasing, values finite, flags 0 or 1, a repeating table
+  `zoh` without `zero_after` with a finite positive step; input records
+  inside the input buffer). A
   bad program raises `octave_blocks:accelerate_engine_program`; it is
   never run.
 - *Refusals.* Every model `accelerate = true` refuses is refused too, with
@@ -387,9 +398,8 @@ the path unchanged. Old engines are never deleted automatically.
   models that need the typed exporter (conditional subsystems,
   multiple-output Functions, `zero_crossings = true`, continuous
   controls); `ode15s`; user Functions without a C mapping; any other block
-  type (Transport Delay, External Input, ...); root input
-  tables and an explicit sample time on a block other than a Unit Delay,
-  Discrete Integrator or Rate Transition (defensive); a Function
+  type (Transport Delay, ...) and an explicit sample time on a block other
+  than a Unit Delay, Discrete Integrator or Rate Transition (defensive); a Function
   whose C expression the engine does not know (a guard against emitter
   changes); more than 2^27 signal values; and models that break the
   constant-libm rule below.
@@ -400,7 +410,9 @@ the path unchanged. Old engines are never deleted automatically.
   bit. Each value is classified as constant, constant on some path of the
   per-model C (Integrator, Step, Saturation and Dead Zone outputs, the
   state-like outputs of Limited Integrators, Unit Delays, Discrete
-  Integrators and Rate Transitions, `sign`,
+  Integrators and Rate Transitions, root inputs (a static knot table: a
+  table literal for a single knot, before the first and after the last
+  knot, 0 under `zero_after`), `sign`,
   Switch with a constant data input, `min`/`max` with a constant operand,
   arithmetic on such values), or dynamic (Time and what depends on it on
   every path; the output times are a run-time argument). State-like

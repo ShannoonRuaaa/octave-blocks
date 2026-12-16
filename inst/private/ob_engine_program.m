@@ -15,7 +15,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   %
   % code is the MEX input described in ob_engine_source (program format 2:
   % header, ops, pool, init, cont, steps, ode, clocks, clock_times, close,
-  % inherited, holds, resets); generated holds the shapes, offsets and
+  % inherited, holds, resets, inputs); generated holds the shapes, offsets and
   % sample times that ob_accelerate's result assembly needs (the same fields
   % as the per-model export's); summary lists the opcodes and function ids
   % used (coverage tests); meta holds delay_capacity and delay_shortest
@@ -31,7 +31,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % the Step times in id order, the clocks (blocks with a positive sample
   % period) in id order, the inherited Unit Delays and Discrete Integrators,
   % the Rate Transitions with period 0 (major-step holds marked) and the
-  % resettable Limited Integrators in id order.  Every pool value is the
+  % resettable Limited Integrators in id order, and the root input tables
+  % (one per port, External Input blocks read them).  Every pool value is the
   % block's own double, which the per-model C prints with %.17g (exact, -0
   % kept; an infinite Limited Integrator bound is HUGE_VAL there).
   %
@@ -57,6 +58,9 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % Integrator, Unit Delay and Discrete Integrator (explicit or inherited),
   % Rate Transition (its initial output on paths without a hit) and Limited
   % Integrator outputs (the clipped initial condition, or a literal bound).
+  % External Input outputs are P as well: the knot table is static, and the
+  % sample is a table literal for a single knot, before the first knot,
+  % after the last one (or 0 under zero_after) and at every zoh hold.
   % Only Time and what depends on it on every path is D: the output times
   % are a run-time argument of the per-model MEX file.  sqrt, fabs, floor,
   % ceil, round, sign, negation, the arithmetic operators, min, max, sum
@@ -81,14 +85,17 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   n = numel (types);
   known = {'Constant', 'Time', 'Step', 'Gain', 'Product', 'Sum', 'Saturation', 'Dead Zone', ...
            'Switch', 'Function', 'Integrator', 'Scope', 'Inport', 'Outport', 'Unit Delay', ...
-           'Discrete Integrator', 'Rate Transition', 'Limited Integrator'};
+           'Discrete Integrator', 'Rate Transition', 'Limited Integrator', 'External Input'};
   outside = find (! ismember (types, known), 1);
   if (! isempty (outside))
     refuse ('block %s type %s is not supported yet', location (paths, outside), types{outside});
   endif
-  if (isfield (flat, 'inputs') && ! isempty (flat.inputs))
-    refuse ('root input tables (model.inputs) are not supported yet');
-  endif
+  % Root input tables (ob_c_input_lines' static branch), one per port, and
+  % each port's offset in the eval's input buffer (ob_codegen).
+  inputs = {};
+  if (isfield (flat, 'inputs')), inputs = flat.inputs; endif
+  input_sizes = cellfun (@(signal) prod (signal.shape), inputs);
+  input_offsets = cumsum ([0 input_sizes(1:end-1)]);
   if (! isfield (flat, 'sample_times')), flat.sample_times = zeros (n, 2); endif
   if (! isfield (flat, 'major_holds')), flat.major_holds = []; endif
   rates = flat.sample_times;
@@ -161,6 +168,12 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
         hi = params.upper .* ones (size (params.initial));
         bounds(id) = add_pool ([lo(:)' hi(:)']);
         ops(:, k) = record (14, o, count, state_offsets(id), bounds(id));
+        cls(id) = P; origin(id) = id;
+      case 'External Input'
+        % The eval's input buffer (ob_read_inputs).  P: a static knot
+        % table, constant for a single knot, before the first knot, after
+        % the last one and under zero_after.
+        ops(:, k) = record (15, o, count, input_offsets(block.value));
         cls(id) = P; origin(id) = id;
       case {'Scope', 'Inport', 'Outport'}
         ops(:, k) = record (5, o, count, offsets(src(1)));
@@ -251,6 +264,23 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   for id = find (strcmp (types, 'Rate Transition') & rates(:, 1)' == 0)
     holds(:, end+1) = [id - 1; any(flat.major_holds == id)];
   endfor
+  % Input tables {t_pool rows v_pool components linear zero_after repeat
+  % step_pool}, the values row-major as ob_input_v<port>.  A repeating
+  % table has its own branches in the emitted ob_read_inputs and
+  % ob_next_input_boundary (zoh rows, no zero_after).
+  input_table = zeros (8, 0);
+  for port = 1:numel (inputs)
+    signal = inputs{port};
+    repeat = isfield (signal, 'repeat_step');
+    linear = ! repeat && strcmp (signal.method, 'linear');
+    zero_after = ! repeat && isfield (signal, 'zero_after') && signal.zero_after;
+    t_pool = add_pool (double (signal.t(:)'));
+    v_pool = add_pool (double (reshape (signal.values', 1, [])));
+    step_pool = -1;
+    if (repeat), step_pool = add_pool (double (signal.repeat_step)); endif
+    input_table(:, end+1) = [t_pool; numel(signal.t); v_pool; input_sizes(port); linear; ...
+                             zero_after; repeat; step_pool];
+  endfor
   solver = double (strcmp (options.solver, 'ode45'));
   code = struct ('header', int32 ([2 solver value_count state_size n]), 'ops', int32 (ops), ...
                  'pool', double ([pool{1:pool_count}]), 'init', int32 (init), ...
@@ -258,7 +288,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
                  'ode', double ([double(options.reltol) double(options.abstol) double(options.maxstep)]), ...
                  'clocks', int32 (clocks), 'clock_times', double (reshape (clock_times, 2, [])), ...
                  'close', double (bound), 'inherited', int32 (inherited), 'holds', int32 (holds), ...
-                 'resets', int32 (resets));
+                 'resets', int32 (resets), 'inputs', int32 (input_table));
   if (isempty (code.pool)), code.pool = zeros (1, 0); endif
   generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
   summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...

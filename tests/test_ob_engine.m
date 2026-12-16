@@ -1,5 +1,5 @@
 function test_ob_engine (mode = 'direct')
-  % accelerate = 'engine' (precompiled engine, Stages 1 and 2A) against
+  % accelerate = 'engine' (precompiled engine, Stages 1, 2A and 2B) against
   % accelerate = true (per-model C): options and plumbing, bit-identical
   % results on the case corpus (tests/ob_engine_cases.m), refusals and
   % error parity, op coverage, the constant-libm probe, the program
@@ -160,7 +160,6 @@ function check_refusals (cache)
     'refuse_user_function', ['Function ''ob_demo_function'' (block 2) has no C mapping; user ' ...
                              'Functions are not supported yet'], ...
     'refuse_transport_delay', 'block 5 type Transport Delay is not supported yet', ...
-    'refuse_external_input', 'block 1 type External Input is not supported yet', ...
     'refuse_libm_constant', ['Function ''sin'' (block 5) would call the C library on a value that ' ...
                              'is constant at compile time, or constant on some paths, in the ' ...
                              'per-model C (from block 4); GCC may evaluate that call itself, so ' ...
@@ -189,9 +188,17 @@ function check_refusals (cache)
   [flat, signal_map, paths] = ob_compile_model (model);
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
   options = ob_solver_options ();
-  doctored = flat; doctored.inputs = {struct('shape', [1 1])};
-  expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
-                'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R5')]}, true);
+  % R5 is retired: a root input table builds, also on a doctored model
+  % that has no External Input block (the per-model C reads every port at
+  % every evaluation all the same).
+  doctored = flat; doctored.inputs = {ob_input_signal([0; 1], [1; 2])};
+  code = ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options);
+  pool = numel (code.pool) - 4;
+  assert (isequal (code.inputs, int32 ([pool; 2; pool + 2; 1; 0; 0; 0; -1])) ...
+          && isequal (code.pool(end-3:end), [0 1 1 2]) && ! any (code.ops(1, :) == 15), 'doctored input table');
+  [flat_input, map_input, paths_input] = ob_compile_model (ob_input_example ());
+  code = ob_engine_program (ob_input_example (), compiled_of (flat_input, map_input, paths_input), plan, options);
+  assert (columns (code.inputs) == 1 && nnz (code.ops(1, :) == 15) == 1, 'ob_input_example program');
   doctored = flat; doctored.blocks(1).type = 'Mystery';
   expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
                 'octave_blocks:accelerate_unsupported', ...
@@ -242,7 +249,6 @@ function text = reason_text (reason)
     case 'R2', text = 'solver ode15s is not supported (rk4 and ode45 only)';
     case 'R3', text = 'has no C mapping; user Functions are not supported yet';
     case 'R4', text = 'is not supported yet';
-    case 'R5', text = 'root input tables (model.inputs) are not supported yet';
     case 'R8', text = 'which the engine does not implement';
     case 'R9', text = 'in the last bit (constant-libm rule)';
     case 'R10', text = 'signal values, more than the engine''s limit of 134217728';
@@ -456,7 +462,7 @@ function tally = check_corpus (tally, fuzz, mode)
   endfor
   % Coverage over the accepted programs.
   missing = {};
-  if (! isequal (ops(:)', 1:14)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:14, ops))); endif
+  if (! isequal (ops(:)', 1:15)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:15, ops))); endif
   if (! isequal (unary(:)', 1:19)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:19, unary))); endif
   if (! isequal (binary(:)', 1:9)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:9, binary))); endif
   if (! isequal (reduce(:)', 1:3)), missing{end+1} = sprintf ('reductions %s', mat2str (setdiff (1:3, reduce))); endif
@@ -623,7 +629,7 @@ function check_validator (engine, mutations)
   endfor
   p = good; p.header(4) = p.header(3) + 1; invalid (engine, p, t, bad, 'state count');
   p = good; p.header = p.header(1:3); invalid (engine, p, t, bad, 'header size');
-  for value = {0, 15, 99}
+  for value = {0, 19, 99}
     p = good; p.ops(1, 1) = value{1}; invalid (engine, p, t, bad, 'opcode');
   endfor
   last = columns (good.ops);
@@ -641,7 +647,7 @@ function check_validator (engine, mutations)
   programs = {good};
   stage2 = ob_engine_cases ('stage2');
   for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45', 'mixed_rk4', ...
-              'limited_matrix_ode45', 'major_hold_ode45'}
+              'limited_matrix_ode45', 'major_hold_ode45', 'input_ports_rk4'}
     if (any (strcmp ({cases.name}, name{1}))), c = cases(strcmp ({cases.name}, name{1}));
     else c = stage2(strcmp ({stage2.name}, name{1})); endif
     [flat, signal_map, paths] = ob_compile_model (c.model);
@@ -674,6 +680,8 @@ function check_validator (engine, mutations)
           edits = {{4, g.header(4)}, {5, numel(g.pool) - 1}};
         case 12                                   % REDUCE beyond the values, kind
           edits = {{6, g.header(3)}, {4, 0}, {4, 4}};
+        case 15                                   % INPUT: outside the input buffer
+          edits = {{4, -1}, {4, sum(g.inputs(4, :)) - g.ops(3, k) + 1}, {5, 1}};
         otherwise
           continue;
       endswitch
@@ -685,8 +693,8 @@ function check_validator (engine, mutations)
       endfor
     endfor
   endfor
-  assert (isequal (checked(:)', 6:14), 'op-specific corruptions missed opcodes %s', ...
-          mat2str (setdiff (6:14, checked)));
+  assert (isequal (checked(:)', 6:15), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff (6:15, checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
   p = good; p.cont(:, end+1) = p.cont(:, 1); invalid (engine, p, t, bad, 'cont overlap');
@@ -708,7 +716,7 @@ function check_validator (engine, mutations)
   unwind_protect
     for k = 1:mutations
       p = programs{randi (numel (programs))};
-      fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets'};
+      fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets', 'inputs'};
       name = fields{randi (numel (fields))};
       if (isempty (p.(name))), continue; endif
       index = randi (numel (p.(name)));
@@ -846,6 +854,66 @@ function check_validator_stage2 (engine, plan)
   [unused, unused_ticks, status] = feval (engine, p, major_t);
   assert (status == 0);
   printf ('Engine validator (stage 2): ok (%d rules)\n', rows (checks));
+  check_validator_inputs (engine, plan, build);
+endfunction
+
+function check_validator_inputs (engine, plan, build)
+  % Stage 2 B: the input tables and the E_INPUT record.  input_ports_rk4
+  % has a 2x2 linear zero_after port, a repeating 1x3 port and a scalar
+  % zoh port.
+  [m, t] = build ('input_ports_rk4');
+  [unused, unused_ticks, status] = feval (engine, m, t);
+  assert (status == 0);
+  assert (isequal (m.inputs([5 6 7], :), int32 ([1 0 0; 1 0 0; 0 1 0])), 'input_ports_rk4 lost a table');
+  P = numel (m.pool);
+  total = sum (m.inputs(4, :));
+  checks = {};
+  p = m; p.inputs = p.inputs(1:7, :); checks(end+1, :) = {p, 'field inputs must have 8 rows'};
+  p = m; p.inputs = double (p.inputs); checks(end+1, :) = {p, 'field inputs must be a real full int32 matrix'};
+  at = @(k, text) sprintf ('inputs entry %d: %s', k, text);
+  p = m; p.inputs(2, 1) = 0; checks(end+1, :) = {p, at(1, 'rows must be positive')};
+  p = m; p.inputs(4, 3) = 0; checks(end+1, :) = {p, at(3, 'components must be positive')};
+  p = m; p.inputs(1, 1) = P - 1; checks(end+1, :) = {p, at(1, 'times outside the pool')};
+  p = m; p.inputs(1, 1) = -1; checks(end+1, :) = {p, at(1, 'times outside the pool')};
+  p = m; p.inputs(3, 2) = P - 2; checks(end+1, :) = {p, at(2, 'values outside the pool')};
+  p = m; p.inputs(2, 1) = intmax ('int32'); checks(end+1, :) = {p, at(1, 'times outside the pool')};
+  t1 = double (m.inputs(1, 1)) + 1; v3 = double (m.inputs(3, 3)) + 1;
+  p = m; p.pool(t1 + 1) = p.pool(t1) - 1; checks(end+1, :) = {p, at(1, 'times must be nondecreasing')};
+  p = m; p.pool(t1) = NaN; checks(end+1, :) = {p, at(1, 'times must be finite')};
+  p = m; p.pool(t1 + 3) = Inf; checks(end+1, :) = {p, at(1, 'times must be finite')};
+  p = m; p.pool(v3 + 1) = -Inf; checks(end+1, :) = {p, at(3, 'values must be finite')};
+  p = m; p.pool(v3) = NaN; checks(end+1, :) = {p, at(3, 'values must be finite')};
+  for row = 5:7
+    for value = {2, -1}
+      p = m; p.inputs(row, 3) = value{1};
+      checks(end+1, :) = {p, at(3, 'linear, zero_after and repeat must be 0 or 1')};
+    endfor
+  endfor
+  for row = [5 6]
+    p = m; p.inputs(row, 2) = 1; checks(end+1, :) = {p, at(2, 'a repeating table must be zoh without zero_after')};
+  endfor
+  p = m; p.inputs(8, 2) = P; checks(end+1, :) = {p, at(2, 'repeat step outside the pool')};
+  p = m; p.inputs(8, 2) = -1; checks(end+1, :) = {p, at(2, 'repeat step outside the pool')};
+  step = double (m.inputs(8, 2)) + 1;
+  for value = {0, -0.25, Inf, NaN}
+    p = m; p.pool(step) = value{1}; checks(end+1, :) = {p, at(2, 'repeat step must be finite and positive')};
+  endfor
+  p = m; p.inputs(8, 1) = 0; checks(end+1, :) = {p, at(1, 'step pool offset must be -1 without repeat')};
+  p = m; p.inputs(7, 1) = 1; p.inputs(5:6, 1) = 0;
+  checks(end+1, :) = {p, at(1, 'repeat step outside the pool')};
+  % E_INPUT records: outside the input buffer (also with no tables at all).
+  input = find (m.ops(1, :) == 15, 1);
+  p = m; p.ops(4, input) = total; checks(end+1, :) = {p, 'input outside the input values'};
+  p = m; p.inputs = zeros (8, 0, 'int32'); checks(end+1, :) = {p, 'input outside the input values'};
+  p = m; p.ops(5, input) = 1; checks(end+1, :) = {p, 'unused field is not 0'};
+  for k = 1:rows (checks)
+    invalid_text (engine, checks{k, 1}, t, checks{k, 2});
+  endfor
+  % A valid variation runs: zero_after on the scalar port.
+  p = m; p.inputs(6, 3) = 1;
+  [unused, unused_ticks, status] = feval (engine, p, t);
+  assert (status == 0);
+  printf ('Engine validator (inputs): ok (%d rules)\n', rows (checks));
 endfunction
 
 function [code, t] = stage2_program (c, plan)
@@ -914,7 +982,12 @@ function check_drift ()
     'ob_adaptive_step_limited', 'cb03b85eb891542454fc841b0163527112823f26', ...
     'ob_model_step_ode45_stage2', 'c7a38a3ab68683136f1545d839ab3fb9fb245e3b', ...
     'ob_model_step_major', '628d0a5f355c28422dd2f62deb07a490955be919', ...
-    'ode45_kernel_limited', 'f17525138457848b4e3d08da0f7006a6e45d3579');
+    'ode45_kernel_limited', 'f17525138457848b4e3d08da0f7006a6e45d3579', ...
+    'ob_input_lines', '869e22645786728f52b72686484148196315767b', ...
+    'eval_inputs', '0851743e5ad028f56403499057cf11158d2e555e', ...
+    'ob_model_step_inputs_rk4', '559804bf50b7bbc0b55ed7ebcf0c59a8239178a5', ...
+    'ob_model_step_inputs_ode45', 'a39117d92f179493bd7c802fb9199b98c60af348', ...
+    'ob_model_step_inputs_discrete', '27b028cc39f62b28e1be9d741eda6fa8fb4f3e40');
   changed = {};
   for name = fieldnames (recorded)'
     digest = hash ('sha1', sections.(name{1}));
@@ -983,6 +1056,18 @@ function sections = drift_sections ()
                            'limited', true, 'level', true, 'reset', 5)];
   o.count = 3; o.entries = entries;
   sections.ode45_kernel_limited = strjoin (ob_c_ode45_lines (o), "\n");
+  % Stage 2 B: the input support code of the input_ports tables (linear
+  % with zero_after, repeat_step, zoh), the eval that reads them, and the
+  % steps with input-knot splits (rk4, ode45) and without continuous
+  % states (no splits).
+  ports = pick ('input_ports_rk4');
+  flat = ob_compile_model (ports.model);
+  sections.ob_input_lines = strjoin (ob_c_input_lines (flat.inputs, true), "\n");
+  inputs = export_text (ports);
+  sections.eval_inputs = c_function (inputs, 'static int ob_eval');
+  sections.ob_model_step_inputs_rk4 = c_function (inputs, 'int ob_model_step');
+  sections.ob_model_step_inputs_ode45 = c_function (export_text (pick ('input_ports_ode45')), 'int ob_model_step');
+  sections.ob_model_step_inputs_discrete = c_function (export_text (pick ('input_discrete')), 'int ob_model_step');
 endfunction
 
 function text = export_text (c)

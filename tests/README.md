@@ -42,7 +42,8 @@ between `inst/`, its examples and opt-in wrappers, `INDEX` and `Contents.m`.
 `test_ob_engine` (in the `accelerator` stage, run twice: with recorded
 direct builds and with `"mkoctfile"`) checks `accelerate = 'engine'`
 against `accelerate = true` on the case corpus of `ob_engine_cases`
-(core cases, the Stage-2 clock, discrete and Limited Integrator cases,
+(core cases, the Stage-2 clock, discrete, Limited Integrator and root
+input cases (including an `OB_INPUT_ERROR` parity case),
 benchmark models, examples, every saved fixture, the
 constant-libm probes and seeded random models): every accepted case must be
 bit-identical, every refused case must give the recorded reason, and both
@@ -57,7 +58,7 @@ sections the engine ports (`check_drift`: when one changes, re-port it and
 record the new digest). A fixture added under `fixtures/models/` needs a
 verdict in `ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the
 number of random models of each stream (Stage-1 blocks, and Stage-2 blocks
-with random rates, bounds and resets) and `OB_ENGINE_VALIDATOR_COUNT`
+with random rates, bounds, resets and root input tables) and `OB_ENGINE_VALIDATOR_COUNT`
 (default 2000) the number of random program mutations.
 
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to

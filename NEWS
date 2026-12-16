@@ -53,12 +53,14 @@ Octave Blocks 1.2.0 (unreleased)
     Zone, Switch, builtin Functions with a C mapping, Integrator, Limited
     Integrator, Unit Delay, Discrete Integrator, Rate Transition, Scope,
     Inport and Outport blocks, virtual subsystems, explicit and inherited
-    sample times and major-step holds included. Other models,
-    and C library calls such as sin or exp of a constant operand or of
+    sample times, major-step holds and root input tables (model.inputs:
+    zoh, linear, zero_after, repeat_step) included. Other models,
+    and C library calls such as sin or exp of a constant operand, of
     a state alone (an Integrator, Limited Integrator, Unit Delay, Discrete
     Integrator or Rate Transition output: the literal initial value
     when the per-model C initializes; GCC may round such a compile-time
-    call differently), are refused with
+    call differently) or of a root input alone (a static table), are
+    refused with
     octave_blocks:accelerate_unsupported before anything is
     built; there is no automatic fallback ('auto' never uses the engine).
     Every program is validated by the engine before it runs (new identifier

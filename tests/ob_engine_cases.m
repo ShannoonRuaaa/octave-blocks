@@ -6,14 +6,15 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   % group  'core' (hand-built op-coverage, parity and refusal models and the
   %        accepted benchmarks), 'benchmarks', 'examples', 'fixtures',
   %        'stage2' (clocks, Unit Delay, Discrete Integrator, Rate Transition
-  %        and Limited Integrator models of Stage 2), 'random' (count seeded
-  %        random flat models), 'probe' (constant-libm patterns) or 'all'
-  %        (everything but 'random' and 'probe')
+  %        and Limited Integrator models of Stage 2, and root input tables),
+  %        'random' (count seeded random flat models), 'probe'
+  %        (constant-libm patterns) or 'all' (everything but 'random' and
+  %        'probe')
   %
   % Each case has name, model, t, options and expect: 'accept' (the engine
   % runs it, bit-identical to accelerate = true), 'R1'..'R10' (refused by
-  % the engine with that reason, see doc/CODEGEN.md; R6 and R7 are retired
-  % and no longer occur), 'true' (refused with
+  % the engine with that reason, see doc/CODEGEN.md; R5, R6 and R7 are
+  % retired and no longer occur), 'true' (refused with
   % accelerate = true's own message: the shared front end or require_subset)
   % or 'runtime' (both modes fail at run time with the same message); a
   % saved fixture without a recorded verdict has 'unrecorded' (a failure).
@@ -117,8 +118,9 @@ function cases = core_cases ()
   delay.blocks(end+1) = B ('Transport Delay', [0.2 0], 'z');
   delay.edges(end+1, :) = [1 5];
   cases(end+1) = entry ('refuse_transport_delay', delay, 0:0.1:1, rk4, 'R4');
-  % Root input tables come with External Input blocks (R4 before R5).
-  cases(end+1) = entry ('refuse_external_input', ob_input_example (), 0:0.1:1, rk4, 'R4');
+  % Root input tables and their External Input blocks (Stage 2 B; R5 is
+  % retired).
+  cases(end+1) = entry ('external_input', ob_input_example (), 0:0.1:1, rk4, 'accept');
   cases(end+1) = entry ('refuse_libm_constant', libm_model ('Constant', 'sin'), 0:0.1:1, rk4, 'R9');
   % Errors that accelerate = true raises in the same words.
   cases(end+1) = entry ('true_algebraic', ob_algebraic_example (), 0:0.1:1, rk4, 'true');
@@ -229,6 +231,134 @@ function cases = stage2_cases ()
   stuck = delays;
   stuck.sample_times(2, :) = [1e-9 0];
   cases(end+1) = entry ('clock_stuck', stuck, 1e9 + [0 1], rk4, 'runtime');
+
+  % Increment B: root input tables (External Input blocks).  ob_input_example
+  % and test_ob_accelerate's limited_reset (an Inport drives the reset).
+  cases(end+1) = entry ('input_example_rk4', ob_input_example (), 0:0.05:1.5, rk4, 'accept');
+  cases(end+1) = entry ('input_example_ode45', ob_input_example (), 0:0.05:1.5, ode45, 'accept');
+  wave = ob_input_signal ((0:0.5:3)', [-1; 1; -1; 1; -1; 1; -1], [1 1], 'zoh');
+  reset.blocks = [B('Constant', 1, 'One') ...
+                  B('Limited Integrator', struct ('initial', 0.25, 'lower', 0, 'upper', 0.9, ...
+                    'reset', 'either'), 'Limited') B('Inport', 1, 'Reset') B('Scope', [], 'Scope')];
+  reset.edges = [1 1 2 1; 3 1 2 2; 2 1 4 1];
+  reset.inputs = {wave};
+  cases(end+1) = entry ('input_limited_reset_rk4', reset, 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('input_limited_reset_ode45', reset, 0:0.1:3, ode45, 'accept');
+  % zoh and linear, with and without zero_after: a duplicated knot (a
+  % jump), knots on output times, on a Step time (0.5) and between output
+  % times; output times before the first and after the last knot.
+  knots = [0; 0.25; 0.5; 0.5; 0.83; 1.2];
+  samples = [1; -2; 0.5; 3; -0.25; 2];
+  grid = [-0.2 0 0.1 0.25 0.4 0.5 0.6 0.83 1 1.2 1.35 1.6];
+  for method = {'zoh', 'linear'}
+    for after = [false true]
+      signal = ob_input_signal (knots, samples, [1 1], method{1}, after);
+      name = sprintf ('input_%s%s', method{1}, pick_text (after, '_zero_after', ''));
+      cases(end+1) = entry ([name '_rk4'], input_model ({signal}), grid, rk4, 'accept');
+      cases(end+1) = entry ([name '_ode45'], input_model ({signal}), grid, tight, 'accept');
+    endfor
+  endfor
+  % repeat_step (decimal knots, cyclic rows), on a fine and an irregular grid.
+  repeat = ob_input_signal (struct ('t', (0:0.1:0.4)', 'values', [1; -1; 2; 0; 3], 'repeat_step', 0.1));
+  cases(end+1) = entry ('input_repeat_rk4', input_model ({repeat}), 0:0.05:1.5, rk4, 'accept');
+  cases(end+1) = entry ('input_repeat_ode45', input_model ({repeat}), irregular, ode45, 'accept');
+  % One knot; a matrix (linear, zero_after) and a row (repeat) port next to
+  % a scalar port; inputs without continuous states (no knot splits).
+  single = ob_input_signal (0.3, 2);
+  cases(end+1) = entry ('input_single_rk4', input_model ({single}), grid, rk4, 'accept');
+  ports = input_ports ();
+  cases(end+1) = entry ('input_ports_rk4', input_model (ports), grid, rk4, 'accept');
+  cases(end+1) = entry ('input_ports_ode45', input_model (ports), grid, ode45, 'accept');
+  cases(end+1) = entry ('input_discrete', input_discrete_model (ports), grid, rk4, 'accept');
+  cases(end+1) = entry ('input_discrete_ode45', input_discrete_model (ports), grid, tight, 'accept');
+  % Inputs with clocks, holds and a Limited Integrator reset by an input.
+  cases(end+1) = entry ('input_clocked_rk4', input_clocked_model (), 0:0.1:2.5, rk4, 'accept');
+  cases(end+1) = entry ('input_clocked_ode45', input_clocked_model (), irregular, tight, 'accept');
+  cases(end+1) = entry ('input_clocked_maxstep', input_clocked_model (), 0:0.25:2.5, ...
+                        struct ('solver', 'ode45', 'maxstep', 0.07), 'accept');
+  % OB_INPUT_ERROR: a repeat tick beyond 2^53 (a 1e-300 s step read at t =
+  % 1; no continuous state, so no knot splits).
+  tiny = ob_input_signal (struct ('t', [0; 1e-300], 'values', [1; 2], 'repeat_step', 1e-300));
+  overflow.blocks = [B('Inport', 1, 'u') B('Scope', [], 'y')];
+  overflow.edges = [1 1 2 1];
+  overflow.inputs = {tiny};
+  cases(end+1) = entry ('input_repeat_tick_limit', overflow, [0 1], rk4, 'runtime');
+endfunction
+
+function text = pick_text (condition, yes, no)
+  if (condition), text = yes; else text = no; endif
+endfunction
+
+function model = input_model (signals)
+  % x' = u1 + t + Step(0.5) + Step(0.7) for the first port's first
+  % component; Scopes on every port (a matrix port also through a Gain).
+  model.blocks = [B('Inport', 1, 'u1') B('Time', [], 't') B('Step', [0.5 0 1], 'a') ...
+                  B('Step', [0.7 0 -2], 'b') B('Sum', [], 'u + t') B('Sum', [], '+ a') ...
+                  B('Sum', [], '+ b') B('Integrator', 0, 'x') B('Scope', [], 'x scope') ...
+                  B('Scope', [], 'u1 scope')];
+  model.edges = [1 1 5 1; 2 1 5 2; 5 1 6 1; 3 1 6 2; 6 1 7 1; 4 1 7 2; 7 1 8 1; 8 1 9 1; ...
+                 1 1 10 1];
+  shape = signals{1}.shape;
+  if (prod (shape) > 1)
+    % The first component drives the state: sum of a vec.
+    model.blocks(end+1) = B ('Function', [], 'vec');
+    model.blocks(end+1) = B ('Function', [], 'sum');
+    v = numel (model.blocks) - 1;
+    model.edges(1, :) = [v+1 1 5 1];
+    model.edges(end+1:end+2, :) = [1 1 v 1; v 1 v+1 1];
+    model.blocks(end+1) = B ('Gain', 2, 'g');
+    model.blocks(end+1) = B ('Scope', [], 'gain scope');
+    g = numel (model.blocks) - 1;
+    model.edges(end+1:end+2, :) = [1 1 g 1; g 1 g+1 1];
+  endif
+  for port = 2:numel (signals)
+    model.blocks(end+1) = B ('Inport', port, sprintf ('u%d', port));
+    model.blocks(end+1) = B ('Scope', [], sprintf ('u%d scope', port));
+    model.edges(end+1, :) = [numel(model.blocks)-1 1 numel(model.blocks) 1];
+  endfor
+  model.inputs = signals;
+endfunction
+
+function signals = input_ports ()
+  % A 2x2 linear port with zero_after, a 1x3 repeating row and a scalar
+  % zoh port with a duplicated knot.
+  signals = {ob_input_signal([0.1; 0.4; 0.9; 1.3], [1 2 3 4; -1 0.5 2 -3; 0 0 1 1; 2 -2 0.25 4], ...
+                             [2 2], 'linear', true), ...
+             ob_input_signal(struct ('t', [0.05; 0.3; 0.55], 'values', [1 2 3; -1 -2 -3; 0.5 0 -0.5], ...
+                                     'repeat_step', 0.25)), ...
+             ob_input_signal([0; 0.6; 0.6; 1], [3; -1; 2; 0.75])};
+endfunction
+
+function model = input_discrete_model (signals)
+  % Root inputs without continuous states: Scopes, an inherited Unit Delay
+  % and an explicit Discrete Integrator of the first port.
+  model.blocks = [B('Inport', 1, 'u1') B('Inport', 2, 'u2') B('Inport', 3, 'u3') ...
+                  B('Unit Delay', zeros (2), 'ud') B('Discrete Integrator', [0 1 2], 'di') ...
+                  B('Sum', [], 'u1 + u3') B('Scope', [], 's1') B('Scope', [], 's2') ...
+                  B('Scope', [], 's3')];
+  model.edges = [1 1 4 1; 2 1 5 1; 1 1 6 1; 3 1 6 2; 4 1 7 1; 5 1 8 1; 6 1 9 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(5, :) = [0.15 0.05];
+  model.inputs = signals;
+endfunction
+
+function model = input_clocked_model ()
+  % An input sampled by an explicit Unit Delay and an explicit Rate
+  % Transition, held by an inherited Rate Transition, integrated, and
+  % resetting a Limited Integrator (rising) through a second port.
+  u = ob_input_signal ([0; 0.35; 0.8; 1.6], [0.5; -1; 2; -0.5], [1 1], 'linear');
+  r = ob_input_signal ([0; 0.45; 0.9; 1.45; 2], [-1; 1; -1; 1; -1]);
+  model.blocks = [B('Inport', 1, 'u') B('Inport', 2, 'r') B('Unit Delay', 0.25, 'ud') ...
+                  B('Rate Transition', -0.5, 'rt') B('Rate Transition', 0, 'hold') ...
+                  B('Integrator', 1, 'x') B('Time', [], 't') B('Sum', [], 'hold + t') ...
+                  B('Limited Integrator', struct ('initial', 0.2, 'lower', -0.3, 'upper', 0.6, ...
+                    'reset', 'rising'), 'li') B('Scope', [], 's1') B('Scope', [], 's2') ...
+                  B('Scope', [], 's3') B('Scope', [], 's4')];
+  model.edges = [1 1 3 1; 1 1 4 1; 1 1 5 1; 5 1 8 1; 7 1 8 2; 8 1 6 1; 4 1 9 1; 2 1 9 2; ...
+                 3 1 10 1; 4 1 11 1; 6 1 12 1; 9 1 13 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(3:4, :) = [0.2 0.05; 0.3 0];
+  model.inputs = {u, r};
 endfunction
 
 function model = discrete_model ()
@@ -668,6 +798,46 @@ function cases = probe_cases ()
   cases(end+1) = entry ('seed_li_initial_plus_time_ode45', ...
                         seed_model ('li_initial', 'sin', 0.45096773443085603, true), 0:0.25:1, ...
                         struct ('solver', 'ode45'), 'accept');
+  % Increment B: an External Input is P (a static knot table, read with a
+  % constant row for one knot, before the first and after the last knot,
+  % and 0 under zero_after).  A C library call on the input alone is
+  % refused; the input plus time is accepted.
+  for kind = {'input_one', 'input_knots', 'input_zero_after'}
+    for j = 1:numel (values)
+      v = values{j};
+      cases(end+1) = entry (sprintf ('seed_%s_%s', kind{1}, v{1}), input_seed_model (kind{1}, v{1}, v{2}), ...
+                            0:0.25:1, rk4, 'R9');
+    endfor
+    v = values{1};
+    cases(end+1) = entry (sprintf ('seed_%s_plus_time', kind{1}), ...
+                          input_seed_model (kind{1}, v{1}, v{2}, true), 0:0.25:1, rk4, 'accept');
+  endfor
+  cases(end+1) = entry ('seed_input_knots_sin_ode45', input_seed_model ('input_knots', 'sin', ...
+                        0.45096773443085603), 0:0.25:1, struct ('solver', 'ode45'), 'R9');
+endfunction
+
+function model = input_seed_model (kind, name, value, plus_time = false)
+  % Inport (one knot, three zoh knots, or a linear zero_after table) ->
+  % [+ Time] -> name -> Scope, an Integrator of the input beside it.
+  switch (kind)
+    case 'input_one', signal = ob_input_signal (0, value);
+    case 'input_knots', signal = ob_input_signal ([0; 0.3; 0.7], [value; value + 0.1; value - 0.2]);
+    case 'input_zero_after'
+      signal = ob_input_signal ([0; 0.6], [value; value], [1 1], 'linear', true);
+  endswitch
+  model.blocks = [B('Inport', 1, 'u') B('Time', [], 't') B('Integrator', 0, 'x') B('Scope', [], 'x scope')];
+  model.edges = [1 1 3 1; 3 1 4 1];
+  source = 1;
+  if (plus_time)
+    model.blocks(end+1) = B ('Sum', [], 'u + t');
+    model.edges(end+1:end+2, :) = [1 1 5 1; 2 1 5 2];
+    source = 5;
+  endif
+  model.blocks(end+1) = B ('Function', [], name);
+  f = numel (model.blocks);
+  model.blocks(end+1) = B ('Scope', [], 'y');
+  model.edges(end+1:end+2, :) = [source 1 f 1; f 1 f+1 1];
+  model.inputs = {signal};
 endfunction
 
 function model = seed_model (seed, name, value, plus_time = false)
@@ -725,7 +895,7 @@ function cases = example_cases ()
     'ob_example', {{'accept', 'accept'}}, ...
     'ob_function_example', {{'R3', 'R3'}}, ...
     'ob_gated_outputs_example', {{'R1', 'R1'}}, ...
-    'ob_input_example', {{'R4', 'R4'}}, ...
+    'ob_input_example', {{'accept', 'accept'}}, ...
     'ob_linear_system_example', {{'accept', 'accept'}}, ...
     'ob_multioutput_example', {{'R1', 'R1'}}, ...
     'ob_multirate_example', {{'accept', 'accept'}}, ...
@@ -782,13 +952,14 @@ endfunction
 function verdicts = fixture_verdicts ()
   % By fixture name (every release, both solvers), recorded with the first
   % implementation (Stage 2 increment A accepts the multirate, backlash,
-  % discrete and moving-average fixtures).
+  % discrete and moving-average fixtures; increment B the external-input,
+  % from-workspace and input-signal fixtures).
   verdicts = struct ('conditional', 'R1', 'resettable', 'R1', 'editor_example', 'accept', ...
                      'editor_oscillator', 'accept', 'ode45_oscillator', 'accept', ...
                      'command_api_lag', 'accept', 'command_api_substituted', 'accept', ...
                      'library_insert', 'accept', 'multirate', 'accept', 'command_api_backlash', 'accept', ...
-                     'command_api_discrete', 'accept', 'external_input', 'R4', ...
-                     'from_workspace_sampled', 'R4', 'input_signal', 'R4', 'moving_average', 'accept', ...
+                     'command_api_discrete', 'accept', 'external_input', 'accept', ...
+                     'from_workspace_sampled', 'accept', 'input_signal', 'accept', 'moving_average', 'accept', ...
                      'ode15s_oscillator', 'R2');
 endfunction
 
@@ -811,8 +982,9 @@ function cases = random_cases (count, seed)
   endfor
   % A second stream with Stage-2 blocks (Unit Delay, Discrete Integrator,
   % Rate Transition with random explicit or inherited rates, Limited
-  % Integrator with random bounds and resets), so that the Stage-1 models
-  % above stay those of earlier releases.
+  % Integrator with random bounds and resets, root Inports with random
+  % tables: zoh, linear, zero_after, repeat_step), so that the Stage-1
+  % models above stay those of earlier releases.
   rand ('state', seed + 7919);
   randn ('state', seed + 7919);
   for c = 1:count
@@ -844,8 +1016,9 @@ function [model, t, options] = random_model (stage2)
   endfor
   count = randi ([3 12]);
   clocked = zeros (0, 3);
+  tables = {};
   for k = 1:count
-    kind = randi (11 + 4 * stage2);
+    kind = randi (11 + 5 * stage2);
     pick = signals(randi (numel (signals)));
     inputs = pick.id;
     out = pick.shape;
@@ -939,6 +1112,27 @@ function [model, t, options] = random_model (stage2)
                                                          'upper', upper, 'reset', mode), 'li');
         if (! strcmp (mode, 'none')), inputs(2) = same_shape (signals, [1 1]); endif
         dynamic = false;
+      case 16
+        % A root Inport with a random table of the picked shape: 1..6
+        % knots (zoh or linear, duplicated knots, zero_after) or a
+        % repeating zoh table; a static table is not dynamic.
+        rows = randi ([1 6]);
+        first = (rand () - 0.5) * 4;
+        values = random_values ([rows prod(pick.shape)]);
+        if (rand () < 0.25 && rows > 1)
+          step = 0.05 + rand () * 0.4;
+          signal = ob_input_signal (struct ('t', first + (0:rows-1)' * step, 'values', values, ...
+                                            'shape', pick.shape, 'repeat_step', step));
+        else
+          gaps = rand (rows - 1, 1) * 0.6;
+          gaps(rand (rows - 1, 1) < 0.15) = 0;
+          methods = {'zoh', 'linear'};
+          signal = ob_input_signal (first + cumsum ([0; gaps]), values, pick.shape, ...
+                                    methods{randi(2)}, rand () < 0.3);
+        endif
+        tables{end+1} = signal;
+        blocks(end+1) = B ('Inport', numel (tables), 'u');
+        inputs = []; dynamic = false;
       otherwise
         names = {'sum', 'min', 'max', 'vec'};
         name = names{randi (numel (names))};
@@ -976,6 +1170,7 @@ function [model, t, options] = random_model (stage2)
   if (stage2)
     model.sample_times = zeros (numel (blocks), 2);
     model.sample_times(clocked(:, 1), :) = clocked(:, 2:3);
+    if (! isempty (tables)), model.inputs = tables; endif
   endif
   t0 = (rand () - 0.5) * 4;
   t = t0 + cumsum ([0 0.02 + rand(1, randi ([2 30])) * 0.3]);

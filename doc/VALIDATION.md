@@ -8,6 +8,30 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 2 increment B — 2026-12-16
+
+Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave
+11.3.0, GCC 15.2.0, on `perf/sl-16` (development, not a gate). The
+engine now reads root input tables (External Input blocks: `zoh`,
+`linear`, `zero_after`, `repeat_step`, matrix and multi-port tables)
+through a verbatim port of the static-table branch of `ob_c_input_lines`,
+with input-knot splits of continuous intervals. `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed on all three: 361 cases (23 new
+Stage-2 input cases, 13 input seed probes, 50 seeded random models in
+two streams, the second now with random input tables), 243 bit-identical
+to `accelerate = true`, 106 refused with their recorded reason and 12
+failing alike in both modes (new: an `OB_INPUT_ERROR` repeat tick beyond
+2^53); opcodes 1 to 15 were covered. `ob_input_example` and the
+`external_input`, `from_workspace_sampled` and `input_signal` fixtures are
+now accepted. With the constant-libm rule off, `sin`, `cos` and `exp` of
+a one-knot, a three-knot and a `zero_after` input alone were identical to
+`accelerate = true` (the inputs stay refused as path-constant; spec E1
+measured the CRT value there too). The validator rejected 32 targeted
+input-table corruptions with their own messages. On the desktop
+`test_ob_accelerate`, `test_ob_accelerate_translate`,
+`test_ob_error_identifiers`, `test_ob_docs` and `test_ob_help_text`
+passed, and the Linux accelerator stage passed (404 s).
+
 ## Precompiled engine, Stage 2 increment A — 2026-12-16
 
 Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on
