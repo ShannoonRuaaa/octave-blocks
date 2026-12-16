@@ -111,7 +111,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % The cache directory is $OB_ACCELERATOR_CACHE when set, otherwise
   % %LOCALAPPDATA%\octave-blocks\accelerator\<version>-<platform> on Windows
   % and $XDG_CACHE_HOME (or ~/.cache)/octave-blocks/accelerator/... elsewhere.
-  % It is appended to the Octave path (after every other directory).
+  % It is appended to the Octave path (after every other directory); the
+  % precompiled engine below is bound to its name with autoload instead,
+  % leaving the path unchanged.
   %
   % Precompiled engine (1.2.0, opt-in): with options.accelerate = 'engine'
   % nothing model-specific is compiled.  The model becomes a program of
@@ -345,13 +347,12 @@ function [result, info] = run_engine (model, t, options)
   endif
   info.generate_time = toc (clock);
 
-  % The engine is looked up only now: a refused model never builds it.
+  % The engine is looked up only now: a refused model never builds it.  It
+  % is bound by name with autoload rather than by adding the cache to the
+  % path (addpath rescans every path folder, about 0.15 s).
   clock = tic ();
   [engine, info] = engine_binary (cache, info);
-  on_path = ostrsplit (path (), pathsep ());
-  if (! any (same_folder (on_path, cache)))
-    addpath (cache, '-end');
-  endif
+  bind_engine (engine);
   info.compile_time = toc (clock);
 
   clock = tic ();
@@ -433,6 +434,18 @@ function [engine, info] = engine_binary (cache, info)
                           'text', ob_engine_source (), 'link_flags', {{}});
     [info.compiler, info.compiler_note] = build (build_entry, cache);
   endif
+endfunction
+
+function bind_engine (engine)
+  % Bind the engine's name to its MEX file with autoload (cheap, unlike
+  % addpath).  A copy loaded earlier (perhaps from another cache folder) is
+  % cleared first so the bound file is the one that runs.
+  persistent bound
+  file = make_absolute_filename (engine.binary);
+  if (ischar (bound) && strcmp (bound, file)), return; endif
+  clear (engine.name);
+  autoload (engine.name, file);
+  bound = file;
 endfunction
 
 function identity = engine_compiler (cache)

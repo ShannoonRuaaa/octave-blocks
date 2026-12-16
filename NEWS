@@ -43,17 +43,18 @@ Octave Blocks 1.2.0 (unreleased)
     C compiler (identified by mkoctfile's CC, its version and target; the
     probe is recorded in the accelerator cache), with the per-model flags
     and build machinery, the first time a model in its subset runs, and is
-    reused by every later model and session. On the same toolchain every
-    result field is bit-identical to accelerate = true, except
-    solver_options.accelerate. Stage 1 covers flat rk4 and ode45 models of
-    Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone, Switch,
-    builtin Functions with a C mapping, Integrator, Scope, Inport and
-    Outport blocks, virtual subsystems included. Other models, and C
-    library calls such as sin or exp of a constant operand (whose
-    compile-time value the per-model C may round differently), are refused
-    with octave_blocks:accelerate_unsupported before anything is built;
-    there is no automatic fallback ('auto' never uses the engine). Every
-    program is validated by the engine before it runs (new identifier
+    reused by every later model and session. It is bound to its name with
+    autoload, so engine runs leave the Octave path unchanged. On the same
+    toolchain every result field is bit-identical to accelerate = true,
+    except solver_options.accelerate. Stage 1 covers flat rk4 and ode45
+    models of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead
+    Zone, Switch, builtin Functions with a C mapping, Integrator, Scope,
+    Inport and Outport blocks, virtual subsystems included. Other models,
+    and C library calls such as sin or exp of a constant operand (whose
+    compile-time value the per-model C may round differently), are
+    refused with octave_blocks:accelerate_unsupported before anything is
+    built; there is no automatic fallback ('auto' never uses the engine).
+    Every program is validated by the engine before it runs (new identifier
     octave_blocks:accelerate_engine_program); a compiler that cannot be
     identified gives a session-only engine and the warning
     octave_blocks:accelerate_engine_compiler. ob_accelerate's info gains

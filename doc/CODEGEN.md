@@ -303,8 +303,10 @@ compiler identity and engine source, with the same flags (`-O2
 the same build machinery as the per-model files (recorded direct commands
 with the same toolchain record, or mkoctfile, `OB_ACCELERATOR_DIRECT=0`,
 publication by hard link), into the same cache, and reused by every later
-model and session. A refused model never builds it. Old engines are never
-deleted automatically.
+model and session. A refused model never builds it. The engine is bound to
+its name with `autoload` rather than by adding the cache to the path
+(`addpath` rescans every path folder, about 0.15 s), so an engine run leaves
+the path unchanged. Old engines are never deleted automatically.
 
 - *Subset (Stage 1).* Flat models of Constant, Time, Step, Gain, Product,
   Sum, Saturation, Dead Zone, Switch, builtin Functions with a C mapping
