@@ -1,5 +1,18 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** Changed results (bug fix): the command API's
+    'simulink/Commonly Used Blocks/Delay' now has Simulink's defaults,
+    DelayLength '1' and InitialCondition '0' (SampleTime '-1'). It shared
+    the defaults of 'simulink/Discrete/Delay' (DelayLength '2',
+    InitialCondition '0.0'), so a Commonly Used Delay added without a
+    DelayLength delayed by two samples instead of one, against Simulink
+    R2026b (recorded in simulink-edge-cases-reference.json, library entry
+    CommonDelay). Only models that add that path without setting
+    DelayLength change; 'simulink/Discrete/Delay' and 'built-in/Delay'
+    keep their defaults, and files saved by save_system or
+    ob_save_model store the realized Unit Delay chain, so they keep their
+    delay. Interpreted runs, the accelerator and C export change alike.
+
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
     without a compiler. Results match the interpreted run bit for bit

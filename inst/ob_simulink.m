@@ -435,8 +435,12 @@ function meta = library_block (source)
       kind = 'ZeroOrderHold'; params = P('SampleTime', '-1');
     case {'simulink/Discrete/Memory', 'built-in/Memory'}
       kind = 'Memory'; params = P('InitialCondition', '0');
-    case {'simulink/Discrete/Delay', 'simulink/Commonly Used Blocks/Delay', 'built-in/Delay'}
+    case {'simulink/Discrete/Delay', 'built-in/Delay'}
       kind = 'Delay'; params = P('DelayLength', '2', 'InitialCondition', '0.0', 'SampleTime', '-1');
+    case 'simulink/Commonly Used Blocks/Delay'
+      % Simulink R2026b's Commonly Used copy defaults to a one-step delay
+      % (simulink-edge-cases-reference.json, library CommonDelay).
+      kind = 'Delay'; params = P('DelayLength', '1', 'InitialCondition', '0', 'SampleTime', '-1');
     case {'simulink/Discrete/Discrete-Time Integrator', ...
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
