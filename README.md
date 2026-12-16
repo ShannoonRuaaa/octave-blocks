@@ -1,5 +1,7 @@
 # Octave Blocks
 
+**Use trusted models only.** Opening, saving or simulating a model can evaluate workspace expressions and call Octave functions named in the file. Treat shared MAT models like scripts.
+
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
 [![Release: 1.0.0](https://img.shields.io/badge/release-1.0.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
@@ -175,7 +177,7 @@ verification, not for ordinary interpreted simulation.
 | [Validation](doc/VALIDATION.md) | Dated test evidence, reproduction and limits |
 | [Contributing](CONTRIBUTING.md) · [Review guide](doc/REVIEW_GUIDE.md) | Development and code review |
 
-`tests/Run-Tests.ps1` is the local gate. It runs 23 stages: 14 Octave test
+`tests/Run-Tests.ps1` is the local gate. It runs 24 stages including 15 Octave test
 stages (including the release-contract checks, the embedded BIST checks and
 the recorded Simulink reference suites), six strict C99 export stages, the
 package check, the launcher check and the Qt editor checks. Each run writes

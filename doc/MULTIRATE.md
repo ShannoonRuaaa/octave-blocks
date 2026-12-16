@@ -3,8 +3,8 @@
 `model.sample_times` assigns a period and offset to each block in that diagram.
 Each row is `[period offset]`; its position matches the block-array position.
 Omitting the field or using `[0 0]` retains the existing output-schedule behavior.
-Only Unit Delay, Discrete Integrator, and Rate Transition blocks may have a
-positive period. Other block rows must be `[0 0]`.
+Unit Delay, Discrete Integrator, Rate Transition and non-virtual Subsystem
+blocks may have a positive period. Other block rows must be `[0 0]`.
 
 ```octave
 model = ob_example ();

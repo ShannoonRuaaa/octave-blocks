@@ -95,9 +95,12 @@ be refused, R9, and up to ten of them are also run with the rule off and
 reported) and `OB_ENGINE_VALIDATOR_COUNT`
 (default 2000) the number of random program mutations.
 
+Both gate runners set `OB_REQUIRE_COMPILER=1` so missing compilers fail the
+analysis, routing, nonlinear builder and Simulink benchmark comparisons.
+
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
 skip the accelerated comparisons in `test_ob_routing_builders`,
-`test_ob_discrete_blocks`, `test_ob_external_inputs` and
+`test_ob_discrete_blocks`, `test_ob_external_inputs`, `test_ob_octave_accelerate`, `smoke_release` and
 `test_ob_ode45_agreement` (for machines
 where compiled MEX files cannot load, such as under Windows Smart App
 Control). The suite prints each skipped case and counts fewer checks; a full
@@ -131,7 +134,7 @@ uses these files:
 - `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read
   reference JSON, through `run-tests-linux.sh`, against the recorded files
   or against an overlay of fresh ones (`OUTDIR/overlay.txt`). It sets
-  `OB_ACCURACY_LOG` to `OUTDIR/accuracy`, emptied first, and fails when a
+  `OB_ACCURACY_LOG` to `OUTDIR/accuracy`, created fresh, and fails when a
   stage leaves no result line in `OUTDIR/gate/summary.txt`.
 - `ob_test_accuracy.m` is the per-case accuracy log. Set `OB_ACCURACY_LOG`
   to a folder, and every reference suite (`test_ob_simulink_conditional`,
@@ -204,8 +207,11 @@ release gates and another-machine run remain required before a release claim;
 see [the review plan](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/V1_PROPOSAL_REVIEW.md).
 
 On Linux, `tests/run-tests-linux.sh REPO OUTDIR [JOBS] [STAGE...]` runs the
-same Octave stages, ports the strict C99 stages and the package check to
-bash, and skips the Qt editor stage. It needs `octave-cli`, `mkoctfile`, `gcc`
+same Octave stages in a fresh, empty OUTDIR, ports the strict C99 stages and the package check to
+bash, and skips the Qt editor and launcher stages. The Linux package stage
+installs an archive of HEAD and compiles and runs its exported C model.
+Use a clean checkout to test the same sources in all stages. The Windows
+runner additionally checks source hashes and creates release archives. It needs `octave-cli`, `mkoctfile`, `gcc`
 and `git`; `ode15s` needs an Octave built with SUNDIALS IDA. Ubuntu 26.04's
 `octave` package lacks it. To build Octave from source with SUNDIALS there,
 install `libsundials-dev`, `libsuitesparse-dev` and `mpi-default-dev`

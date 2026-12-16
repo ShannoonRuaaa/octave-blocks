@@ -100,6 +100,11 @@ endfunction
 function check_adaptive ()
   m = ob_oscillator ();
   t = [0 .5 4 10];
+  bound = struct ('maxstep', 0.1);
+  [bounded, counts] = ob_run_logged (m, [0 1], [1 2], 'native', 1, bound);
+  expected = ob_run_logged (m, [0 1], [1 2], 'interpreted', 1, bound);
+  assert (counts.integration_steps, 10);
+  assert (bounded.values, expected.values, 1e-14);
   opts = struct ('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-11, 'maxstep', 0.2);
   [tight, info] = ob_run_logged (m, t, [1 2], 'native', 1, opts);
   [ref, other] = ob_run_logged (m, t, [1 2], 'interpreted', 1, opts);

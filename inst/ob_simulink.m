@@ -259,8 +259,14 @@ function [model, params] = stored_params (model, params)
   stored = model.simulink_params;
   model = rmfield (model, 'simulink_params');
   if (! isstruct (stored) || ! isscalar (stored)), return; endif
-  % Only known parameters with valid values are restored; anything else
-  % (a hand-edited or foreign file) keeps the default.
+  % Restore the expressions without evaluating workspace code on load.
+  for key = fieldnames (params)'
+    name = key{1};
+    if (! strcmp (name, 'OctaveMultiportDiagnostics') && isfield (stored, name) ...
+        && ischar (stored.(name)) && rows (stored.(name)) <= 1)
+      params.(name) = stored.(name);
+    endif
+  endfor
   if (isfield (stored, 'OctaveMultiportDiagnostics') ...
       && ischar (stored.OctaveMultiportDiagnostics) ...
       && any (strcmpi (strtrim (stored.OctaveMultiportDiagnostics), {'on', 'off'})))
@@ -328,10 +334,9 @@ function entry = save_entry (entry, file)
   % MaxStep 'auto' stays 'auto': the bound for unprotected transfers
   % follows StopTime and is recomputed whenever the model runs.
   if (strcmpi (entry.params.MaxStep, 'auto')), options.maxstep = Inf; endif
-  % Only a non-default value is stored, so other files keep the 1.0 layout.
-  if (strcmpi (entry.params.OctaveMultiportDiagnostics, 'on'))
-    model.simulink_params = struct ('OctaveMultiportDiagnostics', 'on');
-  endif
+  % Native settings are a numeric snapshot. Preserve command API names,
+  % workspace expressions and automatic settings separately.
+  model.simulink_params = entry.params;
   ob_save_model (file, model, config, options);
   entry.file = file;
   entry.dirty = false;
@@ -1511,10 +1516,21 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   if (numel (parts) < 2), error ('ob_simulink:Usage', 'add_block: destination must be system/name'); endif
   options = varargin;
   unique_name = false;
+  position = [];
   keep = true (size (options));
   for k = 1:2:numel (options) - 1
     if (strcmpi (options{k}, 'MakeNameUnique'))
       unique_name = is_true (options{k+1}); keep(k:k+1) = false;
+    elseif (strcmp (options{k}, 'Name'))
+      parts{end} = options{k+1};
+      if (! ischar (parts{end}) || isempty (parts{end}) || rows (parts{end}) != 1)
+        error ('ob_simulink:InvalidName', 'add_block: expected a nonempty Name');
+      endif
+      keep(k:k+1) = false;
+    elseif (strcmp (options{k}, 'Position'))
+      position = options{k+1};
+      position_to_xy (position);
+      keep(k:k+1) = false;
     endif
   endfor
   options = options(keep);
@@ -1565,6 +1581,7 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   endfor
   count = numel (diagram.blocks);
   [x, y] = default_position (count);
+  if (! isempty (position)), [x, y] = position_to_xy (position); endif
   block = leaf ('Constant', 0, name, x, y);
   block.simulink = meta;
   if (strcmp (kind, 'SubSystem'))
@@ -2493,7 +2510,6 @@ endfunction
 %% ---------------------------------------------------------------- params
 
 function meta = set_block_param (meta, name, value, label = '')
-  if (strcmp (name, 'Name') || strcmp (name, 'Position')), meta.(['Pending' name]) = value; return; endif
   field = param_field (meta, name);
   if (isempty (field))
     error ('ob_simulink:UnknownParameter', 'set_param: %s block does not have a parameter named ''%s'' (supported: %s)', meta.BlockType, ...
@@ -2574,7 +2590,7 @@ function systems = set_param (systems, path, varargin)
       params = normalize_param (params, fields{match});
       changed = true;
     endfor
-    run_settings (params, [], true); % sim also accepts a single initial sample
+    run_settings (params, []); % sim also accepts a single initial sample
     systems(index).params = params;
     systems(index).dirty = dirty || changed;
     return;
@@ -2805,7 +2821,7 @@ function substitution_warning (solver, substitute, model)
   endif
 endfunction
 
-function [config, options] = run_settings (params, model = [], allow_single = false)
+function [config, options] = run_settings (params, model = [])
   % MODEL (realized) resolves FixedStep 'auto'; without it only the
   % parameters are validated.
   E = @(name) numeric_param (params.(name), name);
@@ -2830,7 +2846,7 @@ function [config, options] = run_settings (params, model = [], allow_single = fa
     % (stop - start) / 50 bounded by MaxStep.
     step = [];
     if (! isempty (model) && ! ob_has_continuous (model)), step = fundamental_step (model); endif
-    if (isempty (step) && allow_single && span == 0), step = min (1, maxstep); endif
+    if (isempty (step) && span == 0), step = min (1, maxstep); endif
     if (isempty (step)), step = min (span / 50, maxstep); endif
   else
     step = E('FixedStep');
@@ -2855,13 +2871,7 @@ function [config, options] = run_settings (params, model = [], allow_single = fa
       || ! any (strcmpi (params.OctaveMultiportDiagnostics, {'on', 'off'})))
     error ('ob_simulink:InvalidParameter', 'ob_simulink: OctaveMultiportDiagnostics must be on or off');
   endif
-  % A zero-duration sim evaluates initial outputs once. The editor and
-  % stored native model configurations still require a positive duration.
-  if (allow_single && start == stop && isfinite (start) && isfinite (step) && step > 0)
-    config = [start stop step];
-  else
-    config = ob_validate_config ([start stop step]);
-  endif
+  config = ob_validate_config ([start stop step]);
   if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
       && span > 0 && has_major_hold (model))
     % Specified output times can be farther apart than the automatic
@@ -2977,7 +2987,13 @@ function varargout = simulate (systems, count, name, varargin)
   for k = 1:2:numel (rest)
     match = find (strcmpi (fields, rest{k}), 1);
     if (isempty (match))
-      if (any (strcmpi (rest{k}, {'SaveOutput', 'SaveTime', 'SrcWorkspace'}))), continue; endif
+      if (strcmpi (rest{k}, 'SrcWorkspace'))
+        if (! strcmpi (rest{k+1}, 'base'))
+          error ('ob_simulink:UnsupportedFeature', 'sim: only SrcWorkspace base is supported');
+        endif
+        continue;
+      endif
+      if (any (strcmpi (rest{k}, {'SaveOutput', 'SaveTime'}))), continue; endif
       error ('ob_simulink:UnknownParameter', 'sim: unsupported parameter ''%s''', rest{k});
     endif
     params.(fields{match}) = as_text (rest{k+1});
@@ -2992,7 +3008,7 @@ function varargout = simulate (systems, count, name, varargin)
   endif
   started = clock (); total = tic ();
   model = realize_model (systems(index).model);
-  [config, options] = run_settings (params, model, true);
+  [config, options] = run_settings (params, model);
   library_context (model, name);
   % An explicit output-time vector can extend beyond the model's settings.
   % Extrapolate workspace inputs over the interval actually being simulated.

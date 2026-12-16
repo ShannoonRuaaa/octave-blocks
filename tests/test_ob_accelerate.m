@@ -7,7 +7,7 @@ function test_ob_accelerate ()
   root = fileparts (fileparts (mfilename ('fullpath')));
   private_path = ob_test_private_path ();  % ob_accelerate_events is in inst/private
   addpath (fullfile (root, 'tests', 'benchmarks'));
-  cache = tempname ();
+  [cache, cache_cleanup] = ob_test_cache ();
   functions = tempname (); mkdir (functions);
   write_functions (functions);
   addpath (functions);
@@ -67,6 +67,7 @@ function test_ob_accelerate ()
     % history (tau = 17) for many delays.
     worst = 0;
     benchmarks = ob_benchmark_models ();
+    assert (! isempty (benchmarks), 'No benchmark models');
     for item = benchmarks
       t = item.t;
       if (strncmp (item.name, 'mackey', 6)), t = t(t <= 60); endif
@@ -76,7 +77,9 @@ function test_ob_accelerate ()
 
     % A broad sample of C gate models: hierarchy, inputs, clocks, linear
     % systems, matrix signals, controls, delays and limited integrators.
-    for item = sample_models ()
+    samples = sample_models ();
+    assert (! isempty (samples), 'No accelerator sample models');
+    for item = samples
       worst = max (worst, compare (item.name, item.model, item.t, item.options));
       cases += 1;
     endfor
@@ -629,7 +632,10 @@ function worst = scaled_error (name, actual, expected)
     if (! isnumeric (e)), continue; endif   % typed cores: compared in compare ()
     assert (isa (a, 'double') && isequal (size (a), size (e)), [name ': value shape']);
     e = double (e);
-    worst = max ([worst; abs(a(:) - e(:)) ./ max(1, abs(e(:)))]);
+    assert (isequal (isnan (a), isnan (e)) && ! any (isinf (a(:))) && ! any (isinf (e(:))), ...
+            [name ': unexpected nonfinite value']);
+    valid = ! isnan (e(:));
+    worst = max ([worst; abs(a(valid) - e(valid))(:) ./ max(1, abs(e(valid))(:))]);
   endfor
 endfunction
 

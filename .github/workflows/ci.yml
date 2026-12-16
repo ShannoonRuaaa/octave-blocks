@@ -88,6 +88,10 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_model_format(); test_ob_api_contract(); test_ob_package_layout(); test_ob_docs();" 2>&1 | tee /tmp/ob-ci/contracts.log
+      - name: Check model editing, solver boundaries and compiled callback regressions
+        run: |
+          set -euo pipefail
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_audit_models(); test_ob_audit_regressions();" 2>&1 | tee /tmp/ob-ci/regressions.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail

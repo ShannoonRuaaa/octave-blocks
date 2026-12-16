@@ -103,7 +103,7 @@ function run_edge_cases (file, strict)
   require_ida = ! any (strcmp (getenv ('OB_REQUIRE_IDA'), {'', '0'}));
   have_ida = ob_ode15s_available ();
   counts = struct ('ran', 0, 'rejected', 0, 'skipped', 0, 'simulink_only', 0, ...
-                   'agree', 0, 'parity', 0, 'documented', 0, 'pending', 0, 'disagree', 0);
+                   'agree', 0, 'other', 0, 'parity', 0, 'documented', 0, 'pending', 0, 'disagree', 0);
   disagreements = {};
   for k = 1:numel (cases)
     c = cases(k);
@@ -148,6 +148,14 @@ function run_edge_cases (file, strict)
       endif
     endif
     [verdict, gap, detail] = compare_simulink (x, r, s, ref);
+    % Keep the numerical checks strict, but distinguish the comparator.
+    if (strcmp (verdict, 'agree') && (strcmp (x.octave, 'skip') || strncmp (c.id, 'math_round_', 11)))
+      counts.other += 1;
+      kind = 'Simulink only';
+      if (! isempty (r)), kind = 'Octave Fcn vs Simulink Rounding Function'; endif
+      ob_test_accuracy (suite, c.id, 'documented', gap, x.stol, [kind ': ' detail]);
+      continue;
+    endif
     switch (verdict)
       case 'agree'
         counts.agree += 1;
@@ -185,9 +193,9 @@ function run_edge_cases (file, strict)
   printf (['Edge cases: %d in the table; Octave Blocks: %d ran, %d rejected as expected, %d Simulink-only, ' ...
            '%d skipped\n'], numel (cases), counts.ran, counts.rejected, counts.simulink_only, counts.skipped);
   if (! isempty (ref))
-    printf (['Against Simulink: %d agree, %d error parity, %d documented differences, ' ...
+    printf (['Against Simulink: %d agree, %d separate reference checks, %d error parity, %d documented differences, ' ...
              '%d pending classification, %d disagree\n'], ...
-            counts.agree, counts.parity, counts.documented, counts.pending, counts.disagree);
+            counts.agree, counts.other, counts.parity, counts.documented, counts.pending, counts.disagree);
     if (! isempty (library_line)), printf ('%s\n', library_line); endif
     if (! isempty (disagreements) && ! strict)
       printf ('PROVISIONAL disagreements (not failing until the reference is recorded):\n');
@@ -230,6 +238,7 @@ function [problem, err, tol, note] = check_octave (x, r)
         problem = sprintf ('%s is %s, expected %s', m{1}, mat2str (size (a)), mat2str (size (b)));
         return;
       endif
+      if (any (! isfinite ([a(:); b(:)]))), problem = 'nonfinite linearization'; err = Inf; return; endif
       err = max ([err; abs(a(:) - b(:))]);
     endfor
     if (! (err <= x.tol)), problem = sprintf ('linmod differs by %.3g (tolerance %.3g)', err, x.tol); endif
@@ -423,6 +432,7 @@ function [same, gap, detail] = measure (x, r, s, ref)
         gap = Inf; detail = sprintf ('%s has %d elements in Simulink, %d in Octave', m{1}, numel (a), numel (b));
         return;
       endif
+      if (any (! isfinite ([a(:); b(:)]))), detail = 'nonfinite linearization'; gap = Inf; return; endif
       gap = max ([gap; abs(a(:) - b(:))]);
     endfor
     same = gap <= x.stol;

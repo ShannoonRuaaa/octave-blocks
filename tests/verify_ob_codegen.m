@@ -13,14 +13,15 @@ function verify_ob_codegen (directory)
     expected = dlmread (fullfile(directory, item.expected), ',');
     actual = dlmread (fullfile(directory, [item.name '.csv']), ',', 1, 0);
     assert (isequal (size(actual), size(expected)), ['CSV shape mismatch: ' item.name]);
-    assert (all (isfinite(actual(:))), ['Nonfinite C output: ' item.name]);
+    assert (all (isfinite([actual(:); expected(:)])), ['Nonfinite C output: ' item.name]);
     error = max (abs(actual(:)-expected(:)) ./ max(1,abs(expected(:))));
     assert (error < tolerance, sprintf('C/Octave mismatch for %s: %.17g (tolerance %g)', item.name, error, tolerance));
     worst = max (worst, error); compared += 1;
     if (tolerance > 1e-11), adaptive += 1; adaptive_worst = max (adaptive_worst, error); endif
   endfor
+  assert (compared > 0, 'No standalone C models compared');
   fprintf ('Compared %d compiled models against Octave; worst scaled error %.3g\n', compared, worst);
   if (adaptive > 0)
-    fprintf ('  of which %d ode45 models (tolerance 1e-9); worst scaled error %.3g\n', adaptive, adaptive_worst);
+    fprintf ('  of which %d models with manifest tolerance above 1e-11; worst scaled error %.3g\n', adaptive, adaptive_worst);
   endif
 endfunction

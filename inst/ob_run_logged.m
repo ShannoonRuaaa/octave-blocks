@@ -80,9 +80,13 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
     slots = signal_slots (ids, p.signal_map, numel (model.blocks));
     info.build_time = ob_native_load ();
     extra = {};
-    if (adaptive), extra = {full([options.reltol options.abstol options.maxstep])}; endif
+    if (adaptive)
+      extra = {full([options.reltol options.abstol options.maxstep])};
+    elseif (nargin >= 6 && isfinite (options.maxstep))
+      extra = {full(double(options.maxstep))};
+    endif
     if (! isempty (p.rates))
-      if (! adaptive), extra = {[]}; endif
+      if (isempty (extra)), extra = {[]}; endif
       extra{2} = p.rates;
     endif
     [values, info.integration_steps] = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, slots, stride, extra{:});

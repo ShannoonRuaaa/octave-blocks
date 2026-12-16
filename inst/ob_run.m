@@ -154,7 +154,7 @@ function [result, info] = ob_run (model, t, options = struct ())
     % accelerate_fallback stays empty, as in the interpreted run.
     [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, options);
   else
-    runtime = ob_runtime_init (model, t(1), options);
+    runtime = ob_runtime_engine ('init', model, t(1), options);
     values = cell (numel (t), numel (runtime.model.blocks));
     values(1, :) = runtime.current;
     first = 2; fresh = false;

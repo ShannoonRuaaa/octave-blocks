@@ -760,6 +760,7 @@ function run_command_cases ()
   assert (strcmp (get_param ('tf', 'Dirty'), 'on'));
   assert_error (@() close_system ('tf'), 'has been changed');
   assert (bdIsLoaded ('tf'));
+  saved_stop = get_param ('tf', 'StopTime');
   save_system ('tf', file);
   assert (strcmp (get_param ('tf', 'Dirty'), 'off'));
   reference = sim ('tf');                       % simulating does not modify
@@ -785,7 +786,7 @@ function run_command_cases ()
   close_system ('tf_model', 0);                 % discard
   assert (! bdIsLoaded ('tf_model'));
   load_system (file);
-  assert (strcmp (get_param ('tf_model', 'StopTime'), '10'));
+  assert (strcmp (get_param ('tf_model', 'StopTime'), saved_stop));
   delete_block ('tf_model/y');
   close_system ('tf_model', 1);                 % save, then close
   load_system (file);

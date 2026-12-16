@@ -2,10 +2,10 @@
 
 The inventory below covers every installed function. **Stable** functions
 are the 1.x public API. **Experimental** functions and example topologies
-may change in any release. Each release gate is recorded in
+may change in any release. **Candidate** functions are proposed additions under evaluation and carry the same compatibility policy as experimental functions. Each release gate is recorded in
 `tests/validation/v<version>/` of its tagged commit: the 1.0.0 gate in
 `tests/validation/v1.0.0/` of `v1.0.0`, and the 1.1.0 gate in
-`tests/validation/v1.1.0/` of `v1.1.0`. Earlier dated evidence is in
+`tests/validation/v1.1.0/` in the 1.1.0 release preparation. Earlier dated evidence is in
 [VALIDATION.md](VALIDATION.md).
 
 Within 1.x, stable functions keep their documented signatures, options and

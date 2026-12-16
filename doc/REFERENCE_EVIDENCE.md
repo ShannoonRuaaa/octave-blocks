@@ -128,12 +128,7 @@ The following results describe the 2026-11-22 gate.
   delay-equation cases), the same difference amplified by chaos in
   Mackey-Glass after t = 17 (two cases), and Simulink ode4's on-grid Step
   rule in `linear10_rk4`. In the delay-equation and Step cases Octave Blocks
-  is closer to the exact solution. Simulink's warm `sim()` takes 0.10–0.14 s on these cases (Fast
-  Restart 0.026–0.046 s). The interpreter is roughly 25–165 times slower than
-  warm `sim()` (32–165 in the final gate, 25–142 in
-  [RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md) run D); warm accelerated calls take 0.14–0.30 times its time, except
-  Mackey-Glass, whose `.m` Function is called back into Octave (about 2.2
-  times).
+  is closer to the exact solution. Historical timings are described in [CODEGEN.md](CODEGEN.md#accelerated-simulation).
 
 Only the recorded scenarios are covered; see
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md) for the remaining evidence gaps.

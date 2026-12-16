@@ -31,9 +31,7 @@ Developer material (the test suites, the stage runner and audits) is in
 
 ## Install
 
-Octave Blocks needs **GNU Octave** 11.1.0 or newer (verified in runs up to
-2026-11-30, before the post-0.9.0 feature commits, with 11.3.0 on Windows
-and Linux and 11.1.0 on Linux; see
+Octave Blocks needs **GNU Octave** 11.1.0 or newer (see the version and platform records in
 [VALIDATION.md](VALIDATION.md#tested-octave-versions)). The editor needs
 Octave's Qt graphics toolkit; the simulator, C export and command API also
 run without a GUI (`octave-cli`). C export and the accelerator need a C
@@ -337,8 +335,7 @@ removed by `pkg uninstall`.
 **Octave shows "Welcome to GNU Octave" and waits.** A fresh Octave
 installation opens a first-run wizard before running anything. Start the
 Octave GUI once and finish it; it saves `%APPDATA%\octave\octave-gui.ini` on
-Windows. The launcher and the editor test stage stop with this instruction
-instead of waiting.
+Windows. The launcher can wait for the wizard to finish.
 
 **The editor does not open, or reports no Qt.** The editor needs Octave's
 Qt graphics toolkit: start Octave with its GUI (`octave --gui`, or the GNU
@@ -409,8 +406,8 @@ wire, and a source port can branch to several destinations (including different
 ports on the same block). Disconnect identifies the wire automatically when
 there is only one between the selected blocks, otherwise it asks for ports.
 The editor routes wires automatically as horizontal and vertical segments.
-Wires of different signals never share a segment: parallel runs take separate
-lanes, and feedback wires go around blocks through free space. Branches of one
+The router prefers separate lanes for different signals. Wires can still
+overlap, especially when space is tight. Branches of one
 source port share their common trunk. While a block is dragged its own wires
 follow it; dropping it routes the whole diagram again. Routes are not saved.
 
@@ -456,8 +453,10 @@ Supported solver options are `solver` (`rk4` by default), `reltol` (1e-6),
 Inf. Tolerances apply to adaptive solvers. Maximum step also bounds
 zero-crossing search segments, including event-enabled RK4. RK4 subdivides
 output intervals at scheduled discrete hits and known source transitions.
-Variable-step simulation uses Octave's built-in ODE solvers; output sample
-times are independent of the solver's internal steps:
+A finite maximum step also subdivides ordinary RK4 intervals. With double
+settings, interpreted ode45 uses the bundled Dormand–Prince implementation.
+Interpreted ode15s uses Octave’s solver. The output grid is independent of
+the adaptive solver’s internal steps.
 
 ```octave
 options = struct ('solver', 'ode45', 'reltol', 1e-8, ...

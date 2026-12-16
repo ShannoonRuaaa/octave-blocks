@@ -20,7 +20,7 @@ for audit_label=audit_labels
    clear functions;
    path(audit_initial_path);addpath(audit_artifacts);addpath(audit_sources{audit_version});audit_library=audit_sources{audit_version};
    if(exist(fullfile(audit_library,'ob_setup.m'),'file')),ob_setup();audit_library=fullfile(audit_library,'inst');endif % reorganized tree
-   assert(strcmpi(strrep(which('ob_run'),'\\','/'),strrep(fullfile(audit_library,'ob_run.m'),'\\','/')));
+   assert(strcmpi(strrep(which('ob_run'),'\','/'),strrep(fullfile(audit_library,'ob_run.m'),'\','/')));
    audit_value=audit_timed_case(audit_label{1});
    audit_results(end+1)=struct('case',audit_label{1},'version',audit_version,'round',audit_round,'wall',audit_value.wall,'cpu',audit_value.cpu,'checksum',audit_value.checksum,'steps',audit_value.steps,'events',audit_value.events);
   endfor

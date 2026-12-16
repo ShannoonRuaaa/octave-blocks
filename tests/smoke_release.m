@@ -117,6 +117,7 @@ function report = smoke_release (tarball, output_directory = '')
       expected = [expected values];
     endfor
     assert (size (actual), size (expected));
+    assert (all (isfinite ([actual(:); expected(:)])), 'Nonfinite trace comparison');
     assert (max (abs (actual(:) - expected(:))) < 1e-11);
     report.generated_c = true;
 

@@ -413,7 +413,7 @@ size (S/M/L/XL).
 
 ### Release mechanics
 
-- [x] Versioning and changelog (NEWS, RELEASING.md policies; every release
+- [ ] Versioning and changelog (NEWS, RELEASING.md policies; every release
   tag has its archives and `SHA256SUMS.txt`). Acceptance:
   - [NEWS](../NEWS) is the single changelog, with CHANGELOG.md folded in and
     its labels corrected (the 0.2.1 entry becomes `0.2.1-preview.1`, which
@@ -530,8 +530,10 @@ orders it before 1.0.0. Full gates run on the desktop test machine only.
 
 ## 1.1.0
 
+The 2026-12-16 audit found the changes merged and validated. The remote tag and release publication were still outstanding.
+
 1.1.0 was prepared on `development/1.1.0` from
-`v1.0.0` and released by the same steps as 1.0.0, with its own fixture set
+`v1.0.0` with its own fixture set
 and a gate recorded in `tests/validation/v1.1.0/`. It adds, within the
 1.x rules:
 
@@ -550,12 +552,11 @@ and a gate recorded in `tests/validation/v1.1.0/`. It adds, within the
 - identifiers for every error of `ob_multiport_switch`,
   `ob_rate_transition` and the model compiler
   (`octave_blocks:UnprotectedTransfer`);
-- three bug fixes that change results and are named in [NEWS](../NEWS):
+- four bug fixes that change results and are named in [NEWS](../NEWS):
   unprotected continuous Rate Transitions refresh their direct continuous
   consumers at major steps, `sim`'s automatic `MaxStep` is bounded for
   models with such consumers, and `FixedStep` `auto` counts the output rate
-  of a deterministic slow-to-fast Rate Transition. All three follow
-  Simulink; the first is checked against recorded Simulink R2026b traces.
+  of a deterministic slow-to-fast Rate Transition. The first is checked against recorded Simulink R2026b traces. The fourth fix gives accelerated Functions owned copies of non-scalar inputs.
 
 ## After 1.0
 

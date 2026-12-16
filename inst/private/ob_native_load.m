@@ -15,7 +15,10 @@ function seconds = ob_native_load ()
     else
       base = getenv ('XDG_CACHE_HOME');
     endif
-    if (isempty (base)), base = fullfile (getenv ('HOME'), '.cache'); endif
+    if (isempty (base))
+      if (isempty (getenv ('HOME'))), error ('ob_native:BuildFailed', 'No user cache directory'); endif
+      base = fullfile (getenv ('HOME'), '.cache');
+    endif
     base = fullfile (base, 'octave-blocks');
   endif
   adaptive = [strjoin(ob_c_ode45_lines (), char (10)) char(10)];
@@ -26,6 +29,7 @@ function seconds = ob_native_load ()
     timer = tic ();
     [ok, msg] = mkdir (folder);
     if (! ok), error ('ob_native:BuildFailed', 'Cannot create cache: %s', msg); endif
+    ob_require_private (folder, folder, 'folder');
     scratch = tempname (folder);
     [ok, msg] = mkdir (scratch);
     if (! ok), error ('ob_native:BuildFailed', 'Cannot create build folder: %s', msg); endif
@@ -61,6 +65,8 @@ function seconds = ob_native_load ()
     end_unwind_protect
     seconds = toc (timer);
   endif
+  ob_require_private (folder, folder, 'folder');
+  ob_require_private (folder, binary, 'file');
   autoload (name, binary);
   loaded = binary;
 endfunction

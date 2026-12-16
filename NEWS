@@ -1,5 +1,20 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** RK4 now honors finite maxstep even with zero crossings disabled.
+    This can change results and integration_steps. Stateless flows no
+    longer count phantom integration steps. ode15s can advance across
+    very short intervals between source transitions and output times.
+
+ ** Relay builders switch off at equality with the lower threshold.
+    Lookup builders interpolate locally to avoid cancellation at knots.
+    Rebuild existing diagrams to pick up these builder changes.
+    Conditional subsystems no longer call inactive user Functions to
+    guess output shapes. Provide shaped initial outputs when needed.
+
+ ** The editor preserves numeric precision and acceleration settings.
+    save_system preserves command API run parameters and expressions.
+    ob_runtime_init rejects acceleration options for resumable contexts.
+
  ** Changed results (bug fix): the command API's
     'simulink/Commonly Used Blocks/Delay' now has Simulink's defaults,
     DelayLength '1' and InitialCondition '0' (SampleTime '-1'). It shared
@@ -97,8 +112,9 @@ Octave Blocks 1.2.0 (unreleased)
     per-model flags
     and build machinery, the first time a model in its subset runs, and is
     reused by every later model and session. It is bound to its name with
-    autoload, so engine runs leave the Octave path unchanged. On the same
-    toolchain every result field is bit-identical to accelerate = true,
+    autoload, so engine runs leave the Octave path unchanged. Tests on the same
+    toolchain check bit identity with accelerate = true for every field
+    (compiler constant folding can vary),
     except solver_options.accelerate. It covers flat rk4 and ode45
     models of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead
     Zone, Switch, builtin Functions with a C mapping, user Functions

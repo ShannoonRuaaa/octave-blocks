@@ -1,4 +1,4 @@
-function [info, guards] = ob_codegen_conditional (model, file, config, options = struct (), compiled = [])
+function [info, guards] = ob_codegen_conditional (model, file, config, options = struct (), compiled = [], build = struct ('count_steps', false, 'standalone', true))
   % Atomic bodies are typed recursive units, never flattened into double state.
   % compiled optionally carries the root model's ob_compile_model and
   % ob_execution_order results; guards is the event inventory (or []).
@@ -19,6 +19,9 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit.link_flags = ob_c_solver_libraries (options.solver, unit.continuous_count > 0);
   [unit, clocks] = ob_c_clock_inventory (unit);
   unit.clock_inventory = clocks;
+  unit.maxstep = options.maxstep;
+  unit.count_steps = build.count_steps;
+  unit.standalone = build.standalone;
   if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
     % The interpreter refreshes such a hold at every stop of a continuous
     % control (Step times, input knots, guard crossings); the C event loop

@@ -184,12 +184,7 @@ Local checks of the accuracy log and report on 2026-12-16 (Octave 11.3.0):
   benchmark entries. The largest ratio, 0.86, is the PID trace of the
   command API suite, which is compared at 2e-3 over the whole trace. No
   case showed an accuracy problem that the suites do not already document.
-- On a Windows desktop, the same eleven suites and `test_ob_reference_tools`
-  passed with `OB_ACCURACY_LOG` set, logging the same 1155 cases with the
-  same counts per kind. Of the 1069 asserted cases logged on both systems,
-  1061 had bit-identical errors on Windows and Linux. The other 8 differed
-  by at most 2.1e-3 of their tolerance (`cosh` in `test_ob_matlab_numeric`,
-  a last-bit libm difference).
+- No paired Windows logs were retained for a cross-platform error comparison.
 
 Edge-case suite. `test_ob_simulink_edge_cases` (stage `reference-edge`)
 holds one expectation per case of `ob_edge_case_models` and always checks
@@ -230,7 +225,7 @@ Edge cases against Simulink, 2026-12-16. The workflow's first live run
 `simulink-edge-cases-reference.json`
 ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer)). Its
 provisional comparison found 98 agreements, 4 error parities, 61 pending
-cases and 12 disagreements. The revised suite compares all 175 cases strictly. It checks the original
+cases and 12 disagreements. The revised suite checks 171 Octave outcomes and 4 Simulink-only references. Four of the 171 compare different rounding blocks. It checks the original
 Simulink Fcn syntax rejection separately from the four numeric rounding
 results. Matrix input uses explicit dimensions in Simulink. The command
 API supports a single initial sample, zero output until an inherited
@@ -1107,7 +1102,7 @@ Afterward, only trailing empty lines were removed from the new C test runner
 and fixture file; their 27-case C gate was rerun successfully. Production
 source files remained unchanged.
 
-Evidence is retained under `.validation-artifacts/combined-controls-20261117/`:
+Evidence is retained under `../archive/test-runs/octave-blocks-validation/combined-controls-20261117/`:
 `full-gate.log`, `full-gate-result.json` (restricted Qt failure),
 `editor-full.log`, `combined-editor.log`, `full-gate-source-hashes.json` and
 `validation-result.json` (combined stage results). MATLAB environment evidence
@@ -1126,7 +1121,7 @@ standard `bsearch`. Broyden acceleration retains the original checked-Jacobian
 fallback, successful-status requirement, fresh residual and conditioning checks.
 
 The final source hashes were unchanged throughout verification. Logs and result
-metadata are in `.validation-artifacts/builtin-audit-20261116/`; the final log
+metadata are in `../archive/test-runs/octave-blocks-validation/builtin-audit-20261116/`; the final log
 ends with `FULL_GATE_COMPLETED_SUCCESSFULLY`. An earlier run was intentionally
 superseded before adopting the validated standard-library lookup adapter.
 Final Qt artifacts: `<TEMP>/octave-blocks-editor-eee29f3da33f4bac98b7d562b7c98bc8`.
@@ -1159,7 +1154,7 @@ cover native motion, external state writes, conservative fallback, reentrant
 listeners, stale targets, dirty/Undo behavior and exact exported C. The labelled
 intentional throwing-listener error is expected; recovery assertions passed.
 
-Local evidence is in `.validation-artifacts/pr2-audit-20261116/`: `full-gate.log`
+Local evidence is in `../archive/test-runs/octave-blocks-validation/pr2-audit-20261116/`: `full-gate.log`
 ends with `FULL_GATE_COMPLETED_SUCCESSFULLY`; `full-gate-result.json` records
 exit 0 and unchanged sources; `source-hashes.json` records SHA256 fingerprints.
 Each C stage prints its artifact directory. Final Qt artifacts:
@@ -1199,8 +1194,8 @@ stage and explicit BIST were then rerun successfully with exit 0. The completed
 checks establish the registered set; no uninterrupted full-command exit is
 claimed for that first run. Local logs:
 
-- `.validation-artifacts/event-c-20261114-full-gate.log`: main completed stages.
-- `.validation-artifacts/event-c-20261114-final-stage-checks-v2.log`: final BIST
+- `../archive/test-runs/octave-blocks-validation/event-c-20261114-full-gate.log`: main completed stages.
+- `../archive/test-runs/octave-blocks-validation/event-c-20261114-final-stage-checks-v2.log`: final BIST
   and Qt/C stage, including both exact GUI exports. The first focused BIST
   invocation omitted the private-helper path; the successful rerun uses the
   same setup as the registered launcher.
@@ -1227,7 +1222,7 @@ and editor cache/dirty/graphics/wire behavior. The registered gate includes the
 three `test_ob_performance_*` suites. The public event-export guard remains.
 
 The local full-gate/BIST logs are in
-`.validation-artifacts/performance-audit-20261113/`. C artifacts:
+`../archive/test-runs/octave-blocks-validation/performance-audit-20261113/`. C artifacts:
 `<TEMP>/octave-blocks-codegen-a7307632e8f0436e9225ce7e064e689e`; Qt log:
 `<TEMP>/octave-blocks-editor-fc58d1bebb2f48548702f9e0439b0918/editor.log`.
 See [OPTIMIZATION_AUDIT.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/OPTIMIZATION_AUDIT.md) for measured results and
@@ -1238,7 +1233,7 @@ without the experimental C event-runtime changes, passed a fresh complete
 `Launch-Blocks.ps1 -SelfTest` run with exit 0. This independently repeated all
 21 suites, 25 BIST checks, 167 C cases and the expanded Qt editor checks; the
 157 numerical models again had worst scaled error 0. Its local log is
-`.validation-artifacts/optimization-publication-full-gate.log`; C artifacts:
+`../archive/test-runs/octave-blocks-validation/optimization-publication-full-gate.log`; C artifacts:
 `<TEMP>/octave-blocks-codegen-3ea941b1f7994c4fb328e6a595594de5`; Qt log:
 `<TEMP>/octave-blocks-editor-6be2221a4eaa419cba4fa7f12428e4e6/editor.log`.
 
