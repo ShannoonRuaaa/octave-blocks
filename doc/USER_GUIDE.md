@@ -261,6 +261,33 @@ info.translated_functions   % Functions compiled to C
 The rules are in [CODEGEN.md](CODEGEN.md#accelerated-simulation) (translated
 user Functions).
 
+From 1.2.0, `accelerate = 'engine'` (opt-in) runs the model on one
+precompiled engine instead of compiling it: the engine is built once per
+Octave version and compiler, the first time it is needed, and every later
+model and session reuses it, so a new model pays no compile. Its results are
+bit-identical to `accelerate = true` on the same toolchain. It covers flat
+rk4 and ode45 models of Constant, Time, Step, Gain, Sum, Product,
+Saturation, Dead Zone, Switch, builtin Functions, Integrator, Scope, Inport
+and Outport blocks (virtual subsystems included). Any other model is refused
+with `octave_blocks:accelerate_unsupported`, before anything is built; there
+is no automatic fallback, so catch it and run with `'auto'`:
+
+```octave
+try
+  result = ob_run (model, t, struct ('accelerate', 'engine'));
+catch err
+  if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported'))
+    rethrow (err);
+  endif
+  result = ob_run (model, t, struct ('accelerate', 'auto'));
+end_try_catch
+```
+
+The subset, including the rule that refuses some C library functions of
+constant operands or of a state alone (`sin (x)` of an Integrator output `x`;
+`sin (x + t)` is accepted), is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
+(precompiled engine).
+
 ## Upgrade and uninstall
 
 **Upgrade.** Install the new release over the old one; `pkg install`

@@ -627,6 +627,13 @@ unless noted.
   C beyond the tested Windows SUNDIALS 7 toolchain; broader Function and
   multi-output signatures in C; build system integration. `'auto'` falls
   back for these today.
+- Precompiled engine (`accelerate = 'engine'`, opt-in in 1.2.0, see
+  [CODEGEN.md](CODEGEN.md#accelerated-simulation)): Stage 1 covers flat rk4
+  and ode45 models of the stateless blocks, builtin Functions and
+  Integrators. Later stages: Transport Delay, Limited Integrator, discrete
+  blocks, explicit sample clocks, root input tables and user Functions;
+  relaxing the constant-libm rule where measurements allow; a Linux and
+  installed-package gate.
 - Function-call subsystems, atomic subsystems with feedthrough scheduling and
   state-broken feedback across atomic boundaries, Reset ports combined with
   Enable or Trigger ports on one subsystem, vector enable/trigger controls,

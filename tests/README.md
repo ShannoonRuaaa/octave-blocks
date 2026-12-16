@@ -39,6 +39,25 @@ Markdown links resolve, and that `doc/README.md` links every `doc/*.md` file.
 names, matching filenames and declarations, reachable help, and agreement
 between `inst/`, its examples and opt-in wrappers, `INDEX` and `Contents.m`.
 
+`test_ob_engine` (in the `accelerator` stage, run twice: with recorded
+direct builds and with `"mkoctfile"`) checks `accelerate = 'engine'`
+against `accelerate = true` on the case corpus of `ob_engine_cases`
+(core cases, benchmark models, examples, every saved fixture, the
+constant-libm probes and seeded random models): every accepted case must be
+bit-identical, every refused case must give the recorded reason, and both
+modes must fail alike where they fail. Hand-built refusals must give
+their exact message. It also checks the engine cache and compiler record
+(including a second Octave process, which must reuse the engine and the
+record and whose path must stay unchanged; its engine lookup times are
+reported, and asserted (under 0.05 s once its functions are parsed) only
+with `OB_ENGINE_TIMING_GATE=1`),
+the program validator, op coverage, and the digests of the emitter
+sections the engine ports (`check_drift`: when one changes, re-port it and
+record the new digest). A fixture added under `fixtures/models/` needs a
+verdict in `ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the
+number of random models and `OB_ENGINE_VALIDATOR_COUNT` (default 2000) the
+number of random program mutations.
+
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
 skip the accelerated comparisons in `test_ob_routing_builders`,
 `test_ob_discrete_blocks`, `test_ob_external_inputs` and

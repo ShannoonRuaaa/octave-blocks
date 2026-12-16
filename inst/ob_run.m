@@ -32,7 +32,13 @@ function [result, info] = ob_run (model, t, options = struct ())
   %                     whose result is bit-identical to the interpreted
   %                     run (no compiler); models outside its subset are
   %                     interpreted, with the same result, and the second
-  %                     output says why (see RUNTIME.md).  Other values
+  %                     output says why (see RUNTIME.md).  'engine' (1.2.0,
+  %                     opt-in) runs the model like true, but in a
+  %                     precompiled model-independent engine (one build per
+  %                     installation, no per-model compile) whose result is
+  %                     bit-identical to true's; models outside its subset
+  %                     raise octave_blocks:accelerate_unsupported, as true
+  %                     does (no fallback; see ob_accelerate).  Other values
   %                     raise octave_blocks:InvalidOption.
   %     translate_functions  true lets accelerated runs compile simple user
   %                     Functions to C instead of calling Octave (false);
@@ -73,8 +79,9 @@ function [result, info] = ob_run (model, t, options = struct ())
   %                          error.  Always empty with accelerate =
   %                          'octave', whose results equal the interpreted
   %                          ones field for field (info reports the mode).
-  %   info    (optional) How the run was made: mode ('interpreted', 'c' or
-  %           'octave'), function (generated function or MEX name), reused
+  %   info    (optional) How the run was made: mode ('interpreted', 'c',
+  %           'octave' or 'engine'), function (generated function, MEX or
+  %           engine name), reused
   %           (session cache hit), defined (the generated function was
   %           defined by this call), generate_time and run_time (seconds),
   %           reason (why the run was not accelerated, or ''), and, for
@@ -119,7 +126,9 @@ function [result, info] = ob_run (model, t, options = struct ())
     try
       if (nargout > 1)
         [result, built] = ob_accelerate (model, t, options);
-        info.mode = 'c'; info.function = built.mex; info.reused = built.reused_export;
+        info.mode = 'c';
+        if (isequal (options.accelerate, 'engine')), info.mode = 'engine'; endif
+        info.function = built.mex; info.reused = built.reused_export;
         info.generate_time = built.generate_time + built.compile_time;
         info.run_time = built.run_time;
       else

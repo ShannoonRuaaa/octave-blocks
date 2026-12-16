@@ -26,8 +26,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   options  Optional solver settings struct, the same fields as for
   %            ob_run (solver, reltol, abstol, maxstep, zero_crossings,
   %            accelerate, translate_functions); this function always
-  %            compiles.  translate_functions = true (default false)
-  %            compiles simple user Functions to C (see below).
+  %            compiles, unless options.accelerate is 'engine' (below).
+  %            translate_functions = true (default false) compiles simple
+  %            user Functions to C (see below).
   %   retries  Internal: capacity regenerations allowed (default 8, below).
   %
   % Outputs:
@@ -110,7 +111,45 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % The cache directory is $OB_ACCELERATOR_CACHE when set, otherwise
   % %LOCALAPPDATA%\octave-blocks\accelerator\<version>-<platform> on Windows
   % and $XDG_CACHE_HOME (or ~/.cache)/octave-blocks/accelerator/... elsewhere.
-  % It is appended to the Octave path (after every other directory).
+  % It is appended to the Octave path (after every other directory); the
+  % precompiled engine below is bound to its name with autoload instead,
+  % leaving the path unchanged.
+  %
+  % Precompiled engine (1.2.0, opt-in): with options.accelerate = 'engine'
+  % nothing model-specific is compiled.  The model becomes a program of
+  % op records (private/ob_engine_program) that one model-independent
+  % engine MEX file runs (private/ob_engine_source).  The engine is
+  % compiled once per Octave version, platform, compiler (mkoctfile's CC,
+  % the compiler file it resolves to, its version and target, recorded in
+  % ob_engine_compiler_<key>.txt in the cache) and engine source, with the
+  % same flags and build machinery as above, and is reused by every later
+  % model and session.  Outside Windows the cache folder, and every folder
+  % above it that root does not own, must be private to the user, or the
+  % run raises octave_blocks:accelerate_unavailable (the engine's name is
+  % the same for every model).  On the same toolchain every result field
+  % is bit-identical to accelerate = true's, except
+  % result.solver_options.accelerate ('engine').  Stage 1 covers flat
+  % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
+  % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
+  % Integrator, Scope, Inport and Outport blocks (virtual subsystems are
+  % flattened), without root input tables.  Every model accelerate = true
+  % refuses is refused too, with the same identifier; the engine also
+  % refuses other block types, ode15s, user Functions, models that need
+  % the typed exporter, and models where a C library function (sin, exp,
+  % power, ...) reads a value that is constant on some path of the
+  % per-model C, an Integrator output alone included (GCC may evaluate
+  % such a call itself, which the engine cannot reproduce: the
+  % constant-libm rule), all with
+  % octave_blocks:accelerate_unsupported and a reason after "model is
+  % outside the accelerate='engine' subset".  There is no automatic
+  % fallback (ob_run rethrows it); to fall back, catch that identifier and
+  % run again with accelerate = 'auto'.  retries is ignored.  info then has
+  % the fields above (mex: the engine name, source: its C file,
+  % cache_hit: the engine was already built, reused_export: the program
+  % came from this session, exporter 'engine', compile_time: the engine
+  % lookup or build), followed by mode ('engine'), program_time (the
+  % program build, 0 when reused) and engine_compiler (the compiler
+  % identity in the engine key).
   if (nargin < 2)
     print_usage ();
   endif
@@ -124,6 +163,10 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
+  if (ischar (options.accelerate) && strcmp (options.accelerate, 'engine'))
+    [result, info] = run_engine (model, t, options);
+    return;
+  endif
   % Exports already made in this session, keyed by everything the export
   % depends on (model data, solver options, output times, cache folder).
   % A hit skips regeneration and interpreted initialization; the compiled
@@ -270,6 +313,326 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, records);
   info.assemble_time = toc (clock);
+endfunction
+
+function [result, info] = run_engine (model, t, options)
+  % accelerate = 'engine': build (or reuse from this session) the model's
+  % program, look up (or build once) the engine, run, and assemble the
+  % result exactly as the per-model path does.  Programs are remembered by
+  % the per-model export fingerprint (same inputs, accelerate = true), in a
+  % memo of their own with the same 64-entry least-recently-used limit.
+  persistent memo recent
+  if (isempty (memo)), memo = containers.Map (); recent = {}; endif
+  cache = cache_directory ();
+  info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
+                 'reused_export', false, 'exporter', 'engine', 'external_functions', {{}}, ...
+                 'translated_functions', {{}}, 'generate_time', 0, 'compile_time', 0, ...
+                 'run_time', 0, 'assemble_time', 0, 'delay_capacity', [], 'capacity_retries', 0, ...
+                 'compiler', '', 'compiler_note', '', 'mode', 'engine', 'program_time', 0, ...
+                 'engine_compiler', '');
+  clock = tic ();
+  translations = function_translations (model, options);
+  fingerprint = export_fingerprint (model, options, t, cache, translations);
+  if (isKey (memo, fingerprint))
+    entry = memo(fingerprint);
+    info.reused_export = true;
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
+  else
+    [plan, compiled] = require_subset (model, options, translations);
+    program_clock = tic ();
+    try
+      [code, generated] = ob_engine_program (model, compiled, plan, options);
+    catch err
+      if (strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
+      % The shared front end's errors, worded as generate words them.
+      unsupported ('%s', strrep (err.message, 'ob_codegen: ', ''));
+    end_try_catch
+    info.program_time = toc (program_clock);
+    entry = struct ('code', code, 'generated', generated, 'statics', []);
+  endif
+  info.generate_time = toc (clock);
+
+  % The engine is looked up only now: a refused model never builds it.  It
+  % is bound by name with autoload rather than by adding the cache to the
+  % path (addpath rescans every path folder, about 0.15 s).
+  clock = tic ();
+  [engine, info] = engine_binary (cache, info);
+  bind_engine (engine);
+  info.compile_time = toc (clock);
+
+  clock = tic ();
+  try
+    try
+      [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+    catch err
+      if (! strcmp (err.identifier, 'Octave:undefined-function') ...
+          || isempty (strfind (err.message, engine.name)))
+        rethrow (err);
+      endif
+      rehash ();
+      [values, ticks, status, failed, steps, message, call] = feval (engine.name, entry.code, t);
+    end_try_catch
+  catch err
+    if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
+      unavailable ('cannot load accelerator from %s: %s. Set OB_ACCELERATOR_CACHE to a writable local directory.', cache, err.message);
+    endif
+    rethrow (err);
+  end_try_catch
+  info.run_time = toc (clock);
+  if (status != 0)
+    stub = struct ('delay_shortest', [], 'calls', struct ('names', {{}}));
+    error ('octave_blocks:accelerate_runtime', ...
+           'ob_accelerate: compiled model failed at t = %.17g (sample %d): %s', ...
+           t(max (1, failed)), failed, status_text (status, stub, options, message, call));
+  endif
+
+  clock = tic ();
+  if (isempty (entry.statics))
+    % The interpreted context of the per-model path (accelerate = true).
+    entry.statics = statics_of (model, t, setfield (options, 'accelerate', true));
+  endif
+  if (! isKey (memo, fingerprint))
+    if (memo.Count >= 64)
+      if (isempty (recent)), recent = keys (memo); endif
+      remove (memo, recent{1});
+      recent(1) = [];
+    endif
+    memo(fingerprint) = entry;
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
+  endif
+  result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, []);
+  info.assemble_time = toc (clock);
+endfunction
+
+function [engine, info] = engine_binary (cache, info)
+  % The engine MEX file for this cache folder: its name hashes the engine
+  % source (with the spliced ode45 tables), the compile flags, the Octave
+  % version, the platform, the MEX extension and the compiler identity
+  % (engine_compiler), so it is built once per toolchain and source and
+  % reused across sessions and models.  It is built like a per-model file
+  % (build: recorded direct commands or mkoctfile, published by hard
+  % link), only when it does not exist.  Old engines are never deleted.
+  %
+  % Outside Windows the engine's name is the same for every model, and
+  % anyone with the same toolchain can compute it, so a file planted under
+  % that name in a shared folder (say /tmp/octave-blocks/..., the fallback
+  % when ~/.cache is not writable) would be loaded.  The engine is
+  % therefore looked up, built and loaded only in a cache folder that is
+  % private to this user along its whole path (require_private), and only
+  % from a file this user owns.
+  persistent memo
+  if (isempty (memo)), memo = containers.Map (); endif
+  require_private (cache, cache, 'folder');
+  if (isKey (memo, cache))
+    engine = memo(cache);
+  else
+    text = ob_engine_source ();
+    identity = engine_compiler (cache);
+    key = hash ('sha1', [text compile_flags() OCTAVE_VERSION computer() mexext() identity 'ob-engine-v1']);
+    name = ['ob_engine_' key(1:32)];
+    engine = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
+                     'binary', fullfile (cache, [name '.' mexext()]), 'identity', identity);
+    memo(cache) = engine;
+  endif
+  info.mex = engine.name;
+  info.source = engine.source;
+  info.engine_compiler = engine.identity;
+  info.compiler = ''; info.compiler_note = '';
+  info.cache_hit = exist (engine.binary, 'file') != 0;
+  if (info.cache_hit)
+    require_private (cache, engine.binary, 'file');
+  else
+    if (! exist (cache, 'dir'))
+      [ok, message] = mkdir (cache);
+      if (! ok), unavailable ('cannot create the cache directory %s: %s', cache, message); endif
+    endif
+    build_entry = struct ('source', engine.source, 'binary', engine.binary, ...
+                          'text', ob_engine_source (), 'link_flags', {{}});
+    [info.compiler, info.compiler_note] = build (build_entry, cache);
+    require_private (cache, engine.binary, 'file');
+  endif
+endfunction
+
+function require_private (cache, item, kind)
+  % Outside Windows: raise octave_blocks:accelerate_unavailable unless item
+  % (the cache folder, kind 'folder', or a file in it) is private to this
+  % user.  For the folder, every directory on its path, before and after
+  % resolving symbolic links, must be private to this user (private_to_user)
+  % or owned by this user or root and not writable by others unless sticky
+  % (/, /home, /tmp); a symbolic link on the path must belong to this user
+  % or root.
+  if (ispc ()), return; endif
+  if (strcmp (kind, 'file'))
+    [details, err] = stat (item);
+    if (err != 0 || ! private_to_user (details))
+      refuse_cache (cache, item);
+    endif
+    return;
+  endif
+  absolute = make_absolute_filename (cache);
+  resolved = canonicalize_file_name (absolute);
+  if (isempty (resolved)), refuse_cache (cache, absolute); endif
+  for folder = {absolute, resolved}
+    current = folder{1};
+    while (true)
+      [details, err] = lstat (current);
+      if (err != 0)
+        refuse_cache (cache, current);
+      elseif (S_ISLNK (details.mode))
+        if (details.uid != geteuid () && details.uid != 0), refuse_cache (cache, current); endif
+      elseif (strcmp (current, absolute) || strcmp (current, resolved))
+        if (! private_to_user (details)), refuse_cache (cache, current); endif
+      elseif (! private_to_user (details) && ! (any (details.uid == [0 geteuid()]) ...
+              && (bitand (details.mode, 18) == 0 || bitand (details.mode, 512) != 0)))
+        refuse_cache (cache, current);
+      endif
+      parent = fileparts (current);
+      if (isempty (parent) || strcmp (parent, current)), break; endif
+      current = parent;
+    endwhile
+  endfor
+endfunction
+
+function refuse_cache (cache, item)
+  unavailable (['accelerate = ''engine'' needs an accelerator cache private to this user, and ' ...
+                '%s is owned by another user or writable by other users (cache %s); set ' ...
+                'OB_ACCELERATOR_CACHE to a folder only you can write to'], item, cache);
+endfunction
+
+function bind_engine (engine)
+  % Bind the engine's name to its MEX file with autoload (cheap, unlike
+  % addpath).  A copy loaded earlier (perhaps from another cache folder) is
+  % cleared first so the bound file is the one that runs.
+  persistent bound
+  file = make_absolute_filename (engine.binary);
+  if (ischar (bound) && strcmp (bound, file)), return; endif
+  clear (engine.name);
+  autoload (engine.name, file);
+  bound = file;
+endfunction
+
+function identity = engine_compiler (cache)
+  % Identity of the C compiler that builds the engine: '<CC>|<file>|
+  % <version>|<target>' from mkoctfile -p CC, the file its program resolves
+  % to (on PATH), CC -dumpfullversion (or -dumpversion) and CC
+  % -dumpmachine, run as mkoctfile runs CC (its arguments included, such as
+  % 'gcc -m64' or 'ccache gcc').  Bit identity holds per compiler, and the
+  % per-model key does not include it.  The probe (a few process starts)
+  % runs once per toolchain when CC is a single program: its result is
+  % recorded in ob_engine_compiler_<key>.txt in the cache, keyed by
+  % mkoctfile's toolchain key, and reused while the compiler file's time
+  % stamp and size are unchanged.  A CC with arguments is probed in every
+  % session (its program may be a wrapper whose stamp says nothing about
+  % the compiler behind it), with the same identity, so its engine is
+  % still reused.  When the compiler cannot be identified, the identity is
+  % unique to this session (kept in OB_ENGINE_SESSION), so an engine built
+  % now is never reused by another session; a warning says so once.
+  persistent warned
+  chain_key = toolchain_key (compile_flags (), {});
+  record = fullfile (cache, ['ob_engine_compiler_' chain_key(1:16) '.txt']);
+  lines = {};
+  try
+    if (exist (record, 'file') && (ispc () || private_to_user (stat (record))))
+      lines = regexp (fileread (record), '\r?\n', 'split');
+    endif
+  catch
+    lines = {};
+  end_try_catch
+  if (numel (lines) >= 7 && strcmp (lines{1}, 'ob-engine-compiler-v1') ...
+      && strcmp (lines{2}, chain_key) && ! isempty (lines{4}) && ! isempty (lines{6}) ...
+      && strcmp (file_stamp (lines{4}), lines{5}))
+    identity = strjoin (lines([3 4 6 7]), '|');
+    return;
+  endif
+  [cc, resolved, version, machine, arguments] = probe_compiler ();
+  if (isempty (version))
+    session = getenv ('OB_ENGINE_SESSION');
+    if (isempty (session))
+      session = sprintf ('%d-%d', getpid (), floor (rand () * 1e9));
+      setenv ('OB_ENGINE_SESSION', session);
+    endif
+    identity = ['unknown-compiler ' session];
+    if (isempty (warned))
+      warned = true;
+      warning ('octave_blocks:accelerate_engine_compiler', ...
+               ['ob_accelerate: cannot identify the C compiler (mkoctfile -p CC); the engine ' ...
+                'is built for this session only and not reused by later sessions']);
+    endif
+    return;
+  endif
+  identity = strjoin ({cc, resolved, version, machine}, '|');
+  stamp = file_stamp (resolved);
+  if (! isempty (stamp) && isempty (arguments))
+    % Best effort: without a record the next session probes again.  A stale
+    % record (another compiler stamp) is replaced.
+    if (exist (record, 'file')), [unused, unused_message] = unlink (record); endif
+    store_source (record, [strjoin({'ob-engine-compiler-v1', chain_key, cc, resolved, stamp, ...
+                                    version, machine}, char (10)) char(10)]);
+  endif
+endfunction
+
+function [cc, resolved, version, machine, arguments] = probe_compiler ()
+  % mkoctfile's C compiler, the file its program resolves to, its version
+  % and target triple, and the arguments CC passes to its program ('' when
+  % CC is a single program); version is '' when they cannot be read.  A CC
+  % that is not one program (an existing absolute file, or a name on PATH)
+  % is split at blanks into a program and its arguments, which every probe
+  % passes on, as mkoctfile does when it runs CC.
+  cc = ''; resolved = ''; version = ''; machine = ''; arguments = '';
+  try
+    cc = strtrim (mkoctfile ('-p', 'CC'));
+  catch
+    return;
+  end_try_catch
+  if (isempty (cc) || any (cc == char (10))), return; endif
+  resolved = resolve_program (cc);
+  if (isempty (resolved))
+    words = regexp (cc, '\S+', 'match');
+    if (numel (words) < 2), return; endif
+    resolved = resolve_program (words{1});
+    if (isempty (resolved)), return; endif
+    arguments = strjoin (words(2:end), ' ');
+  endif
+  command = ['"' resolved '"'];
+  if (! isempty (arguments)), command = [command ' ' arguments]; endif
+  [status, output] = system ([command ' -dumpfullversion']);
+  output = strtrim (output);
+  if (status != 0 || isempty (output) || any (output == char (10)))
+    [status, output] = system ([command ' -dumpversion']);
+    output = strtrim (output);
+  endif
+  if (status != 0 || isempty (output) || any (output == char (10))), return; endif
+  [status, target] = system ([command ' -dumpmachine']);
+  target = strtrim (target);
+  if (status != 0 || isempty (target) || any (target == char (10))), return; endif
+  version = output;
+  machine = target;
+endfunction
+
+function resolved = resolve_program (name)
+  % An absolute path to an existing file, or name (with .exe on Windows)
+  % found on PATH; '' otherwise.
+  resolved = '';
+  if (exist (name, 'file') == 2 && ! isempty (regexp (name, '^([A-Za-z]:)?[\\/]', 'once')))
+    resolved = name;
+    return;
+  endif
+  names = {name};
+  if (ispc () && isempty (regexpi (name, '\.exe$', 'once'))), names{end+1} = [name '.exe']; endif
+  for k = 1:numel (names)
+    found = file_in_path (getenv ('PATH'), names{k});
+    if (! isempty (found)), resolved = found; return; endif
+  endfor
+endfunction
+
+function stamp = file_stamp (file)
+  % 'mtime size' of a file, '' when it cannot be read.
+  [details, err] = stat (file);
+  if (err != 0)
+    stamp = '';
+  else
+    stamp = sprintf ('%.17g %.17g', details.mtime, details.size);
+  endif
 endfunction
 
 function statics = statics_of (model, t, options)
@@ -608,16 +971,23 @@ function yes = same_folder (folders, folder)
   endif
 endfunction
 
-function plan = require_subset (model, options, translations)
+function [plan, compiled] = require_subset (model, options, translations)
   % Reject what the exporters or this gateway do not cover before
   % generating or compiling anything, and choose the exporter.  translations
   % (function_translations) marks the Functions without a C mapping that
-  % translate_functions may compile to C (plan.translations).
+  % translate_functions may compile to C (plan.translations).  compiled
+  % (requested by the engine) holds ob_compile_model's flat, signal_map
+  % and paths.
   if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
   endif
-  flat = ob_compile_model (model);
+  if (nargout > 1)
+    [flat, signal_map, paths] = ob_compile_model (model);
+    compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths});
+  else
+    flat = ob_compile_model (model);
+  endif
   types = {flat.blocks.type};
   if (isempty (types))
     unsupported ('the model has no blocks');

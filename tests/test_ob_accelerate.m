@@ -21,6 +21,8 @@ function test_ob_accelerate ()
     assert (strcmp (ob_solver_options (struct ('accelerate', 'auto')).accelerate, 'auto'));
     assert_error (@() ob_solver_options (struct ('accelerate', 'yes')), 'accelerate must be');
     assert_error (@() ob_solver_options (struct ('accelerate', 2)), 'accelerate must be');
+    assert (strcmp (ob_solver_options (struct ('accelerate', 'engine')).accelerate, 'engine'));
+    assert_error (@() ob_solver_options (struct ('accelerate', 'Engine')), 'accelerate must be');
     cases += 1;
 
     % MEX tools must also work inside project directories containing spaces.

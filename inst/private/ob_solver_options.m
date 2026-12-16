@@ -7,8 +7,12 @@ function options = ob_solver_options (input = struct ())
   % an error if the model is outside the C subset), 'auto' (compiled when
   % supported, otherwise interpreted) or, from 1.2.0 (opt-in), 'octave': a
   % generated model-specific Octave loop whose results are bit-identical to
-  % the interpreted run (ob_octave_codegen; it never compiles C).  See
-  % CODEGEN.md and RUNTIME.md.  Other values raise octave_blocks:InvalidOption.
+  % the interpreted run (ob_octave_codegen; it never compiles C), or, from
+  % 1.2.0 (opt-in), 'engine': like true, but run by a precompiled, model-
+  % independent engine MEX (built once per installation) whose results are
+  % bit-identical to true's; models outside its subset raise the error true
+  % raises for unsupported models.  See CODEGEN.md and RUNTIME.md.  Other
+  % values (the strings are case-sensitive) raise octave_blocks:InvalidOption.
   % translate_functions (1.2.0, opt-in): true lets accelerated runs compile
   % simple user Functions to C instead of calling Octave (ob_accelerate).
   % It comes last, so the fields of earlier releases keep their order, and
@@ -46,12 +50,14 @@ function options = ob_solver_options (input = struct ())
     options.accelerate = 'auto';
   elseif (ischar (value) && strcmp (value, 'octave'))
     options.accelerate = 'octave';
+  elseif (ischar (value) && strcmp (value, 'engine'))
+    options.accelerate = 'engine';
   elseif ((islogical (value) || isnumeric (value)) && isreal (value) && isscalar (value) ...
           && any (value == [0 1]))
     options.accelerate = logical (value);
   else
     error ('octave_blocks:InvalidOption', ...
-           "ob_solver_options: accelerate must be false, true, 'auto', or 'octave'");
+           "ob_solver_options: accelerate must be false, true, 'auto', 'octave', or 'engine'");
   endif
   value = options.translate_functions;
   if ((! islogical (value) && ! isnumeric (value)) || ! isreal (value) || ! isscalar (value) ...

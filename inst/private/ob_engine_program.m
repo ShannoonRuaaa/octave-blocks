@@ -1,0 +1,336 @@
+function [code, generated, summary] = ob_engine_program (model, compiled, plan, options, libm_rule = true)
+  % Program for the precompiled engine (accelerate = 'engine', Stage 1).
+  %
+  %   [code, generated, summary] = ob_engine_program (model, compiled, plan, options)
+  %
+  % model     the model passed to ob_accelerate (unused beyond the plan; kept
+  %           for symmetry with generate)
+  % compiled  struct (flat, signal_map, paths) from ob_compile_model
+  % plan      ob_accelerate's require_subset plan (exporter, ids, ...)
+  % options   normalized solver options
+  % libm_rule test-only: false disables the constant-libm refusal (R9)
+  %
+  % code is the MEX input described in ob_engine_source (header, ops, pool,
+  % init, cont, steps, ode); generated holds the shapes, offsets and sample
+  % times that ob_accelerate's result assembly needs (the same fields as
+  % the per-model export's); summary lists the opcodes and function ids
+  % used (coverage tests).
+  %
+  % The program mirrors ob_codegen's flat export: the same front end
+  % (ob_execution_order, ob_c_adjacency, ob_c_shapes), the same value and
+  % state offsets, one record per block in execution order, the initial
+  % states in stateful id order, the Integrators in id order and the Step
+  % times in id order.  Every pool value is the block's own double, which
+  % the per-model C prints with %.17g (exact, -0 kept).
+  %
+  % Models outside the Stage-1 subset raise
+  % octave_blocks:accelerate_unsupported with the prefix
+  % "ob_accelerate: model is outside the accelerate='engine' subset: ".
+  % Errors of the shared front end (algebraic loops, shapes, Function
+  % mappings) are raised as they are; ob_accelerate converts them exactly
+  % as for accelerate = true.
+  %
+  % Constant-libm rule: the per-model C knows Constant, Step, Saturation,
+  % ... parameters at compile time, and GCC may evaluate a C library call
+  % on a constant operand itself (with MPFR, correctly rounded), where the
+  % engine calls the library at run time; the results can differ in the
+  % last bit.  Each value is classified S (constant), P (constant on some
+  % control path of the per-model C) or D (depends on time on every path),
+  % and a model where sin, cos, tan, asin, acos, atan, sinh, cosh, tanh,
+  % exp, log or log10 reads an S or P value, or power, atan2 or hypot has
+  % an S or P operand, is refused.  Integrator outputs are P: on the
+  % initialization path (ob_model_init_inputs) every state is the literal
+  % initial condition, and in small models GCC inlines ob_eval there and
+  % folds the call (whether it does depends on the model's size, so it
+  % cannot be predicted from the program).  Only Time and what depends on
+  % it on every path is D: the output times are a run-time argument of the
+  % per-model MEX file.  sqrt, fabs, floor, ceil, round,
+  % sign, negation, the arithmetic operators, min, max, sum and vec are
+  % exact, so folding them cannot change a result.
+  flat = compiled.flat;
+  paths = compiled.paths;
+  if (strcmp (plan.exporter, 'typed'))
+    refuse (['conditional subsystems, multiple-output Functions, zero_crossings = true and ' ...
+             'continuous controls need the typed exporter, which the engine does not cover yet']);
+  endif
+  if (strcmp (options.solver, 'ode15s'))
+    refuse ('solver ode15s is not supported (rk4 and ode45 only)');
+  endif
+  if (! isempty (plan.ids))
+    id = plan.ids(1);
+    refuse ('Function ''%s'' (block %s) has no C mapping; user Functions are not supported yet', ...
+            plan.names{1}, location (paths, id));
+  endif
+  [order, edges, stateful] = ob_execution_order (flat);
+  types = {flat.blocks.type};
+  n = numel (types);
+  known = {'Constant', 'Time', 'Step', 'Gain', 'Product', 'Sum', 'Saturation', 'Dead Zone', ...
+           'Switch', 'Function', 'Integrator', 'Scope', 'Inport', 'Outport'};
+  outside = find (! ismember (types, known), 1);
+  if (! isempty (outside))
+    refuse ('block %s type %s is not supported yet', location (paths, outside), types{outside});
+  endif
+  if (isfield (flat, 'inputs') && ! isempty (flat.inputs))
+    refuse ('root input tables (model.inputs) are not supported yet');
+  endif
+  if (! isfield (flat, 'sample_times')), flat.sample_times = zeros (n, 2); endif
+  if (any (flat.sample_times(:, 1) > 0))
+    refuse ('explicit sample times are not supported yet');
+  endif
+  if (isfield (flat, 'major_holds') && ! isempty (flat.major_holds))
+    refuse ('Rate Transition holds are not supported yet');
+  endif
+  sources = ob_c_adjacency (n, edges);
+  [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources);
+  sizes = cellfun (@prod, shapes);
+  offsets = cumsum ([0 sizes(1:end-1)]);
+  state_offsets = zeros (1, n); state_size = 0;
+  for id = find (stateful)
+    state_offsets(id) = state_size; state_size += sizes(id);
+  endfor
+  value_count = sum (sizes);
+  limit = 2^27;
+  if (value_count > limit)
+    refuse ('the model has %d signal values, more than the engine''s limit of %d', value_count, limit);
+  endif
+
+  % Classes: 0 S (static constant), 1 P (constant on some path), 2 D.
+  S = 0; P = 1; D = 2;
+  cls = D * ones (1, n);
+  origin = zeros (1, n);
+  pool = cell (1, 2 * n + 1);
+  pool_count = 0; pool_size = 0;
+  ops = zeros (10, n);
+  unary_ids = zeros (1, 0); binary_ids = zeros (1, 0); reduce_ids = zeros (1, 0);
+  for k = 1:numel (order)
+    id = order(k);
+    src = sources{id};
+    o = offsets(id); count = sizes(id); block = flat.blocks(id);
+    switch (block.type)
+      case 'Constant'
+        ops(:, k) = record (1, o, count, add_pool (block.value(:)'));
+        cls(id) = S; origin(id) = id;
+      case 'Time'
+        ops(:, k) = record (2, o, 1);
+      case 'Step'
+        ops(:, k) = record (3, o, 1, add_pool (block.value(1:3)(:)'));
+        cls(id) = P; origin(id) = id;
+      case 'Integrator'
+        ops(:, k) = record (4, o, count, state_offsets(id));
+        % P: the literal initial condition on the initialization path.
+        cls(id) = P; origin(id) = id;
+      case {'Scope', 'Inport', 'Outport'}
+        ops(:, k) = record (5, o, count, offsets(src(1)));
+        inherit (id, src(1));
+      case 'Gain'
+        ops(:, k) = record (6, o, count, 0, add_pool (block.value(:)'), size (block.value), ...
+                            offsets(src(1)), shapes{src(1)});
+        inherit (id, src(1));
+      case 'Product'
+        ops(:, k) = record (6, o, count, 1, offsets(src(1)), shapes{src(1)}, ...
+                            offsets(src(2)), shapes{src(2)});
+        arithmetic (id, src(1:2));
+      case 'Sum'
+        ops(:, k) = binary_record (1, id, src);
+        arithmetic (id, src(1:2));
+      case {'Saturation', 'Dead Zone'}
+        opcode = 9 + strcmp (block.type, 'Dead Zone');
+        ops(:, k) = record (opcode, o, count, offsets(src(1)), add_pool (block.value(1:2)(:)'));
+        selection (id, src(1));
+      case 'Switch'
+        ops(:, k) = record (11, o, count, offsets(src(1)), offsets(src(2)), ...
+                            control_mode (shapes{src(2)}, shapes{id}), offsets(src(3)), ...
+                            add_pool (block.value(1)));
+        if (all (cls(src(1:3)) == S))
+          cls(id) = S; origin(id) = src(1);
+        elseif (cls(src(1)) != D || cls(src(3)) != D)
+          cls(id) = P; origin(id) = first_constant (src([1 3]));
+        endif
+      case 'Function'
+        function_record ();
+    endswitch
+  endfor
+  % Initial states (ob_model_init_inputs: memcpy from p<id>, stateful id order).
+  init = zeros (3, 0);
+  for id = find (stateful)
+    init(:, end+1) = [state_offsets(id); sizes(id); add_pool(flat.blocks(id).value(:)')];
+  endfor
+  % Continuous states (ob_codegen's 'continuous' list, id order).
+  cont = zeros (3, 0);
+  for id = find (strcmp (types, 'Integrator'))
+    cont(:, end+1) = [state_offsets(id); sizes(id); offsets(sources{id}(1))];
+  endfor
+  steps = zeros (1, 0);
+  for id = find (strcmp (types, 'Step'))
+    steps(end+1) = flat.blocks(id).value(1);
+  endfor
+  solver = double (strcmp (options.solver, 'ode45'));
+  code = struct ('header', int32 ([1 solver value_count state_size]), 'ops', int32 (ops), ...
+                 'pool', double ([pool{1:pool_count}]), 'init', int32 (init), ...
+                 'cont', int32 (cont), 'steps', double (steps), ...
+                 'ode', double ([double(options.reltol) double(options.abstol) double(options.maxstep)]));
+  if (isempty (code.pool)), code.pool = zeros (1, 0); endif
+  generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
+  summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
+                    'binary', unique (binary_ids), 'reduce', unique (reduce_ids));
+
+  function offset = add_pool (values)
+    % Pool offset of values (a row of doubles) appended to the pool.
+    offset = pool_size;
+    pool_count += 1;
+    pool{pool_count} = double (values);
+    pool_size += numel (values);
+  endfunction
+
+  function inherit (id, source)
+    cls(id) = cls(source); origin(id) = origin(source);
+  endfunction
+
+  function arithmetic (id, inputs)
+    % Exact arithmetic of two operands: S if both are S, P if both are
+    % constant on some path, else D.
+    if (all (cls(inputs) == S))
+      cls(id) = S; origin(id) = origin(inputs(1));
+    elseif (all (cls(inputs) != D))
+      cls(id) = P; origin(id) = first_constant (inputs);
+    endif
+  endfunction
+
+  function selection (id, source)
+    % Literal branch results (Saturation and Dead Zone limits, sign): S for
+    % an S input, otherwise constant on some path.
+    if (cls(source) == S)
+      cls(id) = S; origin(id) = origin(source);
+    else
+      cls(id) = P; origin(id) = id;
+    endif
+  endfunction
+
+  function block = first_constant (inputs)
+    % The origin of the first input that is constant on some path.
+    block = origin(inputs(find (cls(inputs) != D, 1)));
+  endfunction
+
+  function r = binary_record (fn, id, src)
+    rows = shapes{id}(1);
+    r = record (7, offsets(id), sizes(id), fn, rows, offsets(src(1)), ...
+                input_mode (shapes{src(1)}, shapes{id}), offsets(src(2)), ...
+                input_mode (shapes{src(2)}, shapes{id}));
+  endfunction
+
+  function function_record ()
+    % A builtin Function through the C expression ob_c_function gave it
+    % (ob_c_shapes): an unknown expression means the emitters have changed.
+    name = block.name;
+    expression = expressions{id};
+    if (isempty (expression))
+      switch (name)
+        case 'vec'
+          ops(:, k) = record (5, o, count, offsets(src(1)));
+          inherit (id, src(1));
+        case {'sum', 'min', 'max'}
+          kind = find (strcmp (name, {'sum', 'min', 'max'}));
+          input = shapes{src(1)};
+          width = ob_c_unary_shape (name, input)(2);
+          ops(:, k) = record (12, o, width, kind, offsets(src(1)), prod (input) / width);
+          reduce_ids(end+1) = kind;
+          inherit (id, src(1));
+        otherwise
+          unknown_expression ('''''');
+      endswitch
+      return;
+    endif
+    unary = {'sin(INPUT_A)', 'cos(INPUT_A)', 'tan(INPUT_A)', 'asin(INPUT_A)', 'acos(INPUT_A)', ...
+             'atan(INPUT_A)', 'sinh(INPUT_A)', 'cosh(INPUT_A)', 'tanh(INPUT_A)', 'exp(INPUT_A)', ...
+             'log(INPUT_A)', 'log10(INPUT_A)', 'sqrt(INPUT_A)', 'fabs(INPUT_A)', 'floor(INPUT_A)', ...
+             'ceil(INPUT_A)', 'round(INPUT_A)', ...
+             '(isnan(INPUT_A) ? NAN : (double)((INPUT_A > 0.0) - (INPUT_A < 0.0)))', '(-INPUT_A)'};
+    binary = {'(INPUT_A + INPUT_B)', '(INPUT_A - INPUT_B)', '(INPUT_A * INPUT_B)', ...
+              '(INPUT_A / INPUT_B)', 'pow(INPUT_A, INPUT_B)', 'atan2(INPUT_A, INPUT_B)', ...
+              'hypot(INPUT_A, INPUT_B)', '(INPUT_B < INPUT_A ? INPUT_B : INPUT_A)', ...
+              '(INPUT_B > INPUT_A ? INPUT_B : INPUT_A)'};
+    fn = find (strcmp (expression, unary), 1);
+    if (! isempty (fn) && numel (src) == 1)
+      ops(:, k) = record (8, o, count, fn, offsets(src(1)));
+      unary_ids(end+1) = fn;
+      if (fn <= 12)
+        if (cls(src(1)) != D)
+          constant_libm (name, id, origin(src(1)));
+          inherit (id, src(1));
+        endif
+      elseif (fn == 18)
+        selection (id, src(1));
+      else
+        inherit (id, src(1));
+      endif
+      return;
+    endif
+    fn = find (strcmp (expression, binary), 1);
+    if (! isempty (fn) && numel (src) == 2)
+      ops(:, k) = binary_record (fn, id, src);
+      binary_ids(end+1) = fn;
+      if (fn >= 5 && fn <= 7)
+        if (any (cls(src(1:2)) != D))
+          constant_libm (name, id, first_constant (src(1:2)));
+          arithmetic (id, src(1:2));
+        endif
+      elseif (fn >= 8)
+        % min, max: a constant operand may be selected on some path.
+        if (all (cls(src(1:2)) == S))
+          cls(id) = S; origin(id) = origin(src(1));
+        elseif (any (cls(src(1:2)) != D))
+          cls(id) = P; origin(id) = first_constant (src(1:2));
+        endif
+      else
+        arithmetic (id, src(1:2));
+      endif
+      return;
+    endif
+    unknown_expression (expression);
+  endfunction
+
+  function unknown_expression (expression)
+    refuse ('Function ''%s'' (block %s) maps to the C expression %s, which the engine does not implement', ...
+            block.name, location (paths, id), expression);
+  endfunction
+
+  function constant_libm (name, id, from)
+    if (! libm_rule), return; endif
+    refuse (['Function ''%s'' (block %s) would call the C library on a value that is constant ' ...
+             'at compile time, or constant on some paths, in the per-model C (from block %s); ' ...
+             'GCC may evaluate that call itself, so the engine could differ from ' ...
+             'accelerate=true in the last bit (constant-libm rule)'], ...
+            name, location (paths, id), location (paths, from));
+  endfunction
+endfunction
+
+function r = record (varargin)
+  % One 10-field op record; shapes expand to two fields.
+  values = [varargin{:}];
+  r = zeros (10, 1);
+  r(1:numel (values)) = values;
+endfunction
+
+function mode = input_mode (shape, output_shape)
+  % ob_codegen input_expression: same shape, scalar, column or row broadcast.
+  if (isequal (shape, output_shape)), mode = 0;
+  elseif (prod (shape) == 1), mode = 1;
+  elseif (shape(1) != 1), mode = 2;
+  else mode = 3; endif
+endfunction
+
+function mode = control_mode (shape, output_shape)
+  % A Switch control is scalar or has the data shape (ob_c_shapes).
+  if (isequal (shape, output_shape)), mode = 0;
+  else mode = 1; endif
+endfunction
+
+function text = location (paths, id)
+  text = sprintf ('%d/', paths{id});
+  text(end) = [];
+endfunction
+
+function refuse (varargin)
+  error ('octave_blocks:accelerate_unsupported', '%s', ...
+         ['ob_accelerate: model is outside the accelerate=''engine'' subset: ' sprintf(varargin{:})]);
+endfunction

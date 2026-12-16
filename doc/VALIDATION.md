@@ -8,6 +8,73 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 1 — 2026-12-15
+
+Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on
+`perf/sl-15` (development, not a gate). `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 211 cases (benchmark models, core
+cases, examples, every saved fixture, the constant-libm probes and 25
+seeded random models), of which
+115 ran bit-identical to `accelerate = true` (`isequaln` and the same bit
+patterns in every result field but `solver_options.accelerate`, plus a
+warm repeat), 88 were refused with their recorded reason and 8 failed
+alike in both modes, with the same identifier and message (algebraic
+loops, Function arity, tolerance class, nonfinite signals and blow-ups
+under rk4 and ode45). The required models were among the
+identical ones: `oscillator_rk4`, `oscillator_ode45`, `linear10_rk4`,
+`ob_example`, `ob_oscillator` with Step blocks, Saturation, Dead Zone and
+Switch models, Step times that split integration intervals, builtin
+Functions (`sin`, `abs`, `min`, ... every unary and binary id) and
+virtual subsystems. Every opcode and function id was covered. The 15
+constant-libm probe patterns, run with the rule off, were also identical
+on this toolchain (informational; the rule stays). The validator rejected
+every targeted corruption, and each of 2000 random mutations was either
+rejected or (283) still a valid program that ran; the
+engine cache was reused by a second Octave process without a new compiler
+probe. Laptop timings are not conclusions. Not yet run: Linux, the
+installed-package archive and macOS.
+
+Second run, same day and machine, after the engine was bound with
+`autoload` instead of `addpath` (which rescanned the whole path, about
+0.15 s of a new session's first engine call) and the suite gained exact
+refusal messages, the `save_system` round trip and more validator
+corruptions (BINARY input modes and function ids, UNARY id 0, a
+destination on its own source, REDUCE kinds, SWITCH control -1, on five
+corpus programs): both runs passed again with the same counts (115
+identical, 88 refused, 8 alike; 15 probes identical). In a second Octave
+process the engine lookup took 0.079-0.088 s on the first call (parsing
+included; 0.27-0.35 s with `addpath`) and 0.019-0.026 s once parsed, and
+the path was left unchanged. `test_ob_error_identifiers`,
+`test_ob_help_text`, `test_ob_docs` and `test_ob_package_layout` passed.
+
+Third run, same day and machine, after review. A three-block model
+`x' = sin (x)`, `x(0) = 0.45096773443085603`, was accepted but differed
+from `accelerate = true` in the last bit at `t = 0` under rk4 and ode45:
+in small models GCC inlines the evaluation into `ob_model_init_inputs`,
+where the state is the literal initial condition, and folds `sin`. The
+constant-libm rule now treats Integrator outputs as constant on some path,
+so a C library call on a state alone is refused (`sin (x + t)` is still
+accepted); the corpus models that called one on a state alone
+(`functions_*`, `arrays_rk4`, the random models' feedback) now route
+through time, `sin_state` is refused, and new probes feed sin, cos, atan,
+tanh and exp directly from an Integrator at initial conditions where the
+folded and the run-time value differ under MinGW-w64 gcc 15.2 (found by a
+literal-versus-volatile C probe). With the rule off those six probes
+differ from `accelerate = true` in 2 of 15 values; with it on they are
+refused, and their `x + t` variants are identical, which the probe step
+now asserts for every accepted probe. Outside Windows the engine is used
+only in a cache private to the user (checked in WSL 2 Ubuntu, Octave
+11.1.0 without mkoctfile: a shared 777 cache, a private folder under one,
+a symbolic link to it and a planted engine file writable by others are
+refused with `octave_blocks:accelerate_unavailable`; a private folder
+under a sticky folder is accepted). The engine key now includes the
+resolved compiler file, and a `CC` with arguments is identified (and its
+engine reused) instead of being keyed to the session. `test_ob_engine`
+and `test_ob_engine ("mkoctfile")` passed: 219 cases, 116 identical, 95
+refused, 8 alike, 0 random models refused; `test_ob_error_identifiers`
+passed. Still not run: the Linux suite with a compiler (now in the Linux
+CI job), the installed-package archive and macOS.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development
