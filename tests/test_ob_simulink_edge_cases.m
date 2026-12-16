@@ -22,12 +22,12 @@ function test_ob_simulink_edge_cases (file, strict)
   %    is found (ob_test_reference, so OB_REFERENCE_DIR applies).  Per case
   %    the class is 'N' (agree within 'stol', set from the measured gap
   %    rather than the analytic tolerance), 'E' (Simulink rejects the case
-  %    too, with the identifier 'sreject' and, where Simulink gives one, a
+  %    too, with exactly the identifier 'sreject' and, where Simulink gives one, a
   %    cause matching 'scause'), 'D' (a documented difference: the
   %    expectation names the doc entry, {file under doc/, phrase it
   %    contains}, or several such entries, and pins Simulink's recorded
   %    outcome, a value 'sy' at the times 'st' within 'stol', a rejection
-  %    matching 'sreject' (and 'scause'), or linmod matrices 'slinmod', so
+  %    with identifier 'sreject' (and 'scause'), or linmod matrices 'slinmod', so
   %    a change on either side fails; the measured gap is logged),
   %    'default' (default solver settings: Octave interpolated
   %    onto Simulink's tout, 1e-3 relative), 'exact' (Simulink-only case
@@ -458,14 +458,16 @@ endfunction
 
 function [ok, detail] = simulink_pin (x, s)
   % Simulink's recorded outcome of a documented difference against its pin
-  % (exact, with NaN, Inf and the sign of zero, unless stol is given).
+  % (exact, with NaN, Inf and the sign of zero, unless stol is given).  A
+  % rejection pin compares the identifier exactly; the cause is a pattern.
   ok = false;
   if (isnan (x.stol)), x.stol = 0; endif
   if (! isempty (x.sreject))
     if (s.ok)
       detail = 'Simulink runs the case (pinned: a rejection)';
-    elseif (isempty (regexp (s.identifier, x.sreject, 'once')) && isempty (regexp (s.error, x.sreject, 'once')))
-      detail = sprintf ('Simulink rejects with %s "%s", pinned /%s/', s.identifier, first_line (s.error), x.sreject);
+    elseif (! ischar (s.identifier) || ! strcmp (s.identifier, x.sreject))
+      detail = sprintf ('Simulink rejects with "%s" "%s", pinned identifier "%s"', ...
+                        num2str (s.identifier), first_line (s.error), x.sreject);
     elseif (! isempty (x.scause) && ! any (! cellfun (@isempty, regexp (causes_of (s), x.scause, 'once'))))
       detail = sprintf ('Simulink rejects with %s, causes {%s}, pinned cause /%s/', s.identifier, ...
                         strjoin (causes_of (s), ' | '), x.scause);
@@ -685,7 +687,8 @@ function x = expectations ()
   % (identical on both), and otherwise the largest power of ten not above
   % 100 times that gap (10 to 100 times it), unless the analytic tol or an
   % earlier pin is tighter; a change of 100 times the gap in either product
-  % then fails.  The drift check of the live workflow pins the Simulink side
+  % then fails.  Exception: grid_large_origin keeps its relative 1e-9,
+  % which allows about 1e-3 on its t column (about 1e6).  The drift check of the live workflow pins the Simulink side
   % exactly between runs.  Doc
   % entries of the documented differences ('D'):
   limits_doc = {'LIMITATIONS.md', 'Saturation, Dead Zone and Switch parameters'};

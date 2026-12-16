@@ -200,10 +200,12 @@ default-settings grid), output classes, warnings and their identifiers,
 and the rejections with their messages. These rows are logged under
 `test_ob_simulink_edge_cases:analytic`. It then compares each case with
 `simulink-edge-cases-reference.json` by its class: `N` (agree within a
-tolerance set from the gap measured on Windows and Linux Octave 11.3.0:
-0, which also compares the sign of zero, where that gap is 0, otherwise
-no looser than the power of ten at or above 100 times it), `E` (both
-reject, Simulink with its pinned error identifier and, where it records
+tolerance set from the gap measured on Windows and Linux Octave 11.3.0
+or tighter: 0, which also compares the sign of zero, where that gap is
+0, otherwise the largest power of ten not above 100 times it, 10 to 100
+times the gap, unless the analytic tolerance or an earlier pin is
+tighter; `grid_large_origin` keeps a relative 1e-9), `E` (both
+reject, Simulink with exactly its pinned error identifier and, where it records
 one, cause), `D` (a documented difference: each doc entry named, a file
 under `doc/` and a phrase in it, must exist, and Simulink's recorded
 outcome must equal its pin, a value within such a tolerance, a rejection
@@ -256,23 +258,28 @@ before the comparison (`max(−1, −0)` and `max(−0, −0)` still give −0),
 and `max` keeps the earlier input on ties where Simulink returns the later
 one (`min` returns the later one). `minmax_zeros_max` and
 `minmax_zeros_min` agree only because the −0 is erased, and
-`minmax_zeros_max_rev` stays a documented difference. Making all three
+`minmax_zeros_max_rev` stays a documented difference. The erased −0 also
+makes `min(+0, −0)` and `min(1, −0)` +0, where Simulink's later-input tie
+rule and the smaller value give −0; neither is recorded. Making all three
 agree needs both a sign-preserving expansion and the later-input tie rule
 for `max`; the expansion alone would flip `minmax_zeros_max`. Whether that
 is a 1.x bug fix is left to the maintainer.
 
 Pinned rejections and measured tolerances, 2026-12-16 (Octave 11.3.0 on
 the Windows desktop and in WSL, identical gaps). The 7 error-parity cases
-pin Simulink's error identifier and, where it records one, its cause, as
-recorded in run 49841911870 (unchanged from run 49829098467). Each
-comparison tolerance was set from the measured gap: 0, which also
-compares the sign of zero, for 13 agreeing cases and 4 documented-difference
-pins whose gap is 0 (among them `step_at_stop` and `ext_struct_matrix`,
-which agree exactly after the command API and model fixes), and elsewhere
-the largest power of ten not above 100 times the gap unless the analytic
-tolerance or an earlier pin is tighter (for example 1e-14 for the ode45
+pin exactly Simulink's error identifier and, where it records one, a
+pattern of its cause, as recorded in run 49841911870 (unchanged from run
+49829098467). The comparison tolerances were set from the measured gap
+or kept where already tighter: 0, which also compares the sign of zero,
+for 13 agreeing cases (among them `step_at_stop` and `ext_struct_matrix`,
+which agree exactly after the command API and model fixes) and 4
+documented-difference pins whose gap is 0, and elsewhere the largest
+power of ten not above 100 times the gap unless the analytic tolerance or
+an earlier pin is tighter (for example 1e-14 for the ode45
 zero-crossing cases, 1e-10 for `solver_ode45`, 1e-7 for `tol_loose` and
-`vdp_ode45`, 1e-10 for `linmod_switch_threshold`). Strict mode then failed
+`vdp_ode45`, 1e-10 for `linmod_switch_threshold`). `grid_large_origin`
+keeps its relative 1e-9, which allows about 1e-3 on its t column near
+1e6. Strict mode then failed
 on exactly the changed case, on both systems, for each of nine altered
 copies of the recorded file given through `OB_REFERENCE_DIR`:
 `loop_singular` with another identifier, `ext_untimed_struct` with

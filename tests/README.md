@@ -66,8 +66,8 @@ uses these files:
   checks every case against its expectation and, when
   `simulink-edge-cases-reference.json` is readable, against Simulink:
   strictly, since the file is recorded (N agreement within a tolerance set
-  from the measured gap, E error parity with Simulink's identifier and
-  cause pinned, or a D documented difference with Simulink's outcome
+  from the measured gap or tighter, E error parity with Simulink's exact
+  identifier and a cause pattern pinned, or a D documented difference with Simulink's outcome
   pinned; no case may stay pending), also for a file given through
   `OB_REFERENCE_DIR` (`test_ob_simulink_edge_cases (file, false)` compares
   provisionally).
