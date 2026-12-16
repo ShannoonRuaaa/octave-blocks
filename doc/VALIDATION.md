@@ -8,6 +8,32 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 1 — 2026-12-15
+
+Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on
+`perf/sl-15` (development, not a gate). `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 211 cases (benchmark models, core
+cases, examples, every saved fixture, the constant-libm probes and 25
+seeded random models), of which
+115 ran bit-identical to `accelerate = true` (`isequaln` and the same bit
+patterns in every result field but `solver_options.accelerate`, plus a
+warm repeat), 88 were refused with their recorded reason and 8 failed
+alike in both modes, with the same identifier and message (algebraic
+loops, Function arity, tolerance class, nonfinite signals and blow-ups
+under rk4 and ode45). The required models were among the
+identical ones: `oscillator_rk4`, `oscillator_ode45`, `linear10_rk4`,
+`ob_example`, `ob_oscillator` with Step blocks, Saturation, Dead Zone and
+Switch models, Step times that split integration intervals, builtin
+Functions (`sin`, `abs`, `min`, ... every unary and binary id) and
+virtual subsystems. Every opcode and function id was covered. The 15
+constant-libm probe patterns, run with the rule off, were also identical
+on this toolchain (informational; the rule stays). The validator rejected
+every targeted corruption, and each of 2000 random mutations was either
+rejected or (283) still a valid program that ran; the
+engine cache was reused by a second Octave process without a new compiler
+probe. Laptop timings are not conclusions. Not yet run: Linux, the
+installed-package archive and macOS.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development
