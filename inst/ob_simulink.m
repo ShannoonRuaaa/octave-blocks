@@ -282,7 +282,8 @@ function params = params_from_settings (params, config, options)
   % Accelerator runs the same accelerator, so it is not kept apart).  The
   % generated Octave loop (accelerate 'octave', 1.2.0) has no
   % SimulationMode: its results are the interpreter's, so it comes back as
-  % Normal mode.
+  % Normal mode.  The precompiled engine ('engine', 1.2.0) comes back as
+  % Accelerator mode, which runs the per-model accelerator ('auto').
   if (isfield (options, 'accelerate') && ! isequal (options.accelerate, false) ...
       && ! isequal (options.accelerate, 'octave'))
     params.SimulationMode = 'accelerator';

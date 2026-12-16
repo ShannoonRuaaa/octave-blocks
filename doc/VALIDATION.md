@@ -245,6 +245,192 @@ See [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds) and
 still differ. Several model validation and runtime errors still lack
 identifiers. The edge suite checks their messages.
 
+## Precompiled engine, Stage 2 increment D — 2026-12-16
+
+Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave
+11.3.0, GCC 15.2.0, on `perf/sl-16` (development, not a gate). The
+engine now runs user Functions (Function blocks without a C mapping;
+program `ext`, `ext_args` and `names`, opcode 17): Octave evaluates them
+through a port of the gateway's host (`ob_accel_serve`), on Octave's
+thread under the trap flag, with the output shapes of the interpreted
+initialization; programs without user Functions keep the worker thread.
+A Function that `translate_functions` would compile to C is refused
+(R11) for now, and R3 is retired. `ob_accelerate`'s front end moved
+verbatim into private files (`ob_accelerate_plan`,
+`ob_accelerate_translations`, `ob_accelerate_statics`,
+`ob_accelerate_shapes`) shared by both modes, and `ob_engine_build`
+builds the engine's program. `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 411 cases, 287 bit-identical to
+`accelerate = true` (the Mackey-Glass benchmarks, `ob_function_example`
+and 10 new user Function cases: scalar, matrix, two-input and 30x30
+Functions, in Transport Delay and Limited Integrator reset models, under
+rk4 and ode45), 103 refused with their recorded reason (the Mackey-Glass
+models with `translate_functions` now R11) and 30 failing alike in both
+modes, among them a failing Function (`OB_EXTERNAL_ERROR`) under both
+solvers, a Function that grows, turns complex or nonfinite later, and one
+that starts as single, each also with its exact message; opcodes 1 to 17
+were covered. A remembered program was rebuilt after an edit changed a
+Function's output shape, a user `tanh` shadowing the builtin changed the
+key, the calls of a logging Function were the same in both modes (inputs
+bit for bit, under rk4 and two ode45 settings), and a Function kept its
+matrix inputs intact. The thread probe gave identical bits for 17 C
+library functions on 110017 inputs on Octave's thread and on a worker
+thread, the same rounding mode (0) and MXCSR control bits (0x1F80), and
+exact odd and even symmetries, on all three machines. The validator
+rejected 38 targeted user Function corruptions and helper misuses with
+their own messages. The same counts held on the laptop, the desktop and
+Linux. On the desktop `test_ob_accelerate`,
+`test_ob_accelerate_translate`, `test_ob_error_identifiers`,
+`test_ob_docs` and `test_ob_help_text` passed, and the Linux accelerator
+stage passed (461 s).
+
+## Precompiled engine, Stage 2 increment C — 2026-12-16
+
+Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave
+11.3.0, GCC 15.2.0, on `perf/sl-16` (development, not a gate). The
+engine now runs Transport Delays (program `delays`, `delay_time` and
+`delay_shortest`, opcode 16) through a port of `ob_c_delay_lines`, with
+the per-model histories, capacities and size limit, and `ob_accelerate`
+reruns an engine run that overflows a history with doubled capacities
+(`retries` honoured, only the program rebuilt). `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 396 cases (27 new Transport Delay
+cases, the dde and Mackey-Glass benchmarks also with
+`translate_functions`, 4 Transport Delay seed probes, 50 seeded random
+models in two streams, the second now with random Transport Delays), 272
+bit-identical to `accelerate = true` with equal `delay_capacity` and
+`capacity_retries` (`dde_rk4` and `dde_ode45` now accepted; delayed-jump
+feedback enlarged once, an `ode45` model with more accepted points than
+its first capacity five times), 108 refused with their recorded reason
+and 16 failing alike in both modes (new: `OB_DELAY_SEGMENTS`, a delayed
+blowup under both solvers, and histories over the size limit at the
+first build); opcodes 1 to 16 were covered. The capacity checks failed
+alike in both modes with `retries` 0 (delayed jumps, and `ode45`
+accepted points) and when the export size limit was reached while
+enlarging, and a warm call reused the enlarged program without a rerun.
+With the constant-libm rule off, `sin`, `cos` and `exp` of a Transport
+Delay's initial output alone were identical to `accelerate = true` (the
+output stays refused as path-constant). The validator rejected 39
+targeted delay-table and delay-record corruptions with their own
+messages, and programs with every history capacity cut to 2, 3 or 5 ran
+(or reported `OB_DELAY_OVERFLOW`) without harm. The same counts held on
+the laptop, the desktop and Linux. On the desktop `test_ob_accelerate`,
+`test_ob_accelerate_translate`, `test_ob_error_identifiers`,
+`test_ob_docs` and `test_ob_help_text` passed, and the Linux accelerator
+stage passed (418 s).
+
+## Precompiled engine, Stage 2 increment B — 2026-12-16
+
+Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave
+11.3.0, GCC 15.2.0, on `perf/sl-16` (development, not a gate). The
+engine now reads root input tables (External Input blocks: `zoh`,
+`linear`, `zero_after`, `repeat_step`, matrix and multi-port tables)
+through a verbatim port of the static-table branch of `ob_c_input_lines`,
+with input-knot splits of continuous intervals. `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed on all three: 361 cases (23 new
+Stage-2 input cases, 13 input seed probes, 50 seeded random models in
+two streams, the second now with random input tables), 243 bit-identical
+to `accelerate = true`, 106 refused with their recorded reason and 12
+failing alike in both modes (new: an `OB_INPUT_ERROR` repeat tick beyond
+2^53); opcodes 1 to 15 were covered. `ob_input_example` and the
+`external_input`, `from_workspace_sampled` and `input_signal` fixtures are
+now accepted. With the constant-libm rule off, `sin`, `cos` and `exp` of
+a one-knot, a three-knot and a `zero_after` input alone were identical to
+`accelerate = true` (the inputs stay refused as path-constant; spec E1
+measured the CRT value there too). The validator rejected 32 targeted
+input-table corruptions with their own messages. On the desktop
+`test_ob_accelerate`, `test_ob_accelerate_translate`,
+`test_ob_error_identifiers`, `test_ob_docs` and `test_ob_help_text`
+passed, and the Linux accelerator stage passed (404 s).
+
+## Precompiled engine, Stage 2 increment A — 2026-12-16
+
+Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on
+`perf/sl-16` (development, not a gate). Program format 2 adds clocks,
+inherited discrete states, holds and resets; the engine now runs Unit
+Delay, Discrete Integrator, Rate Transition (explicit, inherited and
+major-step holds) and Limited Integrator (every reset mode) models.
+`test_ob_engine` and `test_ob_engine ("mkoctfile")` passed: 325 cases
+(including 43 Stage-2 cases and 50 seeded random models in two streams),
+209 bit-identical to `accelerate = true` (with matching
+`external_functions`, `translated_functions`, `delay_capacity` and
+`capacity_retries`), 105 refused with their recorded reason and 11
+failing alike in both modes; every opcode (1 to 14) and function id was
+covered. The multirate, `command_api_backlash`, `command_api_discrete`
+and `moving_average` fixtures are now accepted. With the constant-libm
+rule off, `sin`, `cos` and `exp` of an inherited Unit Delay or Discrete
+Integrator alone differed from `accelerate = true` in 2 of 30 values
+(evidence that state-like outputs need the rule); the other seed probes
+were identical, and every `seed + t` variant is accepted and identical.
+The validator rejected every one of 79 targeted Stage-2 corruptions with
+its own message. Laptop timings are not conclusions.
+
+## Precompiled engine, Stage 1 — 2026-12-15
+
+Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on
+`perf/sl-15` (development, not a gate). `test_ob_engine` and
+`test_ob_engine ("mkoctfile")` passed: 211 cases (benchmark models, core
+cases, examples, every saved fixture, the constant-libm probes and 25
+seeded random models), of which
+115 ran bit-identical to `accelerate = true` (`isequaln` and the same bit
+patterns in every result field but `solver_options.accelerate`, plus a
+warm repeat), 88 were refused with their recorded reason and 8 failed
+alike in both modes, with the same identifier and message (algebraic
+loops, Function arity, tolerance class, nonfinite signals and blow-ups
+under rk4 and ode45). The required models were among the
+identical ones: `oscillator_rk4`, `oscillator_ode45`, `linear10_rk4`,
+`ob_example`, `ob_oscillator` with Step blocks, Saturation, Dead Zone and
+Switch models, Step times that split integration intervals, builtin
+Functions (`sin`, `abs`, `min`, ... every unary and binary id) and
+virtual subsystems. Every opcode and function id was covered. The 15
+constant-libm probe patterns, run with the rule off, were also identical
+on this toolchain (informational; the rule stays). The validator rejected
+every targeted corruption, and each of 2000 random mutations was either
+rejected or (283) still a valid program that ran; the
+engine cache was reused by a second Octave process without a new compiler
+probe. Laptop timings are not conclusions. Not yet run: Linux, the
+installed-package archive and macOS.
+
+Second run, same day and machine, after the engine was bound with
+`autoload` instead of `addpath` (which rescanned the whole path, about
+0.15 s of a new session's first engine call) and the suite gained exact
+refusal messages, the `save_system` round trip and more validator
+corruptions (BINARY input modes and function ids, UNARY id 0, a
+destination on its own source, REDUCE kinds, SWITCH control -1, on five
+corpus programs): both runs passed again with the same counts (115
+identical, 88 refused, 8 alike; 15 probes identical). In a second Octave
+process the engine lookup took 0.079-0.088 s on the first call (parsing
+included; 0.27-0.35 s with `addpath`) and 0.019-0.026 s once parsed, and
+the path was left unchanged. `test_ob_error_identifiers`,
+`test_ob_help_text`, `test_ob_docs` and `test_ob_package_layout` passed.
+
+Third run, same day and machine, after review. A three-block model
+`x' = sin (x)`, `x(0) = 0.45096773443085603`, was accepted but differed
+from `accelerate = true` in the last bit at `t = 0` under rk4 and ode45:
+in small models GCC inlines the evaluation into `ob_model_init_inputs`,
+where the state is the literal initial condition, and folds `sin`. The
+constant-libm rule now treats Integrator outputs as constant on some path,
+so a C library call on a state alone is refused (`sin (x + t)` is still
+accepted); the corpus models that called one on a state alone
+(`functions_*`, `arrays_rk4`, the random models' feedback) now route
+through time, `sin_state` is refused, and new probes feed sin, cos, atan,
+tanh and exp directly from an Integrator at initial conditions where the
+folded and the run-time value differ under MinGW-w64 gcc 15.2 (found by a
+literal-versus-volatile C probe). With the rule off those six probes
+differ from `accelerate = true` in 2 of 15 values; with it on they are
+refused, and their `x + t` variants are identical, which the probe step
+now asserts for every accepted probe. Outside Windows the engine is used
+only in a cache private to the user (checked in WSL 2 Ubuntu, Octave
+11.1.0 without mkoctfile: a shared 777 cache, a private folder under one,
+a symbolic link to it and a planted engine file writable by others are
+refused with `octave_blocks:accelerate_unavailable`; a private folder
+under a sticky folder is accepted). The engine key now includes the
+resolved compiler file, and a `CC` with arguments is identified (and its
+engine reused) instead of being keyed to the session. `test_ob_engine`
+and `test_ob_engine ("mkoctfile")` passed: 219 cases, 116 identical, 95
+refused, 8 alike, 0 random models refused; `test_ob_error_identifiers`
+passed. Still not run: the Linux suite with a compiler (now in the Linux
+CI job), the installed-package archive and macOS.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development

@@ -63,7 +63,8 @@ jobs:
 
   linux-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The full engine corpus also compiles the corresponding C models.
+    timeout-minutes: 75
     container:
       # Official Octave image, pinned to the declared dependency and image digest.
       image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
@@ -101,8 +102,9 @@ jobs:
         run: |
           set -euo pipefail
           # The Linux accelerator passes the smoke test, so the accelerated cases
-          # run too (OB_SKIP_ACCELERATOR is not set).
-          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate();" 2>&1 | tee /tmp/ob-ci/suites.log
+          # run too (OB_SKIP_ACCELERATOR is not set), and test_ob_engine exercises
+          # the engine's POSIX paths (worker thread, -pthread, private cache).
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

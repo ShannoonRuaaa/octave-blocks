@@ -50,7 +50,7 @@ $definitions = @(
     @{Name='reference-extended'; Code='test_ob_simulink_extended();'},
     @{Name='reference-benchmarks'; Code='test_ob_simulink_benchmarks("",false,true);'},
     @{Name='reference-edge'; Code='test_ob_simulink_edge_cases();'},
-    @{Name='accelerator'; Code='test_ob_run_logged(); test_ob_csv_runner(); test_ob_accelerate(); test_ob_accelerate_translate(); test_ob_octave_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s");'},
+    @{Name='accelerator'; Code='test_ob_run_logged(); test_ob_csv_runner(); test_ob_accelerate(); test_ob_accelerate_translate(); test_ob_octave_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s"); test_ob_engine(); test_ob_engine("mkoctfile");'},
     @{Name='c-codegen'; Script='Test-Codegen.ps1'},
     @{Name='c-combined'; Script='Test-CombinedCodegen.ps1'},
     @{Name='c-input'; Script='Test-CInputLookup.ps1'},

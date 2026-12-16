@@ -434,7 +434,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `accelerate = 'octave'` (1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
   loads as `normal` mode, since the generated Octave loop has no
   `SimulationMode`, so `save_system` writes it back with
-  `accelerate = false`. Commands
+  `accelerate = false`. A file saved with `accelerate = 'engine'` (1.2.0)
+  loads as `accelerator` mode, like every other accelerated setting: the
+  command API runs it with the per-model accelerator (`accelerate = 'auto'`)
+  and `save_system` writes it back that way. Commands
   return paths rather than numeric handles. The files keep each
   conditional subsystem's execution settings but not its Enable, Trigger
   and Reset blocks. `load_system` rebuilds those blocks from the settings,

@@ -14,10 +14,10 @@ command API's `save_system`.
 
 Options include `solver` (`rk4`, `ode45`, `ode15s`), `reltol`, `abstol`,
 `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, and
-from 1.2.0 `'octave'`) and, from 1.2.0, `translate_functions`, which the
+from 1.2.0 `'octave'` and `'engine'`) and, from 1.2.0, `translate_functions`, which the
 normalized options hold, and `ob_save_model` writes, only when it is true
 (files saved with the default load in 1.0 and 1.1; a file that holds it, or
-`accelerate = 'octave'`, needs 1.2.0 or later).
+`accelerate = 'octave'` or `'engine'`, needs 1.2.0 or later).
 The schema marker is independent of the package version. 1.0.0 writes
 marker 1, and a model saved by any 1.x release loads in every later 1.x
 release ([RELEASING.md](RELEASING.md#version-numbers)).

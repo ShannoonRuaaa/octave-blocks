@@ -39,6 +39,53 @@ Markdown links resolve, and that `doc/README.md` links every `doc/*.md` file.
 names, matching filenames and declarations, reachable help, and agreement
 between `inst/`, its examples and opt-in wrappers, `INDEX` and `Contents.m`.
 
+`test_ob_engine` (in the `accelerator` stage, run twice: with recorded
+direct builds and with `"mkoctfile"`) checks `accelerate = 'engine'`
+against `accelerate = true` on the case corpus of `ob_engine_cases`
+(core cases, the Stage-2 clock, discrete, Limited Integrator, root
+input and Transport Delay cases (including `OB_INPUT_ERROR`,
+`OB_DELAY_SEGMENTS` and history size-limit parity cases), user Functions
+(scalar, matrix and two-input, in Transport Delay and Limited Integrator
+reset models, and the parity of a failing, growing, complex, nonfinite or
+single Function; the functions are written to a temporary folder on the
+path), translated Functions (`translate_functions = true`: every VM op and
+C call, dense grids through the power, rounding and tie cases, NaN
+fallbacks to Octave, in delay and reset models), benchmark models (the dde
+and mackey models also translated), examples, every saved fixture, the
+constant-libm, translated-power and fold probes and seeded random models): every accepted case must be
+bit-identical, every refused case must give the recorded reason, and both
+modes must fail alike where they fail. Hand-built refusals must give
+their exact message, and so must user Function failures; a remembered
+program must be rebuilt after a Function's output shape changes, a
+shadowed builtin must change the key, the calls to a logging Function
+must be the same in both modes (inputs bit for bit), and a Function may
+keep its inputs. Doctored translations must be refused (R11) with their
+exact text; a fold row the C library does not match must stop the engine
+before it runs (status 11) and read as R13; translated Functions that fall
+back to Octave must be called as often in both modes (profiler counts). The thread probe (the engine's `'probe'` entry) requires
+the C library on Octave's thread and on a worker thread created as the
+gateway's to give the same bits for 17 functions on more than 1e5 inputs,
+with the same rounding mode and MXCSR control bits, and the odd and even
+symmetries of those functions to hold. It also checks the engine cache and compiler record
+(including a second Octave process, which must reuse the engine and the
+record and whose path must stay unchanged; its engine lookup times are
+reported, and asserted (under 0.05 s once its functions are parsed) only
+with `OB_ENGINE_TIMING_GATE=1`; so are the first engine calls of the dde
+and translated mackey benchmarks in that process (after its lookups),
+against twice Simulink's Normal-mode medians, and the warm engine calls of the eight
+dde and mackey benchmarks, against 1.25 times `accelerate = true`'s),
+Transport Delay capacity reruns against `accelerate = true` (`retries` 0,
+the default, a warm call with the enlarged program, an `ode45`
+accepted-point overflow, and the export size limit reached while
+enlarging), the program validator, op coverage, and the digests of the emitter
+sections the engine ports (`check_drift`: when one changes, re-port it and
+record the new digest). A fixture added under `fixtures/models/` needs a
+verdict in `ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the
+number of random models of each stream (Stage-1 blocks, and Stage-2 blocks
+with random rates, bounds, resets, root input tables and Transport
+Delays) and `OB_ENGINE_VALIDATOR_COUNT`
+(default 2000) the number of random program mutations.
+
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
 skip the accelerated comparisons in `test_ob_routing_builders`,
 `test_ob_discrete_blocks`, `test_ob_external_inputs` and
