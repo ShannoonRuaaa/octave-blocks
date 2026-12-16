@@ -60,7 +60,8 @@ modes must fail alike where they fail. Hand-built refusals must give
 their exact message, and so must user Function failures; a remembered
 program must be rebuilt after a Function's output shape changes, a
 shadowed builtin must change the key, the calls to a logging Function
-must be the same in both modes (inputs bit for bit), and a Function may
+must be the same in both modes (inputs bit for bit; Integrator, Transport
+Delay and Limited Integrator reset feedback, rk4 and ode45), and a Function may
 keep its inputs. Doctored translations must be refused (R11) with their
 exact text; a fold row the C library does not match must stop the engine
 before it runs (status 11) and read as R13; translated Functions that fall

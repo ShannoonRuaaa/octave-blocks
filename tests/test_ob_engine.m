@@ -731,20 +731,46 @@ function tally = check_functions (tally)
     confirm_recursive_rmdir (confirm);
   end_unwind_protect
   % The same calls in the same order with the same inputs (bit for bit):
-  % the interpreted initialization, then every evaluation of the run.
+  % the interpreted initialization, then every evaluation of the run
+  % (Integrator feedback; Transport Delay feedback, whose intervals and
+  % segments evaluate the model; Limited Integrator resets, whose probe
+  % evaluations call the Functions before each committed evaluation).
+  ode45 = struct ('solver', 'ode45');
   logged.blocks = [B('Integrator', 1.5, 'x') B('Function', [], 'ob_test_engine_log') ...
                    B('Gain', -0.5, 'Decay') B('Sum', [], 'Sum') B('Scope', [], 'Scope')];
   logged.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 4 2; 4 1 1 1; 1 1 5 1];
-  for options = {rk4, struct('solver', 'ode45'), struct('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-12)}
+  delayed.blocks = [B('Integrator', 1.5, 'x') B('Transport Delay', [0.7 1.5], 'z') ...
+                    B('Function', [], 'ob_test_engine_log') B('Gain', -0.5, 'Decay') B('Sum', [], 'Sum') ...
+                    B('Scope', [], 'Scope')];
+  delayed.edges = [1 1 2 1; 2 1 3 1; 1 1 4 1; 3 1 5 1; 4 1 5 2; 5 1 1 1; 1 1 6 1];
+  runs = {{logged, rk4}, {logged, ode45}, ...
+          {logged, struct('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-12)}, ...
+          {delayed, rk4}, {delayed, ode45}};
+  for mode = {{'either', rk4}, {'either', ode45}, {'level', rk4}, {'level', ode45}, {'rising', rk4}, ...
+              {'level hold', ode45}}
+    % x' = log (x), reset by log (sin (3 t)), both logged.
+    reset.blocks = [B('Limited Integrator', struct ('initial', 0.25, 'lower', -0.5, 'upper', 0.9, ...
+                                                    'reset', mode{1}{1}), 'x') ...
+                    B('Function', [], 'ob_test_engine_log') B('Time', [], 't') B('Gain', 3, '3t') ...
+                    B('Function', [], 'sin') B('Function', [], 'ob_test_engine_log') B('Scope', [], 'Scope')];
+    reset.edges = [1 1 2 1; 2 1 1 1; 3 1 4 1; 4 1 5 1; 5 1 6 1; 6 1 1 2; 1 1 7 1];
+    runs{end+1} = {reset, mode{1}{2}, mode{1}{1}};
+  endfor
+  for run = runs
     calls = cell (1, 2);
     modes = {true, 'engine'};
+    results = cell (1, 2);
     for m = 1:2
       clear ob_accelerate ob_test_engine_log;   % no remembered program, no calls logged
-      ob_accelerate (logged, 0:0.5:6, setfield (options{1}, 'accelerate', modes{m}));
+      results{m} = ob_accelerate (run{1}{1}, 0:0.5:6, setfield (run{1}{2}, 'accelerate', modes{m}));
       calls{m} = ob_test_engine_log ();
     endfor
+    label = sprintf ('%s, %d blocks', run{1}{2}.solver, numel (run{1}{1}.blocks));
+    if (numel (run{1}) > 2), label = [label ', reset ' run{1}{3}]; endif
     assert (numel (calls{1}) > 20 && isequal (typecast (calls{1}, 'uint64'), typecast (calls{2}, 'uint64')), ...
-            'call sequences differ (%s): %d and %d calls', options{1}.solver, numel (calls{1}), numel (calls{2}));
+            'call sequences differ (%s): %d and %d calls', label, numel (calls{1}), numel (calls{2}));
+    [ok, detail] = ob_engine_compare (results{:});
+    assert (ok, 'logged run (%s): %s', label, detail);
   endfor
   % A Function that keeps its matrix inputs (in a persistent) keeps their
   % values: the host passes it copies Octave owns.  The kept matrix changes
