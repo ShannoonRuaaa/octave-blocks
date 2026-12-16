@@ -253,7 +253,8 @@ reproduced on a Windows desktop (Octave 11.3.0):
   cases expected agreement, and `grid_start_eq_stop` a rejection by both.
   All twelve are documented differences now. Of the 61 pending cases, 12 agree
   (among them `zc_switch_ode4`, where Simulink's ode4 adds the same h/6 at
-  the switch instant, and the signed-zero MinMax `max` and `min` cases), 3
+  the switch instant, and the signed-zero MinMax `max` and `min` cases,
+  which agree only because MinMax's scalar expansion turns −0 into +0), 3
   are rejected by both, `ext_timeseries` is compared as a Simulink-only
   exact case and 45 are documented differences.
 - The documented differences are listed in
@@ -274,6 +275,13 @@ reproduced on a Windows desktop (Octave 11.3.0):
 - The four Fcn `round(u)` cases test Octave Blocks only: Simulink's Fcn
   block rejects `round` (`Simulink:blocks:FcnBlkSyntaxErr`); the Rounding
   Function block records Simulink's round(2.5) = 3.
+- MinMax: the scalar expansion adds +0 to every input, so MinMax never
+  outputs −0, and `max` keeps the earlier input on ties where Simulink
+  returns the later one. `minmax_zeros_max_rev` is a documented
+  difference; making the three signed-zero cases agree needs both a
+  sign-preserving expansion and the later-input tie rule for `max`
+  (`min` has it already). Whether that is a 1.x bug fix is left to the
+  maintainer.
 - 28 of the 36 Octave Blocks rejections still carry no error identifier:
   they come from the model validator and the run-time input checks
   (`ob_validate_model`, `ob_validate_config`, `ob_run`,
