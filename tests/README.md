@@ -80,7 +80,7 @@ and mkoctfile on PATH, without `ob_setup` or an existing loaded package:
 
 ```octave
 addpath ('tests');
-report = smoke_release ('/absolute/path/octave-blocks-1.0.0.tar.gz');
+report = smoke_release ('/absolute/path/octave-blocks-1.1.0.tar.gz');
 ```
 
 It isolates the package prefix and both package registries, compares RK4

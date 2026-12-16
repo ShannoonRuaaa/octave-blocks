@@ -263,6 +263,26 @@ function test_ob_accelerate ()
     end_unwind_protect
     cases += 2;
 
+    % A Function that keeps its matrix inputs (here in a persistent) keeps
+    % their values after each call: the gateway passes it copies Octave
+    % owns, not the buffers it frees afterwards.
+    B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+    % The kept matrix changes every call (the Gain of the time), so a buffer
+    % freed and reused by a later call cannot pass for the value kept.
+    kept.blocks = [B('Time', [], 'T') B('Gain', [1 -2; 3 pi], 'G') ...
+                   B('Function', [], 'ob_test_accel_keep') B('Scope', [], 'S')];
+    kept.edges = [1 1 2 1; 1 1 3 1; 2 1 3 2; 3 1 4 1];
+    ob_test_accel_keep ();
+    ob_accelerate (kept, 0:0.25:1);
+    for k = 1:16, scrap = ones (2, 3) * k; endfor
+    held = ob_test_accel_keep ();
+    [~, info] = ob_accelerate (kept, 0:0.25:1);
+    assert (isequal (info.external_functions, {'ob_test_accel_keep'}));
+    held = [held ob_test_accel_keep()];
+    assert (numel (held) >= 5);
+    assert (all (cellfun (@(v) isequal (typecast (v{2}(:), 'uint64'), typecast (v{1} * [1; 3; -2; pi], 'uint64')), held)));
+    cases += 1;
+
     % ode45 settings of another class than double: ob_run then uses Octave's
     % ode45 in that class, which the C port does not reproduce.
     single_tolerance = struct ('solver', 'ode45', 'reltol', single (1e-5));
@@ -387,10 +407,12 @@ function write_functions (folder)
     'ob_test_accel_grow', 'if (u > 0.5), y = [u u]; else y = u; endif', ...
     'ob_test_accel_complex', 'y = sqrt (0.5 - u);', ...
     'ob_test_accel_single', 'y = single (u);', ...
-    'ob_test_accel_nan', 'y = u; if (u > 0.5), y = NaN; endif');
+    'ob_test_accel_nan', 'y = u; if (u > 0.5), y = NaN; endif', ...
+    'ob_test_accel_keep', ['persistent kept' char(10) '  if (nargin == 0), y = kept; kept = {}; return; endif' ...
+                           char(10) '  kept{end+1} = {a, b};' char(10) '  y = a .* b;']);
   for name = fieldnames (files)'
     inputs = 'u';
-    if (strcmp (name{1}, 'ob_test_accel_affine')), inputs = 'a, b'; endif
+    if (any (strcmp (name{1}, {'ob_test_accel_affine', 'ob_test_accel_keep'}))), inputs = 'a, b'; endif
     write_function (folder, name{1}, files.(name{1}), 'y', inputs);
   endfor
   rehash ();

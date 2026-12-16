@@ -276,8 +276,10 @@ be a real double matrix. Only Octave's main thread may evaluate Octave code,
 so a model whose estimated stack need is at most 256 KB runs on the main
 thread (a thread handshake per call cost several times the call itself);
 larger models keep the simulation thread, which posts each call and waits.
-The call goes straight to the function with `mexCallMATLAB` under the trap
-flag; a failed call is repeated through `private/ob_accelerate_call.m`
+Octave lends a non-scalar `mexCallMATLAB` argument's buffer to the function,
+so each non-scalar input is first copied into an array Octave owns (through
+the same helper); a function may keep its inputs. The call goes straight to
+the function with `mexCallMATLAB` under the trap flag; a failed call is repeated through `private/ob_accelerate_call.m`
 (`feval` by name from the same folder as `ob_runtime_eval`), which returns
 the error message. The result must be a real double matrix of the compiled
 shape. An error inside the function fails the run with that message
@@ -874,3 +876,12 @@ progress, or a tick counter would lose integer precision. Sample periods are
 compiled constants. This is deterministic, single-thread numerical scheduling;
 multitasking data-integrity buffers, hardware scheduling, and the full Simulink
 Rate Transition latency policies are not yet generated.
+
+An unprotected continuous Rate Transition refreshes its direct continuous
+consumers at major steps ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
+The C step loop bounds each scheduled interval at `maxstep` from its start,
+as `ob_run` does; splits at Step times, input knots and Switch, Saturation or
+Dead Zone crossings do not move that bound. With continuous subsystem controls
+and `zero_crossings`, `ob_run` also refreshes the hold wherever a control stops
+the solver; C export refuses such a model with `ob_codegen:Unsupported`, and
+`ob_accelerate` reports it as unsupported.

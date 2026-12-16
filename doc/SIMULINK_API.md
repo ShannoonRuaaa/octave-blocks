@@ -34,8 +34,8 @@ can be called directly instead without enabling them.
 | Command | Behavior |
 | --- | --- |
 | `new_system(name)`, `bdIsLoaded(name)` | Create or query a system in the session registry. |
-| `load_system(file)`, `save_system(name[, file])` | Read/write Octave Blocks `.mat` models with their run settings (times, solver, tolerances). `.slx`/`.mdl` are rejected. `save_system` clears the dirty flag. |
-| `open_system(name)` | Open the system in the Octave Blocks editor. |
+| `load_system(file)`, `save_system(name[, file])` | Read/write Octave Blocks `.mat` models with their run settings (times, solver, tolerances; `MaxStep` `auto` stays `auto`) and `OctaveMultiportDiagnostics` `on`. `.slx`/`.mdl` are rejected. `save_system` clears the dirty flag. Like Simulink, it saves a model that is still being wired: an `InitialOutput` naming an undefined variable, or a Rate Transition `OctaveInputSampleTime` `auto` whose input rate cannot be inferred yet, does not stop it. |
+| `open_system(name)` | Open the system in the Octave Blocks editor. Like `save_system`, it opens a model that is still being wired; `sim` reports what is missing. |
 | `close_system(name[, save])`, `bdclose(name)`, `bdclose('all')` | Unload systems. Like Simulink, `close_system(name)` errors on a modified (dirty) system; `close_system(name, 0)` discards the changes, `close_system(name, 1)` saves them first (to the system's file, or `name.mat`), and `close_system(name, file)` saves to `file`. `bdclose` always discards. `close_system('sys/Block')` closes only that block's window, so the system stays loaded. |
 | `add_block(source, dest, 'Param', value, ...)` | Add a library block (exact paths below) or copy a block from a loaded system. `'MakeNameUnique','on'` is supported. |
 | `delete_block(path)` | Remove a block and its lines. Deleting an In1/Out1 renumbers the remaining ports and the parent's wires, as Simulink does. |
@@ -229,12 +229,14 @@ data. Checked by `test_ob_external_inputs`.
 | --- | --- |
 | `StartTime`, `StopTime` | Simulation interval. |
 | `Solver` | `ode4`/`FixedStepAuto` → RK4; `ode45`/`VariableStepAuto` → ode45; `ode15s` → ode15s. `ode23` and `ode113` run on ode45, `ode23s`, `ode23t` and `ode23tb` on ode15s, as the nearest available solvers. Other Simulink solvers are rejected. |
-| `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
-| `RelTol`, `AbsTol`, `MaxStep` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
+| `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. A Rate Transition in a transfer mode counts its `OutPortSampleTime`, also when the deterministic slow-to-fast builder holds only its slower input rate (since 1.1.0; 1.0.0 left that output rate out). The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
+| `RelTol`, `AbsTol` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
+| `MaxStep` | Largest adaptive step. `auto` (the default) leaves `ode45` and `ode15s` unbounded, except in a model where an Integrity-off Rate Transition with a continuous input feeds an Integrator, a Limited Integrator's data port or continuous Gain/Sum/Product in the root diagram or a virtual subsystem: there `sim` uses (stop − start)/50, following Simulink (since 1.1.0; see [MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). `save_system` keeps `auto`, so the bound follows `StopTime`. |
 | `ZeroCrossControl` | `EnableAll` turns on event localization; `UseLocalSettings` (the default) and `DisableAll` run without it. |
 | `SaveFormat` | `Array` (default), `Structure`, `StructureWithTime` or `Dataset` for `yout` (and, with `Dataset`, `logsout`). Simulink defaults to `Dataset`; the Octave Blocks default stays `Array`, as in 0.2. |
 | `ReturnWorkspaceOutputs` | `on` (default) or `off`, which enables the legacy `[t, x, y] = sim(...)` outputs. |
 | `LoadExternalInput`, `ExternalInput` | `off` (default) or `on`; with `on`, `sim` evaluates `ExternalInput` (default `[t, u]`) in the base workspace and feeds the root In1 ports (see [External input data](#external-input-data)). Also `sim` name/value options. |
+| `OctaveMultiportDiagnostics` | Octave Blocks extension (1.1.0): `off` (default) or `on`, case-insensitive and stored in lower case. With `on`, `sim` applies each Multiport Switch's `DiagnosticForDefault` after the run (see [Differences from Simulink](#differences-from-simulink)); with `off` the default port is routed silently, as in 1.0.0. Any other value raises `ob_simulink:InvalidParameter` ("OctaveMultiportDiagnostics must be on or off") from `set_param` and `sim`. Also a `sim` name/value option, which applies to that run only. `save_system` stores `on` (in the model field `simulink_params`) and `load_system` restores it; files without it, including every 1.0 file, load as `off`. 2.0 is planned to make `on` the default ([ROADMAP.md](ROADMAP.md#after-10)). |
 | `SimulationMode` | `normal` (default) interprets the model. `accelerator` and `rapid-accelerator` run it as compiled C through `ob_accelerate` (`ob_run` option `accelerate`; see [CODEGEN.md](CODEGEN.md)); a model outside the accelerator's subset, or a missing compiler, runs interpreted instead and `SimulationMetadata.ExecutionInfo.WarningDiagnostics` says why. Values are case-insensitive and stored in lower case, as in Simulink. Also a `sim` name/value option. |
 
 ## Library blocks
@@ -277,7 +279,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
 | `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
 | `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2), `InitialCondition` (0.0), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
-| `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension) | Native hold by default; with explicit input/output rates, `ob_rate_transition` modes |
+| `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension: −1, a numeric input rate, or `auto`) | Native hold by default. A numeric input rate, or `auto` (1.1.0; inferred from the driving block's clock, see [MULTIRATE.md](MULTIRATE.md#rate-transition)), with a positive `OutPortSampleTime` selects the `ob_rate_transition` modes |
 | `Discontinuities/Saturation`, `Commonly Used Blocks/Saturation`; `Discontinuities/Dead Zone` | Saturate; DeadZone | `UpperLimit`/`LowerLimit`; `LowerValue`/`UpperValue` | Native blocks |
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
@@ -301,7 +303,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discontinuities/Coulomb & Viscous Friction` | SubSystem, MaskType `Coulombic and Viscous Friction` | `offset` (`[1 3 2 0]`), `gain` (1) | `ob_coulomb_viscous_friction` |
 | `Logic and Bit Operations/Relational Operator`, `Commonly Used Blocks/Relational Operator` | RelationalOperator | `Operator` (`<=`; also `==`, `~=`, `<`, `>=`, `>`), `SampleTime` (−1) | `ob_relational_operator` (double 0/1 output) |
 | `Logic and Bit Operations/Logical Operator`, `Commonly Used Blocks/Logical Operator` | Logic | `Operator` (`AND`; also `OR`, `NAND`, `NOR`, `XOR`, `NXOR`, `NOT`), `Inputs` (2; ignored for `NOT`, which has one port as in Simulink), `SampleTime` (−1) | `ob_logical_operator` (double 0/1 output) |
-| `Signal Routing/Multiport Switch` | MultiPortSwitch | `Inputs` (3), `DataPortOrder` (`One-based contiguous`; also `Zero-based contiguous`), `DataPortForDefault` (`Last data port`; also `Additional data port`), `DiagnosticForDefault` (`Error`; accepted, always behaves as `None`), `SampleTime` (−1) | `ob_multiport_switch` (control truncated toward zero, as Simulink does) |
+| `Signal Routing/Multiport Switch` | MultiPortSwitch | `Inputs` (3), `DataPortOrder` (`One-based contiguous`; also `Zero-based contiguous` or `Specify indices`), `DataPortIndices` (`{1,2,3}`; used with `Specify indices`, one group per data port), `DataPortForDefault` (`Last data port`; also `Additional data port`), `DiagnosticForDefault` (`Error`; also `Warning` or `None`; applied only when the model's `OctaveMultiportDiagnostics` is `on`), `SampleTime` (−1) | `ob_multiport_switch` (control truncated toward zero, as Simulink does); with `Specify indices` the number of data ports is the number of groups in `DataPortIndices` |
 | `Sources/Pulse Generator` | DiscretePulseGenerator | `PulseType` (`Time based`; also `Sample based`), `TimeSource` (`Use simulation time` only), `Amplitude` (1), `Period` (10), `PulseWidth` (5, percent; samples when sample based), `PhaseDelay` (0), `SampleTime` (1, used when sample based) | `ob_pulse_generator`; a sample-based pulse is the time-based pulse with edges at `Period*SampleTime`, `PulseWidth*SampleTime` and `PhaseDelay*SampleTime`, sampled and held at `[SampleTime 0]` by a native Rate Transition, so it has Simulink's discrete rate for `FixedStep` `auto` and for inherited blocks downstream; `PulseWidth` is 1 to `Period` samples (`Period` holds `Amplitude`), as in Simulink |
 | `Sources/Chirp Signal` | SubSystem, MaskType `chirp` | `f1` (0.1), `T` (100), `f2` (1) | `ob_chirp` |
 | `Signal Routing/Mux`, `Commonly Used Blocks/Mux`; `Signal Routing/Demux`, `Commonly Used Blocks/Demux` | Mux; Demux | `Inputs` (2) / `Outputs` (2): a count of scalar signals or a vector of widths; `DisplayOption` (`bar`, cosmetic) | `ob_mux`, `ob_demux` (column vectors; widths must be declared because signal widths are not propagated). A count takes scalars. When a signal does not have the declared shape, `sim` stops with an `ob_simulink:MuxWidth` or `ob_simulink:DemuxWidth` error naming the block (Simulink would infer the width). It also adds the same hint to dimension errors raised in models with Mux or Demux blocks |
@@ -360,6 +362,9 @@ and checked by `test_ob_simulink_api_reference`.
 Models saved by earlier versions keep loading with unchanged behaviour:
 their Step `Before`/`After`, Ramp `Slope`/`Start` and Rate Limiter
 `SampleTime` parameters are renamed, and their Gains keep `Matrix(K*u)`.
+Multiport Switches saved by 1.0.0 gain `DataPortIndices` `{1,2,3}`, the
+library default, after `Inputs`, so `get_param`, `set_param` and
+`DataPortOrder` `Specify indices` work on them.
 
 ## Error identifiers
 
@@ -367,8 +372,11 @@ Every error the command API raises carries one of these identifiers, so a
 script can catch a class of rejection with `err.identifier` instead of
 matching message text. Messages keep naming the command and the offending
 block, parameter or value. `test_ob_error_identifiers` fails on any
-unidentified `error` call in `ob_simulink`, and on any identifier missing
-from this table or from [CODEGEN.md](CODEGEN.md#error-identifiers).
+unidentified `error` call in `ob_simulink`, in the `ob_multiport_switch`
+and `ob_rate_transition` builders it realizes blocks with, in the model
+compiler shared by `ob_run`, `ob_codegen` and `ob_accelerate`, and in the
+C export and accelerator checks, and on any identifier missing from the
+tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 
 | Identifier | Raised when |
 | --- | --- |
@@ -384,11 +392,28 @@ from this table or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:InvalidName` | a system name is not a valid identifier |
 | `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
 | `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
+| `ob_simulink:MultiportDefault` | with the model parameter `OctaveMultiportDiagnostics` `on` (1.1.0), a recorded Multiport Switch control selects the default port after truncation: an error for `DiagnosticForDefault` `Error`, a warning with this identifier for `Warning` |
 | `ob_simulink:MuxWidth`, `ob_simulink:DemuxWidth`, `ob_simulink:RoutingWidth` | a Mux or Demux width does not match its signals |
 | `ob_simulink:DatasetIndex` | a Dataset element index is out of range |
 
 Library builders (`ob_backlash`, `ob_mux`, ...) use `ob_<name>:` identifiers
-in the style of `validateattributes`.
+in the style of `validateattributes`. The Multiport Switch and Rate
+Transition builders, which the command API also calls when it realizes
+those blocks (so `add_block`, `set_param` and `sim` can raise them), and the
+model compiler identify every error they raise (1.1.0). Errors from
+`validateattributes` checks keep Octave's own identifiers.
+
+| Identifier | Raised when |
+| --- | --- |
+| `ob_multiport_switch:InvalidIndices` | `Specify indices` groups are invalid: a group count other than the number of data ports, fewer than two groups, a group that is not a nonempty vector of finite real integers, a magnitude at or above `flintmax`, an index repeated within or across groups, or nonempty indices with a contiguous `data_port_order` |
+| `ob_multiport_switch:InvalidOrder` | `data_port_order` is not `One-based contiguous`, `Zero-based contiguous`, `Specify indices` or a logical scalar |
+| `ob_multiport_switch:InvalidDefault` | `default_port` is not `Last data port` or `Additional data port` |
+| `ob_rate_transition:Usage` | fewer than the two required rates are given |
+| `ob_rate_transition:InvalidRate` | a rate is malformed, inherited (−1), a continuous output rate or has an offset outside `0 <= offset < Ts`, or the two rates have no common base period |
+| `ob_rate_transition:Deterministic` | a deterministic transfer has a nonzero offset or periods that are not integer multiples (also from an inferred `OctaveInputSampleTime` `auto` rate) |
+| `ob_rate_transition:InvalidSize` | `signal_size` is not a width or `[rows cols]`, or does not match a nonscalar `initial_condition` |
+| `ob_rate_transition:InvalidFlag` | `deterministic` or `integrity` is not a logical scalar |
+| `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen`, `ob_accelerate` or `sim` compile an unprotected Rate Transition subsystem (`ob_rate_transition (0, T, ...)` with integrity off) that feeds an Integrator or continuous arithmetic, but whose blocks or wiring were edited after it was built, or whose output clock is not positive |
 
 ## Differences from Simulink
 
@@ -401,7 +426,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 - Systems are Octave Blocks models, not `.slx`/`.mdl` files: `load_system`
   rejects `.slx`/`.mdl` even when the file exists, and `save_system` writes
   `.mat` files (which Simulink rejects). `save_system` keeps the run
-  settings but not `SaveFormat` or `ReturnWorkspaceOutputs`, and
+  settings and `OctaveMultiportDiagnostics` but not `SaveFormat` or
+  `ReturnWorkspaceOutputs`, and
   `SimulationMode` `rapid-accelerator` comes back as `accelerator` (both
   run the same accelerator). Commands
   return paths rather than numeric handles. The files keep each
@@ -441,7 +467,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 - `get_param(..., 'DialogParameters')` and the model's `ObjectParameters`
   return structs of current values, not Simulink's descriptor structs
   (`Prompt`, `Type`, `Enum`, `Attributes`), and list only the supported
-  parameters.
+  parameters. Since 1.1.0 `ObjectParameters` also lists the Octave Blocks
+  model parameter `OctaveMultiportDiagnostics`.
 - `find_system` returns the same paths as Simulink but in creation order
   (Enable/Trigger/Reset blocks last); Simulink sorts each diagram.
 - `set_param` accepts numeric values (for example `StopTime` 2) and stores
@@ -459,8 +486,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `SampleTime` (only 0 and −1 are accepted), Sine `SineType`,
   Transport Delay buffer/Padé options, block `ZeroCross` settings, Rate
   Transition `Integrity` or `Deterministic` `off` with an inherited input
-  rate (those modes need explicit `OctaveInputSampleTime` and
-  `OutPortSampleTime`; sample times are not propagated), the PID anti-windup, filter and
+  rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
+  and a positive `OutPortSampleTime`), the PID anti-windup, filter and
   integrator options, Discrete-Time Integrator methods, limits and reset,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
@@ -513,9 +540,25 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
-  `DiagnosticForDefault` `Error`/`Warning` behave as `None` (Simulink stops
-  or warns when the control leaves the data port range), a NaN control is
-  rejected, and `Specify indices` and `Inputs` 1 are not supported; Pulse
+  controls must be finite. Single-port Index Vector mode is unsupported.
+  `DiagnosticForDefault` keeps Simulink's library default `Error`, but
+  Simulink stops (or warns) when the control selects the default port,
+  while 1.x by default routes it silently, as 1.0.0 did. Set the model
+  parameter `OctaveMultiportDiagnostics` to `on` (or pass it to `sim`) to
+  apply the policy: for root and virtual subsystem switches, `sim` then
+  checks the recorded output samples after execution in both normal and
+  accelerator modes. `Error` raises `ob_simulink:MultiportDefault` at the
+  first recorded invalid index. `Warning` warns once per block with the
+  same identifier and records the message in
+  `SimulationMetadata.ExecutionInfo.WarningDiagnostics`. `None` routes
+  silently. Checks do not interrupt execution, inspect intermediate solver
+  steps or cover conditional bodies. Direct builders and standalone C
+  always route silently. With
+  `Specify indices`, each numeric group in `DataPortIndices` defines a port.
+  For example, `{[-3 2],0,[-1 4]}` sends −3 and 2 to the first port,
+  0 to the second, and −1 and 4 to the third. Unlisted integers use the
+  selected default. Fractional controls truncate toward zero. Enumerated
+  types are unsupported. Pulse
   Generator `TimeSource` must be simulation time and its edges are exact in
   downstream integrators only with `ZeroCrossControl` `EnableAll`; Mux and
   Demux need declared widths (`Inputs` −1 is rejected) and column-vector
@@ -523,9 +566,20 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `ob_simulink:MuxWidth` where Simulink outputs `[1 2 3]` (recorded,
   scenario `followup`); write `[1;2]` and declare `Inputs` `[2 1]`; `Integrator, Second-Order` covers only its default options, and
   `Integrator, Second-Order Limited` is not supported. Rate Transition uses
-  the native hold by default. Set its `OctaveInputSampleTime` and
-  `OutPortSampleTime` explicitly to use the Integrity/Deterministic modes
-  described in [MULTIRATE.md](MULTIRATE.md#rate-transition).
+  the native hold by default, because Octave Blocks does not propagate
+  sample times. Set a positive `OutPortSampleTime` and use
+  `OctaveInputSampleTime` = `auto` for a declared clock or a clock inferred
+  through Gain, Sum or Product in the same diagram. Alternatively, give
+  the input rate explicitly to use the Integrity/Deterministic modes
+  described in [MULTIRATE.md](MULTIRATE.md#rate-transition). `sim` and
+  `get_model` raise `ob_simulink:InvalidParameter` when an `auto` rate
+  cannot be inferred; `save_system`, `close_system` with a save,
+  `open_system` and port renumbering keep such a block as the native hold
+  with its `auto` setting. With `Integrity` off and a continuous input,
+  only Integrators, Limited Integrator data ports and continuous
+  Gain/Sum/Product in the same diagram see Simulink's major-step value;
+  other consumers see the output-rate hold
+  ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
 
 **Solvers and numerics**
 
@@ -544,6 +598,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 - `FixedStep` `auto` uses (stop − start)/50 for a model that has both
   continuous states and discrete rates; Simulink's choice for such models
   was not compared.
+- `MaxStep` `auto` leaves `ode45` and `ode15s` unbounded, where Simulink
+  uses (stop − start)/50. Octave Blocks applies that bound only in models
+  where an unprotected Rate Transition feeds a direct continuous consumer
+  (1.1.0), so the results of other models stay as in 1.0. Set `MaxStep`
+  explicitly to match Simulink's step bound in any model.
 - With `ode4`, a Step block transition that falls inside an RK4 step splits
   the step at the transition, and a transition exactly on the grid is taken
   as its left limit at the step's final stage. Simulink's ode4 does neither:

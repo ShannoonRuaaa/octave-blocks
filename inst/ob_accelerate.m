@@ -90,8 +90,10 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % depends on (model data, solver options, output times, cache folder).
   % A hit skips regeneration and interpreted initialization; the compiled
   % file is still looked up in the cache.
-  persistent memo
-  if (isempty (memo)), memo = containers.Map (); endif
+  % recent lists the remembered fingerprints from least to most recently
+  % used, so that a full memo forgets the build used longest ago.
+  persistent memo recent
+  if (isempty (memo)), memo = containers.Map (); recent = {}; endif
   cache = cache_directory ();
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', '', 'external_functions', {{}}, ...
@@ -100,9 +102,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   clock = tic ();
   fingerprint = export_fingerprint (model, options, t, cache);
   entry = [];
+  % known: the memo entry's binary was just found, so the first pass of the
+  % loop below need not look it up again.
+  known = false;
   if (isKey (memo, fingerprint))
     entry = memo(fingerprint);
-    if (! exist (entry.binary, 'file')), entry = []; endif
+    if (! exist (entry.binary, 'file')), entry = []; else known = true; endif
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   if (isempty (entry))
     plan = require_subset (model, options);
@@ -116,11 +122,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     info.mex = entry.name; info.source = entry.source; info.delay_capacity = entry.delay_capacity;
     info.exporter = entry.plan.exporter; info.external_functions = entry.plan.names;
     clock = tic ();
-    cache_hit = exist (entry.binary, 'file') != 0;
+    cache_hit = known || exist (entry.binary, 'file') != 0;
+    known = false;
     if (! cache_hit)
       compile (entry.source, entry.binary, entry.text, compile_flags (), entry.link_flags);
     endif
-    on_path = strsplit (path (), pathsep ());
+    on_path = ostrsplit (path (), pathsep ());
     if (! any (same_folder (on_path, cache)))
       addpath (cache, '-end');
     endif
@@ -149,6 +156,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       % initialization (a function whose shape changes during the run fails
       % the same way again and is then unsupported).
       remove (memo, fingerprint);
+      recent(strcmp (recent, fingerprint)) = [];
       clock = tic ();
       entry = generate (model, options, t, cache, entry.capacity_scale, ...
                         require_subset (model, options), []);
@@ -193,8 +201,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
     % Remember this (possibly enlarged) build for repeated calls.
     entry.text = '';
-    if (memo.Count >= 64 && ! isKey (memo, fingerprint)), remove (memo, keys (memo){1}); endif
+    if (memo.Count >= 64 && ! isKey (memo, fingerprint))
+      if (isempty (recent)), recent = keys (memo); endif
+      remove (memo, recent{1});
+      recent(1) = [];
+    endif
     memo(fingerprint) = entry;
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   records = [];
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
@@ -224,7 +237,7 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
     if (! ok), unavailable ('cannot create the cache directory %s: %s', cache, message); endif
   endif
   build = struct ('record_times', t, 'standalone', false, 'count_steps', true, ...
-                  'capacity_scale', scale);
+                  'capacity_scale', scale, 'event_inventory', true);
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an
     % initialized interpreted context (the C hook checks every later call).
@@ -260,7 +273,14 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
       source = instrument_steps (source);
     endif
     [source, events] = instrument_events (source);
-    if (events), guards = event_guards (model); endif
+    if (events)
+      % ob_codegen_conditional built this inventory for the source itself.
+      if (isfield (generated, 'event_inventory'))
+        guards = generated.event_inventory;
+      else
+        guards = event_guards (model);
+      endif
+    endif
   endif
   gateway = ob_accelerate_gateway (! isempty (plan.ids), events);
   source = hide_export_symbols (source, generated.link_flags);
@@ -465,9 +485,8 @@ function file = function_file (name)
 endfunction
 
 function yes = same_folder (folders, folder)
-  normalize = @(f) strrep (f, '\', '/');
   if (ispc ())
-    yes = strcmpi (cellfun (normalize, folders, 'uniformoutput', false), normalize (folder));
+    yes = strcmpi (strrep (folders, '\', '/'), strrep (folder, '\', '/'));
   else
     yes = strcmp (folders, folder);
   endif

@@ -116,6 +116,11 @@ function [times, solution] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol,
       ireject = 0;
       last_accepted = t_new;
       iout += 1;
+      if (iout > columns (output_x))
+        % Double both buffers (trimmed after the loop) instead of growing one column per step.
+        output_x(:, 2 * iout) = 0;
+        output_t(2 * iout) = 0;
+      endif
       output_x(:, iout) = x_new;
       output_t(iout) = t_new;
       if (have_monitor && monitor (output_t(iout), output_x(:, iout), []))

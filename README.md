@@ -101,7 +101,9 @@ deliberately take precedence over same-named functions on the path.
 
 ## What you can build
 
-| Capability | Available in 1.0.0 |
+This table describes the development branch. See [NEWS](NEWS) for changes since the stable download.
+
+| Capability | Available on this branch |
 | --- | --- |
 | Visual modeling | Selection and dragging, numbered ports, nested diagrams, undo/redo and persistence |
 | Simulation | RK4, Octave `ode45` and `ode15s`, explicit periods and offsets |

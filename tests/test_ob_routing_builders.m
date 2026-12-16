@@ -22,7 +22,7 @@ function test_ob_routing_builders (reference_file)
   default_switch = ob_multiport_switch ();
   expect (sum (strcmp ({default_switch.blocks.type}, 'Inport')) == 4, 'default Multiport Switch has 3 data ports');
   for id = {'mps_onebased_none', 'mps_onebased_inrange', 'mps_zerobased_none', 'mps_additional_none', ...
-            'mps_vector_none', 'mps_two_ports_warning', 'mps_vector_control'}
+            'mps_vector_none', 'mps_two_ports_warning', 'mps_vector_control', 'mps_indices', 'mps_indices_last'}
     c = C.(id{1});
     expect (c.ok, '%s: reference run failed', id{1});
     model = mps_model (c.parameters);
@@ -66,6 +66,10 @@ function test_ob_routing_builders (reference_file)
   assert_error (@() ob_multiport_switch (Inf), 'ob_multiport_switch:');
   assert_error (@() ob_multiport_switch (2.5), 'ob_multiport_switch:');
   assert_error (@() ob_multiport_switch (3, 'Specify indices'), 'Specify indices');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', {[1 2], 2}), 'unique');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', {[1 2], []}), 'nonempty');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', [0 1.5]), 'integer');
+  assert_error (@() ob_multiport_switch (2, 'Specify indices', 'last', [0 flintmax]), 'flintmax');
   assert_error (@() ob_multiport_switch (3, 'yes'), 'ob_multiport_switch:');
   assert_error (@() ob_multiport_switch (3, [1 0]), 'ob_multiport_switch:');
   % Numbers are not order flags (1 would read as one-based); logicals are.
@@ -78,8 +82,20 @@ function test_ob_routing_builders (reference_file)
                              'Data', {{'[10;11;12;13]', '[20;21;22;23]', '[30;31;32;33]'}}));
   expect (isequal (run_trace (model, [0 1])(1, :), [10 31 32 33]), 'zero-based vector control');
   assert_error (@() ob_multiport_switch (3, 1, 'first'), 'ob_multiport_switch:');
-  assert_error (@() ob_multiport_switch (3, 1, 'last', 4), 'called with too many inputs');
+  assert_error (@() ob_multiport_switch (3, 1, 'last', 4, 5), 'called with too many inputs');
   checks += 6;
+  indexed = mps_model (C.mps_indices.parameters);
+  integral = integrate_output (indexed);
+  % Four seconds at 99, two each at 10, 20 and 30.
+  result = ob_run (integral, [0 10], struct ('zero_crossings', true, 'maxstep', 0.5));
+  assert (ob_scope_data (result, numel (integral.blocks))(end), 516, 1e-6);
+  sparse_ports = ob_multiport_switch (2, 'Specify indices', 'additional', [2 1e9]);
+  assert (numel (sparse_ports.blocks) < 15);
+  sparse_input = routed_model ({'[-0.1 2.5 3 1e9]', '[1 2 3 4]', '[5 6 7 8]', '[9 10 11 12]'}, sparse_ports, 1);
+  assert (run_trace (sparse_input, [0 1])(1,:), [9 2 11 8]);
+  checks += 7;
+  compiled{end+1} = {'mps_indices', indexed, [0 10 0.125], struct()};
+  compiled{end+1} = {'mps_indexed_events', integral, [0 10 0.5], struct('zero_crossings', true)};
   compiled{end+1} = {'mps_rk4', mps_model(C.mps_additional_none.parameters), [0 5 0.125], struct()};
   compiled{end+1} = {'mps_zc', zc, [0 4.5 0.25], struct('zero_crossings', true)};
   compiled{end+1} = {'mps_vector_control', model, [0 1 0.5], struct()};
@@ -295,6 +311,200 @@ function test_ob_routing_builders (reference_file)
   % Integrity off ignores Deterministic, offsets included (recorded).
   ob_rate_transition ([0.5 0.1], [0.25 0.05], 0, true, false);
   checks += 3;
+  % Two derivative consumers share a major-step sample. Logging keeps the
+  % transfer's explicit rate and the Unit Delay advances only at outputs.
+  split = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  split = ob_builder_block (split, 'Integrator', 0, 'A', .6, .3, 2);
+  split = ob_builder_block (split, 'Integrator', 1, 'B', .6, .2, 2);
+  split = ob_builder_block (split, 'Unit Delay', -1, 'D', .6, .1, 1);
+  split = ob_builder_block (split, 'Scope', [], 'integral', .9, .3, 4);
+  split = ob_builder_block (split, 'Scope', [], 'delayed', .9, .1, 6);
+  adaptive = struct ('solver', 'ode45', 'maxstep', .04);
+  t = 0:.05:1;
+  for opts = {struct(), adaptive}
+    r = ob_run (split, t, opts{1});
+    assert (numel (r.compiled_model.major_holds), 1);
+    assert (ob_scope_data (r, 3), floor ((t(:) + 1e-12) * 4) / 4, 1e-12);
+    assert (ob_scope_data (r, 8), [-1 t(1:end-1)]', 1e-12);
+    integral = .475;
+    if (isfield (opts{1}, 'maxstep')), integral = .483; endif
+    assert (r.values{end,4}, integral, 1e-10);
+    assert (r.values{end,5}, 1 + integral, 1e-10);
+  endfor
+  compiled{end+1} = {'rate_major', split, [0 1 .05], struct()};
+  compiled{end+1} = {'rate_adaptive', split, [0 1 .05], adaptive};
+  adaptive.zero_crossings = true;
+  compiled{end+1} = {'rate_events', split, [0 1 .05], adaptive};
+  checks += 2;
+  % The same transfer feeds a sampled Gain and a continuous Product.
+  % Wire the clock through an upstream Gain to exercise transitive inference.
+  mixed = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  mixed = ob_builder_block (mixed, 'Gain', 2, 'sampled', .5, .3, 2);
+  mixed = ob_builder_block (mixed, 'Gain', 2, 'continuous', .3, .1, 1);
+  mixed = ob_builder_block (mixed, 'Product', [], 'product', .5, .1, [2 5]);
+  mixed = ob_builder_block (mixed, 'Integrator', 0, 'integral', .7, .1, 6);
+  mixed = ob_builder_block (mixed, 'Scope', [], 'sampled output', .9, .3, 4);
+  mixed = ob_builder_block (mixed, 'Scope', [], 'integrated output', .9, .1, 7);
+  r = ob_run (mixed, t, adaptive);
+  assert (ob_scope_data (r, 8), 2 * ob_scope_data (r, 3), 1e-12);
+  assert (r.values{end,7}, 2 * .324785, 1e-10);
+  compiled{end+1} = {'rate_mixed_math', mixed, [0 1 .05], adaptive};
+  checks += 1;
+  % Integrators with saturation limits or a reset port (the command API's
+  % LimitOutput and ExternalReset) are Limited Integrators. Their data
+  % input shares the one major-step sample with the plain Integrator; a
+  % reset port keeps the output-rate hold. Limits never reached give the
+  % plain values, and they are continuous sources for clock inference.
+  major = struct ('solver', 'ode45', 'maxstep', .04);
+  limited = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  limited = ob_builder_block (limited, 'Integrator', 0, 'plain', .6, .4, 2);
+  limited = ob_builder_block (limited, 'Limited Integrator', ...
+                              struct ('initial', 0, 'lower', -1, 'upper', 1), 'wide', .6, .3, 2);
+  limited = ob_builder_block (limited, 'Limited Integrator', ...
+                              struct ('initial', 0, 'lower', 0, 'upper', .3), 'saturated', .6, .2, 2);
+  limited = ob_builder_block (limited, 'Limited Integrator', ...
+                              struct ('initial', .1, 'reset', 'rising'), 'reset', .6, .1, [2 2]);
+  for k = 4:7   % Scopes 8 (plain), 9 (wide), 10 (saturated), 11 (reset)
+    limited = ob_builder_block (limited, 'Scope', [], [limited.blocks(k).name ' output'], ...
+                                .9, .2 * (k - 3), k);
+  endfor
+  clocks = ob_signal_clocks (limited, ob_edges (limited));
+  assert (clocks(4:7, :), zeros (4, 2));
+  for opts = {struct(), major}
+    r = ob_run (limited, t, opts{1});
+    assert (numel (r.compiled_model.major_holds), 1);
+    assert (ob_scope_data (r, 3), floor ((t(:) + 1e-12) * 4) / 4, 1e-12);
+    plain = ob_scope_data (r, 8);
+    saturated = ob_scope_data (r, 10);
+    integral = .475;
+    if (isfield (opts{1}, 'maxstep')), integral = .483; endif
+    assert (plain(end), integral, 1e-10);
+    assert (ob_scope_data (r, 9), plain, 1e-9);
+    assert (max (saturated) <= .3 + 1e-12 && abs (saturated(end) - .3) < 1e-9);
+  endfor
+  compiled{end+1} = {'rate_limited', limited, [0 1 .05], struct()};
+  compiled{end+1} = {'rate_limited_adaptive', limited, [0 1 .05], major};
+  checks += 2;
+  % A native Step splits the integration interval inside a scheduled
+  % interval; the major-step bound still counts from the interval start,
+  % in the interpreter and in the C loop alike.
+  stepped = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  [stepped, x] = ob_builder_block (stepped, 'Integrator', 0, 'held integral', .6, .3, 2);
+  [stepped, s] = ob_builder_block (stepped, 'Step', [.33 0 1], 'step', .1, .1);
+  [stepped, y] = ob_builder_block (stepped, 'Integrator', 0, 'step integral', .6, .1, s);
+  stepped = ob_builder_block (stepped, 'Scope', [], 'held', .9, .3, x);
+  stepped = ob_builder_block (stepped, 'Scope', [], 'step', .9, .1, y);
+  r = ob_run (stepped, t, major);
+  assert (numel (r.compiled_model.major_holds), 1);
+  assert (r.values{end,x}, .483, 1e-10);
+  assert (r.values{end,y}, .67, 1e-10);
+  compiled{end+1} = {'rate_step_adaptive', stepped, [0 1 .05], major};
+  % With zero crossings the C event loop splits at the Step time and at a
+  % Switch crossing; the interpreter integrates through both, so neither
+  % moves the major-step bound.
+  events = major; events.zero_crossings = true;
+  compiled{end+1} = {'rate_step_events', stepped, [0 1 .05], events};
+  switched = stepped;
+  [switched, hi] = ob_builder_block (switched, 'Constant', 1, 'high', .1, .0);
+  [switched, lo] = ob_builder_block (switched, 'Constant', -1, 'low', .1, -.1);
+  [switched, sw] = ob_builder_block (switched, 'Switch', .32, 'switch', .3, 0, [hi 1 lo]);
+  [switched, z] = ob_builder_block (switched, 'Integrator', 0, 'switch integral', .6, 0, sw);
+  switched = ob_builder_block (switched, 'Scope', [], 'switched', .9, 0, z);
+  r = ob_run (switched, t, events);
+  assert (r.values{end,x}, .483, 1e-10);
+  assert (r.values{end,z}, .36, 1e-6);
+  compiled{end+1} = {'rate_switch_events', switched, [0 1 .05], events};
+  checks += 3;
+  % Arithmetic whose other input clock is unresolved (here sin(t), a
+  % Function) keeps the 1.0 output-rate hold: no major-step buffer.
+  held = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  [held, s] = add_source (held, 'sin', 2);
+  [held, sum_id] = ob_builder_block (held, 'Sum', [], 'sum', .5, .2, [2 s]);
+  [held, x] = ob_builder_block (held, 'Integrator', 0, 'integral', .7, .2, sum_id);
+  held = ob_builder_block (held, 'Scope', [], 'integrated', .9, .2, x);
+  r = ob_run (held, t);
+  assert (isempty (r.compiled_model.major_holds));
+  assert (r.values{end,x}, .375 + 1 - cos (1), 1e-7);
+  checks += 1;
+  % Major-step holds in the typed conditional C exporter. An enabled body
+  % with its own unprotected transfer (clocked child units) next to one at
+  % the root: under rk4 both refresh at the output times and agree. Under
+  % ode45 the root hold also refreshes at maxstep boundaries; ob_codegen
+  % and ob_accelerate must reproduce the interpreter for both.
+  body = ob_builder_block ();
+  [body, u] = ob_builder_block (body, 'Inport', 1, 'u', .1, .5);
+  [body, d] = ob_builder_block (body, 'Subsystem', ob_rate_transition (0, .25, 0, false, false), ...
+                                'transfer', .4, .5, u);
+  [body, x] = ob_builder_block (body, 'Integrator', 0, 'x', .7, .5, d);
+  body = ob_builder_block (body, 'Outport', 1, 'y', .9, .5, x);
+  body.execution = struct ('mode', 'enabled', 'initial_outputs', {{0}});
+  enabled = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  [enabled, x] = ob_builder_block (enabled, 'Integrator', 0, 'root integral', .6, .3, 2);
+  [enabled, enable_id] = ob_builder_block (enabled, 'Constant', 1, 'enable', .1, .2);
+  [enabled, sub] = ob_builder_block (enabled, 'Subsystem', body, 'enabled body', .5, .1, [1 enable_id]);
+  [enabled, root_scope] = ob_builder_block (enabled, 'Scope', [], 'root', .9, .3, x);
+  [enabled, body_scope] = ob_builder_block (enabled, 'Scope', [], 'body', .9, .1, sub);
+  r = ob_run (enabled, t);
+  assert (ob_scope_data (r, body_scope), ob_scope_data (r, root_scope), 1e-12);
+  assert (r.values{end,x}, .475, 1e-10);
+  r = ob_run (enabled, t, major);
+  assert (r.values{end,x}, .483, 1e-10);
+  compiled{end+1} = {'rate_enabled_body', enabled, [0 1 .05], struct()};
+  compiled{end+1} = {'rate_enabled_adaptive', enabled, [0 1 .05], major};
+  % A root transfer in a model whose enabled body has no clock of its own
+  % (unclocked root unit).
+  plain_body = ob_builder_block ();
+  [plain_body, u] = ob_builder_block (plain_body, 'Inport', 1, 'u', .1, .5);
+  [plain_body, x] = ob_builder_block (plain_body, 'Integrator', 0, 'x', .5, .5, u);
+  plain_body = ob_builder_block (plain_body, 'Outport', 1, 'y', .9, .5, x);
+  plain_body.execution = struct ('mode', 'enabled', 'initial_outputs', {{0}});
+  unclocked = routed_model ({'clock'}, ob_rate_transition (0, .25, 0, false, false), 1);
+  [unclocked, x] = ob_builder_block (unclocked, 'Integrator', 0, 'root integral', .6, .3, 2);
+  [unclocked, one] = ob_builder_block (unclocked, 'Constant', 1, 'one', .1, .2);
+  [unclocked, sub] = ob_builder_block (unclocked, 'Subsystem', plain_body, 'enabled body', .5, .1, [one one]);
+  unclocked = ob_builder_block (unclocked, 'Scope', [], 'root', .9, .3, x);
+  [unclocked, body_scope] = ob_builder_block (unclocked, 'Scope', [], 'body', .9, .1, sub);
+  r = ob_run (unclocked, t, major);
+  assert (numel (r.compiled_model.major_holds), 1);
+  assert (r.values{end,x}, .483, 1e-10);
+  assert (ob_scope_data (r, body_scope), t(:), 1e-9);
+  compiled{end+1} = {'rate_enabled_root', unclocked, [0 1 .05], major};
+  checks += 3;
+  % A continuous control stops the interpreter at Step times and guard
+  % crossings, where it refreshes the hold; that is not exported to C.
+  steered_body = plain_body;
+  steered_body.execution.control = 'continuous';
+  steered = stepped;
+  [steered, one] = ob_builder_block (steered, 'Constant', 1, 'one', .1, -.2);
+  [steered, sub] = ob_builder_block (steered, 'Subsystem', steered_body, 'steered body', .5, -.2, [one one]);
+  steered = ob_builder_block (steered, 'Scope', [], 'steered', .9, -.2, sub);
+  assert_error (@() ob_codegen (steered, [tempname() '.c'], [0 1 .05], events), 'continuous subsystem controls');
+  checks += 1;
+  % ode15s takes the same major-step boundaries as ode45, in the interpreter
+  % and in the accelerated C loop (compared below for the Step model).
+  stiff = struct ('solver', 'ode15s', 'maxstep', .04, 'reltol', 1e-8, 'abstol', 1e-10);
+  if (ob_ode15s_available ())
+    r = ob_run (split, t, stiff);
+    assert (numel (r.compiled_model.major_holds), 1);
+    assert (ob_scope_data (r, 3), floor ((t(:) + 1e-12) * 4) / 4, 1e-12);
+    assert (ob_scope_data (r, 8), [-1 t(1:end-1)]', 1e-12);
+    assert (r.values{end,4}, .483, 1e-6);
+    assert (r.values{end,5}, 1.483, 1e-6);
+    r = ob_run (limited, t, stiff);
+    assert (numel (r.compiled_model.major_holds), 1);
+    plain = ob_scope_data (r, 8);
+    assert (plain(end), .483, 1e-6);
+    assert (ob_scope_data (r, 9), plain, 1e-6);
+    saturated = ob_scope_data (r, 10);
+    assert (abs (saturated(end) - .3) < 1e-4);
+    accelerated_compare ('rate_step_ode15s', stepped, t, stiff);
+    checks += 3;
+  elseif (! any (strcmp (getenv ('OB_REQUIRE_IDA'), {'', '0'})))
+    error ('test_ob_routing_builders:NoIDA', ...
+           'test_ob_routing_builders: OB_REQUIRE_IDA is set, but this Octave lacks SUNDIALS IDA for ode15s');
+  else
+    printf ('SKIPPED: ode15s major-step hold did not run (this Octave lacks SUNDIALS IDA for ode15s)\n');
+  endif
   compiled{end+1} = {'rate_det', rate_model(C.rt_vector_s2f_det.parameters), [0 2 0.25], struct()};
   compiled{end+1} = {'rate_integrity', rate_model(C.rt_offset_nondet.parameters), [0 2 0.05], struct()};
   compiled{end+1} = {'rate_hold', integrate_output(rate_model(C.rt_c2d_nondet.parameters)), [0 3 0.1], struct()};
@@ -502,7 +712,12 @@ function model = mps_model (p)
   if (isfield (p, 'DataPortOrder')), order = p.DataPortOrder; endif
   default = 'Last data port';
   if (isfield (p, 'DataPortForDefault')), default = p.DataPortForDefault; endif
-  dut = ob_multiport_switch (str2double (p.Inputs), order, default);
+  indices = {};
+  if (isfield (p, 'DataPortIndices'))
+    assert (p.DataPortIndices, '{[-3 2],0,[-1 4]}');
+    indices = {[-3 2], 0, [-1 4]};
+  endif
+  dut = ob_multiport_switch (str2double (p.Inputs), order, default, indices);
   m = ob_builder_block ();
   if (isfield (p, 'Control'))
     % A constant (possibly vector) control.

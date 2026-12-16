@@ -46,6 +46,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 ob_external_call (ob_accelerate's MEX gateway calls the
   %                 Octave function); the output shape is fixed and the
   %                 source does not compile without that host function
+  %   event_inventory true adds info.event_inventory, the typed exporter's
+  %                 event guard inventory (default false)
   %
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
@@ -66,14 +68,21 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   if (options.zero_crossings || ob_has_continuous_control(model))
     reject_typed (model, options);
-    info = ob_codegen_conditional (model, file, config, options); return;
+    [info, guards] = ob_codegen_conditional (model, file, config, options);
+    if (build.event_inventory), info.event_inventory = guards; endif
+    return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
   [order, edges, stateful] = ob_execution_order (flat);
   types = {flat.blocks.type};
   if (any (ismember (types, {'Conditional Subsystem', 'Multiple Function'})))
     reject_typed (model, options);
-    info = ob_codegen_conditional (model, file, config, options); return;
+    % Reuse this compile; nothing above has changed model or its results.
+    compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths}, ...
+                       'order', {order}, 'edges', {edges}, 'stateful', {stateful});
+    [info, guards] = ob_codegen_conditional (model, file, config, options, compiled);
+    if (build.event_inventory), info.event_inventory = guards; endif
+    return;
   endif
   if (adaptive && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                      && isa (options.maxstep, 'double')))
@@ -427,12 +436,23 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     add (sprintf ('  work.pending_valid[%d] = 1;', id-1));
     add (sprintf ('  for (size_t i = 0; i < %d; ++i) if (!isfinite(work.pending[%d+i])) return OB_NONFINITE;', sizes(id), state_offsets(id)));
   endfor
-  add ('  double start = work.time;', '  while (start < next_time) {', '    double end = next_time;');
+  % The major-step bound of an unprotected transfer counts from the last
+  % processed boundary, so Step and input-knot splits do not re-base it.
+  major_lines = ob_c_major_step (flat, options, 'ob_time_close', 'major_start');
+  major_update = {};
+  add ('  double start = work.time;');
+  if (! isempty (major_lines))
+    add ('  double major_start = start;');
+    major_update = {'      major_start = end;'};
+  endif
+  delay_update = strrep (major_update, '      ', '    ');
+  add ('  while (start < next_time) {', '    double end = next_time;');
   for id = explicit
     add (sprintf ('    const double tick%d = ob_tick_time(&work, %d);', id, id-1), ...
          sprintf ('    if (!isfinite(tick%d) || tick%d <= start) return OB_BAD_ARGUMENT;', id, id), ...
          sprintf ('    if (tick%d < end && !ob_time_close(tick%d, next_time, work.start_time)) end = tick%d;', id, id, id));
   endfor
+  lines = [lines major_lines];
   if (! isempty (delays))
     % ob_runtime_integrate fixes all boundaries of a scheduled interval at its
     % start, from the delay histories recorded so far; ob_delay_interval
@@ -442,7 +462,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '    if (status != OB_OK) return status;', ...
          '    const int output = end == next_time;', ...
          '    status = ob_process_hits(&work, end, output, output);', ...
-         '    if (status != OB_OK) return status;', ...
+         '    if (status != OB_OK) return status;', delay_update{:}, ...
          '    start = end;', '  }');
   else
     add ('    const double scheduled_end = end;');
@@ -475,7 +495,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '    const int output = end == next_time;', ...
          '    if (end == scheduled_end) {', ...
          '      status = ob_process_hits(&work, end, output, output);', ...
-         '      if (status != OB_OK) return status;', '    } else { work.time = end; }', ...
+         '      if (status != OB_OK) return status;', major_update{:}, '    } else { work.time = end; }', ...
          '    start = end;', '  }');
   endif
   if (isempty (delays))
@@ -571,7 +591,7 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', []);
+                     'external_shapes', [], 'event_inventory', false);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});

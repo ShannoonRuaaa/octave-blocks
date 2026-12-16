@@ -1,3 +1,181 @@
+Octave Blocks 1.1.0
+
+A minor release of the 1.x line. It adds grouped Multiport Switch
+indices, automatic Rate Transition input rates for the command API and
+opt-in Multiport Switch diagnostics, and brings Rate Transition timing in
+line with recorded Simulink R2026b traces. Stable functions keep their
+signatures, options and result fields; the additions below are new
+optional arguments, outputs, parameters and identifiers. Four changes
+alter the results of models that 1.0.0 could run. They are the first
+entries below, marked "Changed results (bug fix)", so that 1.0.0 users
+can check the affected blocks and solvers.
+
+ ** Changed results (bug fix): an unprotected continuous Rate Transition
+    (ob_rate_transition (0, T, IC, DET, false), or the command API's Rate
+    Transition with Integrity off and OctaveInputSampleTime 0, or auto on
+    a continuous source) now gives its direct continuous consumers an
+    input refreshed at every major step, as Simulink does, instead of the
+    output-rate hold. Direct consumers are the data input of an
+    Integrator or Limited Integrator (the command API's Integrator with
+    LimitOutput or ExternalReset) and Gain, Sum and Product blocks whose
+    input clock resolves to continuous because another input traces to a
+    Clock, Integrator, Limited Integrator or From Workspace block with
+    SampleTime 0 in the same diagram. Major steps are the output times,
+    the sample hits and, for adaptive solvers with a finite maxstep, steps
+    of at most maxstep; a transfer inside a conditional subsystem body
+    refreshes when the body executes. The logged output and its Scopes,
+    Outports and discrete consumers keep the output clock, and so do a
+    Limited Integrator's reset port, arithmetic with a Step, Sine Wave,
+    Ramp, root Inport or Function input, and consumers reached through a
+    virtual subsystem port.
+    This affects rk4 (ode4), ode45 and ode15s, and the solvers sim maps onto
+    them (FixedStepAuto, VariableStepAuto, ode23, ode113, ode23s, ode23t
+    and ode23tb). Interpreted runs, C export and the accelerator change
+    alike; C export refuses such a hold in a zero-crossing model with
+    continuous subsystem controls (ob_codegen:Unsupported), where the
+    interpreter also refreshes it at every solver stop. For a Clock into
+    a 0.25 s transfer into an Integrator, with outputs every 0.05 s, the
+    state at t = 1 is now 0.475 under ode4
+    (0.375 in 1.0.0) and 0.483 under ode45 with a 0.04 s maximum step,
+    as recorded in Simulink. ob_rate_transition marks the transfers it
+    builds with the new field unprotected_transfer, so a model struct
+    built by 1.0.0 (for example a file saved with ob_save_model) keeps the
+    hold until the transfer is rebuilt; sim realizes command-API models
+    again on every run and uses the new behaviour.
+
+ ** Changed results (bug fix): in an accelerated run (ob_accelerate, or
+    accelerate = true or 'auto'), a Function block's Octave function
+    that kept a non-scalar input, in a persistent, a global or a handle,
+    could later read freed memory: Octave lends such an argument's buffer
+    to the function, and the accelerator freed it after the call. Each
+    non-scalar input is now passed as a copy that Octave owns. Functions
+    that do not keep their inputs give the same results as before.
+
+ ** Changed results (bug fix): with MaxStep auto (the default), sim
+    bounds the step of ode45, ode15s and the solvers mapped onto them by
+    (StopTime - StartTime)/50, following Simulink's automatic maximum
+    step, in models where an unprotected transfer has a direct continuous
+    consumer (previous entry) in the root diagram or its virtual
+    subsystems. The bound applies to every continuous state of such a
+    model. Other models keep 1.0.0's unbounded automatic step. ob_run,
+    ob_codegen and ob_accelerate do not add the bound; set
+    options.maxstep to reproduce it. save_system keeps MaxStep auto, so
+    after load_system the bound follows the model's StopTime.
+
+ ** Changed results (bug fix): sim with FixedStep auto (the default) now
+    includes the output rate of a deterministic slow-to-fast Rate
+    Transition (Integrity and Deterministic on, OctaveInputSampleTime
+    slower than OutPortSampleTime) in the fundamental sample time of a
+    model without continuous states, as Simulink does. 1.0.0 counted only
+    the slow input rate, which the builder's Unit Delay holds. tout gains
+    the faster samples, and blocks that run on the output grid follow
+    them: a 0.75 s to 0.25 s transfer over 3 s now logs 13 samples
+    instead of 5.
+
+ ** Multiport Switch indices. ob_multiport_switch accepts a fourth
+    argument INDICES with DATA_PORT_ORDER 'Specify indices': one group of
+    integers per data port, as a cell vector of groups or a numeric
+    vector with one index per port. Negative indices and 0 are allowed;
+    duplicates, overlapping groups, fewer than two groups and nonempty
+    INDICES with a contiguous order are rejected. A control whose
+    truncation toward zero is in no group selects the default port. A
+    second output KEYS lists the control values that select a data port.
+    The command API's Multiport Switch accepts DataPortOrder 'Specify
+    indices' and the new dialog parameter DataPortIndices (Simulink's
+    default '{1,2,3}'); the number of data ports is then the number of
+    groups. With {[-3 2],0,[-1 4]}, -3 and 2 select the first port, 0 the
+    second, and -1 and 4 the third. A sweep of 81 control values in both
+    default-port modes matches Simulink R2026b exactly, and C export and
+    the accelerator match the interpreter. Multiport Switch blocks saved
+    by 1.0.0 gain DataPortIndices '{1,2,3}' when they are loaded, so both
+    parameters also work on them.
+
+ ** Opt-in Multiport Switch diagnostics. The new model parameter
+    OctaveMultiportDiagnostics ('off' by default, or 'on';
+    case-insensitive; also a sim name/value option) makes sim apply each
+    Multiport Switch's DiagnosticForDefault after the run, to the
+    recorded output samples of switches in the root diagram and its
+    virtual subsystems, in normal and accelerator modes. Error raises
+    ob_simulink:MultiportDefault at the first recorded sample whose
+    truncated control selects the default port. Warning issues a warning
+    with the same identifier once per block and adds its message to
+    SimulationMetadata.ExecutionInfo.WarningDiagnostics. None is silent.
+    With 'off', as in 1.0.0, the default port is routed silently whatever
+    DiagnosticForDefault says; its stored default stays Simulink's
+    'Error'. The checks do not interrupt the run or inspect intermediate
+    solver steps, conditional bodies, direct builders or standalone C. An
+    invalid value raises ob_simulink:InvalidParameter. save_system stores
+    'on' and load_system restores it; files without it load as 'off'.
+    get_param (model, 'ObjectParameters') lists the new parameter.
+
+ ** Automatic Rate Transition input rates. The command API's Rate
+    Transition accepts OctaveInputSampleTime 'auto' with a positive
+    OutPortSampleTime. sim then reads the input rate from the direct
+    source: a declared sample time (including a preceding Rate Transition
+    or a From Workspace block with an explicit SampleTime), or a
+    continuous rate for a Clock, Integrator, Limited Integrator or From
+    Workspace block with SampleTime 0. Inference also follows Gain, Sum
+    and Product in the same diagram: Constants impose no clock, matching
+    discrete clocks pass through and a continuous input makes the block
+    continuous. The inferred rate selects the same Integrity and
+    Deterministic modes as an explicit rate, and is recomputed on every
+    run. The failure modes are identified: a non-positive
+    OutPortSampleTime raises ob_simulink:InvalidParameter; a clock that
+    cannot be inferred (different discrete clocks, constant-only paths,
+    a Step, Sine Wave, Ramp, root Inport or Function source, a user
+    subsystem boundary or unresolved feedback) makes sim and get_model
+    raise ob_simulink:InvalidParameter ("cannot infer the input rate ...;
+    set OctaveInputSampleTime explicitly"); and an inferred rate that the
+    selected mode rejects raises the ob_rate_transition identifier, for
+    example ob_rate_transition:Deterministic. save_system, close_system
+    with a save, open_system and In1/Out1 renumbering accept a model
+    whose input rate cannot be inferred yet and keep its 'auto' setting.
+    open_system, like save_system, also no longer stops at an
+    InitialOutput that names an undefined variable. The default
+    OctaveInputSampleTime -1 keeps the native hold.
+
+ ** Identified errors. ob_multiport_switch raises
+    ob_multiport_switch:InvalidIndices, :InvalidOrder and :InvalidDefault,
+    and its order messages now also list 'Specify indices'.
+    ob_rate_transition raises ob_rate_transition:Usage, :InvalidRate,
+    :InvalidSize, :InvalidFlag and :Deterministic with unchanged messages
+    (its validateattributes checks keep Octave's identifiers). ob_run,
+    ob_codegen and ob_accelerate raise octave_blocks:UnprotectedTransfer
+    when the blocks or wiring inside an unprotected transfer subsystem
+    were edited. test_ob_error_identifiers now also scans both builders
+    and the model compiler, and doc/SIMULINK_API.md lists the new
+    identifiers.
+
+ ** Model files keep format_version 1, and files saved by 1.0.0 and
+    earlier load unchanged. 1.1.0 can write new content: the
+    block.simulink metadata fields TransferRate (a Rate Transition's
+    output rate) and SwitchKeys (a Multiport Switch's selecting
+    controls), the Multiport Switch parameter DataPortIndices,
+    OctaveInputSampleTime 'auto', the optional model field
+    simulink_params (written by save_system only for
+    OctaveMultiportDiagnostics 'on') and the child-model field
+    unprotected_transfer (doc/MODEL_FORMAT.md). Later 1.x releases load
+    these files; earlier releases are not required to. Octave Blocks
+    1.0.x cannot run models that use DataPortOrder 'Specify indices' or
+    OctaveInputSampleTime 'auto'.
+
+ ** Faster editor and runs: selecting blocks reuses validated sample
+    rates, and sim batches its signal lookups and avoids repeated
+    display-name scans when it builds simulation logs.
+
+ ** Faster runs and exports, with bit-identical results: input-table
+    knots are found by binary search, Dormand-Prince keeps a doubling
+    output buffer, External Input values and conditional child events
+    are computed only when used, model validation checks ports with
+    vectorized counts, and typed C export reuses the root compile and
+    event inventory.
+
+ ** ob_accelerate remembers up to 64 exports per session and now forgets
+    the least recently used one. It used to drop an arbitrary one, often
+    the build it had just made, so a session with more than 64
+    accelerated models exported again more often than needed. Results
+    do not change.
+
 Octave Blocks 1.0.0
 
 The first stable release. doc/API.md marks the 1.x public API stable; the

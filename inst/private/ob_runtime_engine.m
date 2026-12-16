@@ -196,6 +196,11 @@ function runtime = advance (runtime, next_time)
       nested = [runtime.nested_clocks.next];
     endif
     event = min ([runtime.next_hits nested Inf]);
+    % An unprotected derivative needs a fresh input at each major boundary.
+    % Subdivide without advancing ordinary output-inherited discrete states.
+    if (! isempty (runtime.model.major_holds) && ! strcmp (runtime.options.solver, 'rk4'))
+      event = min (event, runtime.time + runtime.options.maxstep);
+    endif
     at_output = ! (event < next_time && ! time_equal (event, next_time, runtime.start_time, spacing));
     if (at_output), event = next_time; endif
     if (event <= runtime.time)
@@ -338,6 +343,7 @@ function runtime = process_hits (runtime, time, at_output, inherited_interval = 
   if (isempty (plan)), sampled = runtime.transitions | strcmp (runtime.types, 'Conditional Subsystem');
   else sampled = runtime.transitions | plan.conditional_mask; endif
   sample = sampled & (due | (at_output & runtime.inherited));
+  if (! reconcile && ! isempty (runtime.model.major_holds)), sample(runtime.model.major_holds) = true; endif
   % Enabled bodies with inherited control sample at the union of inner clocks.
   for path = events.paths
     id = path{1}(1);
@@ -376,6 +382,8 @@ function runtime = process_hits (runtime, time, at_output, inherited_interval = 
                                              time, runtime.current{source}, 'right', id);
   endfor
   hit = due | (at_output & runtime.inherited) | sample;
+  % The private derivative buffer has no public clock of its own.
+  if (! at_output && ! isempty (runtime.model.major_holds)), hit(runtime.model.major_holds) = false; endif
   if (any (hit))
     for id = reshape (find (hit), 1, [])
       runtime.sample_hits{id}(end + 1) = time;

@@ -17,6 +17,14 @@ function make_fixtures (outdir, release, with_command_api, with_targets = false)
   %   moving_average           ob_moving_average (a Discrete FIR)
   %   command_api_backlash     per-channel BacklashWidth, inherited and sampled
   %   resettable               reset subsystem around a sampled enabled child
+  % A RELEASE of 1.1.0 or later (release_at_least) also adds, whatever the
+  % flags, the command-API content that 1.1.0 saves:
+  %   command_api_multiport_indices  Multiport Switch, 'Specify indices' with
+  %                                  grouped indices, driven by a ramp
+  %   command_api_auto_rate          Rate Transition, OctaveInputSampleTime
+  %                                  'auto' through a Gain and a Sum
+  %   command_api_unprotected_rate   continuous Rate Transition with
+  %                                  Integrity off feeding an Integrator (ode4)
   % command_api_* files are written by save_system; the rest, including the
   % command-API models that need workspace data, by ob_save_model.
   if (! exist (outdir, 'dir')), mkdir (outdir); endif
@@ -28,7 +36,9 @@ function make_fixtures (outdir, release, with_command_api, with_targets = false)
            'multirate',         ob_multirate_example(),   [0 1 0.1],  rk4;
            'ode45_oscillator',  ob_oscillator(),          [0 10 0.5], adaptive};
   % Releases before 0.3.0 have no ob_simulink; the default call needs none.
-  uses_api = with_command_api || with_targets;
+  % Sets of releases before 1.1.0 are produced exactly as before.
+  with_110 = release_at_least (release, [1 1 0]);
+  uses_api = with_command_api || with_targets || with_110;
   if (uses_api), ob_simulink ('bdclose', 'all'); endif
   if (with_command_api)
     cases(end+1,:) = save_lag (outdir, 'lag', 'command_api_lag', 'ode45');
@@ -53,6 +63,11 @@ function make_fixtures (outdir, release, with_command_api, with_targets = false)
     cases(end+1,:) = {'moving_average', average, [0 5 0.25], rk4};
     cases(end+1,:) = save_backlash (outdir);
     cases(end+1,:) = {'resettable', resettable(), [0 8 1], rk4};
+  endif
+  if (with_110)
+    cases(end+1,:) = save_multiport_indices (outdir);
+    cases(end+1,:) = save_auto_rate (outdir);
+    cases(end+1,:) = save_unprotected_rate (outdir);
   endif
   if (uses_api), ob_simulink ('bdclose', 'all'); endif
   for k = 1:rows (cases)
@@ -228,4 +243,100 @@ function model = resettable ()
   model.edges = [1 1 2 1; 4 1 2 2; 5 1 2 3; 2 1 3 1];
   model.inputs = {ob_input_signal(0:8, (10:18)'), ob_input_signal([0 3 5], [1; 0; 1]), ...
                   ob_input_signal([0 2], [0; 1])};
+endfunction
+
+function yes = release_at_least (release, wanted)
+  % RELEASE such as '1.1.0', 'v1.1.0' or '1.1.0-rc.1' (a pre-release counts
+  % as its release) compared with WANTED [major minor patch]; a name
+  % without a leading version number is not.
+  yes = false;
+  if (! ischar (release)), return; endif
+  parts = regexp (release, '^v?(\d+)\.(\d+)\.(\d+)', 'tokens', 'once');
+  if (isempty (parts)), return; endif
+  numbers = str2double (parts);
+  for k = 1:3
+    if (numbers(k) != wanted(k))
+      yes = numbers(k) > wanted(k);
+      return;
+    endif
+  endfor
+  yes = true;
+endfunction
+
+function row = save_multiport_indices (outdir)
+  % A ramp from -3 with slope 1 drives a Multiport Switch with DataPortOrder
+  % 'Specify indices' and grouped indices {[-3 2],0,[-1 4]}. The control is
+  % truncated toward zero: -3 and 2 select port 1 (10), 0 port 2 (20), -1
+  % and 4 port 3 (30), and -2, 1, 3 and 5 the default (last) port.
+  % DiagnosticForDefault None, so sim also runs with the 1.1.0 opt-in
+  % OctaveMultiportDiagnostics 'on'.
+  s = 'indices';
+  ob_simulink ('new_system', s);
+  ob_simulink ('add_block', 'simulink/Sources/Ramp', [s '/Control'], 'Slope', '1', 'InitialOutput', '-3');
+  ob_simulink ('add_block', 'simulink/Signal Routing/Multiport Switch', [s '/Switch'], ...
+               'DataPortOrder', 'Specify indices', 'DataPortIndices', '{[-3 2],0,[-1 4]}', ...
+               'DiagnosticForDefault', 'None');
+  for k = 1:3
+    ob_simulink ('add_block', 'simulink/Sources/Constant', sprintf ('%s/D%d', s, k), 'Value', num2str (10 * k));
+    ob_simulink ('add_line', s, sprintf ('D%d/1', k), sprintf ('Switch/%d', k + 1));
+  endfor
+  ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Selected']);
+  ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Control value']);
+  ob_simulink ('add_line', s, 'Control/1', 'Switch/1');
+  ob_simulink ('add_line', s, 'Control/1', 'Control value/1');
+  ob_simulink ('add_line', s, 'Switch/1', 'Selected/1');
+  ob_simulink ('set_param', s, 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '8');
+  ob_simulink ('save_system', s, fullfile (outdir, 'command_api_multiport_indices.mat'));
+  [model, config, options] = ob_simulink ('get_model', s);
+  row = {'command_api_multiport_indices', model, config, options};
+endfunction
+
+function row = save_auto_rate (outdir)
+  % Clock -> Gain 2 -> Sum with a Constant 1 -> Rate Transition with
+  % OctaveInputSampleTime 'auto' and a 0.25 s output (IC 5, Integrity and
+  % Deterministic on). The input clock is inferred as continuous through
+  % the Gain and the Sum; the Constant imposes none.
+  s = 'autorate';
+  ob_simulink ('new_system', s);
+  ob_simulink ('add_block', 'simulink/Sources/Clock', [s '/t']);
+  ob_simulink ('add_block', 'simulink/Math Operations/Gain', [s '/K'], 'Gain', '2');
+  ob_simulink ('add_block', 'simulink/Sources/Constant', [s '/Bias'], 'Value', '1');
+  ob_simulink ('add_block', 'simulink/Math Operations/Sum', [s '/Add']);
+  ob_simulink ('add_block', 'simulink/Signal Attributes/Rate Transition', [s '/Transfer'], ...
+               'OctaveInputSampleTime', 'auto', 'OutPortSampleTime', '0.25', 'InitialCondition', '5');
+  ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Input']);
+  ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Held']);
+  ob_simulink ('add_line', s, 't/1', 'K/1');
+  ob_simulink ('add_line', s, 'K/1', 'Add/1');
+  ob_simulink ('add_line', s, 'Bias/1', 'Add/2');
+  ob_simulink ('add_line', s, 'Add/1', 'Transfer/1');
+  ob_simulink ('add_line', s, 'Add/1', 'Input/1');
+  ob_simulink ('add_line', s, 'Transfer/1', 'Held/1');
+  ob_simulink ('set_param', s, 'Solver', 'ode4', 'FixedStep', '0.05', 'StopTime', '2');
+  ob_simulink ('save_system', s, fullfile (outdir, 'command_api_auto_rate.mat'));
+  [model, config, options] = ob_simulink ('get_model', s);
+  row = {'command_api_auto_rate', model, config, options};
+endfunction
+
+function row = save_unprotected_rate (outdir)
+  % Clock -> Rate Transition with OctaveInputSampleTime 0, a 0.25 s output
+  % and Integrity off (an unprotected continuous transfer) -> Integrator,
+  % under ode4: the Integrator reads the transfer through its major-step
+  % hold, and a Scope logs the sampled staircase.
+  s = 'unprotected';
+  ob_simulink ('new_system', s);
+  ob_simulink ('add_block', 'simulink/Sources/Clock', [s '/t']);
+  ob_simulink ('add_block', 'simulink/Signal Attributes/Rate Transition', [s '/Hold'], ...
+               'OctaveInputSampleTime', '0', 'OutPortSampleTime', '0.25', 'Integrity', 'off');
+  ob_simulink ('add_block', 'simulink/Continuous/Integrator', [s '/I']);
+  ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Held']);
+  ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Integrated']);
+  ob_simulink ('add_line', s, 't/1', 'Hold/1');
+  ob_simulink ('add_line', s, 'Hold/1', 'I/1');
+  ob_simulink ('add_line', s, 'Hold/1', 'Held/1');
+  ob_simulink ('add_line', s, 'I/1', 'Integrated/1');
+  ob_simulink ('set_param', s, 'Solver', 'ode4', 'FixedStep', '0.05', 'StopTime', '2');
+  ob_simulink ('save_system', s, fullfile (outdir, 'command_api_unprotected_rate.mat'));
+  [model, config, options] = ob_simulink ('get_model', s);
+  row = {'command_api_unprotected_rate', model, config, options};
 endfunction

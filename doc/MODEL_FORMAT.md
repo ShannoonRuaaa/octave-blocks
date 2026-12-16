@@ -38,8 +38,28 @@ models saved by `v0.2.0-preview.1`, `v0.2.1-preview.1`, `v0.3.0` and the
 by 0.3.0 and 0.9.0), each with the Scope traces its release computed, and
 `test_ob_model_fixtures` compares them on every gate run (1e-12 relative
 for rk4 and discrete models, 10·RelTol for adaptive ones). The 1.0.0 set,
-the reference for 1.x, is saved with the release
+the reference for 1.x, was saved from the 1.0.0 release preparation
+commit, and 1.1.0 adds a set with the content below
 ([fixtures](../tests/fixtures/models/README.md)).
+
+## Fields added in 1.1.0
+
+1.1.0 keeps marker 1: the additions are optional fields that earlier 1.x
+files lack, and a file without them loads with the 1.0.0 behaviour
+described here.
+
+| Field | Written by | Meaning |
+| --- | --- | --- |
+| `unprotected_transfer` | `ob_rate_transition`, in the child model (the `value` of the Subsystem block) of a transfer with continuous input and integrity off | Logical `true`. The compiler gives the transfer's direct continuous consumers a major-step hold ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). Subsystems built by 1.0.0 lack it and keep the output-rate hold until the transfer is rebuilt; `sim` rebuilds command-API blocks on every run. |
+| `simulink_params` | `save_system`, in the model struct, only when the model parameter `OctaveMultiportDiagnostics` is `on` | Struct `OctaveMultiportDiagnostics = 'on'`. `load_system` restores the parameter and removes the field; without it the parameter is `off`. `ob_load_model` returns the field unchanged and `ob_run` ignores it. |
+| `block.simulink.Params.DataPortIndices` | the command API, for Multiport Switch blocks | Simulink's `DataPortIndices` text (default `{1,2,3}`), used with `DataPortOrder` `Specify indices`. Multiport Switches saved by 1.0.0 lack it; loading adds the default after `Inputs`. |
+| `block.simulink.Params.OctaveInputSampleTime` | the command API, for Rate Transition blocks | May now be `auto`. Such a block is saved realized when its input rate can be inferred, and otherwise as the native hold; `sim` infers the rate again on every run. |
+| `block.simulink.TransferRate` | the command API, for Rate Transition blocks | `[period offset]` output rate of the transfer, used by clock inference and by `FixedStep` `auto`. Recomputed from the parameters when the block is realized. |
+| `block.simulink.SwitchKeys` | the command API, for Multiport Switch blocks | The control values that select a data port, for the `OctaveMultiportDiagnostics` check. Recomputed from the parameters when the block is realized. |
+
+Models that use `DataPortOrder` `Specify indices` or
+`OctaveInputSampleTime` `auto` need Octave Blocks 1.1.0 or later. 1.x
+promises that later releases read earlier files, not the reverse.
 
 ## Save replacement and limits
 

@@ -1,5 +1,58 @@
 # Validation report
 
+## 1.1.0 release gate
+
+The 1.1.0 gate runs on the release commit from fresh clones, as
+[RELEASING.md](RELEASING.md) describes, and is recorded in
+`tests/validation/v1.1.0/` of the commit tagged `v1.1.0`, with its stage
+counts and per-stage results. The dated entries below are development
+checks made before that gate.
+
+## Rate Transition transfers — 2026-12-14
+
+Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development
+line in two steps: first with the six Rate Transition cases that
+`tests/reference/simulink-inner-clocks-reference.json` held at
+`2250090` (the same content as in 1.0.0), then after the producer recorded ten more traces (`06d97ad`).
+
+- `test_ob_simulink_extended` first matched all 78 recorded Simulink
+  R2026b cases within the existing tolerances, including the enabled
+  slow-to-fast transfer and the protected and unprotected direct
+  Integrator inputs. The two unprotected traces, documented differences
+  in 1.0.0, now agree: the maximum absolute error was 6.66e-16 under ode4
+  and 2.66e-15 under ode45. The ten new traces cover Gain, Sum with a
+  constant, Sum with a Clock, Product with a Clock and Gain followed by Sum
+  with a Clock between an unprotected transfer and an Integrator, each
+  under ode4 and ode45. The Octave replay compared all 41 output times of
+  the three signals in every case, with a largest absolute error of
+  6.67e-15 or less. The earlier recordings were unchanged apart from
+  timings. The suite now holds 88 recorded cases (50 continuous, 11
+  multiple-output, 20 inner-clock and 7 Outport-timing cases) and no
+  documented differences. [Multirate behavior](MULTIRATE.md#rate-transition)
+  lists the values at one second.
+- `test_ob_routing_builders` passed 204 checks, including 29 compiled
+  cases compared in standalone C and in the accelerator, on `2250090`.
+  Two Integrators shared one input buffer while an inherited Unit Delay
+  kept its output clock. `06d97ad` added one interpreter check and one
+  compiled case (mixed continuous arithmetic).
+- The command API suite passed 86 cases on `2250090` and 90 cases on
+  `06d97ad`; `test_ob_simulink_api_reference` passed its 199 recorded
+  reference checks both times.
+
+The 1.1.0 release preparation then added cases that have not run yet and
+are first run by the 1.1.0 gate. Counted from the source, the command API
+suite has 96 cases (the 1.0.0 Multiport Switch assertions with default
+settings, `OctaveMultiportDiagnostics`, the automatic `MaxStep` bound and
+its persistence, the explicit-rate `FixedStep` `auto` case, saving a model
+whose automatic rate cannot be inferred yet, and a Multiport Switch saved
+without `DataPortIndices`). `test_ob_routing_builders` gains Limited
+Integrator consumers, arithmetic with an unresolved clock, unprotected
+transfers inside and next to enabled bodies and `ode15s` runs, with five
+more compiled cases (35 in all). `test_ob_error_identifiers` also scans
+`ob_multiport_switch`, `ob_rate_transition` and the model compiler. See
+[MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers) for the
+limits of direct consumer support and the adaptive step settings.
+
 ## Tested Octave versions
 
 The interpreter runs `ode45` through `ob_dormand_prince` (Octave 11.3's
@@ -29,14 +82,27 @@ These rows record runs up to 2026-11-30 (`76e2c22` and earlier, when the
 Windows gate had 21 to 23 stages and the Linux runner 20 to 21). They
 predate the feature commits that the 1.0.0 line adds to `main`, including
 the stiff `ode15s` C and accelerator agreement suite, so none of these runs
-covers them. The 1.0.0 gate on the release commit is recorded in
-`tests/validation/v1.0.0/` of the tagged commit, with the current stage
-counts (23 on Windows, 21 non-editor on Linux) and, per platform, whether
-that suite ran or was skipped; this table is updated after the release.
+covers them. The 1.0.0 gate on the release commit `c29f11e` (2026-12-14)
+is recorded in `tests/validation/v1.0.0/` of the tagged commit: all 23
+Windows stages with GNU Octave 11.3.0, and the 21 non-editor Linux stages
+with a source build of 11.3.0 and SUNDIALS 7.1.1, passed with
+`OB_REQUIRE_IDA=1`, the `ode15s` agreement of compiled C included, and the
+package smoke test passed with 11.3.0 on Windows and with 11.1.0 and
+11.3.0 on Linux. The 1.1.0 gate is recorded in `tests/validation/v1.1.0/`
+of its tagged commit in the same way.
 
 `ode15s` needs an Octave built with SUNDIALS IDA (`DESCRIPTION`
 `SystemRequirements`); without it `ob_run` raises
 `ob_run:ode15sUnavailable`. The editor is verified on Windows only.
+
+## Multiport Switch with grouped indices — 2026-12-14
+
+The routing reference producer sweeps a control from −4 to 6 in steps of
+0.125. With `{[-3 2],0,[-1 4]}`, all 81 values for each of the two default
+port modes matched Simulink R2026b exactly. The 88 earlier reference cases
+and library defaults remained unchanged. For data values 10, 20 and 30
+and an extra default of 99, the integral over ten seconds is 516.
+Both RK4 and ode45 reached this value with zero crossings enabled.
 
 ## Per-channel Backlash — 2026-12-13
 
@@ -480,7 +546,7 @@ Simulink 26.2 (MATLAB R2026b Update 1) is installed and licensed. These
 Octave tests compare against references recorded in MATLAB by the checked-in
 `reference_ob_*.m` producers. All of those producers were rerun in a single
 MATLAB session to create the checked-in JSON. The tests themselves do not run
-MATLAB; see [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-references-2026-11-21).
+MATLAB; see [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#live-simulink-references).
 
 - `test_ob_simulink_conditional()`: the recorded conditional, combined, nested-reset and probe traces, sample by sample. 186 cases match (worst 5.7e-14), plus 6 documented compatibility-mode differences.
 - `test_ob_simulink_delay_integrator()`: 51 Transport Delay and Integrator models. 22 agree; 29 show an asserted, documented difference.

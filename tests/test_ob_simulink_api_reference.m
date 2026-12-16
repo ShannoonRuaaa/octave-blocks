@@ -10,6 +10,11 @@ function test_ob_simulink_api_reference (file)
   here = fileparts (mfilename ('fullpath'));
   if (nargin < 1), file = ob_test_reference ('simulink-api-reference.json'); endif
   addpath (fullfile (fileparts (here), 'inst', 'simulink'));
+  % Close reference models before the outer scope restores the path.
+  run_reference_cases (file);
+endfunction
+
+function run_reference_cases (file)
   ref = jsondecode (fileread (file));
   bdclose ('all');
   cleanup = onCleanup (@() ob_simulink ('bdclose', 'all'));

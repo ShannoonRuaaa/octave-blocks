@@ -1,0 +1,10 @@
+revision 669c0da66a0a00fc467ee4f2bfabe0086f6c7ed2
+uncommitted paths 0
+GNU Octave (x86_64-pc-linux-gnu) version 11.3.0
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+"Ubuntu 26.04.1 LTS"
+kernel 6.18.58.1-microsoft-standard-WSL2
+OB_SKIP_ACCELERATOR unset
+OB_REQUIRE_IDA 1
+started 2026-12-14T21:38:00Z
+finished 2026-12-14T21:43:02Z
