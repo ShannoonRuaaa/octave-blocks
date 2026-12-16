@@ -82,35 +82,56 @@ endfunction
 
 %{
 /* OB_ENGINE_SOURCE_BEGIN */
-/* Octave Blocks precompiled engine (accelerate = 'engine'), program format 1.
+/* Octave Blocks precompiled engine (accelerate = 'engine'), program format 2.
  *
  *   [values, ticks, status, failed, steps, message, call, log] = ob_engine_<key> (program, t)
  *
- * program is the code struct that ob_engine_program builds:
- *   header  int32 [format solver value_count state_count] (solver 0 rk4, 1 ode45)
- *   ops     int32 10 x op_count records in execution order (see e_eval)
- *   pool    double constants (Constant and Gain values, Step, Saturation,
- *           Dead Zone and Switch parameters, initial states)
- *   init    int32 3 x n {state offset, count, pool offset}: initial states
- *   cont    int32 3 x n {state offset, count, value offset of the input}:
- *           continuous states (Integrators in block id order)
- *   steps   double Step switching times (block id order)
- *   ode     double [reltol abstol maxstep] (ode45; ignored by rk4)
+ * program is the code struct that ob_engine_program builds (int32 tables
+ * hold one record per column):
+ *   header      int32 [format solver value_count state_count block_count]
+ *               (solver 0 rk4, 1 ode45)
+ *   ops         int32 10 x op_count records in execution order (see e_eval)
+ *   pool        double constants (Constant and Gain values, Step,
+ *               Saturation, Dead Zone and Switch parameters, Limited
+ *               Integrator bounds, initial states)
+ *   init        int32 3 x n {state offset, count, pool offset}: initial
+ *               states (stateful blocks in id order)
+ *   cont        int32 8 x n {state offset, count, value offset of the input,
+ *               value offset of the output, limited, level, reset index,
+ *               bounds pool offset}: continuous states (Integrators and
+ *               Limited Integrators in id order)
+ *   steps       double Step switching times (block id order)
+ *   ode         double [reltol abstol maxstep] (ode45; ignored by rk4)
+ *   clocks      int32 5 x e {block, kind, state offset, count, source value
+ *               offset}: blocks with a positive sample period in id order
+ *               (kind 0 Unit Delay, 1 Discrete Integrator, 2 Rate Transition)
+ *   clock_times double 2 x e {period, offset}
+ *   close       double min (periods) / 16 (empty without clocks)
+ *   inherited   int32 5 x m {block, kind, state offset, count, source value
+ *               offset}: Unit Delays and Discrete Integrators with period 0
+ *   holds       int32 2 x h {block, major}: Rate Transitions with period 0
+ *   resets      int32 5 x r {signal value offset, mode, state offset, count,
+ *               initial pool offset}: resettable Limited Integrators (mode 1
+ *               rising, 2 falling, 3 either, 4 level, 5 level hold)
  * The outputs are those of the per-model accelerator gateway: values
- * (value_count x numel (t)), ticks (0 x numel (t): no explicit clocks),
- * status (0, 1, 2 or 7; -1 without a worker thread), failed (one-based
- * sample of a failure, 0 on success), steps (integration steps), message
- * (''), call (0) and log (0 x 5).
+ * (value_count x numel (t)), ticks (clock count x numel (t): the tick
+ * counters of the clocks after each sample), status (0, 1, 2 or 7; -1
+ * without a worker thread), failed (one-based sample of a failure, 0 on
+ * success), steps (integration steps), message (''), call (0) and log
+ * (0 x 5).
  *
  * Every routine below mirrors the C that ob_codegen, ob_c_schedule_lines,
- * ob_c_ode45_lines and ob_c_ode_adapter emit for the flat path, operation by
- * operation and in the same order; the emitted compile-time sizes are
- * program fields here.  Built with ob_accelerate's flags (-O2
- * -ffp-contract=off), every floating-point operation then rounds as in the
- * per-model MEX file.  The simulation runs on a new worker thread exactly
- * like the gateway's (same floating-point environment); the program is
- * validated, and every buffer and output allocated, on Octave's thread
- * before it starts.  A program that fails validation raises
+ * ob_c_major_step, ob_c_ode45_lines and ob_c_ode_adapter emit for the flat
+ * path, operation by operation and in the same order; the emitted
+ * compile-time sizes and constants are program fields here.  Built with
+ * ob_accelerate's flags (-O2 -ffp-contract=off), every floating-point
+ * operation then rounds as in the per-model MEX file.  The gateway stops at
+ * the first failed step, so the engine advances its one context in place
+ * (the per-model C works on a copy and commits it only on success: the
+ * same values whenever it succeeds).  The simulation runs on a new worker
+ * thread exactly like the gateway's (same floating-point environment); the
+ * program is validated, and every buffer and output allocated, on Octave's
+ * thread before it starts.  A program that fails validation raises
  * octave_blocks:accelerate_engine_program and never runs.  Everything is
  * static except mexFunction, so no symbol can interpose with another MEX
  * file loaded RTLD_GLOBAL. */
@@ -175,13 +196,20 @@ __declspec (dllimport) WINBOOL WINAPI CloseHandle (HANDLE hObject); /* handleapi
 #include <pthread.h>
 #endif
 
+
 /* Record fields are read as int: the program's tables are int32. */
 typedef char e_int_is_32_bits[sizeof(int) == 4 ? 1 : -1];
 
 enum { OB_OK = 0, OB_BAD_ARGUMENT = 1, OB_NONFINITE = 2, OB_STEP_FAILED = 7 };
-enum { E_FORMAT = 1, E_FIELDS = 10, E_VALUE_LIMIT = 134217728 };
+enum { E_FORMAT = 2, E_FIELDS = 10, E_VALUE_LIMIT = 134217728 };
 enum { E_CONST = 1, E_TIME = 2, E_STEP = 3, E_STATE = 4, E_COPY = 5, E_MUL = 6, E_BINARY = 7,
-       E_UNARY = 8, E_SAT = 9, E_DEADZONE = 10, E_SWITCH = 11, E_REDUCE = 12 };
+       E_UNARY = 8, E_SAT = 9, E_DEADZONE = 10, E_SWITCH = 11, E_REDUCE = 12, E_RATE = 13,
+       E_LIMITED = 14 };
+/* Rows of the int32 tables. */
+enum { E_INIT_ROWS = 3, E_CONT_ROWS = 8, E_CLOCK_ROWS = 5, E_HOLD_ROWS = 2, E_RESET_ROWS = 5 };
+/* Clock and inherited kinds; reset modes. */
+enum { E_UNIT_DELAY = 0, E_DISCRETE_INTEGRATOR = 1, E_RATE_TRANSITION = 2 };
+enum { E_RISING = 1, E_FALLING = 2, E_EITHER = 3, E_LEVEL = 4, E_LEVEL_HOLD = 5 };
 
 /* The per-model ode45 kernel's Butcher tables, spliced from ob_c_ode45_lines. */
 /* OB_ENGINE_ODE45_TABLES */
@@ -192,16 +220,23 @@ typedef struct {
   const int *cont; size_t ncont;
   const int *init; size_t ninit;
   const double *steps; size_t nsteps;
-  size_t nvalues, nstates, storage, ode_count;
-  int solver;
+  const int *clocks; const double *clock_times; size_t nclocks;
+  const int *inherited; size_t ninherited;
+  const int *holds; size_t nholds;
+  const int *resets; size_t nresets;
+  double close;
+  size_t nvalues, nstates, storage, nblocks, ode_count;
+  int solver, limited, major;
   double reltol, abstol, maxstep;
   /* Scratch for the emitted code's stack arrays, one arena per call. */
-  double *rhs_v, *out_v, *k1, *k2, *k3, *k4, *stage, *ode_state, *ode;
+  double *rhs_v, *out_v, *probe_v, *probe_state, *k1, *k2, *k3, *k4, *stage, *ode_state, *ode;
+  unsigned char *hit, *saturated;
 } e_program;
 
-/* ob_model: the context fields the flat Stage-1 subset uses. */
+/* ob_model: the context fields of the flat subset (heap arrays). */
 typedef struct {
-  double *state, *value;
+  double *state, *pending, *tick, *value, *reset_memory;
+  unsigned char *pending_valid, *reset_valid;
   double time, start_time, integration_steps;
   int initialized;
 } e_model;
@@ -306,7 +341,9 @@ static void e_reduce(double *out, size_t width, const double *v, size_t input, s
   }
 }
 
-static int e_eval(const e_program *p, double time, const double *state, double *v, int side) {
+/* ob_eval: hit (NULL outside accepted hits) and sampled_state as emitted. */
+static int e_eval(const e_program *p, double time, const double *state, double *v, int side,
+                  const unsigned char *hit, double *sampled_state) {
   const int left = side > 0;
   for (size_t pc = 0; pc < p->nops; ++pc) {
     const int *r = p->ops + pc * E_FIELDS;
@@ -351,22 +388,48 @@ static int e_eval(const e_program *p, double time, const double *state, double *
         else { for (size_t i = 0; i < n; ++i) out[i] = control[i] >= threshold ? first[i] : third[i]; }
         break;
       }
-      default: e_reduce(out, n, v, (size_t)r[4], (size_t)r[5], r[3]); break;
+      case E_REDUCE: e_reduce(out, n, v, (size_t)r[4], (size_t)r[5], r[3]); break;
+      case E_RATE:
+        /* Rate Transition: sample the input at its hits, else hold. */
+        if (hit && hit[r[3]]) {
+          memcpy(sampled_state + r[4], v + r[5], n*sizeof(double));
+          memcpy(out, v + r[5], n*sizeof(double));
+        } else {
+          memcpy(out, state + r[4], n*sizeof(double));
+        }
+        break;
+      default: {
+        /* E_LIMITED: Octave min (max (x, lower), upper), ties and zeros included. */
+        const double *s = state + r[3], *lo = p->pool + r[4], *hi = lo + n;
+        for (size_t i = 0; i < n; ++i) {
+          const double clipped = s[i] >= lo[i] ? s[i] : lo[i];
+          out[i] = clipped <= hi[i] ? clipped : hi[i];
+        }
+        break;
+      }
     }
   }
   for (size_t i = 0; i < p->nvalues; ++i) if (!isfinite(v[i])) return OB_NONFINITE;
   return OB_OK;
 }
 
+/* Bounds of a limited continuous entry (lo%d, hi%d). */
+static const double *e_lower(const e_program *p, const int *e) { return p->pool + e[7]; }
+static const double *e_upper(const e_program *p, const int *e) { return p->pool + e[7] + e[1]; }
+/* The reset signal's value offset of a level-reset entry. */
+static size_t e_reset_signal(const e_program *p, const int *e) {
+  return (size_t)p->resets[E_RESET_ROWS * e[6]];
+}
+
 /* ---- fixed-step RK4 (ob_codegen ob_rhs / ob_integrate) ---- */
 
 static int e_rhs(const e_program *p, double time, const double *state, double *dy, int left) {
   double *v = p->rhs_v;
-  int status = e_eval(p, time, state, v, left ? 1 : -1);
+  int status = e_eval(p, time, state, v, left ? 1 : -1, NULL, NULL);
   if (status != OB_OK) return status;
   memset(dy, 0, p->storage * sizeof(double));
   for (size_t c = 0; c < p->ncont; ++c) {
-    const int *e = p->cont + 3*c;
+    const int *e = p->cont + E_CONT_ROWS*c;
     memcpy(dy + e[0], v + e[2], (size_t)e[1] * sizeof(double));
   }
   return OB_OK;
@@ -387,12 +450,80 @@ static int e_integrate(const e_program *p, double start, double end, double *sta
   return OB_OK;
 }
 
+/* ---- RK4 with Limited Integrators (ob_codegen limited_integrate_lines) ---- */
+
+/* ob_derivatives: continuous entries in id order. */
+static void e_derivatives(const e_program *p, const double *v, const unsigned char *saturated, double *dy) {
+  memset(dy, 0, p->storage * sizeof(double));
+  for (size_t c = 0; c < p->ncont; ++c) {
+    const int *e = p->cont + E_CONT_ROWS*c;
+    const size_t o = (size_t)e[0], n = (size_t)e[1];
+    if (!e[4]) {
+      memcpy(dy + o, v + e[2], n * sizeof(double));
+      continue;
+    }
+    for (size_t i = 0; i < n; ++i) {
+      const double rate = v[e[2] + i];
+      dy[o + i] = ((saturated[o + i] & 1u) && rate > 0.0) || ((saturated[o + i] & 2u) && rate < 0.0) ? 0.0 : rate;
+    }
+    if (e[5]) {
+      if (v[e_reset_signal(p, e)] != 0.0)
+        for (size_t i = 0; i < n; ++i) dy[o + i] = 0.0;
+    }
+  }
+}
+
+static int e_rhs_limited(const e_program *p, double time, const double *state, double *dy, int left,
+                         const unsigned char *saturated) {
+  double *v = p->rhs_v;
+  int status = e_eval(p, time, state, v, left ? 1 : -1, NULL, NULL);
+  if (status != OB_OK) return status;
+  e_derivatives(p, v, saturated, dy);
+  return OB_OK;
+}
+
+static int e_integrate_limited(const e_program *p, double start, double end, double *state) {
+  double *k1 = p->k1, *k2 = p->k2, *k3 = p->k3, *k4 = p->k4, *stage = p->stage;
+  unsigned char *saturated = p->saturated;
+  const size_t count = p->nstates;
+  memset(saturated, 0, p->storage);
+  for (size_t c = 0; c < p->ncont; ++c) {
+    const int *e = p->cont + E_CONT_ROWS*c;
+    if (!e[4]) continue;
+    const size_t o = (size_t)e[0], n = (size_t)e[1];
+    const double *lo = e_lower(p, e), *hi = e_upper(p, e);
+    for (size_t i = 0; i < n; ++i)
+      saturated[o + i] = (unsigned char)((state[o + i] >= hi[i] ? 1u : 0u) | (state[o + i] <= lo[i] ? 2u : 0u));
+  }
+  const double h = end - start;
+  int status = OB_OK;
+  status = e_rhs_limited(p, start, state, k1, 0, saturated); if (status != OB_OK) return status;
+  for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h/2.0*k1[i];
+  status = e_rhs_limited(p, start + h/2.0, stage, k2, 0, saturated); if (status != OB_OK) return status;
+  for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h/2.0*k2[i];
+  status = e_rhs_limited(p, start + h/2.0, stage, k3, 0, saturated); if (status != OB_OK) return status;
+  for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h*k3[i];
+  status = e_rhs_limited(p, end, stage, k4, 1, saturated); if (status != OB_OK) return status;
+  for (size_t i = 0; i < count; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);
+  for (size_t c = 0; c < p->ncont; ++c) {
+    const int *e = p->cont + E_CONT_ROWS*c;
+    if (!e[4]) continue;
+    const size_t o = (size_t)e[0], n = (size_t)e[1];
+    const double *lo = e_lower(p, e), *hi = e_upper(p, e);
+    for (size_t i = 0; i < n; ++i) {
+      const double clipped = state[o + i] >= lo[i] ? state[o + i] : lo[i];
+      state[o + i] = clipped <= hi[i] ? clipped : hi[i];
+    }
+  }
+  return OB_OK;
+}
+
 /* ---- Dormand-Prince 5(4) (ob_c_ode_adapter, ob_c_ode45_lines) ---- */
 
 static void e_ode_scatter(const e_program *p, double *state, const double *y) {
   size_t offset = 0;
   for (size_t c = 0; c < p->ncont; ++c) {
-    const int *e = p->cont + 3*c;
+    const int *e = p->cont + E_CONT_ROWS*c;
     memcpy(state + e[0], y + offset, (size_t)e[1] * sizeof(double));
     offset += (size_t)e[1];
   }
@@ -401,9 +532,26 @@ static void e_ode_scatter(const e_program *p, double *state, const double *y) {
 static void e_ode_gather(const e_program *p, const double *state, double *y) {
   size_t offset = 0;
   for (size_t c = 0; c < p->ncont; ++c) {
-    const int *e = p->cont + 3*c;
+    const int *e = p->cont + E_CONT_ROWS*c;
     memcpy(y + offset, state + e[0], (size_t)e[1] * sizeof(double));
     offset += (size_t)e[1];
+  }
+}
+
+/* ob_ode_clamp: clamp_states on the packed vector. */
+static void e_ode_clamp(const e_program *p, double *y) {
+  size_t offset = 0;
+  for (size_t c = 0; c < p->ncont; ++c) {
+    const int *e = p->cont + E_CONT_ROWS*c;
+    const size_t n = (size_t)e[1];
+    if (e[4]) {
+      const double *lo = e_lower(p, e), *hi = e_upper(p, e);
+      for (size_t i = 0; i < n; ++i) {
+        const double clipped = y[offset + i] >= lo[i] ? y[offset + i] : lo[i];
+        y[offset + i] = clipped <= hi[i] ? clipped : hi[i];
+      }
+    }
+    offset += n;
   }
 }
 
@@ -414,13 +562,28 @@ static int e_ode_rhs(const e_program *p, double time, double end, const double *
   e_ode_scatter(p, state, y);
   const int left = time >= end;
   if (left) time = end;
-  const int status = e_eval(p, time, state, v, left ? 1 : -1);
+  const int status = e_eval(p, time, state, v, left ? 1 : -1, NULL, NULL);
   if (status != OB_OK) return status;
   size_t offset = 0;
   for (size_t c = 0; c < p->ncont; ++c) {
-    const int *e = p->cont + 3*c;
-    memcpy(dy + offset, v + e[2], (size_t)e[1] * sizeof(double));
-    offset += (size_t)e[1];
+    const int *e = p->cont + E_CONT_ROWS*c;
+    const size_t n = (size_t)e[1];
+    if (!e[4]) {
+      memcpy(dy + offset, v + e[2], n * sizeof(double));
+    } else {
+      /* A saturated output stops integrating outward; a nonzero level
+         reset holds the state. */
+      const double *lo = e_lower(p, e), *hi = e_upper(p, e);
+      for (size_t i = 0; i < n; ++i) {
+        const double rate = v[e[2] + i], output = v[e[3] + i];
+        dy[offset + i] = (output >= hi[i] && rate > 0.0) || (output <= lo[i] && rate < 0.0) ? 0.0 : rate;
+      }
+      if (e[5]) {
+        if (v[e_reset_signal(p, e)] != 0.0)
+          for (size_t i = 0; i < n; ++i) dy[offset + i] = 0.0;
+      }
+    }
+    offset += n;
   }
   return OB_OK;
 }
@@ -458,7 +621,7 @@ static double e_ode_norm(const e_program *p, const double *x, const double *x_ol
   return norm;
 }
 
-/* ob_adaptive_step (flat: no limited states, no delays, no event search). */
+/* ob_adaptive_step (flat, no delays, no event search: no accepted points). */
 static int e_adaptive_step(const e_program *p, double start, double end, double *state, double *steps) {
   const size_t n = p->ode_count;
   double *x_old = p->ode, *x_new = x_old + n, *x_est = x_new + n, *stage = x_est + n;
@@ -534,59 +697,184 @@ static int e_adaptive_step(const e_program *p, double start, double end, double 
   const double tolerance = 8.0 * DBL_EPSILON * fmax(DBL_MIN, fmax(fabs(start), fabs(end)));
   if (*steps < 1.0 || !isfinite(last) || last <= start || fabs(last - end) > tolerance) return OB_STEP_FAILED;
   for (size_t i = 0; i < n; ++i) if (!isfinite(x_old[i])) return OB_STEP_FAILED;
+  if (p->limited) e_ode_clamp(p, x_old);
   e_ode_scatter(p, state, x_old);
   return OB_OK;
 }
 
 /* ---- schedule (ob_c_schedule_lines ob_process_hits; ob_codegen init and step) ---- */
 
-static void e_copy(const e_program *p, e_model *to, const e_model *from) {
-  memcpy(to->state, from->state, p->storage * sizeof(double));
-  memcpy(to->value, from->value, p->nvalues * sizeof(double));
-  to->time = from->time; to->start_time = from->start_time;
-  to->integration_steps = from->integration_steps; to->initialized = from->initialized;
+/* ob_time_close: p->close is the emitted min (periods) / 16. */
+static int e_time_close(const e_program *p, double a, double b, double origin) {
+  return isfinite(a) && isfinite(b) && fabs(a-b) <= fmin(p->close,8.0*DBL_EPSILON*fmax(DBL_MIN,fmax(fabs(origin),fmax(fabs(a),fabs(b)))));
 }
 
-static int e_process_hits(const e_program *p, e_model *m, double time) {
-  int status = e_eval(p, time, m->state, m->value, 0);
+/* ob_tick_time of clock k. */
+static double e_tick_time(const e_program *p, const e_model *m, size_t k) {
+  return m->start_time + p->clock_times[2*k + 1] + m->tick[p->clocks[E_CLOCK_ROWS*k]]*p->clock_times[2*k];
+}
+
+/* Limited Integrator resets (ob_codegen reset_lines), before the committed
+   evaluation: one probe evaluation supplies every reset signal. */
+static int e_resets(const e_program *p, e_model *m, double time, const unsigned char *hit) {
+  double *reset_probe = p->probe_v;
+  const int reset_status = e_eval(p, time, m->state, reset_probe, 0, hit, p->probe_state);
+  if (reset_status != OB_OK) return reset_status;
+  for (size_t k = 0; k < p->nresets; ++k) {
+    const int *e = p->resets + E_RESET_ROWS*k;
+    const double signal = reset_probe[e[0]];
+    int fire;
+    const double memory = m->reset_memory[k];
+    switch (e[1]) {
+      case E_LEVEL:
+        if (p->solver == 0) fire = signal != 0.0 || (m->reset_valid[k] && m->reset_memory[k] != 0.0);
+        else fire = signal != 0.0;
+        break;
+      case E_LEVEL_HOLD: fire = signal != 0.0; break;
+      case E_RISING:
+        fire = m->reset_valid[k] && ((memory < 0.0 && signal >= 0.0) || (memory == 0.0 && signal > 0.0));
+        break;
+      case E_FALLING:
+        fire = m->reset_valid[k] && ((memory > 0.0 && signal <= 0.0) || (memory == 0.0 && signal < 0.0));
+        break;
+      default:
+        fire = m->reset_valid[k] && ((memory < 0.0 && signal >= 0.0) || (memory == 0.0 && signal > 0.0)
+                                     || (memory > 0.0 && signal <= 0.0) || (memory == 0.0 && signal < 0.0));
+        break;
+    }
+    if (fire)
+      memcpy(m->state + e[2], p->pool + e[4], (size_t)e[3]*sizeof(double));
+    m->reset_memory[k] = signal;
+    m->reset_valid[k] = 1;
+  }
+  return OB_OK;
+}
+
+static int e_process_hits(const e_program *p, e_model *m, double time, int output, int commit_inherited) {
+  unsigned char *hit = p->hit;
+  memset(hit, 0, p->nblocks);
+  for (size_t k = 0; k < p->ninherited; ++k) {
+    const int *e = p->inherited + E_CLOCK_ROWS*k;
+    if (commit_inherited && m->pending_valid[e[0]]) {
+      memcpy(m->state + e[2], m->pending + e[2], (size_t)e[3]*sizeof(double));
+      m->pending_valid[e[0]] = 0;
+    }
+  }
+  for (size_t k = 0; k < p->nclocks; ++k) {
+    const int *c = p->clocks + E_CLOCK_ROWS*k;
+    if (!(time == m->start_time && p->clock_times[2*k + 1] > 0.0) && e_time_close(p, e_tick_time(p, m, k), time, m->start_time)) {
+      hit[c[0]] = 1;
+      if (c[1] != E_RATE_TRANSITION) {
+        if (m->pending_valid[c[0]])
+          memcpy(m->state + c[2], m->pending + c[2], (size_t)c[3]*sizeof(double));
+      }
+    }
+  }
+  for (size_t k = 0; k < p->nholds; ++k) {
+    const int *h = p->holds + E_HOLD_ROWS*k;
+    if (h[1]) hit[h[0]] = 1;
+    else if (output) hit[h[0]] = 1;
+  }
+  if (p->nresets) {
+    const int reset_status = e_resets(p, m, time, hit);
+    if (reset_status != OB_OK) return reset_status;
+  }
+  int status = e_eval(p, time, m->state, m->value, 0, hit, m->state);
   if (status != OB_OK) return status;
+  for (size_t k = 0; k < p->nclocks; ++k) {
+    const int *c = p->clocks + E_CLOCK_ROWS*k;
+    if (hit[c[0]]) {
+      if (c[1] != E_RATE_TRANSITION) {
+        const size_t so = (size_t)c[2], n = (size_t)c[3], source = (size_t)c[4];
+        if (c[1] == E_UNIT_DELAY) {
+          memcpy(m->pending + so, m->value + source, n*sizeof(double));
+        } else {
+          for (size_t i = 0; i < n; ++i)
+            m->pending[so+i] = m->state[so+i] + p->clock_times[2*k]*m->value[source+i];
+        }
+        m->pending_valid[c[0]] = 1;
+        for (size_t i = 0; i < n; ++i) if (!isfinite(m->pending[so+i])) return OB_NONFINITE;
+      }
+      const double previous = e_tick_time(p, m, k);
+      if (m->tick[c[0]] >= 9007199254740991.0) return OB_BAD_ARGUMENT;
+      m->tick[c[0]] += 1.0;
+      const double next = e_tick_time(p, m, k);
+      if (!isfinite(next) || next <= previous || next <= time) return OB_BAD_ARGUMENT;
+    }
+  }
   m->time = time;
   return OB_OK;
 }
 
 static int e_outputs(const e_program *p, e_model *m) {
   if (!m->initialized || !isfinite(m->time)) return OB_BAD_ARGUMENT;
-  int status = e_eval(p, m->time, m->state, p->out_v, 0);
+  int status = e_eval(p, m->time, m->state, p->out_v, 0, NULL, NULL);
   if (status == OB_OK) memcpy(m->value, p->out_v, p->nvalues * sizeof(double));
   return status;
 }
 
-static int e_init(const e_program *p, e_model *model, e_model *work, double start_time) {
+/* ob_model_init_inputs (no input provider), on the context in place. */
+static int e_init(const e_program *p, e_model *m, double start_time) {
   if (!isfinite(start_time)) return OB_BAD_ARGUMENT;
-  memset(work->state, 0, p->storage * sizeof(double));
-  memset(work->value, 0, p->nvalues * sizeof(double));
-  work->integration_steps = 0.0;
-  work->time = start_time; work->start_time = start_time; work->initialized = 1;
-  for (size_t s = 0; s < p->ninit; ++s) {
-    const int *e = p->init + 3*s;
-    memcpy(work->state + e[0], p->pool + e[2], (size_t)e[1] * sizeof(double));
+  memset(m->state, 0, p->storage * sizeof(double));
+  memset(m->pending, 0, p->storage * sizeof(double));
+  memset(m->pending_valid, 0, p->nblocks);
+  memset(m->tick, 0, p->nblocks * sizeof(double));
+  memset(m->value, 0, p->nvalues * sizeof(double));
+  if (p->nresets) {
+    memset(m->reset_memory, 0, p->nresets * sizeof(double));
+    memset(m->reset_valid, 0, p->nresets);
   }
-  int status = e_process_hits(p, work, start_time);
-  if (status == OB_OK) e_copy(p, model, work);
-  return status;
+  m->integration_steps = 0.0;
+  m->time = start_time; m->start_time = start_time; m->initialized = 1;
+  for (size_t k = 0; k < p->nclocks; ++k) {
+    const double period = p->clock_times[2*k], offset = p->clock_times[2*k + 1];
+    if (!isfinite(start_time + period) || start_time + period <= start_time) return OB_BAD_ARGUMENT;
+    const double first = e_tick_time(p, m, k);
+    if (!isfinite(first) || first < start_time || (offset > 0.0 && first <= start_time)) return OB_BAD_ARGUMENT;
+  }
+  for (size_t s = 0; s < p->ninit; ++s) {
+    const int *e = p->init + E_INIT_ROWS*s;
+    memcpy(m->state + e[0], p->pool + e[2], (size_t)e[1] * sizeof(double));
+  }
+  return e_process_hits(p, m, start_time, 1, 0);
 }
 
-static int e_step(const e_program *p, e_model *model, e_model *work, double next_time) {
-  if (!model->initialized || !isfinite(next_time) || next_time <= model->time)
+/* ob_model_step (no delays), on the context in place. */
+static int e_step(const e_program *p, e_model *m, double next_time) {
+  if (!m->initialized || !isfinite(next_time) || next_time <= m->time)
     return OB_BAD_ARGUMENT;
-  const double dt = next_time - model->time;
+  const double dt = next_time - m->time;
   if (!isfinite(dt)) return OB_BAD_ARGUMENT;
-  e_copy(p, work, model);
-  int status = e_outputs(p, work);
+  int status = e_outputs(p, m);
   if (status != OB_OK) return status;
-  double start = work->time;
+  for (size_t k = 0; k < p->ninherited; ++k) {
+    const int *e = p->inherited + E_CLOCK_ROWS*k;
+    const size_t so = (size_t)e[2], n = (size_t)e[3], source = (size_t)e[4];
+    if (e[1] == E_UNIT_DELAY) {
+      memcpy(m->pending + so, m->value + source, n*sizeof(double));
+    } else {
+      for (size_t i = 0; i < n; ++i)
+        m->pending[so+i] = m->state[so+i] + dt*m->value[source+i];
+    }
+    m->pending_valid[e[0]] = 1;
+    for (size_t i = 0; i < n; ++i) if (!isfinite(m->pending[so+i])) return OB_NONFINITE;
+  }
+  double start = m->time;
+  double major_start = start;
   while (start < next_time) {
     double end = next_time;
+    for (size_t k = 0; k < p->nclocks; ++k) {
+      const double tick = e_tick_time(p, m, k);
+      if (!isfinite(tick) || tick <= start) return OB_BAD_ARGUMENT;
+      if (tick < end && !e_time_close(p, tick, next_time, m->start_time)) end = tick;
+    }
+    if (p->major) {
+      /* ob_c_major_step: the bound counts from the last processed boundary. */
+      const double major = major_start + p->maxstep;
+      if (major < end && !e_time_close(p, major, end, m->start_time)) end = major;
+      if (end <= start) return OB_BAD_ARGUMENT;
+    }
     const double scheduled_end = end;
     if (p->ncont) {
       for (size_t s = 0; s < p->nsteps; ++s) {
@@ -595,23 +883,25 @@ static int e_step(const e_program *p, e_model *model, e_model *work, double next
       }
       if (p->solver == 1) {
         double accepted;
-        status = e_adaptive_step(p, start, end, work->state, &accepted);
+        status = e_adaptive_step(p, start, end, m->state, &accepted);
         if (status != OB_OK) return status;
-        work->integration_steps += accepted;
+        m->integration_steps += accepted;
       } else {
-        status = e_integrate(p, start, end, work->state);
+        if (p->limited) status = e_integrate_limited(p, start, end, m->state);
+        else status = e_integrate(p, start, end, m->state);
         if (status != OB_OK) return status;
-        work->integration_steps += 1.0;
+        m->integration_steps += 1.0;
       }
     }
     if (!isfinite(end) || end <= start) return OB_BAD_ARGUMENT;
+    const int output = end == next_time;
     if (end == scheduled_end) {
-      status = e_process_hits(p, work, end);
+      status = e_process_hits(p, m, end, output, output);
       if (status != OB_OK) return status;
-    } else { work->time = end; }
+      major_start = end;
+    } else { m->time = end; }
     start = end;
   }
-  e_copy(p, model, work);
   return OB_OK;
 }
 
@@ -619,23 +909,32 @@ static int e_step(const e_program *p, e_model *model, e_model *work, double next
 
 typedef struct {
   const e_program *program;
-  e_model *model, *work;
+  e_model *model;
   const double *times; size_t count;
-  double *values;
+  double *values; double *ticks;
   double steps; int status; size_t failed;
 } ob_accel_job;
 
 static void ob_accel_run(ob_accel_job *job) {
   const e_program *p = job->program;
   e_model *model = job->model;
+  /* The gateway reports the committed context's step count, which a failed
+     step leaves unchanged. */
+  double committed = 0.0;
   job->failed = 0; job->steps = 0.0;
-  job->status = e_init(p, model, job->work, job->times[0]);
+  job->status = e_init(p, model, job->times[0]);
   for (size_t s = 0; s < job->count; ++s) {
-    if (s) job->status = e_step(p, model, job->work, job->times[s]);
+    if (s) {
+      committed = model->integration_steps;
+      job->status = e_step(p, model, job->times[s]);
+    }
     if (job->status != OB_OK) { job->failed = s + 1; break; }
+    committed = model->integration_steps;
     memcpy(job->values + s*p->nvalues, model->value, p->nvalues*sizeof(double));
+    for (size_t k = 0; k < p->nclocks; ++k)
+      job->ticks[k + s*p->nclocks] = model->tick[p->clocks[E_CLOCK_ROWS*k]];
   }
-  job->steps = model->integration_steps;
+  job->steps = committed;
 }
 #if defined(_WIN32)
 static DWORD WINAPI ob_accel_thread(LPVOID job) { ob_accel_run((ob_accel_job *)job); return 0; }
@@ -800,6 +1099,17 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
       e_need_source(written, r[4], n * count, nv, pc);
       break;
     }
+    case E_RATE:
+      used = 6;
+      if (r[3] < 0 || (long long)r[3] >= (long long)p->nblocks) e_fail_at("op", pc, "Rate Transition block outside the blocks");
+      if (!e_range(r[4], n, (long long)p->nstates)) e_fail_at("op", pc, "held state outside the states");
+      e_need_source(written, r[5], n, nv, pc);
+      break;
+    case E_LIMITED:
+      used = 5;
+      if (!e_range(r[3], n, (long long)p->nstates)) e_fail_at("op", pc, "limited state outside the states");
+      if (!e_range(r[4], 2 * n, npool)) e_fail_at("op", pc, "bounds outside the pool");
+      break;
     default:
       e_fail_at("op", pc, "unknown opcode");
   }
@@ -808,27 +1118,65 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
   memset(written + dst, 1, (size_t)n);
 }
 
-/* Disjoint state ranges that cover [0, state_count) exactly. */
-static void e_validate_states(const e_program *p, const int *table, size_t entries, const char *name,
-                              long long limit, int pool_source) {
+/* init: disjoint state ranges that cover [0, state_count) exactly. */
+static void e_validate_init(const e_program *p) {
   unsigned char *covered = (unsigned char *)mxCalloc(p->storage, 1);
   long long total = 0;
-  for (size_t c = 0; c < entries; ++c) {
-    const int *e = table + 3*c;
-    if (e[1] < 1) e_fail_at(name, c, "count must be positive");
-    if (!e_range(e[0], e[1], (long long)p->nstates)) e_fail_at(name, c, "state outside the states");
-    for (long long i = 0; i < e[1]; ++i) if (covered[e[0] + i]) e_fail_at(name, c, "states overlap");
+  for (size_t c = 0; c < p->ninit; ++c) {
+    const int *e = p->init + E_INIT_ROWS*c;
+    if (e[1] < 1) e_fail_at("init", c, "count must be positive");
+    if (!e_range(e[0], e[1], (long long)p->nstates)) e_fail_at("init", c, "state outside the states");
+    for (long long i = 0; i < e[1]; ++i) if (covered[e[0] + i]) e_fail_at("init", c, "states overlap");
     memset(covered + e[0], 1, (size_t)e[1]);
     total += e[1];
-    if (!e_range(e[2], e[1], limit))
-      e_fail_at(name, c, pool_source ? "initial value outside the pool" : "input outside the values");
+    if (!e_range(e[2], e[1], (long long)p->npool)) e_fail_at("init", c, "initial value outside the pool");
   }
-  if (total != (long long)p->nstates) {
-    char text[120];
-    snprintf(text, sizeof(text), "%s does not cover every state", name);
-    e_fail(text);
-  }
+  if (total != (long long)p->nstates) e_fail("init does not cover every state");
   mxFree(covered);
+}
+
+/* cont: disjoint state ranges (discrete states are not continuous). */
+static void e_validate_cont(e_program *p) {
+  unsigned char *covered = (unsigned char *)mxCalloc(p->storage, 1);
+  const long long nv = (long long)p->nvalues;
+  long long total = 0;
+  for (size_t c = 0; c < p->ncont; ++c) {
+    const int *e = p->cont + E_CONT_ROWS*c;
+    if (e[1] < 1) e_fail_at("cont", c, "count must be positive");
+    if (!e_range(e[0], e[1], (long long)p->nstates)) e_fail_at("cont", c, "state outside the states");
+    for (long long i = 0; i < e[1]; ++i) if (covered[e[0] + i]) e_fail_at("cont", c, "states overlap");
+    memset(covered + e[0], 1, (size_t)e[1]);
+    total += e[1];
+    if (!e_range(e[2], e[1], nv)) e_fail_at("cont", c, "input outside the values");
+    if (!e_range(e[3], e[1], nv)) e_fail_at("cont", c, "output outside the values");
+    if (e[4] != 0 && e[4] != 1) e_fail_at("cont", c, "limited must be 0 or 1");
+    if (e[5] != 0 && e[5] != 1) e_fail_at("cont", c, "level must be 0 or 1");
+    if (e[6] < -1 || (long long)e[6] >= (long long)p->nresets) e_fail_at("cont", c, "reset index outside the resets");
+    if (e[4]) {
+      if (!e_range(e[7], 2 * (long long)e[1], (long long)p->npool)) e_fail_at("cont", c, "bounds outside the pool");
+      if (e[5] && e[6] < 0) e_fail_at("cont", c, "a level reset needs a reset entry");
+      p->limited = 1;
+    } else if (e[5] || e[6] != -1 || e[7] != -1) {
+      e_fail_at("cont", c, "an Integrator entry has no bounds or reset");
+    }
+  }
+  p->ode_count = (size_t)total;
+  mxFree(covered);
+}
+
+/* clocks and inherited: {block, kind, state, count, source}, blocks increasing. */
+static void e_validate_clocks(const e_program *p, const int *table, size_t entries, const char *name, int kinds) {
+  long long previous = -1;
+  for (size_t k = 0; k < entries; ++k) {
+    const int *e = table + E_CLOCK_ROWS*k;
+    if (e[0] < 0 || (long long)e[0] >= (long long)p->nblocks) e_fail_at(name, k, "block outside the blocks");
+    if (e[0] <= previous) e_fail_at(name, k, "blocks must increase");
+    previous = e[0];
+    if (e[1] < 0 || e[1] >= kinds) e_fail_at(name, k, "unknown kind");
+    if (e[3] < 1) e_fail_at(name, k, "count must be positive");
+    if (!e_range(e[2], e[3], (long long)p->nstates)) e_fail_at(name, k, "state outside the states");
+    if (!e_range(e[4], e[3], (long long)p->nvalues)) e_fail_at(name, k, "source outside the values");
+  }
 }
 
 static void e_load(e_program *p, const mxArray *s) {
@@ -836,11 +1184,17 @@ static void e_load(e_program *p, const mxArray *s) {
   const mxArray *header = e_field(s, "header", mxINT32_CLASS, 0);
   const mxArray *ops = e_field(s, "ops", mxINT32_CLASS, E_FIELDS);
   const mxArray *pool = e_field(s, "pool", mxDOUBLE_CLASS, 0);
-  const mxArray *init = e_field(s, "init", mxINT32_CLASS, 3);
-  const mxArray *cont = e_field(s, "cont", mxINT32_CLASS, 3);
+  const mxArray *init = e_field(s, "init", mxINT32_CLASS, E_INIT_ROWS);
+  const mxArray *cont = e_field(s, "cont", mxINT32_CLASS, E_CONT_ROWS);
   const mxArray *steps = e_field(s, "steps", mxDOUBLE_CLASS, 0);
   const mxArray *ode = e_field(s, "ode", mxDOUBLE_CLASS, 0);
-  if (mxGetNumberOfElements(header) != 4) e_fail("header needs 4 elements");
+  const mxArray *clocks = e_field(s, "clocks", mxINT32_CLASS, E_CLOCK_ROWS);
+  const mxArray *clock_times = e_field(s, "clock_times", mxDOUBLE_CLASS, 2);
+  const mxArray *close = e_field(s, "close", mxDOUBLE_CLASS, 0);
+  const mxArray *inherited = e_field(s, "inherited", mxINT32_CLASS, E_CLOCK_ROWS);
+  const mxArray *holds = e_field(s, "holds", mxINT32_CLASS, E_HOLD_ROWS);
+  const mxArray *resets = e_field(s, "resets", mxINT32_CLASS, E_RESET_ROWS);
+  if (mxGetNumberOfElements(header) != 5) e_fail("header needs 5 elements");
   if (mxGetNumberOfElements(steps) && mxGetM(steps) != 1) e_fail("steps must be a row");
   if (mxGetNumberOfElements(ode) != 3) e_fail("ode needs 3 elements");
   const int *h = (const int *)mxGetData(header);
@@ -848,14 +1202,21 @@ static void e_load(e_program *p, const mxArray *s) {
   if (h[1] != 0 && h[1] != 1) e_fail("unknown solver");
   if (h[2] < 1 || h[2] > E_VALUE_LIMIT) e_fail("value count outside 1..2^27");
   if (h[3] < 0 || h[3] > h[2]) e_fail("state count outside 0..value count");
+  if (h[4] < 1 || h[4] > E_VALUE_LIMIT) e_fail("block count outside 1..2^27");
   p->solver = h[1];
-  p->nvalues = (size_t)h[2]; p->nstates = (size_t)h[3];
+  p->nvalues = (size_t)h[2]; p->nstates = (size_t)h[3]; p->nblocks = (size_t)h[4];
   p->storage = p->nstates ? p->nstates : 1;
   p->ops = (const int *)mxGetData(ops); p->nops = mxGetNumberOfElements(ops) / E_FIELDS;
   p->pool = mxGetPr(pool); p->npool = mxGetNumberOfElements(pool);
-  p->init = (const int *)mxGetData(init); p->ninit = mxGetNumberOfElements(init) / 3;
-  p->cont = (const int *)mxGetData(cont); p->ncont = mxGetNumberOfElements(cont) / 3;
+  p->init = (const int *)mxGetData(init); p->ninit = mxGetNumberOfElements(init) / E_INIT_ROWS;
+  p->cont = (const int *)mxGetData(cont); p->ncont = mxGetNumberOfElements(cont) / E_CONT_ROWS;
   p->steps = mxGetPr(steps); p->nsteps = mxGetNumberOfElements(steps);
+  p->clocks = (const int *)mxGetData(clocks); p->nclocks = mxGetNumberOfElements(clocks) / E_CLOCK_ROWS;
+  p->clock_times = mxGetPr(clock_times);
+  p->inherited = (const int *)mxGetData(inherited);
+  p->ninherited = mxGetNumberOfElements(inherited) / E_CLOCK_ROWS;
+  p->holds = (const int *)mxGetData(holds); p->nholds = mxGetNumberOfElements(holds) / E_HOLD_ROWS;
+  p->resets = (const int *)mxGetData(resets); p->nresets = mxGetNumberOfElements(resets) / E_RESET_ROWS;
   const double *o = mxGetPr(ode);
   p->reltol = o[0]; p->abstol = o[1]; p->maxstep = o[2];
   if (!isfinite(p->reltol) || !(p->reltol > 0.0)) e_fail("reltol must be finite and positive");
@@ -868,17 +1229,54 @@ static void e_load(e_program *p, const mxArray *s) {
   for (size_t pc = 0; pc < p->nops; ++pc) e_validate_op(p, p->ops + pc * E_FIELDS, pc, written);
   for (size_t i = 0; i < p->nvalues; ++i) if (!written[i]) e_fail("value never computed");
   mxFree(written);
-  e_validate_states(p, p->init, p->ninit, "init", (long long)p->npool, 1);
-  e_validate_states(p, p->cont, p->ncont, "cont", (long long)p->nvalues, 0);
-  p->ode_count = p->nstates;
-  /* Scratch arena: rhs_v out_v, k1 k2 k3 k4 stage ode_state, and the ode45
-     buffers x_old x_new x_est stage k[7] fsal f0 f1. */
+  e_validate_init(p);
+  /* Resets before cont: cont entries name reset rows. */
+  for (size_t k = 0; k < p->nresets; ++k) {
+    const int *e = p->resets + E_RESET_ROWS*k;
+    if (!e_range(e[0], 1, (long long)p->nvalues)) e_fail_at("resets", k, "signal outside the values");
+    if (e[1] < E_RISING || e[1] > E_LEVEL_HOLD) e_fail_at("resets", k, "unknown reset mode");
+    if (e[3] < 1) e_fail_at("resets", k, "count must be positive");
+    if (!e_range(e[2], e[3], (long long)p->nstates)) e_fail_at("resets", k, "state outside the states");
+    if (!e_range(e[4], e[3], (long long)p->npool)) e_fail_at("resets", k, "initial value outside the pool");
+  }
+  e_validate_cont(p);
+  /* Clocks: positive finite periods, offsets in [0, period), and the
+     ob_time_close constant exactly when there is a clock. */
+  e_validate_clocks(p, p->clocks, p->nclocks, "clocks", 3);
+  e_validate_clocks(p, p->inherited, p->ninherited, "inherited", 2);
+  if (mxGetNumberOfElements(clock_times) != 2 * p->nclocks) e_fail("clock_times needs one column per clock");
+  for (size_t k = 0; k < p->nclocks; ++k) {
+    const double period = p->clock_times[2*k], offset = p->clock_times[2*k + 1];
+    if (!isfinite(period) || !(period > 0.0)) e_fail_at("clock_times", k, "period must be finite and positive");
+    if (!isfinite(offset) || !(offset >= 0.0) || !(offset < period)) e_fail_at("clock_times", k, "offset outside [0, period)");
+  }
+  if (mxGetNumberOfElements(close) != (p->nclocks ? 1u : 0u)) e_fail("close must have one element exactly when there are clocks");
+  if (p->nclocks) {
+    p->close = mxGetPr(close)[0];
+    if (!isfinite(p->close) || !(p->close > 0.0)) e_fail("close must be finite and positive");
+  }
+  int major = 0;
+  for (size_t k = 0; k < p->nholds; ++k) {
+    const int *e = p->holds + E_HOLD_ROWS*k;
+    if (e[0] < 0 || (long long)e[0] >= (long long)p->nblocks) e_fail_at("holds", k, "block outside the blocks");
+    if (e[1] != 0 && e[1] != 1) e_fail_at("holds", k, "major must be 0 or 1");
+    major |= e[1];
+  }
+  /* ob_c_major_step: ode45 with a finite maxstep bounds the intervals. */
+  p->major = major && p->solver == 1 && isfinite(p->maxstep);
+  if (p->major && !p->nclocks) e_fail("a major-step hold needs a clock");
+  /* Scratch arena: rhs_v out_v probe_v, probe_state k1 k2 k3 k4 stage
+     ode_state, and the ode45 buffers x_old x_new x_est stage k[7] fsal f0
+     f1; hit (per block) and saturated (per state). */
   const size_t nn = p->ode_count ? p->ode_count : 1;
-  double *arena = (double *)mxCalloc(2*p->nvalues + 6*p->storage + 14*nn, sizeof(double));
-  p->rhs_v = arena; p->out_v = p->rhs_v + p->nvalues;
-  p->k1 = p->out_v + p->nvalues; p->k2 = p->k1 + p->storage; p->k3 = p->k2 + p->storage;
+  double *arena = (double *)mxCalloc(3*p->nvalues + 7*p->storage + 14*nn, sizeof(double));
+  p->rhs_v = arena; p->out_v = p->rhs_v + p->nvalues; p->probe_v = p->out_v + p->nvalues;
+  p->probe_state = p->probe_v + p->nvalues;
+  p->k1 = p->probe_state + p->storage; p->k2 = p->k1 + p->storage; p->k3 = p->k2 + p->storage;
   p->k4 = p->k3 + p->storage; p->stage = p->k4 + p->storage; p->ode_state = p->stage + p->storage;
   p->ode = p->ode_state + p->storage;
+  p->hit = (unsigned char *)mxCalloc(p->nblocks + p->storage, 1);
+  p->saturated = p->hit + p->nblocks;
 }
 
 void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
@@ -894,20 +1292,27 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   const size_t count = mxGetNumberOfElements(prhs[1]);
   mxArray *results[8];
   results[0] = mxCreateDoubleMatrix(p.nvalues, count, mxREAL);
-  results[1] = mxCreateDoubleMatrix(0, count, mxREAL);
-  e_model model, work;
-  double *buffers = (double *)mxCalloc(2 * (p.storage + p.nvalues), sizeof(double));
-  memset(&model, 0, sizeof(model)); memset(&work, 0, sizeof(work));
-  model.state = buffers; model.value = model.state + p.storage;
-  work.state = model.value + p.nvalues; work.value = work.state + p.storage;
+  results[1] = mxCreateDoubleMatrix(p.nclocks, count, mxREAL);
+  /* The context: state, pending, tick, value and reset memory; flags. */
+  e_model model;
+  memset(&model, 0, sizeof(model));
+  const size_t resets = p.nresets ? p.nresets : 1;
+  double *buffers = (double *)mxCalloc(2*p.storage + p.nblocks + p.nvalues + resets, sizeof(double));
+  unsigned char *flags = (unsigned char *)mxCalloc(p.nblocks + resets, 1);
+  model.state = buffers; model.pending = model.state + p.storage;
+  model.tick = model.pending + p.storage; model.value = model.tick + p.nblocks;
+  model.reset_memory = model.value + p.nvalues;
+  model.pending_valid = flags; model.reset_valid = flags + p.nblocks;
   ob_accel_job job;
-  job.program = &p; job.model = &model; job.work = &work;
+  job.program = &p; job.model = &model;
   job.times = mxGetPr(prhs[1]); job.count = count;
-  job.values = mxGetPr(results[0]);
+  job.values = mxGetPr(results[0]); job.ticks = mxGetPr(results[1]);
   job.status = OB_OK; job.failed = 0; job.steps = 0.0;
   if (!ob_accel_launch(&job)) { job.status = -1; job.failed = 1; }
   mxFree(buffers);
+  mxFree(flags);
   mxFree(p.rhs_v);
+  mxFree(p.hit);
   results[2] = mxCreateDoubleScalar((double)job.status);
   results[3] = mxCreateDoubleScalar((double)job.failed);
   results[4] = mxCreateDoubleScalar(job.steps);

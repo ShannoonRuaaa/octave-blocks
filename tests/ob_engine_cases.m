@@ -5,12 +5,15 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
   %
   % group  'core' (hand-built op-coverage, parity and refusal models and the
   %        accepted benchmarks), 'benchmarks', 'examples', 'fixtures',
-  %        'random' (count seeded random flat models), 'probe' (constant-libm
-  %        patterns) or 'all' (everything but 'random' and 'probe')
+  %        'stage2' (clocks, Unit Delay, Discrete Integrator, Rate Transition
+  %        and Limited Integrator models of Stage 2), 'random' (count seeded
+  %        random flat models), 'probe' (constant-libm patterns) or 'all'
+  %        (everything but 'random' and 'probe')
   %
   % Each case has name, model, t, options and expect: 'accept' (the engine
   % runs it, bit-identical to accelerate = true), 'R1'..'R10' (refused by
-  % the engine with that reason, see doc/CODEGEN.md), 'true' (refused with
+  % the engine with that reason, see doc/CODEGEN.md; R6 and R7 are retired
+  % and no longer occur), 'true' (refused with
   % accelerate = true's own message: the shared front end or require_subset)
   % or 'runtime' (both modes fail at run time with the same message); a
   % saved fixture without a recorded verdict has 'unrecorded' (a failure).
@@ -20,9 +23,10 @@ function cases = ob_engine_cases (group = 'all', count = 25, seed = 1)
     case 'benchmarks', cases = benchmark_cases ();
     case 'examples', cases = example_cases ();
     case 'fixtures', cases = fixture_cases ();
+    case 'stage2', cases = stage2_cases ();
     case 'random', cases = random_cases (count, seed);
     case 'probe', cases = probe_cases ();
-    case 'all', cases = [benchmark_cases() core_cases() example_cases() fixture_cases()];
+    case 'all', cases = [benchmark_cases() core_cases() stage2_cases() example_cases() fixture_cases()];
     otherwise, error ('ob_engine_cases: unknown group %s', group);
   endswitch
 endfunction
@@ -110,9 +114,9 @@ function cases = core_cases ()
   user.blocks(2) = B ('Function', [], 'ob_demo_function');
   cases(end+1) = entry ('refuse_user_function', user, 0:0.1:1, rk4, 'R3');
   delay = ob_oscillator ();
-  delay.blocks(end+1) = B ('Unit Delay', 0, 'z');
+  delay.blocks(end+1) = B ('Transport Delay', [0.2 0], 'z');
   delay.edges(end+1, :) = [1 5];
-  cases(end+1) = entry ('refuse_unit_delay', delay, 0:0.1:1, rk4, 'R4');
+  cases(end+1) = entry ('refuse_transport_delay', delay, 0:0.1:1, rk4, 'R4');
   % Root input tables come with External Input blocks (R4 before R5).
   cases(end+1) = entry ('refuse_external_input', ob_input_example (), 0:0.1:1, rk4, 'R4');
   cases(end+1) = entry ('refuse_libm_constant', libm_model ('Constant', 'sin'), 0:0.1:1, rk4, 'R9');
@@ -125,6 +129,217 @@ function cases = core_cases ()
   cases(end+1) = entry ('true_arity', bad, 0:0.1:1, rk4, 'true');
   cases(end+1) = entry ('true_tolerance', ob_oscillator (), 0:0.1:1, ...
                         struct ('solver', 'ode45', 'reltol', single (1e-6)), 'true');
+endfunction
+
+function cases = stage2_cases ()
+  % Stage 2 increment A: explicit and inherited clocks (offsets, multirate
+  % coincidences, tick counters), Unit Delay, Discrete Integrator (scalar
+  % and matrix), Rate Transition (explicit, inherited output-rate holds and
+  % major-step holds), Limited Integrator (every reset mode, infinite,
+  % equal and signed-zero bounds, clipped initial conditions) under rk4 and
+  % ode45.
+  cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
+  rk4 = struct ('solver', 'rk4');
+  ode45 = struct ('solver', 'ode45');
+  tight = struct ('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-11);
+  irregular = [-0.3 -0.05 0 0.12 0.4 0.41 0.9 1.5 1.55 2.2];
+
+  % test_ob_accelerate sample models: a decimal clock origin, and ticks
+  % 3*0.1 and 0.3 an ulp apart processed together.
+  clocked = ob_example ();
+  clocked.blocks(1).type = 'Constant'; clocked.blocks(1).value = 1;
+  clocked.blocks(2).type = 'Discrete Integrator'; clocked.blocks(2).value = 0;
+  clocked.sample_times = [0 0; 0.1 0.07; 0 0];
+  cases(end+1) = entry ('clock_decimal_origin', clocked, 1000:0.17:1002, rk4, 'accept');
+  cases(end+1) = entry ('clock_decimal_origin_ode45', clocked, 1000:0.17:1002, ode45, 'accept');
+  delays.blocks = [B('Constant', 1, 'One') B('Unit Delay', 0, 'Fast') B('Unit Delay', 0, 'Slow') ...
+                   B('Scope', [], 'Fast scope') B('Scope', [], 'Slow scope')];
+  delays.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 5 1];
+  delays.sample_times = [0 0; 0.1 0; 0.3 0; 0 0; 0 0];
+  cases(end+1) = entry ('clock_coincidence', delays, 0:1:2, rk4, 'accept');
+  cases(end+1) = entry ('clock_coincidence_fine', delays, 0:0.05:1, ode45, 'accept');
+  cases(end+1) = entry ('multirate_irregular', ob_multirate_example (), irregular, rk4, 'accept');
+  cases(end+1) = entry ('multirate_irregular_ode45', ob_multirate_example (), irregular, tight, 'accept');
+
+  % Unit Delays and Discrete Integrators: explicit with offsets, inherited,
+  % a matrix Discrete Integrator, feeding an Integrator.
+  cases(end+1) = entry ('discrete_rk4', discrete_model (), irregular, rk4, 'accept');
+  cases(end+1) = entry ('discrete_ode45', discrete_model (), 0:0.1:2, tight, 'accept');
+  cases(end+1) = entry ('discrete_offset_start', discrete_model (), 7.3 + (0:0.13:1.5), ode45, 'accept');
+  cases(end+1) = entry ('discrete_single', discrete_model (), 0.25, rk4, 'accept');
+
+  % Rate Transitions: explicit (with an offset), inherited (output-rate
+  % holds), a row signal and a Rate Transition feeding another.
+  cases(end+1) = entry ('rate_rk4', rate_model (), 0:0.1:2, rk4, 'accept');
+  cases(end+1) = entry ('rate_ode45', rate_model (), irregular, ode45, 'accept');
+  cases(end+1) = entry ('rate_sparse', rate_model (), [0 0.35 2], tight, 'accept');
+
+  % Major-step holds (an unprotected continuous transfer, built as the
+  % make_fixtures command_api_unprotected_rate recipe): ode45 with a finite
+  % maxstep bounds every interval; rk4 and an infinite maxstep do not.
+  unprotected = unprotected_rate_model ();
+  cases(end+1) = entry ('major_hold_ode45', unprotected, 0:0.1:2, ...
+                        struct ('solver', 'ode45', 'maxstep', 0.07), 'accept');
+  cases(end+1) = entry ('major_hold_ode45_coarse', unprotected, [0 0.3 1 2], ...
+                        struct ('solver', 'ode45', 'maxstep', 0.11, 'reltol', 1e-8, 'abstol', 1e-10), 'accept');
+  cases(end+1) = entry ('major_hold_ode45_inf', unprotected, 0:0.1:2, ode45, 'accept');
+  cases(end+1) = entry ('major_hold_rk4', unprotected, 0:0.05:2, rk4, 'accept');
+
+  % Limited Integrators: every reset mode under both solvers.
+  modes = {'none', 'rising', 'falling', 'either', 'level', 'level hold'};
+  for k = 1:numel (modes)
+    name = strrep (modes{k}, ' ', '_');
+    model = limited_model (struct ('initial', 0.25, 'lower', 0, 'upper', 0.9, 'reset', modes{k}));
+    cases(end+1) = entry (['limited_' name '_rk4'], model, 0:0.1:3, rk4, 'accept');
+    cases(end+1) = entry (['limited_' name '_ode45'], model, 0:0.25:3, ode45, 'accept');
+  endfor
+  % Bounds: infinite, equal, signed zero, clipped initial conditions, a
+  % matrix state with per-element bounds.
+  cases(end+1) = entry ('limited_infinite_rk4', limited_model (struct ('initial', 0.5, 'lower', -Inf, ...
+                        'upper', Inf, 'reset', 'either')), 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('limited_equal_ode45', limited_model (struct ('initial', 0.5, 'lower', 0.3, ...
+                        'upper', 0.3, 'reset', 'rising')), 0:0.2:3, ode45, 'accept');
+  cases(end+1) = entry ('limited_signed_zero_rk4', limited_model (struct ('initial', -1, 'lower', -0, ...
+                        'upper', 0.4, 'reset', 'level')), 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('limited_clipped_ode45', limited_model (struct ('initial', 2, 'lower', -Inf, ...
+                        'upper', 0.9, 'reset', 'falling')), 0:0.2:3, tight, 'accept');
+  matrix = struct ('initial', [0.25 -0.5], 'lower', [-0.2 -Inf], 'upper', [Inf 0.1], 'reset', 'either');
+  cases(end+1) = entry ('limited_matrix_rk4', limited_model (matrix, [1 -1]), 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('limited_matrix_ode45', limited_model (matrix, [1 -1]), 0:0.1:3, ode45, 'accept');
+  % test_ob_accelerate's level gate (Steps at 1.05 and 2.05, between the
+  % output times).
+  gate.blocks = [B('Constant', 1, 'One') ...
+                 B('Limited Integrator', struct ('initial', 0.25, 'reset', 'level'), 'Limited') ...
+                 B('Step', [1.05 0 1], 'Open') B('Step', [2.05 0 -1], 'Close') ...
+                 B('Scope', [], 'Scope') B('Sum', [], 'Gate')];
+  gate.edges = [1 1 2 1; 3 1 6 1; 4 1 6 2; 6 1 2 2; 2 1 5 1];
+  cases(end+1) = entry ('limited_level_gate', gate, 0:0.1:3, rk4, 'accept');
+  cases(end+1) = entry ('limited_level_gate_ode45', gate, 0:0.1:3, ode45, 'accept');
+  % Everything at once: Limited Integrators with Integrators (two and three
+  % continuous states: Octave's BLAS stage-sum order), clocks, inherited
+  % holds and discrete states.
+  cases(end+1) = entry ('mixed_rk4', mixed_model (), 0:0.1:2.5, rk4, 'accept');
+  cases(end+1) = entry ('mixed_ode45', mixed_model (), 0:0.1:2.5, ode45, 'accept');
+  cases(end+1) = entry ('mixed_ode45_maxstep', mixed_model (), [0 0.5 1.7 2.5], ...
+                        struct ('solver', 'ode45', 'maxstep', 0.09), 'accept');
+  % Run-time failures: a nonfinite Unit Delay sample, a clock whose ticks
+  % stop advancing at a huge start time.
+  cases(end+1) = entry ('discrete_nonfinite', nonfinite_discrete_model (), 0:0.1:3, rk4, 'runtime');
+  cases(end+1) = entry ('discrete_nonfinite_ode45', nonfinite_discrete_model (), 0:0.1:3, ode45, 'runtime');
+  stuck = delays;
+  stuck.sample_times(2, :) = [1e-9 0];
+  cases(end+1) = entry ('clock_stuck', stuck, 1e9 + [0 1], rk4, 'runtime');
+endfunction
+
+function model = discrete_model ()
+  % Explicit (with offsets) and inherited Unit Delays and Discrete
+  % Integrators, a matrix Discrete Integrator, and an Integrator of
+  % explicit samples.
+  model.blocks = [B('Time', [], 't') B('Unit Delay', 0.5, 'ud') B('Unit Delay', -0, 'ud_inherited') ...
+                  B('Sum', [], 't + ud') B('Discrete Integrator', 1, 'di') ...
+                  B('Discrete Integrator', 0, 'di_inherited') B('Constant', [1 2; 3 -4], 'C') ...
+                  B('Product', [], 't C') B('Discrete Integrator', [1 -0; 0.5 2], 'di_matrix') ...
+                  B('Integrator', 0, 'x') B('Sum', [], 'ud + di') B('Scope', [], 's1') ...
+                  B('Scope', [], 's2') B('Scope', [], 's3') B('Scope', [], 's4') B('Scope', [], 's5')];
+  model.edges = [1 1 2 1; 1 1 4 1; 2 1 4 2; 4 1 3 1; 1 1 5 1; 3 1 6 1; 1 1 8 1; 7 1 8 2; ...
+                 8 1 9 1; 2 1 11 1; 5 1 11 2; 11 1 10 1; 2 1 12 1; 3 1 13 1; 9 1 14 1; ...
+                 10 1 15 1; 6 1 16 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times([2 5 9], :) = [0.2 0.05; 0.15 0.1; 0.25 0];
+endfunction
+
+function model = rate_model ()
+  % Rate Transitions: explicit with an offset into an Integrator,
+  % inherited (held between output times), a row signal and a chain.
+  model.blocks = [B('Time', [], 't') B('Rate Transition', 0.5, 'rt') B('Integrator', 0, 'x') ...
+                  B('Sum', [], 't + x') B('Rate Transition', -1, 'rt_inherited') ...
+                  B('Constant', [1 2 3], 'row') B('Product', [], 'x row') ...
+                  B('Rate Transition', [0 0 0], 'rt_row') B('Rate Transition', [-0 1 2], 'rt_chain') ...
+                  B('Scope', [], 's1') B('Scope', [], 's2') B('Scope', [], 's3') B('Scope', [], 's4')];
+  model.edges = [1 1 2 1; 2 1 3 1; 1 1 4 1; 3 1 4 2; 4 1 5 1; 3 1 7 1; 6 1 7 2; 7 1 8 1; ...
+                 8 1 9 1; 2 1 10 1; 5 1 11 1; 9 1 12 1; 3 1 13 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times([2 8], :) = [0.3 0.1; 0.25 0];
+endfunction
+
+function model = unprotected_rate_model ()
+  % make_fixtures save_unprotected_rate: Clock -> Rate Transition with a
+  % 0.25 s output and Integrity off -> Integrator (a major-step hold).
+  s = 'ob_engine_unprotected';
+  if (ob_simulink ('bdIsLoaded', s)), ob_simulink ('bdclose', s); endif
+  unwind_protect
+    ob_simulink ('new_system', s);
+    ob_simulink ('add_block', 'simulink/Sources/Clock', [s '/t']);
+    ob_simulink ('add_block', 'simulink/Signal Attributes/Rate Transition', [s '/Hold'], ...
+                 'OctaveInputSampleTime', '0', 'OutPortSampleTime', '0.25', 'Integrity', 'off');
+    ob_simulink ('add_block', 'simulink/Continuous/Integrator', [s '/I']);
+    ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Held']);
+    ob_simulink ('add_block', 'simulink/Sinks/Scope', [s '/Integrated']);
+    ob_simulink ('add_line', s, 't/1', 'Hold/1');
+    ob_simulink ('add_line', s, 'Hold/1', 'I/1');
+    ob_simulink ('add_line', s, 'Hold/1', 'Held/1');
+    ob_simulink ('add_line', s, 'I/1', 'Integrated/1');
+    model = ob_simulink ('get_model', s);
+  unwind_protect_cleanup
+    ob_simulink ('bdclose', s);
+  end_unwind_protect
+endfunction
+
+function model = limited_model (params, gain = 1)
+  % x' = gain (1.2 - t) saturated by a Limited Integrator; the reset signal
+  % is 0, 1, 0, -1, 1, 0 (Steps at 0.5, 1, 1.3, 1.8 and 2.4).
+  model.blocks = [B('Time', [], 't') B('Gain', -1, 'minus') B('Constant', 1.2, 'c') ...
+                  B('Sum', [], '1.2 - t') B('Gain', gain, 'g') ...
+                  B('Limited Integrator', params, 'Limited') B('Scope', [], 'Scope')];
+  model.edges = [1 1 2 1; 3 1 4 1; 2 1 4 2; 4 1 5 1; 5 1 6 1; 6 1 7 1];
+  if (strcmp (params.reset, 'none')), return; endif
+  steps = [0.5 1; 1 -1; 1.3 -1; 1.8 2; 2.4 -1];
+  last = 0;
+  for k = 1:rows (steps)
+    model.blocks(end+1) = B ('Step', [steps(k, 1) 0 steps(k, 2)], sprintf ('u%d', k));
+    step = numel (model.blocks);
+    if (last == 0)
+      last = step;
+      continue;
+    endif
+    model.blocks(end+1) = B ('Sum', [], sprintf ('r%d', k));
+    model.edges(end+1:end+2, :) = [last 1 numel(model.blocks) 1; step 1 numel(model.blocks) 2];
+    last = numel (model.blocks);
+  endfor
+  model.edges(end+1, :) = [last 1 6 2];
+  model.blocks(end+1) = B ('Scope', [], 'Reset');
+  model.edges(end+1, :) = [last 1 numel(model.blocks) 1];
+endfunction
+
+function model = mixed_model ()
+  % Two Limited Integrators (level hold and rising resets), an Integrator,
+  % an explicit Unit Delay, an inherited Discrete Integrator and an
+  % inherited Rate Transition.
+  model.blocks = [B('Time', [], 't') B('Integrator', 1, 'x') B('Gain', -2, 'k') ...
+                  B('Limited Integrator', struct ('initial', 0, 'lower', -0.5, 'upper', 0.5, ...
+                    'reset', 'level hold'), 'v') ...
+                  B('Step', [0.75 0 1], 'on') B('Step', [1.25 0 -1], 'off') B('Sum', [], 'gate') ...
+                  B('Unit Delay', 0, 'ud') B('Discrete Integrator', 0, 'di') ...
+                  B('Rate Transition', 0, 'rt') B('Sum', [], 'x + t') ...
+                  B('Limited Integrator', struct ('initial', 0.1, 'lower', 0, 'upper', 0.6, ...
+                    'reset', 'rising'), 'w') B('Scope', [], 's1') B('Scope', [], 's2') ...
+                  B('Scope', [], 's3') B('Scope', [], 's4')];
+  % x' = v, v' = -2 x (limited, held while the gate is on), w' = ud.
+  model.edges = [4 1 2 1; 2 1 3 1; 3 1 4 1; 5 1 7 1; 6 1 7 2; 7 1 4 2; 2 1 11 1; 1 1 11 2; ...
+                 11 1 8 1; 11 1 9 1; 11 1 10 1; 8 1 12 1; 5 1 12 2; 4 1 13 1; 9 1 14 1; ...
+                 10 1 15 1; 12 1 16 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(8, :) = [0.2 0.05];
+endfunction
+
+function model = nonfinite_discrete_model ()
+  % Discrete Integrators of 1e308 (explicit every 0.25, and inherited): the
+  % pending sample overflows to Inf (OB_NONFINITE from the pending check).
+  model.blocks = [B('Constant', 1e308, 'big') B('Discrete Integrator', 0, 'di') ...
+                  B('Discrete Integrator', 0, 'di_inherited') B('Scope', [], 's1') B('Scope', [], 's2')];
+  model.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 5 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(2, :) = [0.25 0];
 endfunction
 
 function model = product_model ()
@@ -429,6 +644,64 @@ function cases = probe_cases ()
   both.blocks(end+1) = B ('Function', [], 'cos');
   both.edges(end+1, :) = [4 1 numel(both.blocks) 1];
   cases(end+1) = entry ('sin_cos_same_signal', both, t, rk4, 'accept');
+  % Stage 2 seeds: every state-like output is constant on the per-model
+  % initialization path (a literal from a static table, which GCC may fold
+  % through an inlined ob_eval: with accelerate = true, sin of an inherited
+  % Unit Delay or Discrete Integrator holding 0.45096773443085603 gave the
+  % folded first sample).  A C library call on the seed alone is refused;
+  % the seed plus time is dynamic on every path and accepted.
+  seeds = {'ud_inherited', 'ud_explicit', 'di_explicit', 'di_inherited', 'rt_explicit', ...
+           'rt_inherited', 'li_initial', 'li_lower', 'li_upper'};
+  values = {{'sin', 0.45096773443085603}, {'cos', 0.43198688006462294}, {'exp', -1.9710700247059649}};
+  for k = 1:numel (seeds)
+    for j = 1:numel (values)
+      v = values{j};
+      cases(end+1) = entry (sprintf ('seed_%s_%s', seeds{k}, v{1}), seed_model (seeds{k}, v{1}, v{2}), ...
+                            0:0.25:1, rk4, 'R9');
+    endfor
+    v = values{1};
+    cases(end+1) = entry (sprintf ('seed_%s_plus_time', seeds{k}), seed_model (seeds{k}, v{1}, v{2}, true), ...
+                          0:0.25:1, rk4, 'accept');
+  endfor
+  cases(end+1) = entry ('seed_di_inherited_sin_ode45', seed_model ('di_inherited', 'sin', 0.45096773443085603), ...
+                        0:0.25:1, struct ('solver', 'ode45'), 'R9');
+  cases(end+1) = entry ('seed_li_initial_plus_time_ode45', ...
+                        seed_model ('li_initial', 'sin', 0.45096773443085603, true), 0:0.25:1, ...
+                        struct ('solver', 'ode45'), 'accept');
+endfunction
+
+function model = seed_model (seed, name, value, plus_time = false)
+  % Time -> seed block whose output starts at value -> [+ Time] -> name -> Scope.
+  model.blocks = [B('Time', [], 't') B('Constant', -1, 'down') B('Constant', 1, 'up')];
+  rates = [0 0];
+  switch (seed)
+    case {'ud_inherited', 'ud_explicit'}, block = B ('Unit Delay', value, 'seed');
+    case {'di_inherited', 'di_explicit'}, block = B ('Discrete Integrator', value, 'seed');
+    case {'rt_inherited', 'rt_explicit'}, block = B ('Rate Transition', value, 'seed');
+    case 'li_initial', block = B ('Limited Integrator', value, 'seed');
+    case 'li_lower'
+      block = B ('Limited Integrator', struct ('initial', value - 5, 'lower', value), 'seed');
+    case 'li_upper'
+      block = B ('Limited Integrator', struct ('initial', value + 5, 'upper', value), 'seed');
+  endswitch
+  if (! isempty (strfind (seed, 'explicit'))), rates = [0.25 0]; endif
+  model.blocks(4) = block;
+  input = 1;
+  if (strcmp (seed, 'li_lower')), input = 2; endif
+  if (strcmp (seed, 'li_upper')), input = 3; endif
+  model.edges = [input 1 4 1];
+  source = 4;
+  if (plus_time)
+    model.blocks(end+1) = B ('Sum', [], 'seed + t');
+    model.edges(end+1:end+2, :) = [4 1 5 1; 1 1 5 2];
+    source = 5;
+  endif
+  model.blocks(end+1) = B ('Function', [], name);
+  f = numel (model.blocks);
+  model.blocks(end+1) = B ('Scope', [], 'y');
+  model.edges(end+1:end+2, :) = [source 1 f 1; f 1 f+1 1];
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(4, :) = rates;
 endfunction
 
 function model = feedback_model (name, initial)
@@ -455,7 +728,7 @@ function cases = example_cases ()
     'ob_input_example', {{'R4', 'R4'}}, ...
     'ob_linear_system_example', {{'accept', 'accept'}}, ...
     'ob_multioutput_example', {{'R1', 'R1'}}, ...
-    'ob_multirate_example', {{'R4', 'R4'}}, ...
+    'ob_multirate_example', {{'accept', 'accept'}}, ...
     'ob_oscillator', {{'accept', 'accept'}}, ...
     'ob_scalar_initial_example', {{'R1', 'R1'}}, ...
     'ob_staggered_enables_example', {{'R1', 'R1'}}, ...
@@ -508,13 +781,14 @@ endfunction
 
 function verdicts = fixture_verdicts ()
   % By fixture name (every release, both solvers), recorded with the first
-  % implementation.
+  % implementation (Stage 2 increment A accepts the multirate, backlash,
+  % discrete and moving-average fixtures).
   verdicts = struct ('conditional', 'R1', 'resettable', 'R1', 'editor_example', 'accept', ...
                      'editor_oscillator', 'accept', 'ode45_oscillator', 'accept', ...
                      'command_api_lag', 'accept', 'command_api_substituted', 'accept', ...
-                     'library_insert', 'accept', 'multirate', 'R4', 'command_api_backlash', 'R4', ...
-                     'command_api_discrete', 'R4', 'external_input', 'R4', ...
-                     'from_workspace_sampled', 'R4', 'input_signal', 'R4', 'moving_average', 'R4', ...
+                     'library_insert', 'accept', 'multirate', 'accept', 'command_api_backlash', 'accept', ...
+                     'command_api_discrete', 'accept', 'external_input', 'R4', ...
+                     'from_workspace_sampled', 'R4', 'input_signal', 'R4', 'moving_average', 'accept', ...
                      'ode15s_oscillator', 'R2');
 endfunction
 
@@ -532,8 +806,18 @@ function cases = random_cases (count, seed)
   unwind = onCleanup (@() restore_random (state, randn_state));
   cases = struct ('name', {}, 'model', {}, 't', {}, 'options', {}, 'expect', {});
   for c = 1:count
-    [model, t, options] = random_model ();
+    [model, t, options] = random_model (false);
     cases(end+1) = entry (sprintf ('random_%d_%d', seed, c), model, t, options, 'accept');
+  endfor
+  % A second stream with Stage-2 blocks (Unit Delay, Discrete Integrator,
+  % Rate Transition with random explicit or inherited rates, Limited
+  % Integrator with random bounds and resets), so that the Stage-1 models
+  % above stay those of earlier releases.
+  rand ('state', seed + 7919);
+  randn ('state', seed + 7919);
+  for c = 1:count
+    [model, t, options] = random_model (true);
+    cases(end+1) = entry (sprintf ('random2_%d_%d', seed, c), model, t, options, 'accept');
   endfor
 endfunction
 
@@ -542,7 +826,7 @@ function restore_random (state, randn_state)
   randn ('state', randn_state);
 endfunction
 
-function [model, t, options] = random_model ()
+function [model, t, options] = random_model (stage2)
   shapes = {[1 1], [1 1], [1 1], [1 1], [1 1], [1 1], [1 1], [2 1], [1 3], [2 3]};
   shape = shapes{randi (numel (shapes))};
   blocks = [B('Time', [], 't')];
@@ -559,8 +843,9 @@ function [model, t, options] = random_model ()
     signals(end+1) = struct ('id', numel (blocks), 'shape', shape, 'dynamic', false);
   endfor
   count = randi ([3 12]);
+  clocked = zeros (0, 3);
   for k = 1:count
-    kind = randi (11);
+    kind = randi (11 + 4 * stage2);
     pick = signals(randi (numel (signals)));
     inputs = pick.id;
     out = pick.shape;
@@ -625,6 +910,35 @@ function [model, t, options] = random_model ()
         else
           dynamic = pick.dynamic || signal_dynamic (signals, other);
         endif
+      case {12, 13, 14}
+        % Unit Delay, Discrete Integrator, Rate Transition: a literal
+        % initial output (not dynamic), random explicit or inherited rate.
+        types = {'Unit Delay', 'Discrete Integrator', 'Rate Transition'};
+        blocks(end+1) = B (types{kind - 11}, random_values (pick.shape), 'z');
+        if (rand () < 0.6)
+          periods = [0.1 0.25 0.3 0.07 (0.05 + rand())];
+          period = periods(randi (numel (periods)));
+          phase = (rand () < 0.5) * rand () * period;
+          clocked(end+1, :) = [numel(blocks) period phase];
+        endif
+        dynamic = false;
+      case 15
+        % Limited Integrator: random bounds (infinite, equal, signed zero)
+        % and reset mode, the reset signal a random scalar.
+        initial = random_values (pick.shape);
+        lower = -abs (random_values ([1 1]));
+        upper = abs (random_values ([1 1]));
+        r = rand ();
+        if (r < 0.2), lower = -Inf;
+        elseif (r < 0.3), upper = Inf;
+        elseif (r < 0.4), upper = lower;
+        endif
+        modes = {'none', 'rising', 'falling', 'either', 'level', 'level hold'};
+        mode = modes{randi (numel (modes))};
+        blocks(end+1) = B ('Limited Integrator', struct ('initial', initial, 'lower', lower, ...
+                                                         'upper', upper, 'reset', mode), 'li');
+        if (! strcmp (mode, 'none')), inputs(2) = same_shape (signals, [1 1]); endif
+        dynamic = false;
       otherwise
         names = {'sum', 'min', 'max', 'vec'};
         name = names{randi (numel (names))};
@@ -659,6 +973,10 @@ function [model, t, options] = random_model ()
   blocks(end+1) = B ('Scope', [], 'out');
   edges(end+1, :) = [signals(end).id 1 numel(blocks) 1];
   model = struct ('blocks', blocks, 'edges', sortrows (edges, [3 4]));
+  if (stage2)
+    model.sample_times = zeros (numel (blocks), 2);
+    model.sample_times(clocked(:, 1), :) = clocked(:, 2:3);
+  endif
   t0 = (rand () - 0.5) * 4;
   t = t0 + cumsum ([0 0.02 + rand(1, randi ([2 30])) * 0.3]);
   if (rand () < 0.5)

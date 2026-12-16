@@ -1,34 +1,45 @@
-function [code, generated, summary] = ob_engine_program (model, compiled, plan, options, libm_rule = true)
-  % Program for the precompiled engine (accelerate = 'engine', Stage 1).
+function [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build = struct ())
+  % Program for the precompiled engine (accelerate = 'engine').
   %
-  %   [code, generated, summary] = ob_engine_program (model, compiled, plan, options)
+  %   [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build)
   %
   % model     the model passed to ob_accelerate (unused beyond the plan; kept
   %           for symmetry with generate)
   % compiled  struct (flat, signal_map, paths) from ob_compile_model
   % plan      ob_accelerate's require_subset plan (exporter, ids, ...)
   % options   normalized solver options
-  % libm_rule test-only: false disables the constant-libm refusal (R9)
+  % build     optional struct: t (output times), scale (Transport Delay
+  %           capacity scale, default 1), external_shapes (struct array
+  %           id/shape of user Functions) and libm_rule (default true;
+  %           test-only false disables the constant-libm refusal R9)
   %
-  % code is the MEX input described in ob_engine_source (header, ops, pool,
-  % init, cont, steps, ode); generated holds the shapes, offsets and sample
-  % times that ob_accelerate's result assembly needs (the same fields as
-  % the per-model export's); summary lists the opcodes and function ids
-  % used (coverage tests).
+  % code is the MEX input described in ob_engine_source (program format 2:
+  % header, ops, pool, init, cont, steps, ode, clocks, clock_times, close,
+  % inherited, holds, resets); generated holds the shapes, offsets and
+  % sample times that ob_accelerate's result assembly needs (the same fields
+  % as the per-model export's); summary lists the opcodes and function ids
+  % used (coverage tests); meta holds delay_capacity and delay_shortest
+  % (empty: no Transport Delay yet), calls (plan ids and names), translated
+  % and fold_blocks (empty).
   %
   % The program mirrors ob_codegen's flat export: the same front end
   % (ob_execution_order, ob_c_adjacency, ob_c_shapes), the same value and
-  % state offsets, one record per block in execution order, the initial
-  % states in stateful id order, the Integrators in id order and the Step
-  % times in id order.  Every pool value is the block's own double, which
-  % the per-model C prints with %.17g (exact, -0 kept).
+  % state offsets (stateful blocks of ob_execution_order and Rate
+  % Transitions, in id order), one record per block in execution order,
+  % the initial states in stateful id order (a Limited Integrator's clipped
+  % initial condition), the Integrators and Limited Integrators in id order,
+  % the Step times in id order, the clocks (blocks with a positive sample
+  % period) in id order, the inherited Unit Delays and Discrete Integrators,
+  % the Rate Transitions with period 0 (major-step holds marked) and the
+  % resettable Limited Integrators in id order.  Every pool value is the
+  % block's own double, which the per-model C prints with %.17g (exact, -0
+  % kept; an infinite Limited Integrator bound is HUGE_VAL there).
   %
-  % Models outside the Stage-1 subset raise
-  % octave_blocks:accelerate_unsupported with the prefix
-  % "ob_accelerate: model is outside the accelerate='engine' subset: ".
-  % Errors of the shared front end (algebraic loops, shapes, Function
-  % mappings) are raised as they are; ob_accelerate converts them exactly
-  % as for accelerate = true.
+  % Models outside the subset raise octave_blocks:accelerate_unsupported
+  % with the prefix "ob_accelerate: model is outside the accelerate='engine'
+  % subset: ".  Errors of the shared front end (algebraic loops, shapes,
+  % Function mappings) are raised as they are; ob_accelerate converts them
+  % exactly as for accelerate = true.
   %
   % Constant-libm rule: the per-model C knows Constant, Step, Saturation,
   % ... parameters at compile time, and GCC may evaluate a C library call
@@ -38,15 +49,19 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
   % control path of the per-model C) or D (depends on time on every path),
   % and a model where sin, cos, tan, asin, acos, atan, sinh, cosh, tanh,
   % exp, log or log10 reads an S or P value, or power, atan2 or hypot has
-  % an S or P operand, is refused.  Integrator outputs are P: on the
+  % an S or P operand, is refused.  Every state-like output is P: on the
   % initialization path (ob_model_init_inputs) every state is the literal
-  % initial condition, and in small models GCC inlines ob_eval there and
-  % folds the call (whether it does depends on the model's size, so it
-  % cannot be predicted from the program).  Only Time and what depends on
-  % it on every path is D: the output times are a run-time argument of the
-  % per-model MEX file.  sqrt, fabs, floor, ceil, round,
-  % sign, negation, the arithmetic operators, min, max, sum and vec are
-  % exact, so folding them cannot change a result.
+  % initial condition from a static table, and GCC may inline ob_eval there
+  % and fold the call (whether it does depends on the model and its
+  % schedule, so it cannot be predicted from the program).  That covers
+  % Integrator, Unit Delay and Discrete Integrator (explicit or inherited),
+  % Rate Transition (its initial output on paths without a hit) and Limited
+  % Integrator outputs (the clipped initial condition, or a literal bound).
+  % Only Time and what depends on it on every path is D: the output times
+  % are a run-time argument of the per-model MEX file.  sqrt, fabs, floor,
+  % ceil, round, sign, negation, the arithmetic operators, min, max, sum
+  % and vec are exact, so folding them cannot change a result.
+  build = build_options (build);
   flat = compiled.flat;
   paths = compiled.paths;
   if (strcmp (plan.exporter, 'typed'))
@@ -65,7 +80,8 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
   types = {flat.blocks.type};
   n = numel (types);
   known = {'Constant', 'Time', 'Step', 'Gain', 'Product', 'Sum', 'Saturation', 'Dead Zone', ...
-           'Switch', 'Function', 'Integrator', 'Scope', 'Inport', 'Outport'};
+           'Switch', 'Function', 'Integrator', 'Scope', 'Inport', 'Outport', 'Unit Delay', ...
+           'Discrete Integrator', 'Rate Transition', 'Limited Integrator'};
   outside = find (! ismember (types, known), 1);
   if (! isempty (outside))
     refuse ('block %s type %s is not supported yet', location (paths, outside), types{outside});
@@ -74,14 +90,23 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
     refuse ('root input tables (model.inputs) are not supported yet');
   endif
   if (! isfield (flat, 'sample_times')), flat.sample_times = zeros (n, 2); endif
-  if (any (flat.sample_times(:, 1) > 0))
-    refuse ('explicit sample times are not supported yet');
-  endif
-  if (isfield (flat, 'major_holds') && ! isempty (flat.major_holds))
-    refuse ('Rate Transition holds are not supported yet');
+  if (! isfield (flat, 'major_holds')), flat.major_holds = []; endif
+  rates = flat.sample_times;
+  explicit = find (rates(:, 1)' > 0);
+  % Explicit sample times exist only on Unit Delay, Discrete Integrator and
+  % Rate Transition blocks (ob_sample_times); conditional subsystems took
+  % the typed exporter above.
+  kinds = {'Unit Delay', 'Discrete Integrator', 'Rate Transition'};
+  outside = explicit(find (! ismember (types(explicit), kinds), 1));
+  if (! isempty (outside))
+    refuse ('block %s type %s with an explicit sample time is not supported yet', location (paths, outside), ...
+            types{outside});
   endif
   sources = ob_c_adjacency (n, edges);
   [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources);
+  % ob_codegen: Rate Transitions hold a state; a Transport Delay would not.
+  stateful |= strcmp (types, 'Rate Transition');
+  stateful(strcmp (types, 'Transport Delay')) = false;
   sizes = cellfun (@prod, shapes);
   offsets = cumsum ([0 sizes(1:end-1)]);
   state_offsets = zeros (1, n); state_size = 0;
@@ -93,14 +118,20 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
   if (value_count > limit)
     refuse ('the model has %d signal values, more than the engine''s limit of %d', value_count, limit);
   endif
+  limited = find (strcmp (types, 'Limited Integrator'));
+  parameters = cell (1, n);
+  for id = limited
+    parameters{id} = ob_block_parameters (flat.blocks(id));
+  endfor
 
   % Classes: 0 S (static constant), 1 P (constant on some path), 2 D.
   S = 0; P = 1; D = 2;
   cls = D * ones (1, n);
   origin = zeros (1, n);
-  pool = cell (1, 2 * n + 1);
+  pool = cell (1, 3 * n + 1);
   pool_count = 0; pool_size = 0;
   ops = zeros (10, n);
+  bounds = -ones (1, n);
   unary_ids = zeros (1, 0); binary_ids = zeros (1, 0); reduce_ids = zeros (1, 0);
   for k = 1:numel (order)
     id = order(k);
@@ -115,9 +146,21 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
       case 'Step'
         ops(:, k) = record (3, o, 1, add_pool (block.value(1:3)(:)'));
         cls(id) = P; origin(id) = id;
-      case 'Integrator'
+      case {'Integrator', 'Unit Delay', 'Discrete Integrator'}
         ops(:, k) = record (4, o, count, state_offsets(id));
         % P: the literal initial condition on the initialization path.
+        cls(id) = P; origin(id) = id;
+      case 'Rate Transition'
+        % The input at its hits, else the held state (initially literal).
+        ops(:, k) = record (13, o, count, id - 1, state_offsets(id), offsets(src(1)));
+        cls(id) = P; origin(id) = id;
+      case 'Limited Integrator'
+        % lo<id> then hi<id>, each broadcast to the state shape.
+        params = parameters{id};
+        lo = params.lower .* ones (size (params.initial));
+        hi = params.upper .* ones (size (params.initial));
+        bounds(id) = add_pool ([lo(:)' hi(:)']);
+        ops(:, k) = record (14, o, count, state_offsets(id), bounds(id));
         cls(id) = P; origin(id) = id;
       case {'Scope', 'Inport', 'Outport'}
         ops(:, k) = record (5, o, count, offsets(src(1)));
@@ -152,27 +195,77 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
   endfor
   % Initial states (ob_model_init_inputs: memcpy from p<id>, stateful id order).
   init = zeros (3, 0);
+  initial_pool = -ones (1, n);
   for id = find (stateful)
-    init(:, end+1) = [state_offsets(id); sizes(id); add_pool(flat.blocks(id).value(:)')];
+    if (strcmp (types{id}, 'Limited Integrator'))
+      value = parameters{id}.initial;
+    else
+      value = flat.blocks(id).value;
+    endif
+    initial_pool(id) = add_pool (value(:)');
+    init(:, end+1) = [state_offsets(id); sizes(id); initial_pool(id)];
   endfor
-  % Continuous states (ob_codegen's 'continuous' list, id order).
-  cont = zeros (3, 0);
-  for id = find (strcmp (types, 'Integrator'))
-    cont(:, end+1) = [state_offsets(id); sizes(id); offsets(sources{id}(1))];
+  % Resettable Limited Integrators (ob_codegen reset_lines, id order).
+  modes = {'rising', 'falling', 'either', 'level', 'level hold'};
+  resettable = limited(cellfun (@(p) ! strcmp (p.reset, 'none'), parameters(limited)));
+  resets = zeros (5, 0);
+  for id = resettable
+    resets(:, end+1) = [offsets(sources{id}(2)); find(strcmp (parameters{id}.reset, modes)); ...
+                        state_offsets(id); sizes(id); initial_pool(id)];
+  endfor
+  % Continuous states (ob_codegen's 'continuous' list, id order; the
+  % adaptive_info entries: limited, level reset, bounds).
+  cont = zeros (8, 0);
+  for id = find (strcmp (types, 'Integrator') | strcmp (types, 'Limited Integrator'))
+    entry = [state_offsets(id); sizes(id); offsets(sources{id}(1)); offsets(id); 0; 0; -1; -1];
+    if (strcmp (types{id}, 'Limited Integrator'))
+      entry(5) = 1;
+      entry(6) = any (strcmp (parameters{id}.reset, {'level', 'level hold'}));
+      reset = find (resettable == id, 1);
+      if (! isempty (reset)), entry(7) = reset - 1; endif
+      entry(8) = bounds(id);
+    endif
+    cont(:, end+1) = entry;
   endfor
   steps = zeros (1, 0);
   for id = find (strcmp (types, 'Step'))
     steps(end+1) = flat.blocks(id).value(1);
   endfor
+  % Clocks (ob_c_schedule_lines; the gateway's tick rows), inherited
+  % discrete states and Rate Transitions with period 0.
+  clocks = zeros (5, 0);
+  for id = explicit
+    clocks(:, end+1) = state_record (id);
+  endfor
+  clock_times = rates(explicit, :)';
+  bound = zeros (1, 0);
+  if (! isempty (explicit))
+    % The ob_time_close bound, printed with %.17g (an exact round trip).
+    bound = min (rates(explicit, 1)) / 16;
+  endif
+  inherited = zeros (5, 0);
+  for id = find ((strcmp (types, 'Unit Delay') | strcmp (types, 'Discrete Integrator')) & rates(:, 1)' == 0)
+    inherited(:, end+1) = state_record (id);
+  endfor
+  holds = zeros (2, 0);
+  for id = find (strcmp (types, 'Rate Transition') & rates(:, 1)' == 0)
+    holds(:, end+1) = [id - 1; any(flat.major_holds == id)];
+  endfor
   solver = double (strcmp (options.solver, 'ode45'));
-  code = struct ('header', int32 ([1 solver value_count state_size]), 'ops', int32 (ops), ...
+  code = struct ('header', int32 ([2 solver value_count state_size n]), 'ops', int32 (ops), ...
                  'pool', double ([pool{1:pool_count}]), 'init', int32 (init), ...
                  'cont', int32 (cont), 'steps', double (steps), ...
-                 'ode', double ([double(options.reltol) double(options.abstol) double(options.maxstep)]));
+                 'ode', double ([double(options.reltol) double(options.abstol) double(options.maxstep)]), ...
+                 'clocks', int32 (clocks), 'clock_times', double (reshape (clock_times, 2, [])), ...
+                 'close', double (bound), 'inherited', int32 (inherited), 'holds', int32 (holds), ...
+                 'resets', int32 (resets));
   if (isempty (code.pool)), code.pool = zeros (1, 0); endif
   generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
   summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
                     'binary', unique (binary_ids), 'reduce', unique (reduce_ids));
+  meta = struct ('delay_capacity', [], 'delay_shortest', [], ...
+                 'calls', struct ('ids', plan.ids, 'names', {plan.names}), ...
+                 'translated', zeros (1, 0), 'fold_blocks', zeros (1, 0));
 
   function offset = add_pool (values)
     % Pool offset of values (a row of doubles) appended to the pool.
@@ -180,6 +273,12 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
     pool_count += 1;
     pool{pool_count} = double (values);
     pool_size += numel (values);
+  endfunction
+
+  function r = state_record (id)
+    % {block, kind, state offset, count, source value offset}.
+    r = [id - 1; find(strcmp (types{id}, kinds)) - 1; state_offsets(id); sizes(id); ...
+         offsets(sources{id}(1))];
   endfunction
 
   function inherit (id, source)
@@ -295,13 +394,22 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
   endfunction
 
   function constant_libm (name, id, from)
-    if (! libm_rule), return; endif
+    if (! build.libm_rule), return; endif
     refuse (['Function ''%s'' (block %s) would call the C library on a value that is constant ' ...
              'at compile time, or constant on some paths, in the per-model C (from block %s); ' ...
              'GCC may evaluate that call itself, so the engine could differ from ' ...
              'accelerate=true in the last bit (constant-libm rule)'], ...
             name, location (paths, id), location (paths, from));
   endfunction
+endfunction
+
+function build = build_options (build)
+  % Defaults of the optional build struct.
+  defaults = struct ('t', [], 'scale', 1, 'external_shapes', [], 'libm_rule', true);
+  for name = fieldnames (build)'
+    defaults.(name{1}) = build.(name{1});
+  endfor
+  build = defaults;
 endfunction
 
 function r = record (varargin)

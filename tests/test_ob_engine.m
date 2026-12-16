@@ -1,9 +1,10 @@
 function test_ob_engine (mode = 'direct')
-  % accelerate = 'engine' (precompiled engine, Stage 1) against accelerate =
-  % true (per-model C): options and plumbing, bit-identical results on the
-  % case corpus (tests/ob_engine_cases.m), refusals and error parity,
-  % op coverage, the constant-libm probe, the program validator, the engine
-  % cache and compiler record, and the emitter drift gate.
+  % accelerate = 'engine' (precompiled engine, Stages 1 and 2A) against
+  % accelerate = true (per-model C): options and plumbing, bit-identical
+  % results on the case corpus (tests/ob_engine_cases.m), refusals and
+  % error parity, op coverage, the constant-libm probe, the program
+  % validator, the engine cache and compiler record, and the emitter drift
+  % gate.
   %
   %   test_ob_engine ()             recorded direct builds (default)
   %   test_ob_engine ('mkoctfile')  every build with mkoctfile
@@ -158,7 +159,7 @@ function check_refusals (cache)
     'refuse_ode15s', 'solver ode15s is not supported (rk4 and ode45 only)', ...
     'refuse_user_function', ['Function ''ob_demo_function'' (block 2) has no C mapping; user ' ...
                              'Functions are not supported yet'], ...
-    'refuse_unit_delay', 'block 5 type Unit Delay is not supported yet', ...
+    'refuse_transport_delay', 'block 5 type Transport Delay is not supported yet', ...
     'refuse_external_input', 'block 1 type External Input is not supported yet', ...
     'refuse_libm_constant', ['Function ''sin'' (block 5) would call the C library on a value that ' ...
                              'is constant at compile time, or constant on some paths, in the ' ...
@@ -191,12 +192,30 @@ function check_refusals (cache)
   doctored = flat; doctored.inputs = {struct('shape', [1 1])};
   expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
                 'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R5')]}, true);
+  doctored = flat; doctored.blocks(1).type = 'Mystery';
+  expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
+                'octave_blocks:accelerate_unsupported', ...
+                {[refusal_prefix() 'block 1 type Mystery is not supported yet']}, true);
+  % An explicit sample time on a block that ob_sample_times never gives one
+  % (R4): the engine's clocks are Unit Delays, Discrete Integrators and Rate
+  % Transitions.
   doctored = flat; doctored.sample_times(1, 1) = 0.5;
   expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
-                'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R6')]}, true);
+                'octave_blocks:accelerate_unsupported', ...
+                {[refusal_prefix() 'block 1 type Integrator with an explicit sample time is not supported yet']}, true);
+  % R6 and R7 are retired: explicit sample times and major-step holds build.
   doctored = flat; doctored.major_holds = 1;
-  expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
-                'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R7')]}, true);
+  code = ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options);
+  assert (isempty (code.clocks) && isempty (code.holds), 'a doctored Integrator major hold built a hold');
+  rate = ob_multirate_example ();
+  [flat, signal_map, paths] = ob_compile_model (rate);
+  held = find (strcmp ({flat.blocks.type}, 'Rate Transition'), 1);
+  doctored = flat; doctored.sample_times(held, :) = [0.5 0.25];
+  code = ob_engine_program (rate, compiled_of (doctored, signal_map, paths), plan, options);
+  assert (isequal (code.clock_times, [0.5; 0.25]) && isequal (code.close, 0.5 / 16), 'doctored clock');
+  doctored = flat; doctored.sample_times(held, :) = 0; doctored.major_holds = held;
+  code = ob_engine_program (rate, compiled_of (doctored, signal_map, paths), plan, options);
+  assert (isempty (code.clocks) && isequal (code.holds, int32 ([held - 1; 1])), 'doctored major hold');
   files = dir (fullfile (cache, 'ob_engine_*'));
   assert (isempty (files), 'a refused model built or recorded the engine: %s', strjoin ({files.name}, ', '));
   printf ('Engine refusals: ok (no engine built)\n');
@@ -224,8 +243,6 @@ function text = reason_text (reason)
     case 'R3', text = 'has no C mapping; user Functions are not supported yet';
     case 'R4', text = 'is not supported yet';
     case 'R5', text = 'root input tables (model.inputs) are not supported yet';
-    case 'R6', text = 'explicit sample times are not supported yet';
-    case 'R7', text = 'Rate Transition holds are not supported yet';
     case 'R8', text = 'which the engine does not implement';
     case 'R9', text = 'in the last bit (constant-libm rule)';
     case 'R10', text = 'signal values, more than the engine''s limit of 134217728';
@@ -403,11 +420,11 @@ endfunction
 
 function tally = check_corpus (tally, fuzz, mode)
   cases = [ob_engine_cases('all') ob_engine_cases('probe') ob_engine_cases('random', fuzz, 1)];
-  printf ('Engine corpus: %d cases (%d random, seed 1)\n', numel (cases), fuzz);
+  printf ('Engine corpus: %d cases (%d random in two streams, seed 1)\n', numel (cases), 2 * fuzz);
   ops = []; unary = []; binary = []; reduce = [];
   failures = {};
   for c = cases
-    random = strncmp (c.name, 'random_', 7);
+    random = strncmp (c.name, 'random', 6);
     try
       switch (c.expect)
         case 'accept'
@@ -439,7 +456,7 @@ function tally = check_corpus (tally, fuzz, mode)
   endfor
   % Coverage over the accepted programs.
   missing = {};
-  if (! isequal (ops(:)', 1:12)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:12, ops))); endif
+  if (! isequal (ops(:)', 1:14)), missing{end+1} = sprintf ('opcodes %s', mat2str (setdiff (1:14, ops))); endif
   if (! isequal (unary(:)', 1:19)), missing{end+1} = sprintf ('unary %s', mat2str (setdiff (1:19, unary))); endif
   if (! isequal (binary(:)', 1:9)), missing{end+1} = sprintf ('binary %s', mat2str (setdiff (1:9, binary))); endif
   if (! isequal (reduce(:)', 1:3)), missing{end+1} = sprintf ('reductions %s', mat2str (setdiff (1:3, reduce))); endif
@@ -456,13 +473,13 @@ function [ok, detail, summary] = differential (c)
   summary = [];
   options = c.options; options.accelerate = true;
   try
-    ra = ob_accelerate (c.model, c.t, options); ea = [];
+    [ra, ia] = ob_accelerate (c.model, c.t, options); ea = [];
   catch err
     ea = err;
   end_try_catch
   options.accelerate = 'engine';
   try
-    re = ob_accelerate (c.model, c.t, options); ee = [];
+    [re, ie] = ob_accelerate (c.model, c.t, options); ee = [];
   catch err
     ee = err;
   end_try_catch
@@ -482,6 +499,14 @@ function [ok, detail, summary] = differential (c)
   endif
   [ok, detail] = ob_engine_compare (ra, re);
   if (! ok), return; endif
+  % The info fields both modes report alike (contents: an empty list may
+  % be 0x0 in one mode and 1x0 in the other).
+  for name = {'external_functions', 'translated_functions', 'delay_capacity', 'capacity_retries'}
+    if (! isequal (ia.(name{1})(:), ie.(name{1})(:)))
+      ok = false; detail = sprintf ('info.%s differs', name{1});
+      return;
+    endif
+  endfor
   % A warm call (program from the session memo) repeats the bits.
   again = ob_accelerate (c.model, c.t, options);
   if (! ob_engine_compare ('same_bits', again, re))
@@ -542,7 +567,8 @@ function check_probe (engine)
     accepted = strcmp (c.expect, 'accept');
     options = ob_solver_options (c.options);
     [flat, signal_map, paths] = ob_compile_model (c.model);
-    code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, options, accepted);
+    code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, options, ...
+                              struct ('libm_rule', accepted));
     [unused, info] = ob_accelerate (c.model, c.t, setfield (options, 'accelerate', true));
     [va, unused_ticks, sa, fa, na] = feval (info.mex, c.t);
     [ve, unused_ticks, se, fe, ne] = feval (engine, code, c.t);
@@ -588,14 +614,16 @@ function check_validator (engine, mutations)
   p = good; p.ops = p.ops(1:9, :); invalid (engine, p, t, bad, 'ops rows');
   p = good; p.init = p.init([1 2], :); invalid (engine, p, t, bad, 'init rows');
   p = good; p.cont = [p.cont; p.cont(1, :)]; invalid (engine, p, t, bad, 'cont rows');
-  p = good; p.header(1) = 2; invalid (engine, p, t, bad, 'format');
+  for value = {1, 3}
+    p = good; p.header(1) = value{1}; invalid (engine, p, t, bad, 'format');
+  endfor
   p = good; p.header(2) = 5; invalid (engine, p, t, bad, 'solver');
   for value = {0, 2^27 + 1, -1}
     p = good; p.header(3) = value{1}; invalid (engine, p, t, bad, 'value count');
   endfor
   p = good; p.header(4) = p.header(3) + 1; invalid (engine, p, t, bad, 'state count');
   p = good; p.header = p.header(1:3); invalid (engine, p, t, bad, 'header size');
-  for value = {0, 13, 99}
+  for value = {0, 15, 99}
     p = good; p.ops(1, 1) = value{1}; invalid (engine, p, t, bad, 'opcode');
   endfor
   last = columns (good.ops);
@@ -611,8 +639,11 @@ function check_validator (engine, mutations)
   p = good; p.ops = p.ops(:, 1:end-1); invalid (engine, p, t, bad, 'never computed');
   % Programs of other corpus cases (every opcode between them).
   programs = {good};
-  for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45'}
-    c = cases(strcmp ({cases.name}, name{1}));
+  stage2 = ob_engine_cases ('stage2');
+  for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45', 'mixed_rk4', ...
+              'limited_matrix_ode45', 'major_hold_ode45'}
+    if (any (strcmp ({cases.name}, name{1}))), c = cases(strcmp ({cases.name}, name{1}));
+    else c = stage2(strcmp ({stage2.name}, name{1})); endif
     [flat, signal_map, paths] = ob_compile_model (c.model);
     programs{end+1} = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ...
                                          ob_solver_options (c.options));
@@ -637,6 +668,10 @@ function check_validator (engine, mutations)
           edits = {{5, numel(g.pool) - 1}, {5, numel(g.pool)}};
         case 11                                   % SWITCH control mode
           edits = {{6, 2}, {6, -1}};
+        case 13                                   % RATE: block, held state, source
+          edits = {{4, g.header(5)}, {5, g.header(4)}, {6, g.ops(2, k)}};
+        case 14                                   % LIMITED: state, bounds
+          edits = {{4, g.header(4)}, {5, numel(g.pool) - 1}};
         case 12                                   % REDUCE beyond the values, kind
           edits = {{6, g.header(3)}, {4, 0}, {4, 4}};
         otherwise
@@ -650,11 +685,11 @@ function check_validator (engine, mutations)
       endfor
     endfor
   endfor
-  assert (isequal (checked(:)', 6:12), 'op-specific corruptions missed opcodes %s', ...
-          mat2str (setdiff (6:12, checked)));
+  assert (isequal (checked(:)', 6:14), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff (6:14, checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
-  p = good; p.cont = p.cont(:, 1:end-1); invalid (engine, p, t, bad, 'cont coverage');
+  p = good; p.cont(:, end+1) = p.cont(:, 1); invalid (engine, p, t, bad, 'cont overlap');
   p = good; p.steps = [p.steps NaN]; invalid (engine, p, t, bad, 'nonfinite step');
   p = good; p.steps = [1; 2]; invalid (engine, p, t, bad, 'steps column');
   p = good; p.ode(1) = 0; invalid (engine, p, t, bad, 'reltol');
@@ -673,7 +708,7 @@ function check_validator (engine, mutations)
   unwind_protect
     for k = 1:mutations
       p = programs{randi (numel (programs))};
-      fields = {'header', 'ops', 'init', 'cont'};
+      fields = {'header', 'ops', 'init', 'cont', 'clocks', 'inherited', 'holds', 'resets'};
       name = fields{randi (numel (fields))};
       if (isempty (p.(name))), continue; endif
       index = randi (numel (p.(name)));
@@ -690,6 +725,147 @@ function check_validator (engine, mutations)
     rand ('state', state);
   end_unwind_protect
   printf ('Engine validator: ok (%d random mutations, %d still valid programs ran)\n', mutations, accepted);
+  check_validator_stage2 (engine, plan);
+endfunction
+
+function check_validator_stage2 (engine, plan)
+  % Every Stage-2 validator rule, with its message: clocks, inherited
+  % discrete states, holds, resets, the Limited Integrator cont entries and
+  % the E_RATE and E_LIMITED records.
+  cases = ob_engine_cases ('stage2');
+  build = @(name) stage2_program (cases(strcmp ({cases.name}, name)), plan);
+  [m, t] = build ('mixed_rk4');
+  [unused, unused_ticks, status] = feval (engine, m, t);
+  assert (status == 0);
+  assert (columns (m.clocks) >= 1 && columns (m.inherited) >= 1 && columns (m.holds) >= 1 ...
+          && columns (m.resets) >= 2, 'mixed_rk4 lost a table');
+  V = double (m.header(3)); S = double (m.header(4)); N = double (m.header(5));
+  P = numel (m.pool);
+  checks = {};
+  % Header and table shapes.
+  checks(end+1, :) = {setfield(m, 'header', m.header(1:4)), 'header needs 5 elements'};
+  p = m; p.header(1) = 1; checks(end+1, :) = {p, 'unknown format'};
+  p = m; p.header(1) = 3; checks(end+1, :) = {p, 'unknown format'};
+  for value = {0, 2^27 + 1}
+    p = m; p.header(5) = value{1}; checks(end+1, :) = {p, 'block count outside 1..2^27'};
+  endfor
+  for name = {'clocks', 'inherited', 'holds', 'resets', 'clock_times'}
+    p = m; p.(name{1}) = p.(name{1})(1:end-1, :);
+    checks(end+1, :) = {p, sprintf('field %s must have', name{1})};
+  endfor
+  for name = {'clocks', 'inherited', 'holds', 'resets'}
+    p = m; p.(name{1}) = double (p.(name{1})); checks(end+1, :) = {p, sprintf('field %s must be', name{1})};
+  endfor
+  for name = {'clock_times', 'close'}
+    p = m; p.(name{1}) = int32 (p.(name{1})); checks(end+1, :) = {p, sprintf('field %s must be', name{1})};
+  endfor
+  % E_RATE and E_LIMITED records.
+  rate = find (m.ops(1, :) == 13, 1); limited = find (m.ops(1, :) == 14, 1);
+  p = m; p.ops(4, rate) = N; checks(end+1, :) = {p, 'Rate Transition block outside the blocks'};
+  p = m; p.ops(4, rate) = -1; checks(end+1, :) = {p, 'Rate Transition block outside the blocks'};
+  p = m; p.ops(5, rate) = S; checks(end+1, :) = {p, 'held state outside the states'};
+  p = m; p.ops(6, rate) = V; checks(end+1, :) = {p, 'source outside the values'};
+  p = m; p.ops(6, rate) = p.ops(2, rate); checks(end+1, :) = {p, 'reads a value before it is computed'};
+  p = m; p.ops(7, rate) = 1; checks(end+1, :) = {p, 'unused field is not 0'};
+  p = m; p.ops(4, limited) = S; checks(end+1, :) = {p, 'limited state outside the states'};
+  p = m; p.ops(5, limited) = P - 1; checks(end+1, :) = {p, 'bounds outside the pool'};
+  p = m; p.ops(6, limited) = 1; checks(end+1, :) = {p, 'unused field is not 0'};
+  % Initial states.
+  p = m; p.init = p.init(:, 1:end-1); checks(end+1, :) = {p, 'init does not cover every state'};
+  % Resets.
+  p = m; p.resets(1, 1) = V; checks(end+1, :) = {p, 'resets entry 1: signal outside the values'};
+  for value = {0, 6}
+    p = m; p.resets(2, 1) = value{1}; checks(end+1, :) = {p, 'resets entry 1: unknown reset mode'};
+  endfor
+  p = m; p.resets(4, 1) = 0; checks(end+1, :) = {p, 'resets entry 1: count must be positive'};
+  p = m; p.resets(3, 1) = S; checks(end+1, :) = {p, 'resets entry 1: state outside the states'};
+  p = m; p.resets(5, 1) = P; checks(end+1, :) = {p, 'resets entry 1: initial value outside the pool'};
+  % Continuous entries: an Integrator (limited 0) and Limited Integrators.
+  plain = find (m.cont(5, :) == 0, 1); li = find (m.cont(5, :) == 1 & m.cont(6, :) == 1, 1);
+  assert (! isempty (plain) && ! isempty (li), 'mixed_rk4 lost a cont entry');
+  at = @(k, text) sprintf ('cont entry %d: %s', k, text);
+  p = m; p.cont(:, end+1) = p.cont(:, li); checks(end+1, :) = {p, at(columns (p.cont), 'states overlap')};
+  p = m; p.cont(3, li) = V; checks(end+1, :) = {p, at(li, 'input outside the values')};
+  p = m; p.cont(4, li) = V; checks(end+1, :) = {p, at(li, 'output outside the values')};
+  p = m; p.cont(5, li) = 2; checks(end+1, :) = {p, at(li, 'limited must be 0 or 1')};
+  p = m; p.cont(6, li) = 2; checks(end+1, :) = {p, at(li, 'level must be 0 or 1')};
+  p = m; p.cont(7, li) = columns (m.resets); checks(end+1, :) = {p, at(li, 'reset index outside the resets')};
+  p = m; p.cont(7, li) = -2; checks(end+1, :) = {p, at(li, 'reset index outside the resets')};
+  p = m; p.cont(8, li) = P - 1; checks(end+1, :) = {p, at(li, 'bounds outside the pool')};
+  p = m; p.cont(7, li) = -1; checks(end+1, :) = {p, at(li, 'a level reset needs a reset entry')};
+  for e = {{6, 1}, {7, 0}, {8, 0}}
+    p = m; p.cont(e{1}{1}, plain) = e{1}{2};
+    checks(end+1, :) = {p, at(plain, 'an Integrator entry has no bounds or reset')};
+  endfor
+  % Clocks and inherited discrete states.
+  for name = {'clocks', 'inherited'}
+    table = name{1};
+    entry = @(text) sprintf ('%s entry 1: %s', table, text);
+    p = m; p.(table)(1, 1) = N; checks(end+1, :) = {p, entry('block outside the blocks')};
+    p = m; p.(table)(1, 1) = -1; checks(end+1, :) = {p, entry('block outside the blocks')};
+    p = m; p.(table)(2, 1) = 3 - strcmp (table, 'inherited'); checks(end+1, :) = {p, entry('unknown kind')};
+    p = m; p.(table)(2, 1) = -1; checks(end+1, :) = {p, entry('unknown kind')};
+    p = m; p.(table)(4, 1) = 0; checks(end+1, :) = {p, entry('count must be positive')};
+    p = m; p.(table)(3, 1) = S; checks(end+1, :) = {p, entry('state outside the states')};
+    p = m; p.(table)(5, 1) = V; checks(end+1, :) = {p, entry('source outside the values')};
+    p = m; p.(table) = [p.(table) p.(table)(:, 1)];
+    if (strcmp (table, 'clocks')), p.clock_times = [p.clock_times p.clock_times(:, 1)]; endif
+    checks(end+1, :) = {p, sprintf('%s entry %d: blocks must increase', table, columns (p.(table)))};
+  endfor
+  p = m; p.clock_times(:, end+1) = 1; checks(end+1, :) = {p, 'clock_times needs one column per clock'};
+  for value = {0, -1, Inf, NaN}
+    p = m; p.clock_times(1, 1) = value{1};
+    checks(end+1, :) = {p, 'clock_times entry 1: period must be finite and positive'};
+  endfor
+  for value = {-1, m.clock_times(1, 1), Inf, NaN}
+    p = m; p.clock_times(2, 1) = value{1}; checks(end+1, :) = {p, 'clock_times entry 1: offset outside [0, period)'};
+  endfor
+  for value = {zeros(1, 0), [1 2]}
+    p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must have one element exactly when there are clocks'};
+  endfor
+  for value = {0, -1, Inf, NaN}
+    p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must be finite and positive'};
+  endfor
+  % Holds.
+  p = m; p.holds(1, 1) = N; checks(end+1, :) = {p, 'holds entry 1: block outside the blocks'};
+  p = m; p.holds(1, 1) = -1; checks(end+1, :) = {p, 'holds entry 1: block outside the blocks'};
+  p = m; p.holds(2, 1) = 2; checks(end+1, :) = {p, 'holds entry 1: major must be 0 or 1'};
+  % A major-step hold (ode45, finite maxstep) without a clock.
+  [major, major_t] = build ('major_hold_ode45');
+  [unused, unused_ticks, status] = feval (engine, major, major_t);
+  assert (status == 0 && any (major.holds(2, :)), 'major_hold_ode45 lost its major hold');
+  p = major; p.clocks = zeros (5, 0, 'int32'); p.clock_times = zeros (2, 0); p.close = zeros (1, 0);
+  checks(end+1, :) = {p, 'a major-step hold needs a clock'};
+  for k = 1:rows (checks)
+    invalid_text (engine, checks{k, 1}, t, checks{k, 2});
+  endfor
+  % The same major flag without a finite maxstep (or with rk4) runs: no
+  % major bound then.
+  p = major; p.clocks = zeros (5, 0, 'int32'); p.clock_times = zeros (2, 0); p.close = zeros (1, 0);
+  p.ode(3) = Inf;
+  [unused, unused_ticks, status] = feval (engine, p, major_t);
+  assert (status == 0);
+  printf ('Engine validator (stage 2): ok (%d rules)\n', rows (checks));
+endfunction
+
+function [code, t] = stage2_program (c, plan)
+  [flat, signal_map, paths] = ob_compile_model (c.model);
+  code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ob_solver_options (c.options));
+  t = c.t;
+endfunction
+
+function invalid_text (engine, program, t, text)
+  % The program is refused with octave_blocks:accelerate_engine_program
+  % and a message containing text.
+  try
+    feval (engine, program, t);
+  catch err
+    assert (strcmp (err.identifier, 'octave_blocks:accelerate_engine_program'), '%s: got %s: %s', ...
+            text, err.identifier, err.message);
+    assert (! isempty (strfind (err.message, text)), 'expected "%s", got "%s"', text, err.message);
+    return;
+  end_try_catch
+  error ('test_ob_engine: the engine accepted an invalid program (%s)', text);
 endfunction
 
 function invalid (engine, program, t, identifier, what, no_times = false)
@@ -723,7 +899,22 @@ function check_drift ()
     'ob_integrate', 'fecd57ed94880ec3be6d0d655649898712db3396', ...
     'ob_model_step_rk4', 'f7d13d559c3c3d1e3c6ce49828c69689f6a167cf', ...
     'ob_model_step_ode45', '4e1a6b05a82ec64f96a703cf526f0b4c95fa3c71', ...
-    'ode45_kernel', '45d104f6c2781d379a54b8dfa7503336d48279bd');
+    'ode45_kernel', '45d104f6c2781d379a54b8dfa7503336d48279bd', ...
+    'eval_stage2', '26fa6d427aa0b544c68b4cb21b1ea3f70813cefb', ...
+    'ob_time_close', 'ba8ca980d45c96b1f18b95eb9efa03833eb6db34', ...
+    'ob_tick_time', '06797621890ddaf54a34bf69a9cc5167184842b2', ...
+    'ob_process_hits_stage2', 'eb3a141266f2dda1c057ad2b0399840350327f98', ...
+    'ob_model_init_inputs_stage2', '6383f03316ecf017ab7be94d9a00455e6070a221', ...
+    'ob_derivatives_limited', '3cbc761236270aadf1323b8e4aaca44359d5b53c', ...
+    'ob_rhs_limited', '3d7a2b1fa22e4168ad32f2f341a67af9e0e7ec48', ...
+    'ob_integrate_limited', 'f216704211299135d6096c94739075e318ec8027', ...
+    'ob_model_step_rk4_stage2', 'a7991ea31fa53d66734f1e7787ca3537fedc21da', ...
+    'ob_ode_clamp', '4a85bdefe84705225d39eb58a50a87ffc5715346', ...
+    'ob_ode_rhs_limited', '96971a1156d10af7b0eeb2e12027924b56babae5', ...
+    'ob_adaptive_step_limited', 'cb03b85eb891542454fc841b0163527112823f26', ...
+    'ob_model_step_ode45_stage2', 'c7a38a3ab68683136f1545d839ab3fb9fb245e3b', ...
+    'ob_model_step_major', '628d0a5f355c28422dd2f62deb07a490955be919', ...
+    'ode45_kernel_limited', 'f17525138457848b4e3d08da0f7006a6e45d3579');
   changed = {};
   for name = fieldnames (recorded)'
     digest = hash ('sha1', sections.(name{1}));
@@ -767,6 +958,31 @@ function sections = drift_sections ()
   o = struct ('solver', 'ode45', 'count', 1, 'entries', entry, 'reltol', 1e-6, ...
               'abstol', 1e-9, 'maxstep', Inf, 'delays', false, 'count_steps', true, 'points', 0);
   sections.ode45_kernel = strjoin (ob_c_ode45_lines (o), "\n");
+  % Stage 2: clocks, discrete states, holds, resets, Limited Integrators
+  % (mixed_*: E_RATE and E_LIMITED records, explicit and inherited clocks,
+  % level hold and rising resets) and major-step holds.
+  stage2 = ob_engine_cases ('stage2');
+  pick = @(name) stage2(strcmp ({stage2.name}, name));
+  mixed = export_text (pick ('mixed_rk4'));
+  sections.eval_stage2 = c_function (mixed, 'static int ob_eval');
+  sections.ob_time_close = c_function (mixed, 'static int ob_time_close');
+  sections.ob_tick_time = c_function (mixed, 'static double ob_tick_time');
+  sections.ob_process_hits_stage2 = c_function (mixed, 'static int ob_process_hits');
+  sections.ob_model_init_inputs_stage2 = c_function (mixed, 'int ob_model_init_inputs');
+  sections.ob_derivatives_limited = c_function (mixed, 'static void ob_derivatives');
+  sections.ob_rhs_limited = c_function (mixed, 'static int ob_rhs');
+  sections.ob_integrate_limited = c_function (mixed, 'static int ob_integrate');
+  sections.ob_model_step_rk4_stage2 = c_function (mixed, 'int ob_model_step');
+  mixed45 = export_text (pick ('mixed_ode45'));
+  sections.ob_ode_clamp = c_function (mixed45, 'static void ob_ode_clamp');
+  sections.ob_ode_rhs_limited = c_function (mixed45, 'static int ob_ode_rhs');
+  sections.ob_adaptive_step_limited = c_function (mixed45, 'static int ob_adaptive_step');
+  sections.ob_model_step_ode45_stage2 = c_function (mixed45, 'int ob_model_step');
+  sections.ob_model_step_major = c_function (export_text (pick ('major_hold_ode45')), 'int ob_model_step');
+  entries = [entry, struct('id', 2, 'state', 1, 'size', 2, 'source', 1, 'output', 3, ...
+                           'limited', true, 'level', true, 'reset', 5)];
+  o.count = 3; o.entries = entries;
+  sections.ode45_kernel_limited = strjoin (ob_c_ode45_lines (o), "\n");
 endfunction
 
 function text = export_text (c)

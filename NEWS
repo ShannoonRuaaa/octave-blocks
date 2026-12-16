@@ -48,12 +48,15 @@ Octave Blocks 1.2.0 (unreleased)
     reused by every later model and session. It is bound to its name with
     autoload, so engine runs leave the Octave path unchanged. On the same
     toolchain every result field is bit-identical to accelerate = true,
-    except solver_options.accelerate. Stage 1 covers flat rk4 and ode45
+    except solver_options.accelerate. It covers flat rk4 and ode45
     models of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead
-    Zone, Switch, builtin Functions with a C mapping, Integrator, Scope,
-    Inport and Outport blocks, virtual subsystems included. Other models,
+    Zone, Switch, builtin Functions with a C mapping, Integrator, Limited
+    Integrator, Unit Delay, Discrete Integrator, Rate Transition, Scope,
+    Inport and Outport blocks, virtual subsystems, explicit and inherited
+    sample times and major-step holds included. Other models,
     and C library calls such as sin or exp of a constant operand or of
-    a state alone (an Integrator output: the literal initial condition
+    a state alone (an Integrator, Limited Integrator, Unit Delay, Discrete
+    Integrator or Rate Transition output: the literal initial value
     when the per-model C initializes; GCC may round such a compile-time
     call differently), are refused with
     octave_blocks:accelerate_unsupported before anything is

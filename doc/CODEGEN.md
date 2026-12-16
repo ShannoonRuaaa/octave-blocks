@@ -308,23 +308,32 @@ its name with `autoload` rather than by adding the cache to the path
 (`addpath` rescans every path folder, about 0.15 s), so an engine run leaves
 the path unchanged. Old engines are never deleted automatically.
 
-- *Subset (Stage 1).* Flat models of Constant, Time, Step, Gain, Product,
-  Sum, Saturation, Dead Zone, Switch, builtin Functions with a C mapping
-  (the unary, binary and array functions of the table above), Integrator,
-  Scope, Inport and Outport blocks, with virtual subsystems flattened and
-  no root input tables, under `rk4` or `ode45` (double tolerances; Step
-  times split integration intervals exactly as in the per-model C).
+- *Subset (Stage 1 and Stage 2 increment A).* Flat models of Constant,
+  Time, Step, Gain, Product, Sum, Saturation, Dead Zone, Switch, builtin
+  Functions with a C mapping (the unary, binary and array functions of the
+  table above), Integrator, Limited Integrator (bounds, every reset mode),
+  Unit Delay, Discrete Integrator, Rate Transition, Scope, Inport and
+  Outport blocks, with virtual subsystems flattened and no root input
+  tables, under `rk4` or `ode45` (double tolerances; Step times split
+  integration intervals exactly as in the per-model C). Explicit sample
+  times (with offsets, several rates, the clock tick counters of
+  `ob_c_schedule_lines`), inherited Unit Delays and Discrete Integrators,
+  inherited Rate Transition output holds and major-step holds (an
+  unprotected Rate Transition into continuous blocks, which bounds every
+  `ode45` interval by `maxstep` as `ob_c_major_step` does) are covered.
 - *Contract.* On the same toolchain every result field is bit-identical to
   `accelerate = true`'s (`isequaln` and the same bit patterns, so `-0`
   and NaN payloads count, in the same field order), except
   `result.solver_options.accelerate` (`'engine'`). Each engine routine is a
   hand port of the C the flat exporter emits (evaluation, `ob_multiply`,
-  the input broadcasts, RK4, the Dormand-Prince kernel and its adapter,
-  `ob_process_hits`, `ob_model_outputs`, init and step), operation by
-  operation; the Dormand-Prince tables are spliced from `ob_c_ode45_lines`,
-  and the simulation runs on a new worker thread exactly like the
-  gateway's, so the floating-point environment is the same.
-  `test_ob_engine` checks the identity on its corpus and fails when an
+  the input broadcasts, RK4 with and without Limited Integrators, the
+  Dormand-Prince kernel and its adapter (clamping and level resets),
+  `ob_time_close`, `ob_tick_time`, `ob_process_hits`, the reset lines,
+  `ob_model_outputs`, init and step with its clock and major-step bounds),
+  operation by operation; the Dormand-Prince tables are spliced from
+  `ob_c_ode45_lines`, and the simulation runs on a new worker thread
+  exactly like the gateway's, so the floating-point environment is the
+  same. `test_ob_engine` checks the identity on its corpus and fails when an
   emitter section the engine mirrors changes (digest gate).
 - *Compiler identity.* The engine key includes the C compiler (mkoctfile's
   `CC`, the file its program resolves to on `PATH`, and its
@@ -360,9 +369,15 @@ the path unchanged. Old engines are never deleted automatically.
   classes and sizes of the tables, every offset and count against the
   value, state and constant sizes (64-bit arithmetic), single assignment
   in execution order (each value written once, read only after it is
-  computed, all computed), and the initial-state and continuous tables
-  (disjoint ranges covering every state). A bad program raises
-  `octave_blocks:accelerate_engine_program`; it is never run.
+  computed, all computed), the initial-state table (disjoint ranges
+  covering every state), the continuous table (disjoint ranges; Limited
+  Integrator entries with bounds in the constant pool and a reset entry
+  for a level reset), the clocks and inherited discrete states (blocks
+  increasing, known kinds, finite positive periods, offsets in [0,
+  period), the `ob_time_close` bound exactly when there is a clock), the
+  holds (a major-step hold needs a clock) and the resets (known modes). A
+  bad program raises `octave_blocks:accelerate_engine_program`; it is
+  never run.
 - *Refusals.* Every model `accelerate = true` refuses is refused too, with
   the same identifier, and with the same message when its block types are
   in the subset (the shared front end: algebraic loops, shapes, Function
@@ -372,9 +387,9 @@ the path unchanged. Old engines are never deleted automatically.
   models that need the typed exporter (conditional subsystems,
   multiple-output Functions, `zero_crossings = true`, continuous
   controls); `ode15s`; user Functions without a C mapping; any other block
-  type (Transport Delay, Limited Integrator, Unit Delay, Discrete
-  Integrator, Rate Transition, External Input, ...); root input tables,
-  explicit sample times and Rate Transition holds (defensive); a Function
+  type (Transport Delay, External Input, ...); root input
+  tables and an explicit sample time on a block other than a Unit Delay,
+  Discrete Integrator or Rate Transition (defensive); a Function
   whose C expression the engine does not know (a guard against emitter
   changes); more than 2^27 signal values; and models that break the
   constant-libm rule below.
@@ -383,13 +398,17 @@ the path unchanged. Old engines are never deleted automatically.
   library call on a constant operand itself, correctly rounded, where the
   engine calls the library at run time, whose result may differ in the last
   bit. Each value is classified as constant, constant on some path of the
-  per-model C (Integrator, Step, Saturation and Dead Zone outputs, `sign`,
+  per-model C (Integrator, Step, Saturation and Dead Zone outputs, the
+  state-like outputs of Limited Integrators, Unit Delays, Discrete
+  Integrators and Rate Transitions, `sign`,
   Switch with a constant data input, `min`/`max` with a constant operand,
   arithmetic on such values), or dynamic (Time and what depends on it on
-  every path; the output times are a run-time argument). Integrator
+  every path; the output times are a run-time argument). State-like
   outputs count as constant on some path because on the initialization
   path (`ob_model_init_inputs`) every state is the literal initial
-  condition: in small models GCC inlines the evaluation there and folds the
+  condition (a Limited Integrator's clipped one), and a Rate Transition
+  without a hit outputs its literal initial value: in small models GCC
+  inlines the evaluation there and folds the
   call (on Windows with MinGW-w64 gcc 15.2, `x' = sin (x)` with `x(0) =
   0.45096773443085603` gave a different first sample), and whether it
   inlines depends on the model's size. So a C library call on a state

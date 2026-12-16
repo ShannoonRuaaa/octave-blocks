@@ -8,6 +8,28 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 2 increment A — 2026-12-16
+
+Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on
+`perf/sl-16` (development, not a gate). Program format 2 adds clocks,
+inherited discrete states, holds and resets; the engine now runs Unit
+Delay, Discrete Integrator, Rate Transition (explicit, inherited and
+major-step holds) and Limited Integrator (every reset mode) models.
+`test_ob_engine` and `test_ob_engine ("mkoctfile")` passed: 325 cases
+(including 43 Stage-2 cases and 50 seeded random models in two streams),
+209 bit-identical to `accelerate = true` (with matching
+`external_functions`, `translated_functions`, `delay_capacity` and
+`capacity_retries`), 105 refused with their recorded reason and 11
+failing alike in both modes; every opcode (1 to 14) and function id was
+covered. The multirate, `command_api_backlash`, `command_api_discrete`
+and `moving_average` fixtures are now accepted. With the constant-libm
+rule off, `sin`, `cos` and `exp` of an inherited Unit Delay or Discrete
+Integrator alone differed from `accelerate = true` in 2 of 30 values
+(evidence that state-like outputs need the rule); the other seed probes
+were identical, and every `seed + t` variant is accepted and identical.
+The validator rejected every one of 79 targeted Stage-2 corruptions with
+its own message. Laptop timings are not conclusions.
+
 ## Precompiled engine, Stage 1 — 2026-12-15
 
 Windows laptop, GNU Octave 11.3.0, GCC 15.2.0 (x86_64-w64-mingw32), on

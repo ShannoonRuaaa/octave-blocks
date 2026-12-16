@@ -128,16 +128,18 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % run raises octave_blocks:accelerate_unavailable (the engine's name is
   % the same for every model).  On the same toolchain every result field
   % is bit-identical to accelerate = true's, except
-  % result.solver_options.accelerate ('engine').  Stage 1 covers flat
+  % result.solver_options.accelerate ('engine').  The engine covers flat
   % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
-  % Integrator, Scope, Inport and Outport blocks (virtual subsystems are
-  % flattened), without root input tables.  Every model accelerate = true
+  % Integrator, Limited Integrator, Unit Delay, Discrete Integrator, Rate
+  % Transition, Scope, Inport and Outport blocks (virtual subsystems are
+  % flattened), with explicit or inherited sample times, without root
+  % input tables.  Every model accelerate = true
   % refuses is refused too, with the same identifier; the engine also
   % refuses other block types, ode15s, user Functions, models that need
   % the typed exporter, and models where a C library function (sin, exp,
   % power, ...) reads a value that is constant on some path of the
-  % per-model C, an Integrator output alone included (GCC may evaluate
+  % per-model C, a state-like output alone included (GCC may evaluate
   % such a call itself, which the engine cannot reproduce: the
   % constant-libm rule), all with
   % octave_blocks:accelerate_unsupported and a reason after "model is
@@ -341,7 +343,7 @@ function [result, info] = run_engine (model, t, options)
     [plan, compiled] = require_subset (model, options, translations);
     program_clock = tic ();
     try
-      [code, generated] = ob_engine_program (model, compiled, plan, options);
+      [code, generated] = ob_engine_program (model, compiled, plan, options, struct ('t', t, 'scale', 1));
     catch err
       if (strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
       % The shared front end's errors, worded as generate words them.
