@@ -18,7 +18,8 @@ function seconds = ob_native_load ()
     if (isempty (base)), base = fullfile (getenv ('HOME'), '.cache'); endif
     base = fullfile (base, 'octave-blocks');
   endif
-  key = hash ('sha256', [OCTAVE_VERSION computer() fileread(source)]);
+  adaptive = [strjoin(ob_c_ode45_lines (), char (10)) char(10)];
+  key = hash ('sha256', [OCTAVE_VERSION computer() fileread(source) adaptive]);
   folder = fullfile (make_absolute_filename (base), 'native', key(1:24));
   binary = fullfile (folder, [name '.oct']);
   if (! exist (binary, 'file'))
@@ -38,6 +39,12 @@ function seconds = ob_native_load ()
       for variable = variables, setenv (variable{1}, '.'); endfor
       [ok, msg] = copyfile (source, scratch);
       if (! ok), error ('ob_native:BuildFailed', 'Cannot stage native source: %s', msg); endif
+      fid = fopen ('ob_adaptive.inc', 'wb');
+      if (fid < 0), error ('ob_native:BuildFailed', 'Cannot create adaptive solver header'); endif
+      written = fwrite (fid, adaptive, 'char');
+      if (fclose (fid) != 0 || written != numel (adaptive))
+        error ('ob_native:BuildFailed', 'Cannot write adaptive solver header');
+      endif
       [msg, status] = mkoctfile ('-o', [name '.oct'], [name '.cc']);
       if (status != 0), error ('ob_native:BuildFailed', 'mkoctfile failed: %s', msg); endif
       [status, msg] = rename ([name '.oct'], binary);

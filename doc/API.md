@@ -77,7 +77,7 @@ generated Octave run evaluated inline; empty otherwise).
 bit-identical to interpreted runs.
 
 For selective logging during simulation, use
-[`ob_run_logged (model, t, ids, engine, stride, options)`](RUNTIME.md#selective-logging-and-native-rk4).
+[`ob_run_logged (model, t, ids, engine, stride, options)`](RUNTIME.md#selective-logging-and-native-execution).
 It returns a compact numeric log with fields `t`, `ids` and `values`.
 The following accessors expect the full result from `ob_run`.
 

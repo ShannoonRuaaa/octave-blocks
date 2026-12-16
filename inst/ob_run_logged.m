@@ -10,12 +10,12 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
   %           (block index vector) and port (positive integer) fields.
   %   engine  'interpreted' (default) or 'native' (requires mkoctfile and C++).
   %   stride  Keep samples 1, 1 + stride, ... without changing solver steps.
-  %   options Interpreted ob_run solver settings, including ode45 and
-  %           ode15s. Acceleration options are excluded. Native uses RK4.
+  %   options ob_run solver settings. Both engines support RK4 and ode45.
+  %           Only the interpreter supports ode15s and zero crossings.
   %
   % Outputs:
   %   result  t (column), ids (row) and values (one double column per ID).
-  %   info    engine, plan_reused and build_time (seconds).
+  %   info    engine, plan_reused, build_time (seconds) and integration_steps.
   %
   % Example:
   %   log = ob_run_logged (ob_oscillator (), 0:0.01:20, [1 2], 'native', 5);
@@ -57,23 +57,33 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
     error ('ob_native:InvalidStride', 'Stride must be a positive integer');
   endif
   stride = min (numel (t), full (double (stride)));
-  info = struct ('engine', engine, 'plan_reused', false, 'build_time', 0);
+  info = struct ('engine', engine, 'plan_reused', false, 'build_time', 0, 'integration_steps', 0);
+  adaptive = false;
   if (nargin >= 6)
     options = ob_solver_options (options);
     if (! isequal (options.accelerate, false) || isfield (options, 'translate_functions'))
       error ('ob_native:InvalidEngine', 'Choose the engine with the engine argument');
     endif
-    if (strcmp (engine, 'native') && (! strcmp (options.solver, 'rk4') || options.zero_crossings))
-      error ('ob_native:Unsupported', 'Native execution requires RK4 without event localization');
+    adaptive = strcmp (options.solver, 'ode45');
+    if (strcmp (engine, 'native'))
+      if (strcmp (options.solver, 'ode15s') || options.zero_crossings)
+        error ('ob_native:Unsupported', 'Native execution supports RK4 and ode45 without event localization');
+      endif
+      if (adaptive && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
+                         && isa (options.maxstep, 'double')))
+        error ('ob_native:Unsupported', 'Native ode45 requires double solver settings');
+      endif
     endif
   endif
   if (ischar (engine) && strcmp (engine, 'native'))
     [p, info.plan_reused] = cached_plan (model);
     slots = signal_slots (ids, p.signal_map, numel (model.blocks));
     info.build_time = ob_native_load ();
-    values = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, slots, stride);
+    extra = {};
+    if (adaptive), extra = {full([options.reltol options.abstol options.maxstep])}; endif
+    [values, info.integration_steps] = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, slots, stride, extra{:});
   elseif (ischar (engine) && strcmp (engine, 'interpreted'))
-    values = simulate (model, t, ids, stride, options);
+    [values, info.integration_steps] = simulate (model, t, ids, stride, options);
   else
     error ('ob_native:InvalidEngine', 'Choose interpreted or native');
   endif
@@ -127,7 +137,7 @@ function slots = signal_slots (ids, map, count)
   endif
 endfunction
 
-function values = simulate (model, t, ids, stride, options)
+function [values, steps] = simulate (model, t, ids, stride, options)
   runtime = ob_runtime_init (model, t(1), options);
   slots = signal_slots (ids, runtime.signal_map, numel (model.blocks));
   values = zeros (ceil (numel (t) / stride), numel (ids));
@@ -148,4 +158,5 @@ function values = simulate (model, t, ids, stride, options)
       next += stride;
     endif
   endfor
+  steps = runtime.integration_steps;
 endfunction

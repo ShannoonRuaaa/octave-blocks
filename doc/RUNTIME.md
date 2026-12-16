@@ -1,6 +1,6 @@
 # Resumable Octave execution
 
-## Selective logging and native RK4
+## Selective logging and native execution
 
 For a numeric log of selected outputs, use `ob_run_logged`.
 
@@ -30,6 +30,8 @@ m = ob_subsystem_example ();
 ids = struct ('path', {[1 2], 4}, 'port', {1, 1});
 opts = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10);
 r = ob_run_logged (m, 0:0.1:2, ids, 'interpreted', 2, opts);
+[fast, info] = ob_run_logged (m, 0:0.1:2, ids, 'native', 2, opts);
+assert (max (abs (fast.values(:) - r.values(:))) < 1e-8);
 ```
 
 The default engine is `'interpreted'` with stride 1 and RK4. It uses the
@@ -40,19 +42,29 @@ execution. Acceleration and Function translation options are rejected.
 Only paths in the flattened signal map can be selected. For conditional
 subsystems select the exposed outputs, not internal child state.
 
-The optional `'native'` RK4 engine accepts continuous diagrams of Constant,
+The optional `'native'` engine accepts continuous diagrams of Constant,
 Time, Gain, Sum, Product, Integrator and Scope blocks with finite real
 double scalar parameters. Virtual subsystems may nest and use numbered
 Inports and Outports. Both Sum and Product take two inputs. Sample clocks,
-external inputs, algebraic loops, conditional subsystems, user functions
-and variable-step solvers are outside this engine's subset. Unsupported
-models raise an error.
+external inputs, algebraic loops, conditional subsystems, user functions,
+event localization and `ode15s` are outside this engine's subset.
+Unsupported models raise an error.
+
+Native execution defaults to RK4. Select `ode45` for adaptive Dormand–Prince
+integration with double-precision `reltol`, `abstol` and `maxstep`.
+The solver advances to every requested time even when a stride suppresses
+that row. Both engines report `info.integration_steps`, the total number
+of accepted integration steps, including those between logged rows.
+The native solver uses the same stage arithmetic and step controller as
+standalone C. Differences in floating-point summation can affect adaptive
+step choices. Native `ode45` raises `ob_native:StepFailed` if an interval
+cannot reach its endpoint.
 
 Native execution requires a working Octave `mkoctfile` and C++ compiler
 on first use. On distributions that split development files, install the
 matching Octave development package. The compiled module is cached under
 `OB_ACCELERATOR_CACHE` or the user cache, keyed by source, platform and
-Octave version. Only the last validated model plan is kept in memory.
+Octave version and generated adaptive solver code. Only the last validated model plan is kept in memory.
 `info.plan_reused` indicates a match and `info.build_time` reports seconds
 spent building the module, zero for a cached build.
 

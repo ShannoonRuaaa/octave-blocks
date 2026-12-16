@@ -4,7 +4,7 @@
 ##   octave_blocks               - Open the visual block diagram editor
 ## Simulation
 ##   ob_run                      - Simulate a model at requested output times
-##   ob_run_logged               - Retain selected signals with interpreted or native RK4
+##   ob_run_logged               - Log selected outputs with interpreted or native solvers
 ##   ob_runtime_init             - Initialize a resumable simulation context
 ##   ob_runtime_step             - Advance a simulation context
 ##   ob_runtime_outputs          - Read a context's current signal values

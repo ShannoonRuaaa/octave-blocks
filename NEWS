@@ -2,8 +2,9 @@ Octave Blocks 1.2.0 (unreleased)
 
  ** ob_run_logged retains selected scalar signals, including numbered
     ports and nested virtual blocks. The interpreter supports RK4, ode45
-    and ode15s. An optional C++ RK4 engine shares one compiled module
-    across supported models. See doc/RUNTIME.md for requirements.
+    and ode15s. An optional C++ engine shares one compiled module for
+    RK4 and adaptive ode45 across supported models. Both engines report
+    accepted integration steps. See doc/RUNTIME.md for requirements.
 
  ** Standalone C CSV runners accept OB_LOG_STRIDE and OB_LOG_BLOCK
     to select rows and signals without changing the solver schedule.
