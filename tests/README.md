@@ -112,10 +112,11 @@ uses these files:
   in Simulink. `test_ob_simulink_edge_cases.m` (stage `reference-edge`)
   checks every case against its expectation and, when
   `simulink-edge-cases-reference.json` is readable, against Simulink:
-  strictly, since the file is recorded (N agreement, E error parity or a
-  D documented difference with Simulink's outcome pinned; no case may stay
-  pending), or provisionally for a file outside `reference/`
-  (`test_ob_simulink_edge_cases (file, strict)` overrides both).
+  strictly, since the file is recorded (N agreement within a tolerance set
+  from the measured gap, E error parity with Simulink's identifier and
+  cause pinned, or a D documented difference with Simulink's outcome
+  pinned; no case may stay pending), including the fresh reference overlay
+  unless explicitly run with `test_ob_simulink_edge_cases (file, false)`.
 - `ob_reference_drift.m` compares those files with `reference/` and writes
   `drift.md` and `drift.json`.
 - `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read
