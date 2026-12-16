@@ -283,7 +283,7 @@ file or reinstalled package is never served stale. The function is defined
 without a file (`ob_octave_` and a digest of its text, with helper functions
 for the error norm and delay slopes when needed); models that differ only in
 parameter values share one function. The optional second output of `ob_run`
-reports `mode` (`'interpreted'`, `'c'` or `'octave'`), `function`, `reused`
+reports `mode` (`'interpreted'`, `'c'`, `'octave'` or `'engine'`), `function`, `reused`
 (cache hit), `defined` (the function was defined by this call),
 `generate_time`, `run_time`, `reason`, `inlined_functions` and
 `inlined_delays` (empty except for generated runs).
@@ -295,4 +295,5 @@ accelerator mode as before, and a file saved with `accelerate = 'octave'`
 loads into the command API as `normal` mode, so `save_system` writes it back
 with `accelerate = false` ([SIMULINK_API.md](SIMULINK_API.md)). C export
 ([CODEGEN.md](CODEGEN.md#accelerated-simulation)) remains the faster route
-for models in its subset.
+for models in its subset, and `accelerate = 'engine'` runs C without a
+per-model compile ([CODEGEN.md](CODEGEN.md#accelerated-simulation)).

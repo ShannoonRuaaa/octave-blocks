@@ -26,8 +26,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   options  Optional solver settings struct, the same fields as for
   %            ob_run (solver, reltol, abstol, maxstep, zero_crossings,
   %            accelerate, translate_functions); this function always
-  %            compiles.  translate_functions = true (default false)
-  %            compiles simple user Functions to C (see below).
+  %            compiles, unless options.accelerate is 'engine' (below).
+  %            translate_functions = true (default false) compiles simple
+  %            user Functions to C (see below).
   %   retries  Internal: capacity regenerations allowed (default 8, below).
   %
   % Outputs:
@@ -110,7 +111,64 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % The cache directory is $OB_ACCELERATOR_CACHE when set, otherwise
   % %LOCALAPPDATA%\octave-blocks\accelerator\<version>-<platform> on Windows
   % and $XDG_CACHE_HOME (or ~/.cache)/octave-blocks/accelerator/... elsewhere.
-  % It is appended to the Octave path (after every other directory).
+  % It is appended to the Octave path (after every other directory); the
+  % precompiled engine below is bound to its name with autoload instead,
+  % leaving the path unchanged.
+  %
+  % Precompiled engine (1.2.0, opt-in): with options.accelerate = 'engine'
+  % nothing model-specific is compiled.  The model becomes a program of
+  % op records (private/ob_engine_program) that one model-independent
+  % engine MEX file runs (private/ob_engine_source).  The engine is
+  % compiled once per Octave version, platform, compiler (mkoctfile's CC,
+  % the compiler file it resolves to, its version and target, recorded in
+  % ob_engine_compiler_<key>.txt in the cache) and engine source, with the
+  % same flags and build machinery as above, and is reused by every later
+  % model and session.  Outside Windows the cache folder, and every folder
+  % above it that root does not own, must be private to the user, or the
+  % run raises octave_blocks:accelerate_unavailable (the engine's name is
+  % the same for every model).  On the same toolchain every result field
+  % is bit-identical to accelerate = true's, except
+  % result.solver_options.accelerate ('engine').  The engine covers flat
+  % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
+  % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
+  % user Functions, Integrator, Limited Integrator, Unit Delay, Discrete
+  % Integrator, Rate Transition, Transport Delay, Scope, Inport and Outport
+  % blocks (virtual subsystems are flattened), with explicit or inherited
+  % sample times and root input tables (model.inputs).  User Functions are
+  % evaluated by Octave as above (output shapes from the initialized
+  % interpreted context, the same calls in the same order, the same errors,
+  % one rebuild of a remembered program after OB_EXTERNAL_SHAPE), on
+  % Octave's thread.  With translate_functions = true, a user Function
+  % that the per-model build compiles to C is computed by the engine from
+  % the same translated C expression (Octave is called only for a NaN or
+  % Inf value, as above), and info.translated_functions is accelerate =
+  % true's.  Transport Delay histories are sized
+  % and enlarged after OB_DELAY_OVERFLOW exactly as above (retries is
+  % honoured; only the program is rebuilt, never the engine), and
+  % info.delay_capacity and info.capacity_retries are those of accelerate =
+  % true.  Every model accelerate = true
+  % refuses is refused too, with the same identifier; the engine also
+  % refuses other block types, ode15s, models that need the typed
+  % exporter, models where a C library function (sin, exp, power, ...)
+  % reads a value that is constant on some path of the per-model C, a
+  % state-like output or a root input alone included (GCC may evaluate
+  % such a call itself, which the engine cannot reproduce: the
+  % constant-libm rule), and translated Functions that raise to a power
+  % whose exponent may be -1, 0, 1 or 2, or whose base may be 1, at
+  % compile time (GCC expands such powers: the translated-power rule), all with
+  % octave_blocks:accelerate_unsupported and a reason after "model is
+  % outside the accelerate='engine' subset".  There is no automatic
+  % fallback (ob_run rethrows it); to fall back, catch that identifier and
+  % run again with accelerate = 'auto'.  One refusal comes after the engine
+  % lookup (which may build the engine once): a constant power that GCC
+  % may fold exactly in the per-model C is checked against this C
+  % library before the engine runs anything.  info then has the fields above
+  % (mex: the engine name, source: its C file, cache_hit: the engine was
+  % already built, reused_export: the program came from this session,
+  % exporter 'engine', compile_time: the engine lookup or build,
+  % external_functions and translated_functions as above), followed
+  % by mode ('engine'), program_time (the program builds, 0 when reused)
+  % and engine_compiler (the compiler identity in the engine key).
   if (nargin < 2)
     print_usage ();
   endif
@@ -124,6 +182,10 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
+  if (ischar (options.accelerate) && strcmp (options.accelerate, 'engine'))
+    [result, info] = run_engine (model, t, options, retries);
+    return;
+  endif
   % Exports already made in this session, keyed by everything the export
   % depends on (model data, solver options, output times, cache folder).
   % A hit skips regeneration and interpreted initialization; the compiled
@@ -142,8 +204,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % User Function files that translate_functions may compile to C (none
   % when the option is off), read again on every call: their paths, texts
   % and translations are part of the export key.
-  translations = function_translations (model, options);
-  fingerprint = export_fingerprint (model, options, t, cache, translations);
+  [translations, names] = ob_accelerate_translations (model, options);
+  fingerprint = export_fingerprint (model, options, t, cache, translations, names);
   entry = [];
   % known: the memo entry's binary was just found, so the first pass of the
   % loop below need not look it up again.
@@ -154,7 +216,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   if (isempty (entry))
-    plan = require_subset (model, options, translations);
+    plan = ob_accelerate_plan (model, options, translations);
     entry = generate (model, options, t, cache, 1, plan, []);
   else
     info.reused_export = true;
@@ -216,7 +278,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       recent(strcmp (recent, fingerprint)) = [];
       clock = tic ();
       entry = generate (model, options, t, cache, entry.capacity_scale, ...
-                        require_subset (model, options, translations), []);
+                        ob_accelerate_plan (model, options, translations), []);
       info.reused_export = false;
       info.generate_time += toc (clock);
       continue;
@@ -253,7 +315,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
 
   clock = tic ();
   if (isempty (entry.statics))
-    entry.statics = statics_of (model, t, options);
+    entry.statics = ob_accelerate_statics (model, t, options);
   endif
   if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
     % Remember this (possibly enlarged) build for repeated calls.
@@ -272,17 +334,405 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   info.assemble_time = toc (clock);
 endfunction
 
-function statics = statics_of (model, t, options)
-  % The static result fields (order, signal map, compiled model, ...) come
-  % from an interpreted context that is only initialized, never stepped.
-  % Its current values also give the output shapes of user Functions, and
-  % its nested clocks (rates and paths only) the inner-clock schedule.
-  runtime = ob_runtime_init (model, t(1), options);
-  statics = struct ('order', runtime.order, 'signal_map', {runtime.signal_map}, ...
-                    'block_paths', {runtime.block_paths}, 'model', {runtime.model}, ...
-                    'rates', runtime.rates, 'events', {runtime.events}, ...
-                    'inherited', runtime.inherited, 'explicit', runtime.explicit, ...
-                    'current', {runtime.current}, 'nested_clocks', {runtime.nested_clocks});
+function [result, info] = run_engine (model, t, options, retries)
+  % accelerate = 'engine': build (or reuse from this session) the model's
+  % program, look up (or build once) the engine, run, and assemble the
+  % result exactly as the per-model path does.  Programs are remembered by
+  % the per-model export fingerprint (same inputs, accelerate = true), in a
+  % memo of their own with the same 64-entry least-recently-used limit.
+  % The front end (ob_accelerate_plan, and with user Functions the
+  % interpreted initialization and the check of their output shapes) is
+  % the per-model path's.  OB_DELAY_OVERFLOW rebuilds only the program, with
+  % doubled Transport Delay capacities, up to retries times and the export
+  % size limit, as accelerate = true regenerates its source (the engine is
+  % never rebuilt); the enlarged program is remembered.  OB_EXTERNAL_SHAPE
+  % with a remembered program rebuilds it once from a fresh initialization
+  % (a user Function may have been edited), as accelerate = true does.  A
+  % program with user Functions gets the private helper ob_accelerate_call,
+  % which the engine calls for the copies of matrix inputs and for the
+  % message of a failed call.
+  persistent memo recent
+  if (isempty (memo)), memo = containers.Map (); recent = {}; endif
+  cache = cache_directory ();
+  info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
+                 'reused_export', false, 'exporter', 'engine', 'external_functions', {{}}, ...
+                 'translated_functions', {{}}, 'generate_time', 0, 'compile_time', 0, ...
+                 'run_time', 0, 'assemble_time', 0, 'delay_capacity', [], 'capacity_retries', 0, ...
+                 'compiler', '', 'compiler_note', '', 'mode', 'engine', 'program_time', 0, ...
+                 'engine_compiler', '');
+  clock = tic ();
+  [translations, names] = ob_accelerate_translations (model, options);
+  fingerprint = export_fingerprint (model, options, t, cache, translations, names);
+  if (isKey (memo, fingerprint))
+    entry = memo(fingerprint);
+    info.reused_export = true;
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
+  else
+    [plan, compiled] = ob_accelerate_plan (model, options, translations);
+    program_clock = tic ();
+    entry = engine_entry (model, compiled, plan, options, t, 1, []);
+    info.program_time = toc (program_clock);
+  endif
+  info.generate_time = toc (clock);
+
+  % The engine is looked up only now: a refused model never builds it.  It
+  % is bound by name with autoload rather than by adding the cache to the
+  % path (addpath rescans every path folder, about 0.15 s).
+  clock = tic ();
+  [engine, info] = engine_binary (cache, info);
+  bind_engine (engine);
+  info.compile_time = toc (clock);
+
+  while (true)
+    info.delay_capacity = entry.meta.delay_capacity;
+    % The Function blocks Octave evaluates at every evaluation, and those
+    % compiled to C (translate_functions), in host order.
+    translated = ismember (entry.meta.calls.ids, entry.meta.translated);
+    info.external_functions = entry.meta.calls.names(! translated);
+    info.translated_functions = entry.meta.calls.names(translated);
+    inputs = {entry.code, t};
+    if (! isempty (entry.code.ext)), inputs{3} = @ob_accelerate_call; endif
+    clock = tic ();
+    try
+      try
+        [values, ticks, status, failed, steps, message, call] = feval (engine.name, inputs{:});
+      catch err
+        if (! strcmp (err.identifier, 'Octave:undefined-function') ...
+            || isempty (strfind (err.message, engine.name)))
+          rethrow (err);
+        endif
+        rehash ();
+        [values, ticks, status, failed, steps, message, call] = feval (engine.name, inputs{:});
+      end_try_catch
+    catch err
+      if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
+        unavailable ('cannot load accelerator from %s: %s. Set OB_ACCELERATOR_CACHE to a writable local directory.', cache, err.message);
+      endif
+      rethrow (err);
+    end_try_catch
+    info.run_time = toc (clock);
+    if (status == 9 && info.reused_export)
+      % OB_EXTERNAL_SHAPE with a program from this session: it fixed the user
+      % Functions' output shapes when it was built, and a function may have
+      % been edited since.  Rebuild once from a fresh plan and interpreted
+      % initialization, at the same capacity scale (as accelerate = true).
+      remove (memo, fingerprint);
+      recent(strcmp (recent, fingerprint)) = [];
+      clock = tic ();
+      [plan, compiled] = ob_accelerate_plan (model, options, translations);
+      entry = engine_entry (model, compiled, plan, options, t, entry.capacity_scale, []);
+      info.reused_export = false;
+      info.program_time += toc (clock);
+      info.generate_time += toc (clock);
+      continue;
+    endif
+    if (status != 5 || info.capacity_retries >= retries)
+      break;
+    endif
+    % OB_DELAY_OVERFLOW: double every history and run again (the per-model
+    % path's loop, with the program in place of the source, reusing the
+    % interpreted initialization).
+    clock = tic ();
+    try
+      entry = engine_entry (model, entry.compiled, entry.plan, options, t, 2 * entry.capacity_scale, ...
+                            entry.statics);
+    catch err
+      if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
+      capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, ...
+                      'cannot be enlarged further (export size limit)');
+    end_try_catch
+    info.capacity_retries += 1;
+    info.program_time += toc (clock);
+    info.generate_time += toc (clock);
+  endwhile
+  if (status == 11)
+    % A constant power of a translated expression that GCC may evaluate
+    % exactly in the per-model C, where this C library returns other bits
+    % (the engine checks them before it runs anything): refused (R13),
+    % after the engine lookup, and never remembered.
+    if (isKey (memo, fingerprint))
+      remove (memo, fingerprint);
+      recent(strcmp (recent, fingerprint)) = [];
+    endif
+    error ('octave_blocks:accelerate_unsupported', '%s', ...
+           ['ob_accelerate: model is outside the accelerate=''engine'' subset: ' ...
+            ob_engine_fold_reason(entry.meta, entry.code.folds, call, message)]);
+  elseif (status == 5)
+    capacity_error (t, failed, entry.meta.delay_capacity, info.capacity_retries, '');
+  elseif (status == 9 || status == 10)
+    % OB_EXTERNAL_SHAPE, OB_EXTERNAL_NONFINITE: unsupported, as for
+    % accelerate = true (whose 'auto' falls back to ob_run).
+    unsupported ('Function ''%s'' %s (at t = %.17g, sample %d)', entry.meta.calls.names{call}, ...
+                 message, t(max (1, failed)), failed);
+  elseif (status != 0)
+    % status_text reads the shortest delay (OB_DELAY_SEGMENTS) and the
+    % Function names (OB_EXTERNAL_ERROR) as the per-model entry holds them.
+    error ('octave_blocks:accelerate_runtime', ...
+           'ob_accelerate: compiled model failed at t = %.17g (sample %d): %s', ...
+           t(max (1, failed)), failed, ...
+           status_text (status, struct ('delay_shortest', entry.meta.delay_shortest, ...
+                                        'calls', entry.meta.calls), options, message, call));
+  endif
+
+  clock = tic ();
+  if (isempty (entry.statics))
+    % The interpreted context of the per-model path (accelerate = true).
+    entry.statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true));
+  endif
+  if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
+    % Remember this (possibly enlarged) program for repeated calls.
+    if (memo.Count >= 64 && ! isKey (memo, fingerprint))
+      if (isempty (recent)), recent = keys (memo); endif
+      remove (memo, recent{1});
+      recent(1) = [];
+    endif
+    memo(fingerprint) = entry;
+    recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
+  endif
+  result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, []);
+  info.assemble_time = toc (clock);
+endfunction
+
+function entry = engine_entry (model, compiled, plan, options, t, scale, statics)
+  % The engine program of a model for Transport Delay capacity scale
+  % scale (ob_engine_build: statics and the output shape check of user
+  % Functions first, computed here when statics is empty; builder errors
+  % worded as generate words ob_codegen's).
+  [code, generated, unused_summary, meta, statics] = ob_engine_build (model, compiled, plan, options, ...
+                                                                       t, scale, statics);
+  entry = struct ('code', code, 'generated', generated, 'statics', statics, 'meta', meta, ...
+                  'capacity_scale', scale, 'plan', plan, 'compiled', compiled);
+endfunction
+
+function [engine, info] = engine_binary (cache, info)
+  % The engine MEX file for this cache folder: its name hashes the engine
+  % source (with the spliced ode45 tables), the compile flags, the Octave
+  % version, the platform, the MEX extension and the compiler identity
+  % (engine_compiler), so it is built once per toolchain and source and
+  % reused across sessions and models.  It is built like a per-model file
+  % (build: recorded direct commands or mkoctfile, published by hard
+  % link), only when it does not exist.  Old engines are never deleted.
+  %
+  % Outside Windows the engine's name is the same for every model, and
+  % anyone with the same toolchain can compute it, so a file planted under
+  % that name in a shared folder (say /tmp/octave-blocks/..., the fallback
+  % when ~/.cache is not writable) would be loaded.  The engine is
+  % therefore looked up, built and loaded only in a cache folder that is
+  % private to this user along its whole path (require_private), and only
+  % from a file this user owns.
+  persistent memo
+  if (isempty (memo)), memo = containers.Map (); endif
+  require_private (cache, cache, 'folder');
+  if (isKey (memo, cache))
+    engine = memo(cache);
+  else
+    text = ob_engine_source ();
+    identity = engine_compiler (cache);
+    key = hash ('sha1', [text compile_flags() OCTAVE_VERSION computer() mexext() identity 'ob-engine-v1']);
+    name = ['ob_engine_' key(1:32)];
+    engine = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
+                     'binary', fullfile (cache, [name '.' mexext()]), 'identity', identity);
+    memo(cache) = engine;
+  endif
+  info.mex = engine.name;
+  info.source = engine.source;
+  info.engine_compiler = engine.identity;
+  info.compiler = ''; info.compiler_note = '';
+  info.cache_hit = exist (engine.binary, 'file') != 0;
+  if (info.cache_hit)
+    require_private (cache, engine.binary, 'file');
+  else
+    if (! exist (cache, 'dir'))
+      [ok, message] = mkdir (cache);
+      if (! ok), unavailable ('cannot create the cache directory %s: %s', cache, message); endif
+    endif
+    build_entry = struct ('source', engine.source, 'binary', engine.binary, ...
+                          'text', ob_engine_source (), 'link_flags', {{}});
+    [info.compiler, info.compiler_note] = build (build_entry, cache);
+    require_private (cache, engine.binary, 'file');
+  endif
+endfunction
+
+function require_private (cache, item, kind)
+  % Outside Windows: raise octave_blocks:accelerate_unavailable unless item
+  % (the cache folder, kind 'folder', or a file in it) is private to this
+  % user.  For the folder, every directory on its path, before and after
+  % resolving symbolic links, must be private to this user (private_to_user)
+  % or owned by this user or root and not writable by others unless sticky
+  % (/, /home, /tmp); a symbolic link on the path must belong to this user
+  % or root.
+  if (ispc ()), return; endif
+  if (strcmp (kind, 'file'))
+    [details, err] = stat (item);
+    if (err != 0 || ! private_to_user (details))
+      refuse_cache (cache, item);
+    endif
+    return;
+  endif
+  absolute = make_absolute_filename (cache);
+  resolved = canonicalize_file_name (absolute);
+  if (isempty (resolved)), refuse_cache (cache, absolute); endif
+  for folder = {absolute, resolved}
+    current = folder{1};
+    while (true)
+      [details, err] = lstat (current);
+      if (err != 0)
+        refuse_cache (cache, current);
+      elseif (S_ISLNK (details.mode))
+        if (details.uid != geteuid () && details.uid != 0), refuse_cache (cache, current); endif
+      elseif (strcmp (current, absolute) || strcmp (current, resolved))
+        if (! private_to_user (details)), refuse_cache (cache, current); endif
+      elseif (! private_to_user (details) && ! (any (details.uid == [0 geteuid()]) ...
+              && (bitand (details.mode, 18) == 0 || bitand (details.mode, 512) != 0)))
+        refuse_cache (cache, current);
+      endif
+      parent = fileparts (current);
+      if (isempty (parent) || strcmp (parent, current)), break; endif
+      current = parent;
+    endwhile
+  endfor
+endfunction
+
+function refuse_cache (cache, item)
+  unavailable (['accelerate = ''engine'' needs an accelerator cache private to this user, and ' ...
+                '%s is owned by another user or writable by other users (cache %s); set ' ...
+                'OB_ACCELERATOR_CACHE to a folder only you can write to'], item, cache);
+endfunction
+
+function bind_engine (engine)
+  % Bind the engine's name to its MEX file with autoload (cheap, unlike
+  % addpath).  A copy loaded earlier (perhaps from another cache folder) is
+  % cleared first so the bound file is the one that runs.
+  persistent bound
+  file = make_absolute_filename (engine.binary);
+  if (ischar (bound) && strcmp (bound, file)), return; endif
+  clear (engine.name);
+  autoload (engine.name, file);
+  bound = file;
+endfunction
+
+function identity = engine_compiler (cache)
+  % Identity of the C compiler that builds the engine: '<CC>|<file>|
+  % <version>|<target>' from mkoctfile -p CC, the file its program resolves
+  % to (on PATH), CC -dumpfullversion (or -dumpversion) and CC
+  % -dumpmachine, run as mkoctfile runs CC (its arguments included, such as
+  % 'gcc -m64' or 'ccache gcc').  Bit identity holds per compiler, and the
+  % per-model key does not include it.  The probe (a few process starts)
+  % runs once per toolchain when CC is a single program: its result is
+  % recorded in ob_engine_compiler_<key>.txt in the cache, keyed by
+  % mkoctfile's toolchain key, and reused while the compiler file's time
+  % stamp and size are unchanged.  A CC with arguments is probed in every
+  % session (its program may be a wrapper whose stamp says nothing about
+  % the compiler behind it), with the same identity, so its engine is
+  % still reused.  When the compiler cannot be identified, the identity is
+  % unique to this session (kept in OB_ENGINE_SESSION), so an engine built
+  % now is never reused by another session; a warning says so once.
+  persistent warned
+  chain_key = toolchain_key (compile_flags (), {});
+  record = fullfile (cache, ['ob_engine_compiler_' chain_key(1:16) '.txt']);
+  lines = {};
+  try
+    if (exist (record, 'file') && (ispc () || private_to_user (stat (record))))
+      lines = regexp (fileread (record), '\r?\n', 'split');
+    endif
+  catch
+    lines = {};
+  end_try_catch
+  if (numel (lines) >= 7 && strcmp (lines{1}, 'ob-engine-compiler-v1') ...
+      && strcmp (lines{2}, chain_key) && ! isempty (lines{4}) && ! isempty (lines{6}) ...
+      && strcmp (file_stamp (lines{4}), lines{5}))
+    identity = strjoin (lines([3 4 6 7]), '|');
+    return;
+  endif
+  [cc, resolved, version, machine, arguments] = probe_compiler ();
+  if (isempty (version))
+    session = getenv ('OB_ENGINE_SESSION');
+    if (isempty (session))
+      session = sprintf ('%d-%d', getpid (), floor (rand () * 1e9));
+      setenv ('OB_ENGINE_SESSION', session);
+    endif
+    identity = ['unknown-compiler ' session];
+    if (isempty (warned))
+      warned = true;
+      warning ('octave_blocks:accelerate_engine_compiler', ...
+               ['ob_accelerate: cannot identify the C compiler (mkoctfile -p CC); the engine ' ...
+                'is built for this session only and not reused by later sessions']);
+    endif
+    return;
+  endif
+  identity = strjoin ({cc, resolved, version, machine}, '|');
+  stamp = file_stamp (resolved);
+  if (! isempty (stamp) && isempty (arguments))
+    % Best effort: without a record the next session probes again.  A stale
+    % record (another compiler stamp) is replaced.
+    if (exist (record, 'file')), [unused, unused_message] = unlink (record); endif
+    store_source (record, [strjoin({'ob-engine-compiler-v1', chain_key, cc, resolved, stamp, ...
+                                    version, machine}, char (10)) char(10)]);
+  endif
+endfunction
+
+function [cc, resolved, version, machine, arguments] = probe_compiler ()
+  % mkoctfile's C compiler, the file its program resolves to, its version
+  % and target triple, and the arguments CC passes to its program ('' when
+  % CC is a single program); version is '' when they cannot be read.  A CC
+  % that is not one program (an existing absolute file, or a name on PATH)
+  % is split at blanks into a program and its arguments, which every probe
+  % passes on, as mkoctfile does when it runs CC.
+  cc = ''; resolved = ''; version = ''; machine = ''; arguments = '';
+  try
+    cc = strtrim (mkoctfile ('-p', 'CC'));
+  catch
+    return;
+  end_try_catch
+  if (isempty (cc) || any (cc == char (10))), return; endif
+  resolved = resolve_program (cc);
+  if (isempty (resolved))
+    words = regexp (cc, '\S+', 'match');
+    if (numel (words) < 2), return; endif
+    resolved = resolve_program (words{1});
+    if (isempty (resolved)), return; endif
+    arguments = strjoin (words(2:end), ' ');
+  endif
+  command = ['"' resolved '"'];
+  if (! isempty (arguments)), command = [command ' ' arguments]; endif
+  [status, output] = system ([command ' -dumpfullversion']);
+  output = strtrim (output);
+  if (status != 0 || isempty (output) || any (output == char (10)))
+    [status, output] = system ([command ' -dumpversion']);
+    output = strtrim (output);
+  endif
+  if (status != 0 || isempty (output) || any (output == char (10))), return; endif
+  [status, target] = system ([command ' -dumpmachine']);
+  target = strtrim (target);
+  if (status != 0 || isempty (target) || any (target == char (10))), return; endif
+  version = output;
+  machine = target;
+endfunction
+
+function resolved = resolve_program (name)
+  % An absolute path to an existing file, or name (with .exe on Windows)
+  % found on PATH; '' otherwise.
+  resolved = '';
+  if (exist (name, 'file') == 2 && ! isempty (regexp (name, '^([A-Za-z]:)?[\\/]', 'once')))
+    resolved = name;
+    return;
+  endif
+  names = {name};
+  if (ispc () && isempty (regexpi (name, '\.exe$', 'once'))), names{end+1} = [name '.exe']; endif
+  for k = 1:numel (names)
+    found = file_in_path (getenv ('PATH'), names{k});
+    if (! isempty (found)), resolved = found; return; endif
+  endfor
+endfunction
+
+function stamp = file_stamp (file)
+  % 'mtime size' of a file, '' when it cannot be read.
+  [details, err] = stat (file);
+  if (err != 0)
+    stamp = '';
+  else
+    stamp = sprintf ('%.17g %.17g', details.mtime, details.size);
+  endif
 endfunction
 
 function entry = generate (model, options, t, cache, scale, plan, statics)
@@ -298,17 +748,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an
     % initialized interpreted context (the C hook checks every later call).
-    if (isempty (statics)), statics = statics_of (model, t, options); endif
-    build.external_shapes = struct ('id', {}, 'shape', {});
-    for id = plan.ids
-      value = statics.current{id};
-      if (! isa (value, 'double') || ! isreal (value) || issparse (value) || ndims (value) != 2)
-        unsupported (['Function ''%s'' returned a %s value at t = %.17g; accelerated builds ' ...
-                      'need real double matrices'], statics.model.blocks(id).name, ...
-                     value_class (value), t(1));
-      endif
-      build.external_shapes(end+1) = struct ('id', id, 'shape', size (value));
-    endfor
+    if (isempty (statics)), statics = ob_accelerate_statics (model, t, options); endif
+    build.external_shapes = ob_accelerate_shapes (statics, plan.ids, t);
   endif
   if (! isempty (plan.translations))
     % Candidates for C translation (translate_functions).  They stay in
@@ -508,7 +949,7 @@ function capacity_error (t, failed, capacity, retries, detail)
          t(max (1, failed)), failed, capacity_text (capacity), retries, detail);
 endfunction
 
-function key = export_fingerprint (model, options, t, cache, translations)
+function key = export_fingerprint (model, options, t, cache, translations, names)
   % Byte-exact digest of the export inputs through Octave's binary format.
   % That format records whether a string was single- or double-quoted, so
   % the normalized solver name is hashed as character codes ('rk4' and the
@@ -521,7 +962,7 @@ function key = export_fingerprint (model, options, t, cache, translations)
   % How each Function name resolves now: whether a builtin is shadowed
   % decides between C math and an Octave call (ob_c_function), so an export
   % made before a user file appeared (or disappeared) is not reused.
-  names = reshape (unique (function_names (model)), 1, []);
+  % names: ob_accelerate_translations' unique row of Function names.
   resolution = cell (size (names));
   for k = 1:numel (names)
     resolution{k} = {exist(names{k}), function_file(names{k})};
@@ -535,52 +976,6 @@ function key = export_fingerprint (model, options, t, cache, translations)
     data.translations = translations;
   endif
   key = ob_binary_digest (data);
-endfunction
-
-function names = function_names (model)
-  % Function and Multiple Function names, through every subsystem body.
-  names = {};
-  if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
-      || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
-    return;
-  endif
-  for k = 1:numel (model.blocks)
-    block = model.blocks(k);
-    if (any (strcmp (block.type, {'Function', 'Multiple Function'})))
-      if (isfield (block, 'name') && ischar (block.name) && isvarname (block.name))
-        names{end+1} = block.name;
-      endif
-    elseif (isfield (block, 'value') && isstruct (block.value))
-      names = [names function_names(block.value)];
-    endif
-  endfor
-endfunction
-
-function translations = function_translations (model, options)
-  % For translate_functions: each Function name's user file (path, text
-  % digest) and its C translation, or why there is none.  Empty when the
-  % option is off, so that nothing is read.
-  translations = struct ('name', {}, 'file', {}, 'digest', {}, 'ok', {}, 'reason', {}, ...
-                         'expression', {}, 'inputs', {});
-  if (! isfield (options, 'translate_functions') || ! options.translate_functions), return; endif
-  names = reshape (unique (function_names (model)), 1, []);
-  for k = 1:numel (names)
-    [file, reason] = ob_function_source (names{k});
-    digest = '';
-    translation = struct ('ok', false, 'reason', reason, 'expression', '', 'inputs', 0);
-    if (! isempty (file))
-      try
-        text = fileread (file);
-        digest = hash ('sha1', [file char(10) text]);
-        translation = ob_function_translate (names{k}, file, text);
-      catch err
-        translation.reason = ['cannot read the file: ' err.message];
-      end_try_catch
-    endif
-    translations(end+1) = struct ('name', names{k}, 'file', file, 'digest', digest, ...
-                                  'ok', translation.ok, 'reason', translation.reason, ...
-                                  'expression', translation.expression, 'inputs', translation.inputs);
-  endfor
 endfunction
 
 function file = function_file (name)
@@ -599,70 +994,11 @@ function yes = same_folder (folders, folder)
   endif
 endfunction
 
-function plan = require_subset (model, options, translations)
-  % Reject what the exporters or this gateway do not cover before
-  % generating or compiling anything, and choose the exporter.  translations
-  % (function_translations) marks the Functions without a C mapping that
-  % translate_functions may compile to C (plan.translations).
-  if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
-      || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
-    error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
-  endif
-  flat = ob_compile_model (model);
-  types = {flat.blocks.type};
-  if (isempty (types))
-    unsupported ('the model has no blocks');
-  endif
-  typed = any (ismember (types, {'Conditional Subsystem', 'Multiple Function', 'Function Output'})) ...
-          || ob_has_continuous_control (model) || options.zero_crossings;
-  plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}, ...
-                 'translations', struct ('id', {}, 'name', {}, 'expression', {}, ...
-                                         'inputs', {}, 'digest', {}));
-  if (typed)
-    plan.exporter = 'typed';
-    return;
-  endif
-  if (! strcmp (options.solver, 'rk4') && ! (isa (options.reltol, 'double') ...
-      && isa (options.abstol, 'double') && isa (options.maxstep, 'double')))
-    % ob_run takes the Dormand-Prince path that the C port reproduces only
-    % for double settings; otherwise Octave's ode45 runs in their class.
-    unsupported ('%s C export needs double reltol, abstol and maxstep', options.solver);
-  endif
-  % Function blocks without a C mapping (ob_c_function) call Octave.
-  counts = accumarray (flat.edges(:,3), 1, [numel(types) 1]);
-  for id = find (strcmp (types, 'Function'))
-    name = flat.blocks(id).name;
-    try
-      ob_c_function (name, counts(id));
-    catch
-      if (! ischar (name) || ! isvarname (name))
-        unsupported ('Function block %d has no valid function name', id);
-      endif
-      plan.ids(end+1) = id;
-      plan.names{end+1} = name;
-      % A translation whose declared inputs match the block's.
-      k = find (strcmp ({translations.name}, name), 1);
-      if (! isempty (k) && translations(k).ok && translations(k).inputs == counts(id))
-        plan.translations(end+1) = struct ('id', id, 'name', name, ...
-                                           'expression', translations(k).expression, ...
-                                           'inputs', counts(id), 'digest', translations(k).digest);
-      endif
-    end_try_catch
-  endfor
-endfunction
-
 function guards = event_guards (model)
   % The typed exporter's static guard inventory, as ob_codegen_conditional
   % builds it: C record index i (zero-based) is guards(i+1), whose public
   % path, type, channel, side and boundary are those of ob_run's records.
   [unused, guards] = ob_c_event_inventory (ob_c_conditional_unit (model));
-endfunction
-
-function text = value_class (value)
-  text = class (value);
-  if (isnumeric (value) && ! isreal (value)), text = ['complex ' text]; endif
-  if (issparse (value)), text = ['sparse ' text]; endif
-  if (ndims (value) > 2), text = sprintf ('%d-D %s', ndims (value), text); endif
 endfunction
 
 function result = assemble (model, t, options, runtime, generated, values, ticks, steps, records)
