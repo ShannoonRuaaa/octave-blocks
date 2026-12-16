@@ -64,7 +64,7 @@ function test_ob_engine (mode = 'direct')
     check_run_path ();
     tally = check_functions (tally);
     tally = check_translated (tally, engine);
-    check_probe (engine);
+    check_probe (engine, fuzz);
     check_thread_probe (engine);
     check_validator (engine, mutations);
     report_timing ();
@@ -326,6 +326,7 @@ function text = reason_text (reason)
     case 'R11', text = 'was translated to the C expression';
     case 'R12', text = '(translated-power rule; translate_functions = false avoids it)';
     case 'R13', text = 'which GCC may evaluate exactly as';
+    case 'R14', text = 'output; the engine needs signals with at least one element';
   endswitch
 endfunction
 
@@ -505,8 +506,9 @@ function write_text (file, text)
 endfunction
 
 function tally = check_corpus (tally, fuzz, mode)
-  cases = [ob_engine_cases('all') ob_engine_cases('probe') ob_engine_cases('random', fuzz, 1)];
-  printf ('Engine corpus: %d cases (%d random in two streams, seed 1)\n', numel (cases), 2 * fuzz);
+  cases = [ob_engine_cases('all') ob_engine_cases('probe') ob_engine_cases('random', fuzz, 1) ...
+           ob_engine_cases('random3', fuzz, 1)];
+  printf ('Engine corpus: %d cases (%d random in three streams, seed 1)\n', numel (cases), 3 * fuzz);
   ops = []; unary = []; binary = []; reduce = []; vm = []; calls = [];
   failures = {};
   for c = cases
@@ -742,20 +744,46 @@ function tally = check_functions (tally)
     confirm_recursive_rmdir (confirm);
   end_unwind_protect
   % The same calls in the same order with the same inputs (bit for bit):
-  % the interpreted initialization, then every evaluation of the run.
+  % the interpreted initialization, then every evaluation of the run
+  % (Integrator feedback; Transport Delay feedback, whose intervals and
+  % segments evaluate the model; Limited Integrator resets, whose probe
+  % evaluations call the Functions before each committed evaluation).
+  ode45 = struct ('solver', 'ode45');
   logged.blocks = [B('Integrator', 1.5, 'x') B('Function', [], 'ob_test_engine_log') ...
                    B('Gain', -0.5, 'Decay') B('Sum', [], 'Sum') B('Scope', [], 'Scope')];
   logged.edges = [1 1 2 1; 1 1 3 1; 2 1 4 1; 3 1 4 2; 4 1 1 1; 1 1 5 1];
-  for options = {rk4, struct('solver', 'ode45'), struct('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-12)}
+  delayed.blocks = [B('Integrator', 1.5, 'x') B('Transport Delay', [0.7 1.5], 'z') ...
+                    B('Function', [], 'ob_test_engine_log') B('Gain', -0.5, 'Decay') B('Sum', [], 'Sum') ...
+                    B('Scope', [], 'Scope')];
+  delayed.edges = [1 1 2 1; 2 1 3 1; 1 1 4 1; 3 1 5 1; 4 1 5 2; 5 1 1 1; 1 1 6 1];
+  runs = {{logged, rk4}, {logged, ode45}, ...
+          {logged, struct('solver', 'ode45', 'reltol', 1e-9, 'abstol', 1e-12)}, ...
+          {delayed, rk4}, {delayed, ode45}};
+  for mode = {{'either', rk4}, {'either', ode45}, {'level', rk4}, {'level', ode45}, {'rising', rk4}, ...
+              {'level hold', ode45}}
+    % x' = log (x), reset by log (sin (3 t)), both logged.
+    reset.blocks = [B('Limited Integrator', struct ('initial', 0.25, 'lower', -0.5, 'upper', 0.9, ...
+                                                    'reset', mode{1}{1}), 'x') ...
+                    B('Function', [], 'ob_test_engine_log') B('Time', [], 't') B('Gain', 3, '3t') ...
+                    B('Function', [], 'sin') B('Function', [], 'ob_test_engine_log') B('Scope', [], 'Scope')];
+    reset.edges = [1 1 2 1; 2 1 1 1; 3 1 4 1; 4 1 5 1; 5 1 6 1; 6 1 1 2; 1 1 7 1];
+    runs{end+1} = {reset, mode{1}{2}, mode{1}{1}};
+  endfor
+  for run = runs
     calls = cell (1, 2);
     modes = {true, 'engine'};
+    results = cell (1, 2);
     for m = 1:2
       clear ob_accelerate ob_test_engine_log;   % no remembered program, no calls logged
-      ob_accelerate (logged, 0:0.5:6, setfield (options{1}, 'accelerate', modes{m}));
+      results{m} = ob_accelerate (run{1}{1}, 0:0.5:6, setfield (run{1}{2}, 'accelerate', modes{m}));
       calls{m} = ob_test_engine_log ();
     endfor
+    label = sprintf ('%s, %d blocks', run{1}{2}.solver, numel (run{1}{1}.blocks));
+    if (numel (run{1}) > 2), label = [label ', reset ' run{1}{3}]; endif
     assert (numel (calls{1}) > 20 && isequal (typecast (calls{1}, 'uint64'), typecast (calls{2}, 'uint64')), ...
-            'call sequences differ (%s): %d and %d calls', options{1}.solver, numel (calls{1}), numel (calls{2}));
+            'call sequences differ (%s): %d and %d calls', label, numel (calls{1}), numel (calls{2}));
+    [ok, detail] = ob_engine_compare (results{:});
+    assert (ok, 'logged run (%s): %s', label, detail);
   endfor
   % A Function that keeps its matrix inputs (in a persistent) keeps their
   % values: the host passes it copies Octave owns.  The kept matrix changes
@@ -811,7 +839,7 @@ function check_thread_probe (engine)
           numel (x), s.round_main, s.control_main);
 endfunction
 
-function check_probe (engine)
+function check_probe (engine, fuzz)
   % Constant-libm probe: each pattern is run by the engine directly against
   % the per-model MEX's raw output.  A refused pattern (R9, and R12 of the
   % translated-power rule) is built with the rules off (informational:
@@ -819,8 +847,10 @@ function check_probe (engine)
   % is built with the rules on and must be identical.  Translated patterns
   % (translate_functions) take the front end of run_engine (plan, the
   % interpreted initialization) and the call helper.
+  % Some random3 models (a Step at an output time beside C library calls
+  % on time) are run with the rule off as well (evidence, reported only).
   failures = {};
-  for c = ob_engine_cases ('probe')
+  for c = [ob_engine_cases('probe') ob_engine_cases('random3', min (fuzz, 10), 1)]
     if (! any (strcmp (c.expect, {'R9', 'R12', 'accept'}))), continue; endif
     accepted = strcmp (c.expect, 'accept');
     options = ob_solver_options (c.options);
@@ -1054,13 +1084,17 @@ function check_validator_ext (engine)
   for value = {-1, N}
     p = m; p.ext(1) = value{1}; checks(end+1, :) = {p, 'ext entry 1: block outside the blocks'};
   endfor
-  for value = {0, 65, -1}
-    p = m; p.ext(2) = value{1}; checks(end+1, :) = {p, 'ext entry 1: arity outside 1..64'};
+  for value = {0, -1, -65}
+    p = m; p.ext(2) = value{1}; checks(end+1, :) = {p, 'ext entry 1: arity must be positive'};
   endfor
   for row = [3 4]
     p = m; p.ext(row) = -1; checks(end+1, :) = {p, 'ext entry 1: output shape must be nonnegative'};
   endfor
-  p = m; p.ext(2) = 1; checks(end+1, :) = {p, 'ext_args needs one column per argument'};
+  % Both too few and too many arguments for this table are invalid.
+  % A complete 65-input table is exercised separately by the corpus.
+  for arity = [1 65]
+    p = m; p.ext(2) = arity; checks(end+1, :) = {p, 'ext_args needs one column per argument'};
+  endfor
   p = m; p.ext_args(:, end+1) = p.ext_args(:, 1); checks(end+1, :) = {p, 'ext_args needs one column per argument'};
   p = m; p.ext_args(2, 1) = -1; checks(end+1, :) = {p, 'ext_args entry 1: argument shape must be nonnegative'};
   for value = {V, -1, V - 3}
@@ -1308,8 +1342,8 @@ function check_validator_stage2 (engine, plan)
   for value = {zeros(1, 0), [1 2]}
     p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must have one element exactly when there are clocks'};
   endfor
-  for value = {0, -1, Inf, NaN}
-    p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must be finite and positive'};
+  for value = {-1, -realmin, -Inf, Inf, NaN}
+    p = m; p.close = value{1}; checks(end+1, :) = {p, 'close must be finite and nonnegative'};
   endfor
   % Holds.
   p = m; p.holds(1, 1) = N; checks(end+1, :) = {p, 'holds entry 1: block outside the blocks'};
