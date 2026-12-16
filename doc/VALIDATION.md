@@ -24,6 +24,10 @@ runner and reruns every reference producer. It then checks three things:
 - `octave-recorded`: whether it passes the same stages against the recorded
   files, which needs no MATLAB.
 
+The `accuracy-report` job then puts the per-case results of both Octave
+runs, the drift and the stage results into one report (see
+[Reading the accuracy report](#reading-the-accuracy-report)).
+
 Package behaviour does not change. A difference the check finds is recorded
 as a documented difference; it is not fixed silently. The suites apply this
 tolerance policy, and new cases follow it:
@@ -50,6 +54,51 @@ they run. Revisit after 4 consecutive green weekly runs plus green pull
 request runs. Then make only `octave-fresh` required, after removing the
 `paths` filters or adding a job that reports success when the check is
 skipped.
+
+### Reading the accuracy report
+
+`accuracy.md` is written to the summary of the `accuracy-report` job, and
+together with `accuracy.json` it is uploaded as the artifact
+`simulink-accuracy-report`. It is made by
+[ob_accuracy_report.m](../tests/ob_accuracy_report.m) from the per-case logs
+that the reference suites write when `OB_ACCURACY_LOG` is set
+([ob_test_accuracy.m](../tests/ob_test_accuracy.m)). The report never fails
+the workflow; the stages and `reference-drift` do.
+
+- **One row per suite.** The row shows the reference files the suite reads
+  and the number of logged cases of each kind. It also shows the largest
+  error over the asserted cases and the largest error/tolerance ratio with
+  its case id, and the stage result of each run. A cell shows one value
+  when both runs agree, otherwise recorded / fresh. The error is the
+  measure the suite asserts. Most suites assert the largest absolute
+  difference. `test_ob_nonlinear_builders` and `test_ob_matlab_numeric`
+  assert a difference scaled by max(1, |value|).
+  `test_ob_simulink_delay_integrator` counts a case as agreeing at 2e-7.
+- **Kinds.**
+  - `match`: an asserted agreement. A ratio above 1 is a failing case,
+    which is also listed under "Over tolerance".
+  - `documented`: a documented difference, asserted on both sides; the
+    report lists its measured gap (the largest difference, or `-` when the
+    two sides do not run the same thing) and the documentation it cites.
+    `documented` is not a failure. It turns into one only when the
+    suite's own assertion of the difference fails, for example when the
+    two products start to agree and the entry must be removed.
+  - `error-parity`: both products reject the case.
+  - `pending`: an allow-listed difference that is not asserted.
+  - `info`: a number that is reported and not asserted.
+- **Accuracy moved.** This flags a case whose error/tolerance ratio
+  against the fresh references is more than 10 times its ratio against
+  the recorded ones, and at least 1 % of its tolerance. It also flags a
+  case logged only in the recorded run, a case whose kind changed, and a
+  stage that passes against the recorded files but fails against the
+  fresh ones. A moved case can still pass, but it shows that Simulink's
+  answer has changed: a new release or another platform, or a producer
+  that is not reproducible. Read it with the drift table, which names
+  the changed reference values.
+- **Not available.** An input that is missing, for example when MATLAB
+  could not be installed and the fresh run and the drift did not happen,
+  is reported as not available, and the rest of the report is still
+  written.
 
 Local checks of the plumbing on 2026-12-16 (Octave 11.3.0):
 
@@ -85,6 +134,39 @@ Local checks of the plumbing on 2026-12-16 (Octave 11.3.0):
 - The live MATLAB run on the maintainer's desktop stopped at the MathWorks
   sign-in window before running any producer, so the first live comparison
   is the workflow's first pull request run.
+
+Local checks of the accuracy log and report on 2026-12-16 (Octave 11.3.0):
+
+- With `OB_ACCURACY_LOG` unset, `test_ob_matlab_numeric`,
+  `test_ob_delay_matlab` and `test_ob_nonlinear_builders` printed the same
+  output before and after the logging calls were added, and wrote no files.
+  `test_ob_reference_tools` checks the log format and the report on
+  synthetic logs.
+- In WSL (Ubuntu 26.04), `run-reference-accuracy.sh` passed all 10 stages
+  against the recorded references and against an overlay copy, about
+  3.3 minutes each. Each run logged 1155 cases. `ob_accuracy_report` on the
+  two runs and on an exact `drift.json` of the copy (16 identical files)
+  gave identical recorded and fresh columns and nothing moved:
+
+  | Suite | Cases | Match | Documented | Error parity | Largest err/tol |
+  | --- | --- | --- | --- | --- | --- |
+  | `test_ob_simulink_conditional` | 304 | 304 | 0 | 0 | 1.3e-4 |
+  | `test_ob_continuous_controls` | 48 | 48 | 0 | 0 | 1.3e-4 |
+  | `test_ob_simulink_extended` | 88 | 88 | 0 | 0 | 0.12 |
+  | `test_ob_simulink_delay_integrator` | 51 | 22 | 29 | 0 | 0.40 |
+  | `test_ob_simulink_api_reference` | 439 | 402 | 9 | 28 | 0.86 |
+  | `test_ob_nonlinear_builders` | 55 | 55 | 0 | 0 | 0.0082 |
+  | `test_ob_routing_builders` | 90 | 80 | 5 | 5 | 0.0036 |
+  | `test_ob_analysis` | 27 | 25 | 2 | 0 | 0.11 |
+  | `test_ob_simulink_benchmarks` | 9 | 4 | 5 | 0 | 0.015 |
+  | `test_ob_delay_matlab` | 3 | 3 | 0 | 0 | 0.42 |
+  | `test_ob_matlab_numeric` | 41 | 41 | 0 | 0 | 0.0022 |
+
+  The documented counts are the suites' own: the 29 documented
+  differences of the delay and integrator suite and the 5 diagnosed
+  benchmark entries. The largest ratio, 0.86, is the PID trace of the
+  command API suite, which is compared at 2e-3 over the whole trace. No
+  case showed an accuracy problem that the suites do not already document.
 
 ## Rate Transition transfers — 2026-12-14
 

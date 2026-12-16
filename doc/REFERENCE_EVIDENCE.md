@@ -155,6 +155,7 @@ and `producers`, default all). It is not a required check; see
 | `reference-drift` | Compares `live/` with `tests/reference/` using [ob_reference_drift.m](../tests/ob_reference_drift.m) and writes `drift.md` to the job summary (artifact `reference-drift`). |
 | `octave-recorded` | Runs [run-reference-accuracy.sh](../tests/run-reference-accuracy.sh) against the recorded references. It needs no MATLAB, so it runs even when MathWorks' service is down. |
 | `octave-fresh` | Runs the same stages against the fresh references: an overlay of `live/*.json` on a copy of `tests/reference/*.json`, selected through `OB_REFERENCE_DIR`; `overlay.txt` names the files that are fresh and the ones that fell back to the recorded copy. |
+| `accuracy-report` | Runs after the other jobs, even when they failed or were skipped. It combines the per-case accuracy logs of `octave-recorded` and `octave-fresh`, `drift.json` and both stage summaries into `accuracy.md` (written to the job summary) and `accuracy.json`, using [ob_accuracy_report.m](../tests/ob_accuracy_report.m). The artifact is `simulink-accuracy-report`. The job does not fail on what it reports. |
 
 The Octave jobs run the stages that read reference JSON: `systems`, `api`,
 `builders`, `reference-conditional`, `reference-extended`,
@@ -200,6 +201,22 @@ none.
 A value passes when |fresh - recorded| <= atol + rtol*|recorded|. Timings are
 never gated. The tables are declared at the top of `ob_reference_drift.m`
 and are widened only with a comment naming the evidence.
+
+Both Octave jobs set `OB_ACCURACY_LOG`, so each reference suite logs every
+compared case through [ob_test_accuracy.m](../tests/ob_test_accuracy.m):
+the measured error and the asserted tolerance for an agreement, the measured
+gap for a documented difference, and error parity, pending and unasserted
+numbers by kind. The logs are uploaded in the `accuracy/` folder of the
+`octave-recorded` and `octave-fresh` artifacts. The report shows, per suite,
+the number of cases of each kind, the largest error and the largest
+error/tolerance ratio with its case, and the stage results of both runs. It
+then lists the drift table and every documented disagreement. A case is
+flagged "accuracy moved" when its error/tolerance ratio against the fresh
+files is more than 10 times its ratio against the recorded ones (and at
+least 1 % of its tolerance), when it is logged only against the recorded
+files, or when its kind changes. A stage that passes against the recorded
+files and fails against the fresh ones is also flagged. How to read the
+report: [VALIDATION.md](VALIDATION.md#reading-the-accuracy-report).
 
 The artifacts are evidence. They are never committed automatically; a
 reference file changes only through its producer run in licensed MATLAB, as

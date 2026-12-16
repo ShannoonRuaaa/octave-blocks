@@ -175,6 +175,22 @@ repeat its steps locally:
    The script uses `OB_REFERENCE_DIR`, which a single suite also honours:
    set it to a folder of reference JSON before starting Octave.
 
+4. Write the accuracy report from two such runs (here `OUT` against the
+   recorded files and `OUT2` against the fresh ones) and the drift from
+   step 2. Each run logs every compared case in `OUT/accuracy`
+   (`OB_ACCURACY_LOG`). Any input may be left out (`''`), and the report
+   then says "not available":
+
+   ```octave
+   ob_setup ('tests');
+   ob_accuracy_report ('/abs/path/report', 'OUT/accuracy', 'OUT2/accuracy', ...
+                       '/abs/path/drift/drift.json', ...
+                       {'OUT/gate/summary.txt', 'OUT2/gate/summary.txt'});
+   ```
+
+   This writes `accuracy.md` and `accuracy.json`. To log a single suite,
+   set `OB_ACCURACY_LOG` to a folder before starting Octave.
+
 The policy does not change: reference JSON comes only from its producer run
 in licensed MATLAB. Workflow artifacts and local reruns are evidence, not
 committed references.

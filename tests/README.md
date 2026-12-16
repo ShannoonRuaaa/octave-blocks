@@ -63,10 +63,30 @@ uses these files:
   `drift.md` and `drift.json`.
 - `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read
   reference JSON, through `run-tests-linux.sh`, against the recorded files
-  or against an overlay of fresh ones (`OUTDIR/overlay.txt`).
+  or against an overlay of fresh ones (`OUTDIR/overlay.txt`). It sets
+  `OB_ACCURACY_LOG` to `OUTDIR/accuracy`, emptied first.
+- `ob_test_accuracy.m` is the per-case accuracy log. Set `OB_ACCURACY_LOG`
+  to a folder, and every reference suite (`test_ob_simulink_conditional`,
+  `test_ob_continuous_controls`, `test_ob_simulink_extended`,
+  `test_ob_simulink_delay_integrator`, `test_ob_simulink_api_reference`,
+  `test_ob_nonlinear_builders`, `test_ob_routing_builders`,
+  `test_ob_analysis`, `test_ob_simulink_benchmarks`, `test_ob_delay_matlab`
+  and `test_ob_matlab_numeric`) appends one line per compared case to
+  `<folder>/<suite>-<pid>.tsv`. The columns, separated by tabs, are suite,
+  id, kind, err, tol and note. The kind is `match` (an asserted agreement,
+  with the measured error and the asserted tolerance), `documented`,
+  `error-parity`, `pending` or `info`. Unset, the function returns at once.
+  It never changes an assertion and never throws: a failed write only
+  warns `ob_test_accuracy:cannotWrite`. `run-tests-linux.sh` writes the
+  value to `environment.txt`, and `Run-Tests.ps1` records it as
+  `AccuracyLog` in its manifest. Release gates leave it unset.
+- `ob_accuracy_report.m` combines the logs of a run against the recorded
+  files and a run against fresh ones with `drift.json` and both
+  `summary.txt` files. It writes `accuracy.md` and `accuracy.json`. Any
+  input may be missing.
 
-`test_ob_reference_tools` (in `audit`) checks the override and the drift
-classifications without MATLAB.
+`test_ob_reference_tools` (in `audit`) checks the override, the drift
+classifications, the accuracy log and the report without MATLAB.
 
 ## Contributor quick check
 
