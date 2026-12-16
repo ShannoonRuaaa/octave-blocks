@@ -29,7 +29,16 @@ function test_ob_engine (mode = 'direct')
     error ('test_ob_engine: mode must be ''direct'' or ''mkoctfile''');
   endif
   root = fileparts (fileparts (mfilename ('fullpath')));
-  cache = tempname ();
+  % A container checkout can belong to a different user. Create the test
+  % cache under a private POSIX directory, including the unsafe-file probes.
+  if (ispc ())
+    cache = tempname ();
+  else
+    [base, err, msg] = mkdtemp (fullfile ('/tmp', 'ob-engine-XXXXXX'));
+    assert (err == 0, msg);
+    cache_cleanup = onCleanup (@() rmdir (base));
+    cache = fullfile (base, 'cache');
+  endif
   variables = {'OB_ACCELERATOR_CACHE', 'OB_ACCELERATOR_DIRECT'};
   previous = cellfun (@getenv, variables, 'uniformoutput', false);
   setenv ('OB_ACCELERATOR_CACHE', cache);
@@ -428,7 +437,7 @@ function check_private_cache (cache, engine)
     return;
   endif
   text = 'needs an accelerator cache private to this user';
-  shared = tempname ();
+  shared = tempname (fileparts (cache));
   unwind_protect
     % (a) a cache folder writable by other users (as under /tmp).
     assert (mkdir (shared));
