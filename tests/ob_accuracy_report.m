@@ -17,9 +17,15 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
   % goes on.  It is a report: it never fails on content (unreadable files
   % become notes).  'accuracy moved' flags a case whose fresh err/tol is
   % more than 10 times its recorded err/tol (and at least 1 % of its
-  % tolerance), a case whose kind changed or that is logged in one run only,
-  % and a stage that passes against the recorded references but fails
-  % against the fresh ones.
+  % tolerance), a documented difference whose gap grew or shrank more than
+  % 10 times or disappeared, a case whose kind changed or that is logged in
+  % one run only, a suite that logged under half of its recorded cases in
+  % the fresh run (one row, 'aborted?', instead of one per case), and a
+  % stage that passes against the recorded references but fails against
+  % the fresh ones.  A case the recorded run logged as pending with no
+  % measurement (no reference to compare with, as for a reference file
+  % that only the fresh run has) is counted as first compared, not moved.
+  % The stage cells name the stage, whose result covers every suite in it.
   % See doc/VALIDATION.md, "Reading the accuracy report".
 
   % ---- Suites, the reference files they read and their stage
@@ -41,10 +47,13 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
     'test_ob_simulink_benchmarks', {'simulink-benchmark-reference.json'}, 'reference-benchmarks'
     'test_ob_delay_matlab', {'matlab-dde-reference.json'}, 'systems'
     'test_ob_matlab_numeric', {'matlab-numeric-reference.json'}, 'systems'
+    'test_ob_simulink_edge_cases', {'simulink-edge-cases-reference.json'}, 'reference-edge'
+    'test_ob_simulink_edge_cases:analytic', {}, 'reference-edge'
   };
   kinds = {'match', 'documented', 'error-parity', 'pending', 'info'};
   moved_factor = 10;            % fresh err/tol above 10x the recorded one ...
   moved_floor = 0.01;           % ... and above 1 % of the tolerance
+  aborted_fraction = 0.5;       % fresh case count below half the recorded one
   % --------------------------------------------------------------------
 
   if nargin < 1, out_dir = ''; end
@@ -76,15 +85,18 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
                           'recorded_summary', input_info (gate_summaries{1}, stage_rec.available, numel (stage_rec.names)), ...
                           'fresh_summary', input_info (gate_summaries{2}, stage_fre.available, numel (stage_fre.names)));
   rows = struct ('suite', {}, 'files', {}, 'stage', {}, 'recorded', {}, 'fresh', {}, ...
-                 'stage_recorded', {}, 'stage_fresh', {});
+                 'stage_recorded', {}, 'stage_fresh', {}, 'aborted', {}, 'first_compared', {});
   for k = 1:size (suites, 1)
+    r = suite_stats (rec, suites{k, 1}, kinds);
+    f = suite_stats (fre, suites{k, 1}, kinds);
+    aborted = r.available && f.available && r.cases >= 2 && f.cases < aborted_fraction * r.cases;
     rows(end+1) = struct ('suite', suites{k, 1}, 'files', {suites{k, 2}}, 'stage', suites{k, 3}, ...
-                          'recorded', suite_stats (rec, suites{k, 1}, kinds), ...
-                          'fresh', suite_stats (fre, suites{k, 1}, kinds), ...
+                          'recorded', r, 'fresh', f, ...
                           'stage_recorded', stage_result (stage_rec, suites{k, 3}), ...
-                          'stage_fresh', stage_result (stage_fre, suites{k, 3})); %#ok<AGROW>
+                          'stage_fresh', stage_result (stage_fre, suites{k, 3}), ...
+                          'aborted', aborted, 'first_compared', 0); %#ok<AGROW>
   end
-  report.suites = rows;
+  aborted_suites = {rows([rows.aborted]).suite};
   report.totals = struct ('recorded', totals_of (rec, kinds), 'fresh', totals_of (fre, kinds));
 
   % Accuracy moved: per case, then per stage.
@@ -95,15 +107,29 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
       r = rec.rows(k);
       j = find (strcmp (fresh_keys, [r.suite '|' r.id]), 1);
       if isempty (j)
-        moved(end+1) = struct ('suite', r.suite, 'id', r.id, 'recorded_ratio', r.ratio, ...
-                               'fresh_ratio', NaN, 'reason', 'logged in the recorded run only'); %#ok<AGROW>
+        if ~any (strcmp (aborted_suites, r.suite))
+          moved(end+1) = struct ('suite', r.suite, 'id', r.id, 'recorded_ratio', r.ratio, ...
+                                 'fresh_ratio', NaN, 'reason', 'logged in the recorded run only'); %#ok<AGROW>
+        end
         continue;
       end
       f = fre.rows(j);
+      if strcmp (r.kind, 'pending') && isnan (r.err) && ~strcmp (f.kind, 'pending')
+        % Nothing was measured in the recorded run: a first comparison.
+        index = find (strcmp ({rows.suite}, r.suite), 1);
+        rows(index).first_compared = rows(index).first_compared + 1;
+        continue;
+      end
       if strcmp (r.kind, 'match') && strcmp (f.kind, 'match') && ~(f.ratio <= moved_factor * r.ratio) ...
          && ~(f.ratio <= moved_floor)
         moved(end+1) = struct ('suite', r.suite, 'id', r.id, 'recorded_ratio', r.ratio, ...
                                'fresh_ratio', f.ratio, 'reason', sprintf ('err/tol grew more than %dx', moved_factor)); %#ok<AGROW>
+      elseif strcmp (r.kind, 'documented') && strcmp (f.kind, 'documented') ...
+             && ~isempty (documented_moved (r.err, f.err, moved_factor))
+        moved(end+1) = struct ('suite', r.suite, 'id', r.id, 'recorded_ratio', NaN, 'fresh_ratio', NaN, ...
+                               'reason', sprintf ('%s (gap %s recorded, %s fresh)', ...
+                                                  documented_moved (r.err, f.err, moved_factor), ...
+                                                  number (r.err), number (f.err))); %#ok<AGROW>
       elseif ~strcmp (r.kind, f.kind)
         moved(end+1) = struct ('suite', r.suite, 'id', r.id, 'recorded_ratio', r.ratio, ...
                                'fresh_ratio', f.ratio, 'reason', sprintf ('kind %s became %s', r.kind, f.kind)); %#ok<AGROW>
@@ -117,7 +143,14 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
                                'fresh_ratio', f.ratio, 'reason', 'logged in the fresh run only'); %#ok<AGROW>
       end
     end
+    for k = find ([rows.aborted])
+      moved(end+1) = struct ('suite', rows(k).suite, 'id', '', 'recorded_ratio', NaN, 'fresh_ratio', NaN, ...
+                             'reason', sprintf (['aborted? %d of %d recorded cases logged in the fresh run ' ...
+                                                 '(%s); read its log'], rows(k).fresh.cases, ...
+                                                rows(k).recorded.cases, rows(k).stage_fresh)); %#ok<AGROW>
+    end
   end
+  report.suites = rows;
   for k = 1:numel (stage_rec.names)
     j = find (strcmp (stage_fre.names, stage_rec.names{k}), 1);
     if stage_rec.codes(k) == 0 && ~isempty (j) && stage_fre.codes(j) ~= 0
@@ -174,6 +207,22 @@ function report = ob_accuracy_report (out_dir, recorded_acc_dir, fresh_acc_dir, 
 end
 
 % ---- inputs ----------------------------------------------------------------
+
+function reason = documented_moved (recorded, fresh, factor)
+  % A documented difference (err = measured gap) that grew or shrank more
+  % than factor times, or disappeared.
+  reason = '';
+  if isnan (recorded) || isnan (fresh), return; end
+  if recorded > 0 && fresh == 0
+    reason = 'documented gap disappeared (now 0)';
+  elseif recorded == 0 && fresh > 0
+    reason = 'documented gap appeared (was 0)';
+  elseif recorded > 0 && fresh > factor * recorded
+    reason = sprintf ('documented gap grew more than %dx', factor);
+  elseif recorded > 0 && fresh < recorded / factor
+    reason = sprintf ('documented gap shrank more than %dx', factor);
+  end
+end
 
 function [data, notes] = read_log (folder, label, notes)
   data = struct ('available', false, 'files', {{}}, ...
@@ -327,6 +376,8 @@ function text = stage_result (stages, name)
   if isempty (j), text = 'not run'; return; end
   if stages.codes(j) == 0, text = 'pass'; else, text = sprintf ('FAIL (exit %d)', stages.codes(j)); end
   if ~isnan (stages.seconds(j)), text = sprintf ('%s, %d s', text, stages.seconds(j)); end
+  % The result is the stage's (every suite in it shares it).
+  text = [name ': ' text];
 end
 
 % ---- Markdown --------------------------------------------------------------
@@ -350,7 +401,9 @@ function text = markdown (report)
   L{end+1} = '';
   L{end+1} = ['Cells show one value when the two runs agree, otherwise recorded / fresh. ' ...
               'Max err and err/tol are over the asserted (match) cases, in the measure each suite asserts ' ...
-              '(absolute or scaled).'];
+              '(absolute or scaled). The stage columns give the result of the whole stage, which runs ' ...
+              'several suites; "aborted?" marks a suite that logged under half of its recorded cases in ' ...
+              'the fresh run (it probably stopped at a failed assertion: read the stage log).'];
   L{end+1} = '';
   L{end+1} = ['| Suite | Reference file(s) | Cases | Match | Documented | Error parity | Pending | ' ...
               'Max abs err | Max err/tol (worst case id) | Stage result recorded | Stage result fresh |'];
@@ -361,8 +414,11 @@ function text = markdown (report)
     files = strjoin (regexprep (s.files, '-reference\.json$|\.json$', ''), '<br>');
     if isempty (files), files = '-'; end
     worst = pair (ratio_text (r.max_ratio, r.worst_id), ratio_text (f.max_ratio, f.worst_id), r, f);
+    cases = pair (r.cases, f.cases, r, f);
+    if s.aborted, cases = [cases ' (aborted?)']; end
+    if s.first_compared > 0, cases = sprintf ('%s (%d first compared)', cases, s.first_compared); end
     L{end+1} = sprintf ('| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |', s.suite, files, ...
-                        pair (r.cases, f.cases, r, f), pair (r.match, f.match, r, f), ...
+                        cases, pair (r.match, f.match, r, f), ...
                         pair (r.documented, f.documented, r, f), pair (r.error_parity, f.error_parity, r, f), ...
                         pair (r.pending, f.pending, r, f), pair (number (r.max_err), number (f.max_err), r, f), ...
                         worst, s.stage_recorded, s.stage_fresh); %#ok<AGROW>

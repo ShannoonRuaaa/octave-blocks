@@ -3,14 +3,18 @@ function test_ob_reference_tools ()
   % (doc/REFERENCE_EVIDENCE.md#live-simulink-ci), without MATLAB:
   % - ob_test_reference honours the opt-in OB_REFERENCE_DIR override;
   % - ob_reference_drift classifies identical files, volatile timing fields,
-  %   numeric drift, tolerance-sized changes (tolerant vs exact), flipped ok
-  %   flags, missing, not-run and extra files on copies of small recorded
-  %   references;
+  %   numeric drift, tolerance-sized changes (tolerant vs exact, with the
+  %   worst path listed), flipped ok flags, missing, not-run, extra, FAILED
+  %   (a producer that threw, from run-manifest.json) and UNREADABLE files
+  %   on copies of small recorded references, and applies the solver rule
+  %   (also through the solver a run reports) on synthetic files;
   % - ob_test_accuracy writes nothing unless OB_ACCURACY_LOG is set, then
   %   one well-formed line per call;
   % - ob_accuracy_report counts a small synthetic log pair, flags accuracy
-  %   moved and a stage that fails only against the fresh references, reads
-  %   drift.json, and tolerates missing inputs and malformed lines.
+  %   moved (asserted and documented cases, an aborted suite) and a stage
+  %   that fails only against the fresh references, counts first
+  %   comparisons, labels stage results, reads drift.json, and tolerates
+  %   missing inputs and malformed lines.
   test_path_cleanup = ob_test_setup ();
   root = fileparts (fileparts (mfilename ('fullpath')));
   recorded_root = fullfile (root, 'tests', 'reference');
@@ -88,7 +92,10 @@ function test_ob_reference_tools ()
   edit_file (fresh, 'simulink-conditional-reference.json', '"y":\[-1,', '"y":[-0.99999999999999,');
   r = drift (recorded, fresh, '', 'tolerant');
   assert (r.ok);
-  expect_status (r, 'simulink-conditional-reference.json', 'within-tolerance');
+  f = expect_status (r, 'simulink-conditional-reference.json', 'within-tolerance');
+  % ... and names the changed value.
+  assert (f.within_count == 4 && ! isempty (strfind (f.within{1}, 'records(1).y(1): recorded -1, fresh')));
+  assert (! isempty (strfind (f.worst, '.y(1): recorded -1')));
   r = drift (recorded, fresh, '', 'exact');
   assert (! r.ok);
   expect_status (r, 'simulink-conditional-reference.json', 'DRIFT');
@@ -125,6 +132,64 @@ function test_ob_reference_tools ()
   expect_status (r, 'simulink-combined-reference.json', 'not-run');
   expect_status (r, 'matlab-dde-reference.json', 'identical');
 
+  % A producer that threw (run-manifest.json): its absent file is FAILED,
+  % not MISSING; a selected file whose producer never ran (the run stopped)
+  % is MISSING; a failed producer of a file not recorded yet is listed too.
+  delete (fullfile (fresh, 'simulink-conditional-reference.json'));
+  write_text (fullfile (fresh, 'run-manifest.json'), ...
+              ['{"matlab_version":"x","computer":"GLNXA64","complete":false,' ...
+               '"selected":["matlab-dde-reference.json","simulink-combined-reference.json",' ...
+               '"simulink-conditional-reference.json","simulink-new-reference.json"],' ...
+               '"producers":[{"name":"reference_ob_dde","file":"matlab-dde-reference.json","ok":true},' ...
+               '{"name":"reference_ob_combined","file":"simulink-combined-reference.json","ok":false,' ...
+               '"message":"boom"},{"name":"reference_ob_new","file":"simulink-new-reference.json",' ...
+               '"ok":false,"message":"no license"}]}']);
+  out = fullfile (work, 'drift-failed');
+  r = drift (recorded, fresh, out, 'tolerant');
+  assert (! r.ok && r.counts.FAILED == 2);
+  f = expect_status (r, 'simulink-combined-reference.json', 'FAILED');
+  assert (! isempty (strfind (f.notes{1}, 'boom')));
+  expect_status (r, 'simulink-new-reference.json', 'FAILED');
+  expect_status (r, 'simulink-conditional-reference.json', 'MISSING');
+  expect_status (r, 'simulink-multioutput-reference.json', 'identical');
+  assert (! isempty (strfind (r.manifest_note, 'did not complete')));
+  text = fileread (fullfile (out, 'drift.md'));
+  assert (! isempty (regexp (text, '\| simulink-combined-reference\.json \| [^|]* \| FAILED \|', 'once')));
+  % An unreadable fresh file is reported, the others still compared, and
+  % drift.md and drift.json written.
+  fresh = copy_files (recorded_root, fullfile (work, 'f7'), names);
+  edit_file (fresh, 'simulink-multioutput-reference.json', '"cases".*$', '"cases":{"x":[1,');
+  out = fullfile (work, 'drift-unreadable');
+  r = drift (recorded, fresh, out, 'tolerant');
+  assert (! r.ok && r.counts.UNREADABLE == 1 && r.counts.identical == 3);
+  f = expect_status (r, 'simulink-multioutput-reference.json', 'UNREADABLE');
+  assert (! isempty (strfind (f.notes{1}, 'fresh file')));
+  assert (exist (fullfile (out, 'drift.md'), 'file') == 2 && exist (fullfile (out, 'drift.json'), 'file') == 2);
+  % The solver rule: a variable-step case (named, or reported by the run
+  % when the case names none) gets 1e-6; fixed-step solvers, including
+  % VariableStepDiscrete, keep 1e-12.
+  synthetic = fullfile (work, 'syn-rec');
+  mkdir (synthetic);
+  write_text (fullfile (synthetic, 'simulink-syn-reference.json'), ...
+              ['{"cases":{"named":{"solver":"ode45","y":[1,2]},' ...
+               '"reported":{"solver":"","extra":{"solver_used":"ode45"},"y":[1,2]},' ...
+               '"discrete":{"solver":"VariableStepDiscrete","y":[1,2]}}}']);
+  fresh = fullfile (work, 'syn-fresh');
+  mkdir (fresh);
+  write_text (fullfile (fresh, 'simulink-syn-reference.json'), ...
+              ['{"cases":{"named":{"solver":"ode45","y":[1,2.0000001]},' ...
+               '"reported":{"solver":"","extra":{"solver_used":"ode45"},"y":[1,2.0000001]},' ...
+               '"discrete":{"solver":"VariableStepDiscrete","y":[1,2]}}}']);
+  r = drift (synthetic, fresh, '', 'tolerant');
+  assert (r.ok);
+  expect_status (r, 'simulink-syn-reference.json', 'within-tolerance');
+  edit_file (fresh, 'simulink-syn-reference.json', '"discrete":\{"solver":"VariableStepDiscrete","y":\[1,2\]', ...
+             '"discrete":{"solver":"VariableStepDiscrete","y":[1,2.0000001]');
+  r = drift (synthetic, fresh, '', 'tolerant');
+  assert (! r.ok);
+  f = expect_status (r, 'simulink-syn-reference.json', 'DRIFT');
+  assert (! isempty (strfind (f.differences{1}, 'cases.discrete.y(2)')));
+
   % (c) The accuracy log: nothing without OB_ACCURACY_LOG, one line with it.
   quiet = fullfile (work, 'quiet');
   mkdir (quiet);
@@ -155,13 +220,16 @@ function test_ob_reference_tools ()
            'test_ob_routing_builders', 'mps', 'match', '0', '0', 'repeated label'; ...
            'test_ob_simulink_extended', 'x', 'pending', '0.1', '1e-09', 'diagnosed'; ...
            'test_ob_simulink_extended', 'y', 'info', '3', 'NaN', ''; ...
-           'test_ob_new_suite', 'z', 'match', '1', '1e-03', 'over tolerance'};
-  write_tsv (fullfile (rec, 'test_ob_delay_matlab-1.tsv'), lines(1:3, :));
+           'test_ob_new_suite', 'z', 'match', '1', '1e-03', 'over tolerance'; ...
+           'test_ob_delay_matlab', 'new ref', 'pending', 'NaN', 'NaN', 'no reference recorded'};
+  write_tsv (fullfile (rec, 'test_ob_delay_matlab-1.tsv'), lines([1:3 10], :));
   write_tsv (fullfile (rec, 'test_ob_routing_builders-1.tsv'), lines(4:6, :));
   write_tsv (fullfile (rec, 'test_ob_simulink_extended-1.tsv'), lines(7:8, :));
   write_tsv (fullfile (rec, 'test_ob_new_suite-1.tsv'), lines(9, :));
   moved = lines; moved{2, 4} = '1e-07';                % err/tol 1e-3 -> 0.1: moved
-  write_tsv (fullfile (fre, 'test_ob_delay_matlab-2.tsv'), moved(1:3, :));
+  moved{3, 4} = '0.001';                               % documented gap 0.5 -> 1e-3: moved
+  moved(10, 3:5) = {'match', '0', '1e-06'};            % first compared: not moved
+  write_tsv (fullfile (fre, 'test_ob_delay_matlab-2.tsv'), moved([1:3 10], :));
   write_tsv (fullfile (fre, 'test_ob_routing_builders-2.tsv'), ...               % one 'mps' only
              [moved(4:5, :); {'test_ob_routing_builders', 'mps_new', 'match', '0', '0', ''}]);
   write_text (fullfile (fre, 'test_ob_broken-2.tsv'), sprintf ('only\ttwo columns\n'));
@@ -173,22 +241,27 @@ function test_ob_reference_tools ()
   assert (exist (fullfile (out, 'accuracy.md'), 'file') == 2);
   a = jsondecode (fileread (fullfile (out, 'accuracy.json')));
   s = suite_row (a, 'test_ob_delay_matlab');
-  assert (s.recorded.cases == 3 && s.recorded.match == 2 && s.recorded.documented == 1);
+  assert (s.recorded.cases == 4 && s.recorded.match == 2 && s.recorded.documented == 1 && s.recorded.pending == 1);
   assert (abs (s.recorded.max_ratio - 0.4) < 1e-12 && strcmp (s.recorded.worst_id, 'linear rk4'));
-  assert (strcmp (s.stage_recorded, 'pass, 10 s') && strcmp (s.stage_fresh, 'pass, 11 s'));
+  assert (strcmp (s.stage_recorded, 'systems: pass, 10 s') && strcmp (s.stage_fresh, 'systems: pass, 11 s'));
+  assert (s.first_compared == 1 && ! s.aborted);
   s = suite_row (a, 'test_ob_routing_builders');
   assert (s.recorded.cases == 3 && s.recorded.error_parity == 1 && s.fresh.cases == 3);
-  assert (strcmp (s.stage_recorded, 'pass, 5 s') && strcmp (s.stage_fresh, 'FAIL (exit 1), 6 s'));
+  assert (strcmp (s.stage_recorded, 'builders: pass, 5 s') && strcmp (s.stage_fresh, 'builders: FAIL (exit 1), 6 s'));
   s = suite_row (a, 'test_ob_simulink_extended');
-  assert (s.recorded.pending == 1 && s.recorded.info == 1 && s.fresh.cases == 0);
+  assert (s.recorded.pending == 1 && s.recorded.info == 1 && s.fresh.cases == 0 && s.aborted);
   s = suite_row (a, 'test_ob_new_suite');                % not in the table: still listed
   assert (s.recorded.over_tolerance == 1 && isinf (s.recorded.max_ratio) == 0 && s.recorded.max_ratio == 1000);
-  assert (a.totals.recorded.cases == 9 && a.totals.fresh.cases == 6 && a.totals.recorded.over_tolerance == 1);
+  assert (a.totals.recorded.cases == 10 && a.totals.fresh.cases == 7 && a.totals.recorded.over_tolerance == 1);
   reasons = moved_reasons (a);
   assert (numel (reasons) == 7);
   assert (any (strcmp (reasons, 'test_ob_delay_matlab|linear ode45|err/tol grew more than 10x')));
+  assert (any (strcmp (reasons, ['test_ob_delay_matlab|mackey rk4|documented gap shrank more than 10x ' ...
+                                 '(gap 0.5 recorded, 0.001 fresh)'])));
   assert (any (strcmp (reasons, 'test_ob_routing_builders|mps #2|logged in the recorded run only')));
-  assert (any (strcmp (reasons, 'test_ob_simulink_extended|x|logged in the recorded run only')));
+  prefix = 'test_ob_simulink_extended||aborted? 0 of 2 recorded cases logged in the fresh run';
+  assert (any (strncmp (reasons, prefix, numel (prefix))));
+  assert (any (strcmp (reasons, 'test_ob_new_suite|z|logged in the recorded run only')));
   assert (any (strcmp (reasons, 'test_ob_routing_builders|mps_new|logged in the fresh run only')));
   assert (any (strcmp (reasons, 'stage builders||passes recorded, fails fresh (exit 1)')));
   assert (a.drift.available && a.drift.ok && strcmp (a.drift.mode, 'exact'));
@@ -199,8 +272,10 @@ function test_ob_reference_tools ()
   text = fileread (fullfile (work, 'empty', 'accuracy.md'));
   assert (! isempty (strfind (text, 'drift.json: not available')) && numel (report.moved) == 0);
   printf (['reference tools: OB_REFERENCE_DIR override; drift statuses identical, volatile, ' ...
-          'DRIFT, within-tolerance vs exact, ok flag, MISSING, extra, not-run; accuracy log ' ...
-          'opt-in and format; accuracy report counts, moved cases and stages, missing inputs verified\n']);
+          'DRIFT, within-tolerance (worst path) vs exact, ok flag, MISSING, extra, not-run, FAILED, ' ...
+          'UNREADABLE, solver rule; accuracy log opt-in and format; accuracy report counts, moved ' ...
+          'cases (asserted, documented, aborted suite) and stages, first comparisons, stage labels, ' ...
+          'missing inputs verified\n']);
 endfunction
 
 function s = suite_row (a, name)
