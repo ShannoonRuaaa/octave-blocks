@@ -13,6 +13,17 @@ Octave Blocks 1.2.0 (unreleased)
     ob_save_model store the realized Unit Delay chain, so they keep their
     delay. Interpreted runs, the accelerator and C export change alike.
 
+ ** Changed results (bug fix): the command API's Math Function block
+    refuses Operator 'square' with ob_simulink:InvalidParameter ("Math
+    operator 'square' (u.^2) is not supported; use a Product block with
+    the signal on both inputs"). The operator names the Octave function
+    to call, and with the signal package loaded 'square' resolved to its
+    square-wave function: a Math Function 'square' of 0.5 gave 1 instead
+    of Simulink's 0.25, silently. Without the signal package the operator
+    was already refused (ob_simulink:InvalidParameter, "not on the Octave
+    path"), so only the message changes there. The other operators still
+    call the Octave function of the same name.
+
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
     without a compiler. Results match the interpreted run bit for bit
