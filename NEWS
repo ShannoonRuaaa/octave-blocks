@@ -1,5 +1,12 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** ob_scope_csv exports a logged signal and its time column to a new
+    CSV file. Its optional stride keeps every Nth sample starting at
+    the first. See doc/API.md for output format and filesystem support.
+
+ ** Faster scalar scope extraction and repeated accelerated runs.
+    Cache keys now use Octave's binary format directly in memory.
+
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
     without a compiler. Results match the interpreted run bit for bit

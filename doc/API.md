@@ -82,6 +82,15 @@ order. `path` is a root block index or a hierarchy path such as `[1 2]`
 (block 2 inside root subsystem 1); `port` defaults to 1.
 `ob_signal_values` returns the same samples as a cell column.
 
+Use `n = ob_scope_csv (result, path, 'trace.csv', 10, port)` to export
+the first sample and every tenth one after it. The optional stride and
+port both default to 1. The file has no header. Each row contains the
+original time followed by the signal elements in the same column order
+as `ob_scope_data`. The return value is the row count. The last sample
+is included only if it falls on the stride. This reduces export size
+without changing the simulation or its in-memory log. Use a new file on
+a filesystem supporting hard links so an existing file cannot be replaced.
+
 ### `sim` output
 
 `sim` returns a struct (Simulink returns a `SimulationOutput` object); the
@@ -159,6 +168,7 @@ release.
 | `ob_saturation_dynamic` | stable | `inst/` |
 | `ob_save_model` | stable | `inst/` |
 | `ob_scope_data` | stable | `inst/` |
+| `ob_scope_csv` | candidate | `inst/` |
 | `ob_scope_paths` | stable | `inst/` |
 | `ob_second_order_integrator` | stable | `inst/` |
 | `ob_set_model_at` | stable | `inst/` |

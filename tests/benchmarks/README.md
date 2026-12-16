@@ -1,5 +1,51 @@
 # Benchmarks and measurements
 
+## RK4 comparison with Peico and Octalink
+
+Run `ob_setup ('tests'); report = benchmark_ob_rk4 (5);` from the root.
+This needs a MEX compiler for the C mode. The report includes all timed
+samples and maximum absolute error. For the other engines, copy the
+scripts in `peers/` to separate scratch folders outside the repository.
+Follow the Octalink instructions there. For Peico, clone
+[Peico](https://github.com/carlosperezco/peico) into `source` next to
+`run_peico.ps1` and `bench_peico.m`, check out the revision in the script,
+then run `./run_peico.ps1` in PowerShell. Neither peer is a dependency.
+
+The models solve x'' = -x starting at (1, 0) and x' = 1 - x starting at
+zero. Compare all 2,001 samples of x against cos(t) and 1 - exp(-t)
+respectively, using classical RK4 on 0 to 20 with step 0.01. Every mode
+had maximum absolute error below 1.52e-9 and 3.10e-11 respectively.
+
+Median milliseconds of five calls after one warmup on the same Windows
+host using Octave 11.3.0 and GCC 15.2, December 15, 2026.
+
+| Implementation | Oscillator | First order |
+| --- | ---: | ---: |
+| [Peico ff79b74](https://github.com/carlosperezco/peico/tree/ff79b74bb5184833b120de09730231f5e0a31663), C++ | 11.47 | 11.22 |
+| Octave Blocks 20c6717, cached C | 19.96 | 19.20 |
+| Octave Blocks 20c6717, generated Octave | 199.17 | 180.79 |
+| [Octalink 17bf15a](https://github.com/Foadsf/octalink/tree/17bf15a5c6a9594e8d81b10a3ea4d855c1082eaa), Python | 386.65 | 367.65 |
+| Octalink, generated Octave kernel alone | 1478.05 | 1117.81 |
+| Octalink, Octave API including process startup and CSV | 2538.27 | 2661.06 |
+| Octave Blocks 20c6717, default interpreter | 3876.59 | 4338.42 |
+
+These are small workloads under varying host load. The public APIs return
+different amounts of data. Octave Blocks logs all block outputs and the
+timer includes extracting the scalar column with `cell2mat`. The peers
+log a single sink. Octave Blocks uses a separate negative gain for the
+first-order feedback while both peers use a signed sum. The standalone
+Octalink kernel row excludes the Python host, CSV and startup. Times
+exclude initial compilation and plotting. They do not predict cold starts,
+stiff models or editor responsiveness.
+
+Profiling the compiled path exposed repeated file access for cache keys.
+An alternating A/B/B/A check compared a255a98 with 20c6717 on the
+oscillator. Each process discarded one warmup and measured ten calls.
+Compiled run medians including numeric column extraction were 35.0, 16.4,
+16.9 and 33.4 ms. Separately calling `ob_scope_data (result, 4)` took
+298.1, 9.0, 8.6 and 277.3 ms. The first change uses in-memory binary
+serialization. The second packs real double scalars in one operation.
+
 The [shared engine benchmark set](#shared-engine-benchmark-set-2026-11-21) at the end
 of this file is the current one. The sections before it record earlier
 measurements.
