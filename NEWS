@@ -31,6 +31,25 @@ Octave Blocks 1.2.0 (unreleased)
     at zero, and matches ode4 Step endpoints and signed-zero cases in
     Sqrt and atan2. Native RK4 retains its left-limit default.
 
+ ** ob_run_logged retains selected scalar signals, including numbered
+    ports and nested virtual blocks. The interpreter supports RK4, ode45
+    and ode15s. An optional C++ engine shares one compiled module for
+    RK4 and adaptive ode45 across supported models. Both engines report
+    accepted integration steps. See doc/RUNTIME.md for requirements.
+
+ ** Native RK4 and ode45 schedule Unit Delay, Discrete Integrator and
+    Rate Transition blocks with explicit clocks or inherited hits.
+
+ ** Standalone C CSV runners accept OB_LOG_STRIDE and OB_LOG_BLOCK
+    to select rows and signals without changing the solver schedule.
+
+ ** ob_scope_csv exports a logged signal and its time column to a new
+    CSV file. Its optional stride keeps every Nth sample starting at
+    the first. See doc/API.md for output format and filesystem support.
+
+ ** Faster scalar scope extraction and repeated accelerated runs.
+    Cache keys now use Octave's binary format directly in memory.
+
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
     without a compiler. Results match the interpreted run bit for bit

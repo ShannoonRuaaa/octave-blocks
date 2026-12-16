@@ -93,6 +93,10 @@ jobs:
           # The same command CONTRIBUTING.md gives contributors: headless suites
           # that need no compiler, SUNDIALS IDA or Qt window.
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); ob_quick_check();" 2>&1 | tee /tmp/ob-ci/quick-check.log
+      - name: Check selective logging, native compilation and CSV export
+        run: |
+          set -euo pipefail
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_run_logged(); test_ob_scope_csv(); test_ob_csv_runner();" 2>&1 | tee /tmp/ob-ci/logging.log
       - name: Run the headless command API and builder suites
         run: |
           set -euo pipefail

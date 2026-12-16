@@ -4,10 +4,12 @@
 ##   octave_blocks               - Open the visual block diagram editor
 ## Simulation
 ##   ob_run                      - Simulate a model at requested output times
+##   ob_run_logged               - Log selected outputs with interpreted or native solvers
 ##   ob_runtime_init             - Initialize a resumable simulation context
 ##   ob_runtime_step             - Advance a simulation context
 ##   ob_runtime_outputs          - Read a context's current signal values
 ##   ob_scope_data               - Flatten logged signals into numeric traces
+##   ob_scope_csv                - Export a logged signal with optional sample stride
 ##   ob_scope_paths              - Find Scopes in a model hierarchy
 ##   ob_signal_values            - Read logged samples with their original shapes
 ##   ob_accelerate               - Run supported models with cached compiled C
