@@ -713,6 +713,12 @@ function text = argument_text (n)
   % the accuracy log only.
   try
     text = evalin ('caller', sprintf ('inputname (%d, false)', n));
+    % A dynamic field, L.((name)): the name from the caller's caller.
+    field = regexp (text, '\(\((\w+)\)\)', 'tokens', 'once');
+    if (! isempty (field))
+      value = evalin ('caller', sprintf ('evalin (''caller'', ''%s'')', field{1}));
+      if (ischar (value)), text = regexprep (text, '\(\(\w+\)\)', value); endif
+    endif
   catch
     text = sprintf ('argument %d', n);
   end_try_catch
