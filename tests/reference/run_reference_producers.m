@@ -15,9 +15,15 @@ function run_reference_producers (outdir, scratch, names)
   %          producer names (reference_ob_*); empty runs every producer.
   % Each producer runs inside try/catch and is timed.  outdir/run-manifest.json
   % records the MATLAB and Simulink versions, the computer, the selected C
-  % compiler, GITHUB_SHA/GITHUB_RUN_ID and, per producer, name, file, ok,
-  % seconds and message.  If any producer threw, the driver then raises
-  % run_reference_producers:failed, so matlab -batch exits nonzero.  The
+  % compiler, whether a Simulink license is available
+  % (simulink_license), GITHUB_SHA/GITHUB_RUN_ID, the files selected and,
+  % per producer, name, file, ok, seconds and message.  It is written
+  % before the first producer (complete false) and rewritten after each
+  % one, so a run that stops early still leaves a manifest; complete is
+  % true at the end.  If any producer threw, the driver then raises
+  % run_reference_producers:failed, so matlab -batch exits nonzero; the
+  % other producers' files are kept, and tests/ob_reference_drift.m
+  % reports the failed producer's file as FAILED.  The
   % driver does not judge the ok fields inside a reference file (some cases
   % record a rejection on purpose); tests/ob_reference_drift.m compares the
   % files with the recorded ones.  The Simulink accuracy workflow
@@ -58,23 +64,33 @@ function run_reference_producers (outdir, scratch, names)
 
   compiler = ensure_c_compiler ();
   details = ver ('simulink');
+  licensed = false;
+  try
+    licensed = logical (license ('test', 'Simulink'));
+  catch
+  end
   manifest = struct ('driver', 'run_reference_producers.m', ...
                      'matlab_version', version, ...
                      'simulink_version', '', ...
                      'computer', computer, ...
                      'c_compiler', compiler, ...
+                     'simulink_license', licensed, ...
                      'github_sha', getenv ('GITHUB_SHA'), ...
                      'github_run_id', getenv ('GITHUB_RUN_ID'), ...
                      'outdir', outdir, 'scratch', scratch, ...
-                     'started_utc', utc_now ());
+                     'started_utc', utc_now (), ...
+                     'selected', {{table(selected).file}}, ...
+                     'complete', false);
   if ~isempty (details)
     manifest.simulink_version = [details(1).Version ' ' details(1).Release];
   end
-  fprintf ('run_reference_producers: MATLAB %s, Simulink %s, %s, C compiler "%s"\n', ...
-           manifest.matlab_version, manifest.simulink_version, manifest.computer, compiler);
+  fprintf ('run_reference_producers: MATLAB %s, Simulink %s, %s, C compiler "%s", Simulink license %d\n', ...
+           manifest.matlab_version, manifest.simulink_version, manifest.computer, compiler, licensed);
   fprintf ('run_reference_producers: writing %d reference file(s) to %s\n', numel (selected), outdir);
 
   results = struct ('name', {}, 'file', {}, 'ok', {}, 'seconds', {}, 'message', {});
+  manifest.producers = results;
+  write_manifest (outdir, manifest);
   for k = 1:numel (selected)
     entry = table(selected(k));
     target = fullfile (outdir, entry.file);
@@ -101,18 +117,14 @@ function run_reference_producers (outdir, scratch, names)
     if ~ok, status = ['FAILED: ' message]; end
     fprintf ('[%2d/%2d] %-40s %8.1f s  %s\n', k, numel (selected), entry.name, seconds, status);
     cd (scratch);     % a producer that changed folder must not affect the next
+    manifest.producers = results;
+    write_manifest (outdir, manifest);
   end
 
   manifest.finished_utc = utc_now ();
   manifest.producers = results;
   manifest.complete = true;
-  fid = fopen (fullfile (outdir, 'run-manifest.json'), 'w');
-  if fid < 0
-    error ('run_reference_producers:cannotWrite', 'run_reference_producers: cannot write %s', ...
-           fullfile (outdir, 'run-manifest.json'));
-  end
-  fprintf (fid, '%s', jsonencode (manifest, 'PrettyPrint', true));
-  fclose (fid);
+  write_manifest (outdir, manifest);
   failed = results(~[results.ok]);
   fprintf ('run_reference_producers: %d of %d producer(s) succeeded; manifest %s\n', ...
            numel (results) - numel (failed), numel (results), fullfile (outdir, 'run-manifest.json'));
@@ -120,6 +132,16 @@ function run_reference_producers (outdir, scratch, names)
     error ('run_reference_producers:failed', 'run_reference_producers: %d producer(s) failed: %s', ...
            numel (failed), strjoin ({failed.name}, ', '));
   end
+end
+
+function write_manifest (outdir, manifest)
+  file = fullfile (outdir, 'run-manifest.json');
+  fid = fopen (file, 'w');
+  if fid < 0
+    error ('run_reference_producers:cannotWrite', 'run_reference_producers: cannot write %s', file);
+  end
+  fprintf (fid, '%s', jsonencode (manifest, 'PrettyPrint', true));
+  fclose (fid);
 end
 
 function table = producer_table ()
