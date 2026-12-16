@@ -2,7 +2,9 @@ name: Release preparation checks
 
 on:
   push:
-    branches: [main, 'codex/**', 'release/**']
+    # Every branch push runs, so work in progress gets checks before its pull
+    # request. A branch with an open pull request also gets the pull_request run.
+    branches: ['**']
     # Release tags get a recorded run on the exact tagged commit (ROADMAP.md).
     tags: ['v*']
   pull_request:
