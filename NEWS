@@ -2,8 +2,9 @@ Octave Blocks 1.2.0 (unreleased)
 
  ** New opt-in ob_run option value accelerate = 'octave': the whole
     simulation loop runs in a generated, model-specific Octave function,
-    with no compiler, and every result field is bit-identical to the
-    interpreted run. Supported are flat models without sample clocks made
+    without a compiler. Results match the interpreted run bit for bit
+    except for solver_options.accelerate, which records the chosen mode.
+    Supported are flat models without sample clocks made
     of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone,
     Switch, Function (also multiple-output), Transport Delay, Integrator,
     External Input, Scope, Inport and Outport blocks with solver rk4, or
