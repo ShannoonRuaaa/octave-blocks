@@ -8,6 +8,89 @@ The 1.1.0 gate runs on the release commit from fresh clones, as
 counts and per-stage results. The dated entries below are development
 checks made before that gate.
 
+## Precompiled engine, Stage 2 — 2026-12-16
+
+Increment E completes Stage 2. Machines: the Windows laptop and desktop,
+and Linux (WSL on the desktop); GNU Octave 11.3.0, GCC 15.2.0, on
+`perf/sl-16` (development, not a gate). With `translate_functions = true`
+the engine now computes translated user Functions. The builder parses the
+exact C expression that `ob_codegen` compiles into postfix code for a
+stack machine (program `vm`, opcode 18), with `ob_codegen`'s translation
+helpers copied verbatim; a NaN or Inf value calls Octave as the per-model
+block does. Interim R11 for every translated Function is gone: R11 now
+means "outside the expression grammar". The translated-power rule (R12)
+refuses a power whose exponent may be -1, 0, 1 or 2, or whose base may be
+1, at compile time, because GCC expands those. In the `translated_power_pm1`
+probe, `pow (x, -1)` differed from the engine in 6 of 14007 values. Exact
+constant powers become fold rows (`folds`). The engine checks them
+against its C library before it runs; a mismatch gives status 11, which is
+reported as R13.
+
+Desktop results (`OB_ENGINE_FUZZ_COUNT=300`, `OB_ENGINE_TIMING_GATE=1`):
+
+- `test_ob_engine` and `test_ob_engine ("mkoctfile")` passed: 1005 cases
+  (600 random). 872 were bit-identical to `accelerate = true`, 110 were
+  refused with their recorded reason, and 32 failed alike in both modes.
+- The bit-identical cases include all eight Stage 2 benchmarks: dde and
+  mackey, rk4 and ode45, with and without `translate_functions`.
+- The mackey term `0.2 * z ./ (1 + z.^10)` has the fold row `[1 0.5 10
+  0.0009765625]`.
+- Opcodes 1 to 18, VM ops 1 to 13 and VM C calls 1 to 18 were covered.
+- Doctored translations were refused (R11) with their exact text. These
+  include an unknown function, a literal that does not round-trip and a
+  257-deep chain.
+- A mutated fold row stopped the engine before it ran (status 11, the row
+  and the library's value) and read as R13.
+- Translated Functions that fall back to Octave were called as often in
+  both modes (profiler counts).
+- The validator rejected 36 targeted translated-Function corruptions with
+  their own messages, and accepted code that uses all 256 stack slots.
+- The drift gate now also covers the translated `ob_eval` block and the
+  translation helpers (51 sections).
+
+The laptop ran with the default 25 random models (455 cases) and gave
+the same verdicts.
+
+Timings, desktop, `test_ob_engine` direct run:
+
+- First engine call of each target in `check_cache`'s second Octave
+  process, after that process's oscillator calls: dde_rk4 0.0318 s,
+  dde_ode45 0.0219 s, mackey_rk4_translate 0.0432 s and
+  mackey_ode45_translate 0.0303 s.
+- These are within twice Simulink R2026b Update 3's Normal-mode `sim()`
+  medians (0.0456854, 0.0432958, 0.052268 and 0.0432081 s;
+  `simulink-bench.json`). The gate limits are 0.0914, 0.0866, 0.1045 and
+  0.0864 s. The mkoctfile run gave 0.0307, 0.0222, 0.0429 and 0.0296 s.
+- In a fresh process (nothing parsed) the first calls took 0.10-0.13 s;
+  this is not gated.
+- Warm calls (median of 5) against `accelerate = true`'s warm call:
+
+| Case | Engine warm (s) | `accelerate = true` warm (s) | Ratio |
+| --- | --- | --- | --- |
+| dde_rk4 | 0.0098 | 0.0093 | 1.05 |
+| dde_rk4_translate | 0.0094 | 0.0086 | 1.09 |
+| dde_ode45 | 0.0091 | 0.0093 | 0.98 |
+| dde_ode45_translate | 0.0095 | 0.0087 | 1.10 |
+| mackey_rk4 | 0.0799 | 0.0782 | 1.02 |
+| mackey_rk4_translate | 0.0152 | 0.0139 | 1.09 |
+| mackey_ode45 | 0.0601 | 0.0580 | 1.04 |
+| mackey_ode45_translate | 0.0103 | 0.0096 | 1.07 |
+
+All eight are within the 1.25 limit, and the mkoctfile run gave ratios of
+0.98-1.06.
+
+Other suites on the desktop: `test_ob_accelerate`,
+`test_ob_accelerate_translate`, `test_ob_error_identifiers`,
+`test_ob_docs`, `test_ob_help_text` and `test_ob_user_guide` passed.
+
+The Linux accelerator stage (WSL, `OB_ENGINE_FUZZ_COUNT=300`, commit
+`b4414ef`, which differs from the final commit only in this record) passed
+in 1243 s. Both modes gave the same counts as on Windows. The first calls
+in the second session took 0.012-0.027 s. Warm ratios against
+`accelerate = true` were 1.11-2.05 there; they are not gated on Linux.
+The engine adds about 1.5-2 ms per call, while `accelerate = true` takes
+about 2 ms on the dde models. This was not investigated.
+
 ## Precompiled engine, Stage 2 increment D — 2026-12-16
 
 Windows laptop and desktop and Linux (WSL on the desktop), GNU Octave

@@ -131,6 +131,16 @@ endfunction
  *   ext_args    int32 3 x (sum of arities) {value offset, rows, cols}: their
  *               arguments (the blocks' sources), host order
  *   names       cell 1 x x of function names
+ *   vm          int32 2 x L {op, arg}: postfix code of the translated
+ *               Functions (E_TRANSLATED records name their range): 1 literal
+ *               (pool offset), 2 input (argument index), 3 to 6 + - * /,
+ *               7 negation, 8 C call (1..18: sin cos tan asin acos atan sinh
+ *               cosh tanh exp log log10 sqrt fabs floor ceil round sign),
+ *               9 ob_tr_pow, 10 ob_tr_min, 11 ob_tr_max, 12 ob_tr_hypot,
+ *               13 atan2; arg 0 for ops 3..7 and 9..13
+ *   folds       double 4 x F {function, a, b, value}: powers GCC may fold in
+ *               the per-model C (function 1, ob_tr_pow); checked against
+ *               this C library before the run
  * A program with user Functions takes a third argument, the private
  * helper ob_accelerate_call (a function handle):
  *
@@ -140,7 +150,9 @@ endfunction
  * (value_count x numel (t)), ticks (clock count x numel (t): the tick
  * counters of the clocks after each sample), status (0, 1, 2, 3, 5, 6, 7,
  * or 8, 9, 10 for a user Function that failed, returned another class or
- * shape, or a nonfinite value; -1 without a worker thread), failed
+ * shape, or a nonfinite value; 11 for a fold row this C library does not
+ * match (nothing is run; call is the row, message its %.17g value); -1
+ * without a worker thread), failed
  * (one-based sample of a failure, 0 on success), steps (integration
  * steps), message (the user Function failure's text, '' otherwise), call
  * (its one-based host index, 0 otherwise) and log (0 x 5).
@@ -249,16 +261,20 @@ typedef char e_int_is_32_bits[sizeof(int) == 4 ? 1 : -1];
 
 enum { OB_OK = 0, OB_BAD_ARGUMENT = 1, OB_NONFINITE = 2, OB_INPUT_ERROR = 3, OB_DELAY_OVERFLOW = 5,
        OB_DELAY_SEGMENTS = 6, OB_STEP_FAILED = 7, OB_EXTERNAL_ERROR = 8, OB_EXTERNAL_SHAPE = 9,
-       OB_EXTERNAL_NONFINITE = 10 };
+       OB_EXTERNAL_NONFINITE = 10, OB_FOLD_MISMATCH = 11 };
 enum { E_FORMAT = 2, E_FIELDS = 10, E_VALUE_LIMIT = 134217728 };
 /* Transport Delay histories: at most 2^28 bytes (ob_codegen delay_info). */
 #define E_HISTORY_LIMIT 268435456LL
 enum { E_CONST = 1, E_TIME = 2, E_STEP = 3, E_STATE = 4, E_COPY = 5, E_MUL = 6, E_BINARY = 7,
        E_UNARY = 8, E_SAT = 9, E_DEADZONE = 10, E_SWITCH = 11, E_REDUCE = 12, E_RATE = 13,
-       E_LIMITED = 14, E_INPUT = 15, E_DELAY = 16, E_EXTERNAL = 17 };
+       E_LIMITED = 14, E_INPUT = 15, E_DELAY = 16, E_EXTERNAL = 17, E_TRANSLATED = 18 };
 /* Rows of the int32 tables. */
 enum { E_INIT_ROWS = 3, E_CONT_ROWS = 8, E_CLOCK_ROWS = 5, E_HOLD_ROWS = 2, E_RESET_ROWS = 5,
-       E_INPUT_ROWS = 8, E_DELAY_ROWS = 7, E_EXT_ROWS = 4, E_ARG_ROWS = 3 };
+       E_INPUT_ROWS = 8, E_DELAY_ROWS = 7, E_EXT_ROWS = 4, E_ARG_ROWS = 3, E_VM_ROWS = 2,
+       E_FOLD_ROWS = 4 };
+/* Translated expressions (E_TRANSLATED): VM ops and the stack capacity. */
+enum { V_LIT = 1, V_IN = 2, V_ADD = 3, V_SUB = 4, V_MUL = 5, V_DIV = 6, V_NEG = 7, V_CALL1 = 8,
+       V_POW = 9, V_MIN = 10, V_MAX = 11, V_HYPOT = 12, V_ATAN2 = 13, E_VM_STACK = 256 };
 /* User Functions: at most 64 arguments each (the host's pointer slots). */
 enum { E_ARITY_LIMIT = 64 };
 /* Clock and inherited kinds; reset modes. */
@@ -315,6 +331,13 @@ typedef struct {
   const double **arguments;
   mxArray **slots;
   ob_accel_host *host;
+  /* translate_functions: vm {op, arg} (the postfix code of every
+     E_TRANSLATED record), folds {fn, a, b, expected} (constant powers the
+     per-model C may fold, checked before the run) and the VM's stack
+     (scratch). */
+  const int *vm; size_t nvm;
+  const double *folds; size_t nfolds;
+  double *vm_stack;
 } e_program;
 
 /* ob_model: the context fields of the flat subset (heap arrays), the
@@ -843,6 +866,82 @@ static int ob_external_call(const e_program *p, size_t index, const double *cons
   return host->status;
 }
 
+/* ---- translated expressions (translate_functions) ---- */
+
+/* ob_codegen translation_helpers, verbatim: NaN for a NaN operand (and
+   ob_tr_pow for a negative base with an exponent that is not an int), so
+   that the Octave function decides such an evaluation. */
+static double ob_tr_pow(double a, double b) {
+  if (isnan(a) || isnan(b)) return NAN;
+  if (a < 0.0 && !(b > -2147483648.0 && b < 2147483647.0 && b == floor(b))) return NAN;
+  return pow(a, b);
+}
+static double ob_tr_min(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (b < a ? b : a); }
+static double ob_tr_max(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (b > a ? b : a); }
+static double ob_tr_hypot(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : hypot(a, b); }
+
+/* CALL1: the C calls of ob_c_function's templates (1..17) and its sign
+   template (18). */
+static double e_call1(int fn, double x) {
+  switch (fn) {
+    case 1: return sin(x);
+    case 2: return cos(x);
+    case 3: return tan(x);
+    case 4: return asin(x);
+    case 5: return acos(x);
+    case 6: return atan(x);
+    case 7: return sinh(x);
+    case 8: return cosh(x);
+    case 9: return tanh(x);
+    case 10: return exp(x);
+    case 11: return log(x);
+    case 12: return log10(x);
+    case 13: return sqrt(x);
+    case 14: return fabs(x);
+    case 15: return floor(x);
+    case 16: return ceil(x);
+    case 17: return round(x);
+    default: return (isnan(x) ? NAN : (double)((x > 0.0) - (x < 0.0)));
+  }
+}
+
+/* A translated expression in postfix order (ob_engine_program vm_parse):
+   each C operation once, on the same operands, so every value rounds as
+   in the expression the per-model C computes (the sign template's three
+   identical operands are one value).  in: the block's sources (ob_in). */
+static double e_vm(const e_program *p, const int *code, size_t length, const double *const *in) {
+  double *s = p->vm_stack;
+  size_t top = 0;
+  for (size_t i = 0; i < length; ++i) {
+    const int op = code[E_VM_ROWS*i], arg = code[E_VM_ROWS*i + 1];
+    switch (op) {
+      case V_LIT: s[top++] = p->pool[arg]; break;
+      case V_IN: s[top++] = in[arg][0]; break;
+      case V_NEG: s[top-1] = (-s[top-1]); break;
+      case V_CALL1: s[top-1] = e_call1(arg, s[top-1]); break;
+      default: {
+        const double a = s[top-2], b = s[top-1];
+        double r;
+        switch (op) {
+          case V_ADD: r = (a + b); break;
+          case V_SUB: r = (a - b); break;
+          case V_MUL: r = (a * b); break;
+          case V_DIV: r = (a / b); break;
+          case V_POW: r = ob_tr_pow(a, b); break;
+          case V_MIN: r = ob_tr_min(a, b); break;
+          case V_MAX: r = ob_tr_max(a, b); break;
+          case V_HYPOT: r = ob_tr_hypot(a, b); break;
+          default: r = atan2(a, b); break;
+        }
+        s[top-2] = r;
+        --top;
+        break;
+      }
+    }
+  }
+  return s[0];
+}
+
 /* ob_eval: hit (NULL outside accepted hits) and sampled_state as emitted;
    the root inputs are read once, before the blocks. */
 static int e_eval(const e_program *p, double time, const double *state, double *v, int side,
@@ -916,6 +1015,22 @@ static int e_eval(const e_program *p, double time, const double *state, double *
         for (size_t k = 0; k < arity; ++k) arguments[k] = v + args[E_ARG_ROWS*k];
         const int external_status = ob_external_call(p, host, arguments, out);
         if (external_status != OB_OK) return external_status;
+        break;
+      }
+      case E_TRANSLATED: {
+        /* A user Function translated to C (scalar inputs and output): its
+           expression, else (NaN or Inf) the host call, as emitted. */
+        const size_t host = (size_t)r[3], arity = (size_t)p->ext[E_EXT_ROWS*host + 1];
+        const int *args = p->ext_args + E_ARG_ROWS*p->arg_start[host];
+        const double **arguments = p->arguments;
+        for (size_t k = 0; k < arity; ++k) arguments[k] = v + args[E_ARG_ROWS*k];
+        const double ob_r = e_vm(p, p->vm + E_VM_ROWS*(size_t)r[4], (size_t)r[5], arguments);
+        if (isfinite(ob_r)) {
+          out[0] = ob_r;
+        } else {
+          const int external_status = ob_external_call(p, host, arguments, out);
+          if (external_status != OB_OK) return external_status;
+        }
         break;
       }
       default: {
@@ -1930,6 +2045,55 @@ static void e_validate_op(const e_program *p, const int *r, size_t pc, unsigned 
         e_need_source(written, args[E_ARG_ROWS*k], (long long)args[E_ARG_ROWS*k + 1] * args[E_ARG_ROWS*k + 2], nv, pc);
       break;
     }
+    case E_TRANSLATED: {
+      used = 6;
+      if (n != 1) e_fail_at("op", pc, "a translated Function has one value");
+      if (r[3] < 0 || (long long)r[3] >= (long long)p->next) e_fail_at("op", pc, "user Function outside the ext table");
+      const int *x = p->ext + E_EXT_ROWS*(size_t)r[3];
+      if (x[2] != 1 || x[3] != 1) e_fail_at("op", pc, "a translated Function's output must be 1x1");
+      const int *args = p->ext_args + E_ARG_ROWS*p->arg_start[r[3]];
+      for (int k = 0; k < x[1]; ++k) {
+        if (args[E_ARG_ROWS*k + 1] != 1 || args[E_ARG_ROWS*k + 2] != 1)
+          e_fail_at("op", pc, "a translated Function's arguments must be 1x1");
+        e_need_source(written, args[E_ARG_ROWS*k], 1, nv, pc);
+      }
+      if (r[5] < 1 || !e_range(r[4], r[5], (long long)p->nvm)) e_fail_at("op", pc, "VM code outside the vm table");
+      /* Simulate the stack: known ops and arguments, no underflow, at most
+         E_VM_STACK slots, one value at the end. */
+      long long depth = 0;
+      for (int i = 0; i < r[5]; ++i) {
+        const int *c = p->vm + E_VM_ROWS*((size_t)r[4] + (size_t)i);
+        int push = 0, pop = 0;
+        switch (c[0]) {
+          case V_LIT:
+            push = 1;
+            if (c[1] < 0 || (long long)c[1] >= (long long)p->npool) e_fail_at("op", pc, "VM literal outside the pool");
+            break;
+          case V_IN:
+            push = 1;
+            if (c[1] < 0 || c[1] >= x[1]) e_fail_at("op", pc, "VM input outside the arguments");
+            break;
+          case V_NEG: pop = 1; push = 1; break;
+          case V_CALL1:
+            pop = 1; push = 1;
+            if (c[1] < 1 || c[1] > 18) e_fail_at("op", pc, "VM function outside 1..18");
+            break;
+          case V_ADD: case V_SUB: case V_MUL: case V_DIV: case V_POW: case V_MIN: case V_MAX:
+          case V_HYPOT: case V_ATAN2:
+            pop = 2; push = 1;
+            break;
+          default:
+            e_fail_at("op", pc, "unknown VM op");
+        }
+        if (c[0] != V_LIT && c[0] != V_IN && c[0] != V_CALL1 && c[1] != 0)
+          e_fail_at("op", pc, "unused VM argument is not 0");
+        if (depth < pop) e_fail_at("op", pc, "VM stack underflow");
+        depth += push - pop;
+        if (depth > E_VM_STACK) e_fail_at("op", pc, "VM stack deeper than 256");
+      }
+      if (depth != 1) e_fail_at("op", pc, "VM code must leave one value");
+      break;
+    }
     default:
       e_fail_at("op", pc, "unknown opcode");
   }
@@ -2149,6 +2313,8 @@ static void e_load(e_program *p, const mxArray *s) {
   const mxArray *ext = e_field(s, "ext", mxINT32_CLASS, E_EXT_ROWS);
   const mxArray *ext_args = e_field(s, "ext_args", mxINT32_CLASS, E_ARG_ROWS);
   const mxArray *names = mxGetField(s, 0, "names");
+  const mxArray *vm = e_field(s, "vm", mxINT32_CLASS, E_VM_ROWS);
+  const mxArray *folds = e_field(s, "folds", mxDOUBLE_CLASS, E_FOLD_ROWS);
   if (mxGetNumberOfElements(header) != 5) e_fail("header needs 5 elements");
   if (mxGetNumberOfElements(steps) && mxGetM(steps) != 1) e_fail("steps must be a row");
   if (mxGetNumberOfElements(ode) != 3) e_fail("ode needs 3 elements");
@@ -2186,6 +2352,15 @@ static void e_load(e_program *p, const mxArray *s) {
   e_validate_delays(p, delay_time, delay_shortest);
   /* User Functions before the ops: E_EXTERNAL records name them. */
   e_validate_ext(p, ext, ext_args, names);
+  /* translate_functions: the VM code before the ops (E_TRANSLATED records
+     run it), and the constant powers checked before a run. */
+  p->vm = (const int *)mxGetData(vm); p->nvm = mxGetNumberOfElements(vm) / E_VM_ROWS;
+  p->folds = mxGetPr(folds); p->nfolds = mxGetNumberOfElements(folds) / E_FOLD_ROWS;
+  for (size_t k = 0; k < p->nfolds; ++k) {
+    const double *f = p->folds + E_FOLD_ROWS*k;
+    if (f[0] != 1.0) e_fail_at("folds", k, "unknown function (1 is the translated power)");
+    if (isnan(f[1]) || isnan(f[2]) || isnan(f[3])) e_fail_at("folds", k, "NaN operand or value");
+  }
   /* Single assignment in execution order: every op writes values nobody
      wrote before and reads only values already computed. */
   unsigned char *written = (unsigned char *)mxCalloc(p->nvalues, 1);
@@ -2242,7 +2417,8 @@ static void e_load(e_program *p, const mxArray *s) {
   if (p->solver == 1 && p->ndelays && p->ncont)
     for (size_t k = 0; k < p->ndelays; ++k)
       if ((size_t)e_delay(p, k)[3] > p->ode_points) p->ode_points = (size_t)e_delay(p, k)[3];
-  double *arena = (double *)mxCalloc(6*p->nvalues + 8*p->storage + 15*nn + ni + p->delay_row, sizeof(double));
+  double *arena = (double *)mxCalloc(6*p->nvalues + 8*p->storage + 15*nn + ni + p->delay_row + E_VM_STACK,
+                                      sizeof(double));
   p->rhs_v = arena; p->out_v = p->rhs_v + p->nvalues; p->probe_v = p->out_v + p->nvalues;
   p->probe_state = p->probe_v + p->nvalues;
   p->k1 = p->probe_state + p->storage; p->k2 = p->k1 + p->storage; p->k3 = p->k2 + p->storage;
@@ -2252,6 +2428,7 @@ static void e_load(e_program *p, const mxArray *s) {
   p->seg_initial = p->input + ni; p->seg_final = p->seg_initial + p->nvalues;
   p->point_values = p->seg_final + p->nvalues; p->point_state = p->point_values + p->nvalues;
   p->point_y = p->point_state + p->storage; p->row = p->point_y + nn;
+  p->vm_stack = p->row + p->delay_row;
   p->hit = (unsigned char *)mxCalloc(p->nblocks + p->storage, 1);
   p->saturated = p->hit + p->nblocks;
 }
@@ -2315,7 +2492,24 @@ void mexFunction(int nlhs, mxArray *plhs[], int nrhs, const mxArray *prhs[]) {
   double call = 0.0;
   ob_accel_host host;
   memset(&host, 0, sizeof(host));
-  if (p.next) {
+  /* Constant powers of translated expressions that GCC may evaluate
+     exactly in the per-model C (ob_engine_program exact_power): this C
+     library must return the same bits, or nothing runs (status 11, call
+     the one-based fold row, message the library's value). */
+  char fold_message[64] = "";
+  size_t fold_failed = 0;
+  for (size_t k = 0; k < p.nfolds && !fold_failed; ++k) {
+    const double *f = p.folds + E_FOLD_ROWS*k;
+    const double value = ob_tr_pow(f[1], f[2]);
+    if (memcmp(&value, f + 3, sizeof(double)) != 0) {
+      fold_failed = k + 1;
+      snprintf(fold_message, sizeof(fold_message), "%.17g", value);
+    }
+  }
+  if (fold_failed) {
+    job.status = OB_FOLD_MISMATCH;
+    message = fold_message; call = (double)fold_failed;
+  } else if (p.next) {
     /* User Functions: Octave's thread, as the gateway's main-thread case
        (every buffer is on the heap, so the run needs no large stack).
        Under the trap flag a failing call returns instead of unwinding

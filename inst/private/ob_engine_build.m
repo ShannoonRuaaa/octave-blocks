@@ -1,7 +1,7 @@
-function [code, generated, summary, meta, statics] = ob_engine_build (model, compiled, plan, options, t, scale = 1, statics = [])
+function [code, generated, summary, meta, statics] = ob_engine_build (model, compiled, plan, options, t, scale = 1, statics = [], extra = struct ())
   % Engine program of a model, with accelerate = true's front end.
   %
-  %   [code, generated, summary, meta, statics] = ob_engine_build (model, compiled, plan, options, t, scale, statics)
+  %   [code, generated, summary, meta, statics] = ob_engine_build (model, compiled, plan, options, t, scale, statics, extra)
   %
   % model     the model passed to ob_accelerate
   % compiled  struct (flat, signal_map, paths) from ob_accelerate_plan
@@ -11,6 +11,7 @@ function [code, generated, summary, meta, statics] = ob_engine_build (model, com
   % scale     Transport Delay capacity scale (default 1; doubled for each
   %           rerun after OB_DELAY_OVERFLOW)
   % statics   ob_accelerate_statics of the model, or [] (default)
+  % extra     more ob_engine_program build fields (tests: libm_rule)
   %
   % The steps of the per-model path (ob_accelerate's generate), in its
   % order: with user Functions (plan.ids), the initialized interpreted
@@ -25,6 +26,9 @@ function [code, generated, summary, meta, statics] = ob_engine_build (model, com
   % The outputs are ob_engine_program's, and statics (empty when the model
   % has no user Functions and none was given).
   build = struct ('t', t, 'scale', scale);
+  for name = fieldnames (extra)'
+    build.(name{1}) = extra.(name{1});
+  endfor
   if (! isempty (plan.ids))
     if (isempty (statics))
       statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true));
