@@ -27,13 +27,43 @@ Octave Blocks 1.2.0 (unreleased)
     reused, defined, generate_time, run_time, reason, inlined_functions,
     inlined_delays), for every mode, which says whether the generated loop
     ran and, if not, why, and which blocks it evaluated inline. An
-    accelerate value other than false, true, 'auto' or 'octave' now raises
-    octave_blocks:InvalidOption (it had no identifier before), with the
-    message "accelerate must be false, true, 'auto', or 'octave'" (before:
-    "false, true, or 'auto'"). ob_save_model saves 'octave' as given, so
+    accelerate value other than false, true, 'auto', 'octave' or 'engine'
+    (below) now raises octave_blocks:InvalidOption (it had no identifier
+    before), with the message "accelerate must be false, true, 'auto',
+    'octave', or 'engine'" (before: "false, true, or 'auto'").
+    ob_save_model saves 'octave' as given, so
     such files need 1.2.0; the command API (sim, SimulationMode) does not
     expose the option and loads such a file in normal mode. Defaults and
     the results of the existing modes are unchanged (doc/RUNTIME.md).
+
+ ** New opt-in ob_run and ob_accelerate option value accelerate =
+    'engine': a precompiled engine. Nothing model-specific is compiled; the
+    model becomes a program of op records that one model-independent MEX
+    file runs. The engine is compiled once per Octave version, platform and
+    C compiler (identified by mkoctfile's CC, its version and target; the
+    probe is recorded in the accelerator cache), with the per-model flags
+    and build machinery, the first time a model in its subset runs, and is
+    reused by every later model and session. On the same toolchain every
+    result field is bit-identical to accelerate = true, except
+    solver_options.accelerate. Stage 1 covers flat rk4 and ode45 models of
+    Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone, Switch,
+    builtin Functions with a C mapping, Integrator, Scope, Inport and
+    Outport blocks, virtual subsystems included. Other models, and C
+    library calls such as sin or exp of a constant operand (whose
+    compile-time value the per-model C may round differently), are refused
+    with octave_blocks:accelerate_unsupported before anything is built;
+    there is no automatic fallback ('auto' never uses the engine). Every
+    program is validated by the engine before it runs (new identifier
+    octave_blocks:accelerate_engine_program); a compiler that cannot be
+    identified gives a session-only engine and the warning
+    octave_blocks:accelerate_engine_compiler. ob_accelerate's info gains
+    mode, program_time and engine_compiler for engine runs (other runs keep
+    their fields), and ob_run's info.mode is 'engine'. The value is
+    case-sensitive ('Engine' raises octave_blocks:InvalidOption). Files
+    saved with 'engine' need 1.2.0 and load in the command API as
+    Accelerator mode, which runs the per-model accelerator ('auto').
+    Defaults and the results of the existing modes are unchanged
+    (doc/CODEGEN.md).
 
  ** New opt-in solver option translate_functions (default false): an
     accelerated run (ob_accelerate, or ob_run with accelerate true or

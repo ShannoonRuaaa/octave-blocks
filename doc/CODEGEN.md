@@ -292,6 +292,112 @@ Transport Delays and Limited Integrators in typed models and algebraic loops rai
 `octave_blocks:accelerate_unsupported` before anything is compiled; a
 missing or failing compiler raises `octave_blocks:accelerate_unavailable`.
 
+**Precompiled engine (`accelerate = 'engine'`, 1.2.0, opt-in).** With
+`accelerate = 'engine'` (an `ob_run` and `ob_accelerate` option value)
+nothing model-specific is compiled. `private/ob_engine_program` turns the
+model into a program of op records, and one model-independent engine MEX
+file (`ob_engine_<key>`, C source in `private/ob_engine_source.m`) runs it.
+The engine is compiled once per Octave version, platform, MEX extension,
+compiler identity and engine source, with the same flags (`-O2
+-ffp-contract=off`, plus `-pthread -DOB_ACCEL_PTHREAD` outside Windows) and
+the same build machinery as the per-model files (recorded direct commands
+with the same toolchain record, or mkoctfile, `OB_ACCELERATOR_DIRECT=0`,
+publication by hard link), into the same cache, and reused by every later
+model and session. A refused model never builds it. Old engines are never
+deleted automatically.
+
+- *Subset (Stage 1).* Flat models of Constant, Time, Step, Gain, Product,
+  Sum, Saturation, Dead Zone, Switch, builtin Functions with a C mapping
+  (the unary, binary and array functions of the table above), Integrator,
+  Scope, Inport and Outport blocks, with virtual subsystems flattened and
+  no root input tables, under `rk4` or `ode45` (double tolerances; Step
+  times split integration intervals exactly as in the per-model C).
+- *Contract.* On the same toolchain every result field is bit-identical to
+  `accelerate = true`'s (`isequaln` and the same bit patterns, so `-0`
+  and NaN payloads count, in the same field order), except
+  `result.solver_options.accelerate` (`'engine'`). Each engine routine is a
+  hand port of the C the flat exporter emits (evaluation, `ob_multiply`,
+  the input broadcasts, RK4, the Dormand-Prince kernel and its adapter,
+  `ob_process_hits`, `ob_model_outputs`, init and step), operation by
+  operation; the Dormand-Prince tables are spliced from `ob_c_ode45_lines`,
+  and the simulation runs on a new worker thread exactly like the
+  gateway's, so the floating-point environment is the same.
+  `test_ob_engine` checks the identity on its corpus and fails when an
+  emitter section the engine mirrors changes (digest gate).
+- *Compiler identity.* The engine key includes the C compiler (mkoctfile's
+  `CC`, its `-dumpfullversion` or `-dumpversion`, and `-dumpmachine`). The
+  probe runs once per toolchain; its result is kept in
+  `ob_engine_compiler_<key>.txt` in the cache (keyed like the toolchain
+  record) and reused while the compiler file's time stamp and size are
+  unchanged. If the compiler cannot be identified, the engine is keyed to
+  the session (`OB_ENGINE_SESSION`), never reused by a later session, and
+  the warning `octave_blocks:accelerate_engine_compiler` says so once.
+  Identity is claimed for the toolchain that built both files: per-model
+  files in the cache are not keyed by the compiler version, so after an
+  in-place compiler upgrade, clear the cache.
+- *Program validation.* The engine checks every program before it runs:
+  classes and sizes of the tables, every offset and count against the
+  value, state and constant sizes (64-bit arithmetic), single assignment
+  in execution order (each value written once, read only after it is
+  computed, all computed), and the initial-state and continuous tables
+  (disjoint ranges covering every state). A bad program raises
+  `octave_blocks:accelerate_engine_program`; it is never run.
+- *Refusals.* Every model `accelerate = true` refuses is refused too, with
+  the same identifier, and with the same message when its block types are
+  in the subset (the shared front end: algebraic loops, shapes, Function
+  arity, non-double adaptive tolerances). The engine also refuses, with
+  `octave_blocks:accelerate_unsupported` and a message that starts
+  "ob_accelerate: model is outside the accelerate='engine' subset:",
+  models that need the typed exporter (conditional subsystems,
+  multiple-output Functions, `zero_crossings = true`, continuous
+  controls); `ode15s`; user Functions without a C mapping; any other block
+  type (Transport Delay, Limited Integrator, Unit Delay, Discrete
+  Integrator, Rate Transition, External Input, ...); root input tables,
+  explicit sample times and Rate Transition holds (defensive); a Function
+  whose C expression the engine does not know (a guard against emitter
+  changes); more than 2^27 signal values; and models that break the
+  constant-libm rule below.
+- *Constant-libm rule.* The per-model C knows Constant, Step, Saturation,
+  Dead Zone and Switch parameters at compile time, and GCC may evaluate a C
+  library call on a constant operand itself, correctly rounded, where the
+  engine calls the library at run time, whose result may differ in the last
+  bit. Each value is classified as constant, constant on some path of the
+  per-model evaluation (Step, Saturation and Dead Zone outputs, `sign`,
+  Switch with a constant data input, `min`/`max` with a constant operand,
+  arithmetic on such values), or dynamic (Time, Integrator and what depends
+  on them on every path). `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
+  `sinh`, `cosh`, `tanh`, `exp`, `log` and `log10` of a constant or
+  path-constant value, and `power`, `atan2` and `hypot` with such an
+  operand, are refused. `sqrt`, `abs`, `floor`, `ceil`, `round`, `sign`,
+  `uminus`, the arithmetic operators, `min`, `max`, `sum` and `vec` are
+  exact (or correctly rounded in both cases) and never refused.
+- *No fallback.* A refused model is an error (`ob_run` rethrows it, as for
+  `accelerate = true`); `'auto'` never uses the engine. To fall back, catch
+  the identifier and run again with `'auto'` (per-model C, then
+  interpretation):
+
+  ```octave
+  try
+    r = ob_run (m, t, struct ('accelerate', 'engine'));
+  catch err
+    if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported'))
+      rethrow (err);
+    endif
+    r = ob_run (m, t, struct ('accelerate', 'auto'));
+  end_try_catch
+  ```
+
+- *Errors at run time* (nonfinite signals, ode45 step failure) raise
+  `octave_blocks:accelerate_runtime` with the per-model message.
+- *info.* `ob_accelerate`'s second output has the per-model fields in the
+  same order (`mex` is the engine name, `source` its C file, `cache_hit`
+  says whether the engine was already built, `reused_export` whether the
+  program came from this session, `exporter` is `'engine'`,
+  `compile_time` covers the engine lookup or build), followed by `mode`
+  (`'engine'`), `program_time` (the program build, 0 when reused) and
+  `engine_compiler` (the compiler identity in the key). `ob_run`'s info
+  reports mode `'engine'` and the engine name as `function`.
+
 **Typed models.** The gateway drives the typed exporter's public root API
 (`ob_model_init`, `ob_model_step`, `value`, `tick`) exactly like the flat one.
 Two things `ob_run` reports are not kept by that exporter, so
@@ -539,7 +645,7 @@ C export and the accelerator refuse what they cannot run with an identified
 error instead of substituting another computation.
 `test_ob_error_identifiers` fails on any unidentified `error` call in
 `ob_codegen`, its subset checks, `ob_accelerate`, the generated Octave
-runs (`ob_octave_codegen`) and the runtime support check, and on any identifier missing from this table or from
+runs (`ob_octave_codegen`), the engine program builder and source (`ob_engine_program`, `ob_engine_source`) and the runtime support check, and on any identifier missing from this table or from
 [SIMULINK_API.md](SIMULINK_API.md#error-identifiers).
 
 | Identifier | Raised when |
@@ -557,7 +663,10 @@ runs (`ob_octave_codegen`) and the runtime support check, and on any identifier 
 | `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
 | `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
-| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'` or `'octave'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.2.0) |
+| `octave_blocks:accelerate_engine_program` | the precompiled engine (`accelerate = 'engine'`) is given a program that fails its validation (an internal error; the program is not run) |
+| `octave_blocks:accelerate_engine_compiler` | (warning) the C compiler could not be identified, so the engine is built for this session only |
+| `octave_blocks:accelerate` | a compiled accelerator or engine MEX file is called directly with the wrong arguments (no program, or a time vector that is empty, not real double or not dense) |
+| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.2.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 
