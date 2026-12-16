@@ -26,6 +26,10 @@ if ($env:OB_SKIP_ACCELERATOR) {
 # run here: with OB_REQUIRE_IDA set, a missing IDA fails the stage instead of
 # skipping it. Only the stage processes get the variable.
 $requireIda = '1'
+# OB_REFERENCE_DIR is an opt-in override of tests/reference (see
+# tests/ob_test_reference.m); release gates run with it unset. The stage
+# processes inherit it, so the manifest records it (null when unset).
+$referenceDirectory = if ($env:OB_REFERENCE_DIR) { [string]$env:OB_REFERENCE_DIR } else { $null }
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
@@ -34,7 +38,7 @@ $definitions = @(
     @{Name='events'; Code='test_ob_zero_crossings(); test_ob_continuous_controls();'},
     @{Name='systems'; Code='test_ob_linear_systems(); test_ob_analysis(); test_ob_matlab_numeric(); test_ob_multioutput(); test_ob_algebraic(); test_ob_delay_integrator(); test_ob_delay_matlab();'},
     @{Name='performance'; Code='test_ob_performance_graph(); test_ob_performance_metadata(); test_ob_performance_events(); test_ob_runtime_fast_paths();'},
-    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers();'},
+    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers(); test_ob_reference_tools();'},
     @{Name='embedded'; Code='test_ob_execution_order_bist(); test_ob_edges_bist(); test_ob_zc_snapshot_bist(); test_ob_block_parameters_bist(); test_ob_transport_delay_bist(); test_ob_ode_settings_bist(); test_ob_dormand_prince_bist();'},
     @{Name='api'; Code='test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_library_insert();'},
     @{Name='release-contract'; Code='test_ob_model_format(); test_ob_api_contract(); test_ob_model_fixtures(); test_ob_help_text();'},
@@ -96,7 +100,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not read the working tree status.' }
 $version = & $cli --version | Select-Object -First 1
 $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
-$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; OB_REQUIRE_IDA=$requireIda; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; ReferenceDirectory=$referenceDirectory; OB_REQUIRE_IDA=$requireIda; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
 function Save-Manifest {
     # Write a temporary file and move it into place, retrying while a reader

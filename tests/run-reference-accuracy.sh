@@ -1,0 +1,78 @@
+#!/bin/bash
+# Run every Octave stage that compares Octave Blocks with the Simulink/MATLAB
+# references, either against the recorded references (tests/reference) or
+# against a folder of freshly produced ones (REFDIR, written by
+# tests/reference/run_reference_producers.m in live MATLAB).
+# Usage: tests/run-reference-accuracy.sh REPO OUTDIR [REFDIR]
+# With REFDIR, OUTDIR/references is an overlay: a copy of tests/reference/*.json
+# with REFDIR/*.json copied over it (run-manifest.json excluded); overlay.txt
+# names the files that are fresh and the ones that fell back to the recorded
+# copy, and OB_REFERENCE_DIR points the suites at the overlay
+# (tests/ob_test_reference.m). Without REFDIR, OB_REFERENCE_DIR is unset.
+# The stages run through tests/run-tests-linux.sh into OUTDIR/gate (logs,
+# summary.txt, environment.txt). The script exits with the runner's status.
+# Used by .github/workflows/simulink-accuracy.yml (jobs octave-recorded and
+# octave-fresh); it is also the local entry point (any Linux with octave-cli
+# 11.3, mkoctfile, gcc and git on PATH). Needs bash only; no Windows paths.
+set -u
+if [ $# -lt 2 ] || [ $# -gt 3 ]; then
+  echo "usage: $0 REPO OUTDIR [REFDIR]" >&2
+  exit 2
+fi
+R="$(cd "$1" && pwd)" || exit 2
+OUT="$2"
+REF="${3:-}"
+# The single list of stages that read reference JSON (doc/REFERENCE_EVIDENCE.md).
+STAGES="systems api builders reference-conditional reference-extended reference-benchmarks events c-combined c-codegen c-event"
+
+mkdir -p "$OUT" || exit 2
+OUT="$(cd "$OUT" && pwd)"
+# A checkout owned by another user (a container running as root) needs this
+# for the git calls of the runner.
+if [ "$(id -u)" = 0 ]; then
+  git config --global --add safe.directory "$R"
+fi
+# The ode15s checks must run, not skip (as in a release gate).
+export OB_REQUIRE_IDA=1
+
+if [ -n "$REF" ]; then
+  REF="$(cd "$REF" && pwd)" || { echo "REFDIR not found: $3" >&2; exit 2; }
+  O="$OUT/references"
+  rm -rf "$O"
+  mkdir -p "$O"
+  cp "$R"/tests/reference/*.json "$O"/ || exit 2
+  {
+    echo "OB_REFERENCE_DIR $O"
+    echo "fresh references from $REF over the recorded $R/tests/reference"
+    for f in "$R"/tests/reference/*.json; do
+      n=$(basename "$f")
+      if [ -f "$REF/$n" ]; then echo "fresh $n"; else echo "recorded $n"; fi
+    done
+    for f in "$REF"/*.json; do
+      [ -e "$f" ] || continue
+      n=$(basename "$f")
+      [ "$n" = run-manifest.json ] && continue
+      [ -f "$R/tests/reference/$n" ] || echo "fresh-only $n"
+    done
+  } > "$OUT/overlay.txt"
+  for f in "$REF"/*.json; do
+    [ -e "$f" ] || continue
+    [ "$(basename "$f")" = run-manifest.json ] && continue
+    cp "$f" "$O"/ || exit 2
+  done
+  export OB_REFERENCE_DIR="$O"
+  echo "Comparing against fresh references (overlay $O):"
+  grep -c '^fresh ' "$OUT/overlay.txt" | sed 's/^/  fresh files: /'
+  grep -c '^recorded ' "$OUT/overlay.txt" | sed 's/^/  recorded fallbacks: /'
+else
+  unset OB_REFERENCE_DIR
+  echo "Comparing against the recorded references in $R/tests/reference"
+fi
+
+JOBS=$(nproc 2>/dev/null || echo 4)
+# shellcheck disable=SC2086  # STAGES is split into stage names on purpose
+bash "$R/tests/run-tests-linux.sh" "$R" "$OUT/gate" "$JOBS" $STAGES
+status=$?
+echo "run-reference-accuracy: stages $STAGES"
+echo "run-reference-accuracy: exit $status (OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset})"
+exit $status

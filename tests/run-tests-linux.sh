@@ -8,6 +8,8 @@
 # Refuses to run with OB_SKIP_ACCELERATOR set. Set OB_REQUIRE_IDA=1 for a release
 # gate, so the ode15s checks fail instead of skipping where SUNDIALS IDA is missing
 # (a Linux Octave without IDA fails the stages with ode15s cases anyway).
+# OB_REFERENCE_DIR (unset for a release gate) points the reference suites at another
+# reference folder (tests/run-reference-accuracy.sh); environment.txt records it.
 set -u
 R="$(cd "$1" && pwd)"; G="$2"; J="${3:-6}"; shift 3 2>/dev/null || shift $#
 ONLY=" $* "
@@ -27,6 +29,7 @@ CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
   octave-cli --version | head -1; gcc --version | head -1
   head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
   echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
+  echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"
   echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
 
 cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)
