@@ -296,7 +296,12 @@ applies the variable-step tolerance to it.
 
 **Status: recorded.** The committed
 [simulink-edge-cases-reference.json](../tests/reference/simulink-edge-cases-reference.json)
-was regenerated on Windows with MATLAB R2026b Update 1 on 2026-12-16. Compared with GitHub Actions run 49829098467, only five cases changed execution outcome or output values. The matrix Inport now declares its dimensions. Four rounding cases use Rounding Function in Simulink and retain the original Fcn parser results in extra.fcn_probe.
+comes from GitHub Actions run 49841911870 on Linux with MATLAB R2026b
+Update 1 on 2026-12-16. An independent Windows recording matched every
+case result, rejection identifier and library default. Only the timing
+fields and one nested diagnostic differed. The Multiport Switch diagnostic
+printed -nan(ind) on Windows and -nan on Linux. CI uses the Linux file
+unchanged for strict drift comparisons. Compared with GitHub Actions run 49829098467, only five cases changed execution outcome or output values. The matrix Inport now declares its dimensions. Four rounding cases use Rounding Function in Simulink and retain the original Fcn parser results in extra.fcn_probe.
 
 The suite
 [test_ob_simulink_edge_cases.m](../tests/test_ob_simulink_edge_cases.m)
