@@ -46,6 +46,13 @@ function test_ob_engine (mode = 'direct')
     if (any (strcmpi (entries, strrep (cache, '\', '/')))), rmpath (cache); endif
     clear ob_accelerate;
     clear -f ob_accel_* ob_engine_*;
+    % The engine names bound (autoload) to files in the cache.
+    bound = autoload ();
+    for k = 1:numel (bound)
+      if (strncmpi (strrep (bound(k).file, '\', '/'), strrep (cache, '\', '/'), numel (cache)))
+        autoload (bound(k).function, bound(k).file, 'remove');
+      endif
+    endfor
     if (exist (cache, 'dir'))
       confirm = confirm_recursive_rmdir (false);
       [unused, unused_message] = rmdir (cache, 's');
@@ -110,8 +117,10 @@ function check_options ()
   [unused, info] = ob_accelerate (ob_oscillator (), 0:0.1:1);
   assert (isequal (fieldnames (info)', legacy));
   % Saved settings: the file keeps 'engine'; the command API loads it as
-  % Accelerator mode.
+  % Accelerator mode, and save_system writes Accelerator mode back
+  % (accelerate 'auto', the per-model accelerator).
   file = [tempname() '.mat'];
+  saved = [tempname() '.mat'];
   unwind_protect
     ob_save_model (file, ob_oscillator (), [0 1 0.1], struct ('accelerate', 'engine'));
     [unused, unused_config, options] = ob_load_model (file);
@@ -121,26 +130,56 @@ function check_options ()
     ob_simulink ('bdclose', 'all');
     name = load_system (file);
     assert (strcmp (get_param (name, 'SimulationMode'), 'accelerator'));
+    save_system (name, saved);
+    [unused, unused_config, options] = ob_load_model (saved);
+    assert (strcmp (options.accelerate, 'auto'), 'save_system wrote accelerate %s', disp (options.accelerate));
+    ob_simulink ('bdclose', 'all');
+    name = load_system (saved);
+    assert (strcmp (get_param (name, 'SimulationMode'), 'accelerator'));
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
     if (exist (file, 'file')), unlink (file); endif
+    if (exist (saved, 'file')), unlink (saved); endif
   end_unwind_protect
   printf ('Engine options and plumbing: ok\n');
 endfunction
 
 function check_refusals (cache)
   % In the fresh cache, before any engine exists: refusals never build it.
+  % Each hand-built refusal raises exactly the documented message.
   B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  exact = struct ( ...
+    'refuse_typed', ['conditional subsystems, multiple-output Functions, zero_crossings = true ' ...
+                     'and continuous controls need the typed exporter, which the engine does not ' ...
+                     'cover yet'], ...
+    'refuse_ode15s', 'solver ode15s is not supported (rk4 and ode45 only)', ...
+    'refuse_user_function', ['Function ''ob_demo_function'' (block 2) has no C mapping; user ' ...
+                             'Functions are not supported yet'], ...
+    'refuse_unit_delay', 'block 5 type Unit Delay is not supported yet', ...
+    'refuse_external_input', 'block 1 type External Input is not supported yet', ...
+    'refuse_libm_constant', ['Function ''sin'' (block 5) would call the C library on a value that ' ...
+                             'is constant at compile time, or constant on some paths, in the ' ...
+                             'per-model C (from block 4); GCC may evaluate that call itself, so ' ...
+                             'the engine could differ from accelerate=true in the last bit ' ...
+                             '(constant-libm rule)']);
+  seen = {};
   for c = ob_engine_cases ('core')
     if (! any (strcmp (c.expect, {'R1', 'R2', 'R3', 'R4', 'R9'}))), continue; endif
-    check_refusal (c);
+    message = check_refusal (c);
+    assert (isfield (exact, c.name), 'no exact message recorded for %s', c.name);
+    assert (strcmp (message, [refusal_prefix() exact.(c.name)]), '%s: %s', c.name, message);
+    seen{end+1} = c.name;
   endfor
+  assert (isempty (setdiff (fieldnames (exact), seen)), 'a recorded refusal case did not run');
   % R10: a Product of a 2^14 column and a 2^14 row has 2^28 values.
   big.blocks = [B('Constant', ones (16384, 1), 'col') B('Constant', ones (1, 16384), 'row') ...
                 B('Product', [], 'outer') B('Scope', [], 's')];
   big.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
-  check_refusal (struct ('name', 'refuse_values', 'model', big, 't', [0 1], ...
-                         'options', struct (), 'expect', 'R10'));
+  message = check_refusal (struct ('name', 'refuse_values', 'model', big, 't', [0 1], ...
+                                   'options', struct (), 'expect', 'R10'));
+  assert (! isempty (regexp (message, ['^' regexptranslate('escape', refusal_prefix()) ...
+                                       'the model has \d+ signal values, more than the ' ...
+                                       'engine''s limit of 134217728$'], 'once')), message);
   % Defensive refusals, through the builder with a doctored compiled model.
   model = ob_oscillator ();
   [flat, signal_map, paths] = ob_compile_model (model);
@@ -148,13 +187,13 @@ function check_refusals (cache)
   options = ob_solver_options ();
   doctored = flat; doctored.inputs = {struct('shape', [1 1])};
   expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
-                'octave_blocks:accelerate_unsupported', reason_text ('R5'));
+                'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R5')]}, true);
   doctored = flat; doctored.sample_times(1, 1) = 0.5;
   expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
-                'octave_blocks:accelerate_unsupported', reason_text ('R6'));
+                'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R6')]}, true);
   doctored = flat; doctored.major_holds = 1;
   expect_error (@() ob_engine_program (model, compiled_of (doctored, signal_map, paths), plan, options), ...
-                'octave_blocks:accelerate_unsupported', reason_text ('R7'));
+                'octave_blocks:accelerate_unsupported', {[refusal_prefix() reason_text('R7')]}, true);
   files = dir (fullfile (cache, 'ob_engine_*'));
   assert (isempty (files), 'a refused model built or recorded the engine: %s', strjoin ({files.name}, ', '));
   printf ('Engine refusals: ok (no engine built)\n');
@@ -164,10 +203,14 @@ function compiled = compiled_of (flat, signal_map, paths)
   compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths});
 endfunction
 
-function check_refusal (c)
+function message = check_refusal (c)
   options = c.options; options.accelerate = 'engine';
-  expect_error (@() ob_accelerate (c.model, c.t, options), 'octave_blocks:accelerate_unsupported', ...
-                {'ob_accelerate: model is outside the accelerate=''engine'' subset: ', reason_text(c.expect)});
+  message = expect_error (@() ob_accelerate (c.model, c.t, options), 'octave_blocks:accelerate_unsupported', ...
+                          {refusal_prefix(), reason_text(c.expect)});
+endfunction
+
+function text = refusal_prefix ()
+  text = 'ob_accelerate: model is outside the accelerate=''engine'' subset: ';
 endfunction
 
 function text = reason_text (reason)
@@ -204,6 +247,10 @@ function engine = check_cache (cache, mode, root)
   assert (numel (sources) == 1 && strcmp (sources(1).name, [engine '.c']));
   assert (numel (records) == 1, 'expected one compiler record');
   assert (! isempty (strfind (info.engine_compiler, '|')), info.engine_compiler);
+  entries = strrep (strsplit (path (), pathsep ()), '\', '/');
+  assert (! any (strcmpi (entries, strrep (cache, '\', '/'))), 'the engine run added the cache to the path');
+  assert (strcmpi (strrep (which (engine), '\', '/'), strrep (fullfile (cache, [engine '.' mexext()]), '\', '/')), ...
+          'the engine name resolves to %s', which (engine));
   record = fullfile (cache, records(1).name);
   stamp = stat (record).mtime;
   % (b) another model: no new build.
@@ -216,22 +263,36 @@ function engine = check_cache (cache, mode, root)
   assert (info.cache_hit && ! info.reused_export && strcmp (info.mex, engine));
   [unused, info] = ob_accelerate (ob_example (), 0:0.1:1, struct ('accelerate', 'engine'));
   assert (info.reused_export && info.program_time == 0);
-  % (d) a new Octave process reuses the engine and the compiler record.
+  % (d) a new Octave process reuses the engine and the compiler record, and
+  % binds the engine without adding the cache folder to the path (addpath
+  % rescans the whole path, about 0.15 s).  lookup is the first call's
+  % (functions not yet parsed), relookup the least of three later lookups
+  % with the session memo cleared.
   program = fullfile (__octave_config_info__ ('bindir'), ['octave-cli' __octave_config_info__('EXEEXT')]);
-  script = sprintf (['cd (''%s''); ob_setup (''tests''); ' ...
-                     '[r, i] = ob_accelerate (ob_oscillator (), 0:0.1:1, struct (''accelerate'', ''engine'')); ' ...
-                     'printf (''ENGINE %%d %%s %%.6f\\n'', i.cache_hit, i.mex, i.compile_time);'], ...
-                    strrep (root, '''', ''''''));
+  script = sprintf (['cd (''%s''); ob_setup (''tests''); m = ob_oscillator (); ' ...
+                     'o = struct (''accelerate'', ''engine''); ' ...
+                     '[r, i] = ob_accelerate (m, 0:0.1:1, o); a = Inf; ' ...
+                     'for k = 1:3, clear ob_accelerate; [r, j] = ob_accelerate (m, 0:0.1:1, o); ' ...
+                     'a = min (a, j.compile_time); end; ' ...
+                     'p = strrep (strsplit (path (), pathsep ()), ''\\'', ''/''); ' ...
+                     'c = strrep (getenv (''OB_ACCELERATOR_CACHE''), ''\\'', ''/''); ' ...
+                     'printf (''ENGINE %%d %%s %%.6f %%.6f %%d\\n'', i.cache_hit, i.mex, i.compile_time, a, ' ...
+                     'any (strcmpi (p, c)));'], strrep (root, '''', ''''''));
   [status, output] = system (sprintf ('"%s" --quiet --no-window-system --eval "%s"', program, script));
-  found = regexp (output, 'ENGINE (\d) (\S+) (\S+)', 'tokens', 'once');
+  found = regexp (output, 'ENGINE (\d) (\S+) (\S+) (\S+) (\d)', 'tokens', 'once');
   assert (status == 0 && ! isempty (found), 'the second session failed: %s', output);
   assert (strcmp (found{1}, '1') && strcmp (found{2}, engine), 'second session: %s', output);
   assert (stat (record).mtime == stamp, 'the second session probed the compiler again');
+  assert (strcmp (found{5}, '0'), 'the second session added the cache folder to the path');
   lookup = str2double (found{3});
+  relookup = str2double (found{4});
   % A rebuild or a new compiler probe is caught above (cache_hit, record
-  % time stamp); this loose bound (lookup, path addition) only catches gross regressions.
-  assert (lookup < 2, 'engine lookup took %.3f s in a new session', lookup);
-  printf ('Engine cache: second session reused %s (lookup %.4f s)\n', engine, lookup);
+  % time stamp); the first lookup also parses the functions it calls, so
+  % its bound is loose.
+  assert (lookup < 0.5, 'engine lookup took %.3f s in a new session', lookup);
+  assert (relookup < 0.05, 'engine lookup took %.3f s with the functions parsed', relookup);
+  printf ('Engine cache: second session reused %s (lookup %.4f s, then %.4f s)\n', engine, ...
+          lookup, relookup);
   % (e) an edited record: a stale stamp is probed again; another compiler
   % version names another engine.
   lines = regexp (fileread (record), '\r?\n', 'split');
@@ -464,22 +525,49 @@ function check_validator (engine, mutations)
   p = good; p.ops = [p.ops p.ops(:, 1)]; invalid (engine, p, t, bad, 'written twice');
   p = good; p.ops = p.ops(:, end:-1:1); invalid (engine, p, t, bad, 'read before write');
   p = good; p.ops = p.ops(:, 1:end-1); invalid (engine, p, t, bad, 'never computed');
-  % Op-specific checks on the records of this program.
-  for k = 1:columns (good.ops)
-    op = good.ops(1, k);
-    p = good;
-    switch (op)
-      case 6, p.ops(7, k) += 1;                   % ac != br (or the count)
-      case 7, p.ops(5, k) = p.ops(3, k) + 1;      % rows not dividing n
-      case 8, p.ops(4, k) = 20;                   % unary id
-      case 9, p.ops(5, k) = numel (p.pool) - 1;   % limits past the pool
-      case 10, p.ops(5, k) = numel (p.pool);
-      case 11, p.ops(6, k) = 2;                   % control mode
-      case 12, p.ops(6, k) = p.header(3);         % beyond the values
-      otherwise, continue;
-    endswitch
-    invalid (engine, p, t, bad, sprintf ('op %d record %d', op, k));
+  % Programs of other corpus cases (every opcode between them).
+  programs = {good};
+  for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45'}
+    c = cases(strcmp ({cases.name}, name{1}));
+    [flat, signal_map, paths] = ob_compile_model (c.model);
+    programs{end+1} = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ...
+                                         ob_solver_options (c.options));
+    [unused, unused_ticks, status] = feval (engine, programs{end}, c.t);
+    assert (status == 0, '%s: status %d', name{1}, status);
   endfor
+  % Op-specific corruptions of every record: {row, value} pairs (rows are
+  % the record fields, 1-based: opcode, dst, count, ...).
+  checked = [];
+  for q = 1:numel (programs)
+    g = programs{q};
+    for k = 1:columns (g.ops)
+      op = g.ops(1, k);
+      switch (op)
+        case 6                                    % MUL: ac != br (or the count)
+          edits = {{7, g.ops(7, k) + 1}};
+        case 7                                    % BINARY
+          edits = {{5, g.ops(3, k) + 1}, {7, 7}, {9, 7}, {7, -1}, {4, 0}, {4, 10}, {2, g.ops(6, k)}};
+        case 8                                    % UNARY: ids, dst onto its source
+          edits = {{4, 20}, {4, 0}, {2, g.ops(5, k)}};
+        case {9, 10}                              % limits past the pool
+          edits = {{5, numel(g.pool) - 1}, {5, numel(g.pool)}};
+        case 11                                   % SWITCH control mode
+          edits = {{6, 2}, {6, -1}};
+        case 12                                   % REDUCE beyond the values, kind
+          edits = {{6, g.header(3)}, {4, 0}, {4, 4}};
+        otherwise
+          continue;
+      endswitch
+      checked = union (checked, op);
+      for e = edits
+        p = g; p.ops(e{1}{1}, k) = e{1}{2};
+        invalid (engine, p, t, bad, sprintf ('program %d op %d record %d row %d = %d', ...
+                                             q, op, k, e{1}{1}, e{1}{2}));
+      endfor
+    endfor
+  endfor
+  assert (isequal (checked(:)', 6:12), 'op-specific corruptions missed opcodes %s', ...
+          mat2str (setdiff (6:12, checked)));
   p = good; p.pool = p.pool(1:end-1); invalid (engine, p, t, bad, 'pool too short');
   p = good; p.init(:, end+1) = p.init(:, 1); invalid (engine, p, t, bad, 'init overlap');
   p = good; p.cont = p.cont(:, 1:end-1); invalid (engine, p, t, bad, 'cont coverage');
@@ -495,13 +583,6 @@ function check_validator (engine, mutations)
   endfor
   invalid (engine, good, [], 'octave_blocks:accelerate', 'no times', true);
   % Random mutations of int32 entries in valid corpus programs.
-  programs = {good};
-  for name = {'functions_rk4', 'broadcast_rk4', 'arrays_rk4', 'stepped_ode45'}
-    c = cases(strcmp ({cases.name}, name{1}));
-    [flat, signal_map, paths] = ob_compile_model (c.model);
-    programs{end+1} = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, ...
-                                         ob_solver_options (c.options));
-  endfor
   state = rand ('state');
   rand ('state', 7);
   accepted = 0;
@@ -651,13 +732,21 @@ function report_timing ()
   endfor
 endfunction
 
-function expect_error (callback, identifier, text)
+function message = expect_error (callback, identifier, text, whole = false)
+  % The error's identifier, and its message: containing every piece of
+  % text (starting with the first when there are several), or equal to the
+  % one piece when whole is true.
   try
     callback ();
   catch err
+    message = err.message;
     assert (strcmp (err.identifier, identifier), 'expected %s, got %s: %s', identifier, ...
             err.identifier, err.message);
     if (ischar (text)), text = {text}; endif
+    if (whole)
+      assert (strcmp (err.message, text{1}), 'message "%s" is not "%s"', err.message, text{1});
+      return;
+    endif
     for k = 1:numel (text)
       assert (! isempty (strfind (err.message, text{k})), 'message "%s" lacks "%s"', err.message, text{k});
     endfor

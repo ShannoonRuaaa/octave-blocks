@@ -45,14 +45,16 @@ against `accelerate = true` on the case corpus of `ob_engine_cases`
 (core cases, benchmark models, examples, every saved fixture, the
 constant-libm probes and seeded random models): every accepted case must be
 bit-identical, every refused case must give the recorded reason, and both
-modes must fail alike where they fail. It also checks the engine cache and
-compiler record (including a second Octave process), the program
-validator, op coverage, and the digests of the emitter sections the engine
-ports (`check_drift`: when one changes, re-port it and record the new
-digest). A fixture added under `fixtures/models/` needs a verdict in
-`ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the number of
-random models and `OB_ENGINE_VALIDATOR_COUNT` (default 2000) the number of
-random program mutations.
+modes must fail alike where they fail. Hand-built refusals must give
+their exact message. It also checks the engine cache and compiler record
+(including a second Octave process, whose path must stay unchanged and
+whose engine lookup must take under 0.05 s once its functions are parsed),
+the program validator, op coverage, and the digests of the emitter
+sections the engine ports (`check_drift`: when one changes, re-port it and
+record the new digest). A fixture added under `fixtures/models/` needs a
+verdict in `ob_engine_cases`. `OB_ENGINE_FUZZ_COUNT` (default 25) sets the
+number of random models and `OB_ENGINE_VALIDATOR_COUNT` (default 2000) the
+number of random program mutations.
 
 Set the environment variable `OB_SKIP_ACCELERATOR` to any non-empty value to
 skip the accelerated comparisons in `test_ob_routing_builders`,

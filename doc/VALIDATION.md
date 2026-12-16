@@ -34,6 +34,19 @@ engine cache was reused by a second Octave process without a new compiler
 probe. Laptop timings are not conclusions. Not yet run: Linux, the
 installed-package archive and macOS.
 
+Second run, same day and machine, after the engine was bound with
+`autoload` instead of `addpath` (which rescanned the whole path, about
+0.15 s of a new session's first engine call) and the suite gained exact
+refusal messages, the `save_system` round trip and more validator
+corruptions (BINARY input modes and function ids, UNARY id 0, a
+destination on its own source, REDUCE kinds, SWITCH control -1, on five
+corpus programs): both runs passed again with the same counts (115
+identical, 88 refused, 8 alike; 15 probes identical). In a second Octave
+process the engine lookup took 0.079-0.088 s on the first call (parsing
+included; 0.27-0.35 s with `addpath`) and 0.019-0.026 s once parsed, and
+the path was left unchanged. `test_ob_error_identifiers`,
+`test_ob_help_text`, `test_ob_docs` and `test_ob_package_layout` passed.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development
