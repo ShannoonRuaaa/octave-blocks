@@ -233,7 +233,8 @@ need no extra review round. The
 commands you ran, what you could not run, and where the expected values
 come from.
 
-The release preparation workflow runs on every pull request to `main`:
+The release preparation workflow runs on every push to any branch and on
+every pull request to `main`:
 
 - notes on what the change needs beyond CI (`NEWS`, editor, C export,
   recorded references, fixtures) and a whitespace check of the changed
@@ -244,10 +245,12 @@ The release preparation workflow runs on every pull request to `main`:
 - the launcher quoting checks on Windows.
 
 A first-time contributor's run may wait for the maintainer's approval. CI
-does not replace the full local platform gates, and no required status
-check is configured.
+does not replace the full local platform gates.
 
-`main` requires pull requests and resolved discussions, and disallows
+`main` requires the `linux-smoke` and `windows-launcher` checks to pass
+before a pull request can merge.
+
+It also requires pull requests and resolved discussions, and disallows
 force pushes and deletion. Reply in the review threads and push follow-up
 commits to your branch; rebasing your own branch is fine. This is a
 one-person project. The maintainer aims to respond within two weeks, and a
