@@ -81,8 +81,8 @@ the pull request.
 | Saving and loading models | `release-contract` | nothing else |
 | Runtime, solvers, scheduling (`ob_run`, `inst/private/ob_runtime_*`) | `engine`, `systems`, `performance`, `embedded` | `conditional` and `events` for subsystems or events |
 | Conditional and resettable subsystems | `conditional`, `reference-conditional` | the `c-*` stages |
-| Zero crossings, continuous controls | `events`, `reference-extended` | `c-event`, `c-edges`, `c-hierarchy` |
-| Command API (`ob_simulink`, `inst/simulink/`) | `api`, `release-contract` | nothing else |
+| Zero crossings, continuous controls | `events`, `reference-extended` | `c-event`, `c-edges`, `c-hierarchy`, `reference-edge` |
+| Command API (`ob_simulink`, `inst/simulink/`) | `api`, `release-contract` | `reference-edge` |
 | Library builders (for example `ob_backlash`) | `builders`, `api` | the `c-*` stages |
 | C export (`ob_codegen`, `inst/private/ob_c_*`, `ob_emit_*`) | `audit` | every `c-*` stage and `accelerator` |
 | Accelerator (`ob_accelerate`, `inst/private/ob_accelerate_*`) | `accelerator` | `reference-benchmarks` |
@@ -94,8 +94,9 @@ stages. Run them in one of these ways:
 
 - **Linux or WSL** with `octave-cli`, `mkoctfile`, `gcc` and `git`. The
   output folder is deleted and recreated. Without stage names after the job
-  count, the script runs all 21 non-editor stages; the slowest took about
-  two minutes in the 1.0.0 Linux record.
+  count, the script runs all 22 non-editor stages (21 in the 1.0.0 and
+  1.1.0 records, before `reference-edge`); the slowest took about two
+  minutes in the 1.0.0 Linux record.
 
   ```sh
   tests/run-tests-linux.sh "$PWD" "$PWD/tests/.artifacts/linux-gate" 4 c-codegen package

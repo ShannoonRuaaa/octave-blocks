@@ -62,20 +62,25 @@ uses these files:
 - `reference/ob_edge_case_models.m` builds the edge-case models with the
   same calls in MATLAB and Octave; `ob_edge_case_models ('run', id)`
   runs one. `reference/reference_ob_simulink_edge_cases.m` records them
-  in Simulink. No suite reads that file until it is recorded.
+  in Simulink. `test_ob_simulink_edge_cases.m` (stage `reference-edge`)
+  checks every case against its expectation and, when
+  `simulink-edge-cases-reference.json` is readable, against Simulink:
+  provisionally while the file is not recorded, strictly once it is
+  (`test_ob_simulink_edge_cases (file, strict)` overrides both).
 - `ob_reference_drift.m` compares those files with `reference/` and writes
   `drift.md` and `drift.json`.
 - `run-reference-accuracy.sh REPO OUTDIR [REFDIR]` runs the stages that read
   reference JSON, through `run-tests-linux.sh`, against the recorded files
   or against an overlay of fresh ones (`OUTDIR/overlay.txt`). It sets
-  `OB_ACCURACY_LOG` to `OUTDIR/accuracy`, emptied first.
+  `OB_ACCURACY_LOG` to `OUTDIR/accuracy`, emptied first, and fails when a
+  stage leaves no result line in `OUTDIR/gate/summary.txt`.
 - `ob_test_accuracy.m` is the per-case accuracy log. Set `OB_ACCURACY_LOG`
   to a folder, and every reference suite (`test_ob_simulink_conditional`,
   `test_ob_continuous_controls`, `test_ob_simulink_extended`,
   `test_ob_simulink_delay_integrator`, `test_ob_simulink_api_reference`,
   `test_ob_nonlinear_builders`, `test_ob_routing_builders`,
-  `test_ob_analysis`, `test_ob_simulink_benchmarks`, `test_ob_delay_matlab`
-  and `test_ob_matlab_numeric`) appends one line per compared case to
+  `test_ob_analysis`, `test_ob_simulink_benchmarks`, `test_ob_delay_matlab`,
+  `test_ob_matlab_numeric` and `test_ob_simulink_edge_cases`) appends one line per compared case to
   `<folder>/<suite>-<pid>.tsv`. The columns, separated by tabs, are suite,
   id, kind, err, tol and note. The kind is `match` (an asserted agreement,
   with the measured error and the asserted tolerance), `documented`,

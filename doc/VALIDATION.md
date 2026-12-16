@@ -44,6 +44,14 @@ tolerance policy, and new cases follow it:
 | Default-settings cases | 1e-3 relative |
 | Timings | Never gated |
 
+The MATLAB Function cases of `simulink-multioutput-reference.json` compile
+C. Whether the license that `matlab-actions/run-command` gives a public
+repository allows that has not been observed yet. The producer job lists
+those cases with their `ok` flag and error. If they fail there, the drift
+reports their flipped `ok` flags as DRIFT; that is a limit of the CI
+license, not a change in Simulink, until a run shows otherwise. No drift
+tolerance or allowance covers it without such a run.
+
 **Not a required check yet.** It depends on MathWorks' hosted installer and
 licensing service and a download of several gigabytes, so an outage outside
 the project would block merges. The tolerances between the Windows-recorded
@@ -73,7 +81,10 @@ the workflow; the stages and `reference-drift` do.
   measure the suite asserts. Most suites assert the largest absolute
   difference. `test_ob_nonlinear_builders` and `test_ob_matlab_numeric`
   assert a difference scaled by max(1, |value|).
-  `test_ob_simulink_delay_integrator` counts a case as agreeing at 2e-7.
+  `test_ob_simulink_delay_integrator` logs a case as `match` with the
+  tolerance its own assertion uses (2e-7, 5e-8, 1e-9 or 1e-12) and every
+  other case as `documented`. The stage result is the stage's, labelled
+  with its name; a stage runs several suites.
 - **Kinds.**
   - `match`: an asserted agreement. A ratio above 1 is a failing case,
     which is also listed under "Over tolerance".
@@ -88,10 +99,16 @@ the workflow; the stages and `reference-drift` do.
   - `info`: a number that is reported and not asserted.
 - **Accuracy moved.** This flags a case whose error/tolerance ratio
   against the fresh references is more than 10 times its ratio against
-  the recorded ones, and at least 1 % of its tolerance. It also flags a
-  case logged in only one of the runs, a case whose kind changed, and a
-  stage that passes against the recorded files but fails against the
-  fresh ones. A moved case can still pass, but it shows that Simulink's
+  the recorded ones, and at least 1 % of its tolerance, and a documented
+  difference whose gap grows or shrinks more than 10 times or becomes 0.
+  It also flags a case logged in only one of the runs, a case whose kind
+  changed, and a stage that passes against the recorded files but fails
+  against the fresh ones. A suite that logged fewer than half of its
+  recorded cases in the fresh run is flagged once, "aborted?", instead of
+  once per missing case: it probably stopped at a failed assertion, which
+  its stage log shows. Cases that the recorded run logged as pending
+  without a measurement (their reference was not recorded) and the fresh
+  run compared are counted as "first compared" in the suite row. A moved case can still pass, but it shows that Simulink's
   answer has changed: a new release or another platform, or a producer
   that is not reproducible. Read it with the drift table, which names
   the changed reference values.
@@ -173,6 +190,36 @@ Local checks of the accuracy log and report on 2026-12-16 (Octave 11.3.0):
   1061 had bit-identical errors on Windows and Linux. The other 8 differed
   by at most 2.1e-3 of their tolerance (`cosh` in `test_ob_matlab_numeric`,
   a last-bit libm difference).
+
+Edge-case suite. `test_ob_simulink_edge_cases` (stage `reference-edge`)
+holds one expectation per case of `ob_edge_case_models` and always checks
+Octave Blocks against it: analytic values (exact, with NaN, Inf and the
+sign of zero, unless a tolerance is given), pinned Octave Blocks values
+where no closed form exists (complex outputs, saturated integers, the
+default-settings grid), output classes, warnings and their identifiers,
+and the rejections with their messages. These rows are logged under
+`test_ob_simulink_edge_cases:analytic`. When
+`simulink-edge-cases-reference.json` is readable it also compares each
+case with Simulink by its class: `N` (agree within a tolerance), `E` (both
+reject), `default` (default solver settings, compared on Simulink's time
+grid at 1e-3 relative) or `pending` (logged, not asserted, until the
+recorded file classifies it). The comparison is provisional (printed,
+not failing) while the file is not recorded in `tests/reference`, as in
+the `octave-fresh` overlay, and strict once it is. A table entry without
+an expectation, or a reference whose case list differs from the table,
+fails the suite.
+
+On 2026-12-16, in WSL (Octave 11.3.0), the suite passed without a Simulink
+file in 30 s (175 cases: 135 ran, 36 rejected as expected, 4 Simulink
+only). Against a synthetic reference written by Octave Blocks itself (not
+Simulink: it exercises the comparison code only) it passed provisional and
+strict; with three values of that file changed (a Switch output, the sign
+of a zero and a rejection turned into a run) strict mode failed on exactly
+those cases and provisional mode listed them. Injected faults in the
+Switch criterion and in the Saturation and Dead Zone limits (1e-9) failed
+the suite, both in the scalar path and in the vector path
+(`ob_control_output`) alone; linear instead of cubic Hermite history
+interpolation in the Transport Delay failed `td_quadratic_offgrid`.
 
 Edge-case models on 2026-12-16 (Octave 11.3.0). The Simulink side is not
 recorded yet ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer-not-yet-recorded)),

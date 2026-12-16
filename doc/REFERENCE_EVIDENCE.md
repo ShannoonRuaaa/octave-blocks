@@ -151,30 +151,37 @@ and `producers`, default all). It is not a required check; see
 
 | Job | What it does |
 | --- | --- |
-| `simulink-producers` | Installs MATLAB R2026b Update 1 with Simulink only (`matlab-actions/setup-matlab`, `ubuntu-24.04`) and runs [run_reference_producers.m](../tests/reference/run_reference_producers.m) through `matlab-actions/run-command`, which licenses MATLAB for a public repository. Every producer writes its file into `live/`, from a scratch working folder that holds `slprj/` and compiled code. `live/run-manifest.json` records the MATLAB and Simulink versions, the computer, the selected C compiler, the commit and, per producer, the file, success, wall time and error message. The job fails when a producer throws. The folder is uploaded as the artifact `simulink-live-references`. |
-| `reference-drift` | Compares `live/` with `tests/reference/` using [ob_reference_drift.m](../tests/ob_reference_drift.m) and writes `drift.md` to the job summary (artifact `reference-drift`). |
+| `simulink-producers` | Installs MATLAB R2026b Update 1 with Simulink only (`matlab-actions/setup-matlab`, `ubuntu-24.04`) and runs [run_reference_producers.m](../tests/reference/run_reference_producers.m) through `matlab-actions/run-command`, which licenses MATLAB for a public repository. Every producer writes its file into `live/`, from a scratch working folder that holds `slprj/` and compiled code. `live/run-manifest.json` records the MATLAB and Simulink versions, the computer, the selected C compiler, whether a Simulink license is checked out, the commit, the selected files and, per producer, the file, success, wall time and error message. It is rewritten after every producer, with `complete` true only at the end. The job fails when a producer throws, and its summary names the producers that threw and lists the MATLAB Function cases of the multi-output file (they compile C, which the CI license may not allow). When the manifest is absent (MATLAB could not be installed or licensed) the summary says so with an error annotation and `reference-drift` and `octave-fresh` are skipped. The folder is uploaded as the artifact `simulink-live-references`. |
+| `reference-drift` | Compares `live/` with `tests/reference/` using [ob_reference_drift.m](../tests/ob_reference_drift.m) and writes `drift.md` to the job summary (artifact `reference-drift`). It also runs after a producer threw; that producer's file is then `FAILED`. |
 | `octave-recorded` | Runs [run-reference-accuracy.sh](../tests/run-reference-accuracy.sh) against the recorded references. It needs no MATLAB, so it runs even when MathWorks' service is down. |
-| `octave-fresh` | Runs the same stages against the fresh references: an overlay of `live/*.json` on a copy of `tests/reference/*.json`, selected through `OB_REFERENCE_DIR`; `overlay.txt` names the files that are fresh and the ones that fell back to the recorded copy. |
+| `octave-fresh` | Runs the same stages against the fresh references: an overlay of `live/*.json` on a copy of `tests/reference/*.json`, selected through `OB_REFERENCE_DIR`; `overlay.txt` names the files that are fresh and the ones that fell back to the recorded copy (a producer that threw leaves its file recorded). |
 | `accuracy-report` | Runs after the other jobs, even when they failed or were skipped. It combines the per-case accuracy logs of `octave-recorded` and `octave-fresh`, `drift.json` and both stage summaries into `accuracy.md` (written to the job summary) and `accuracy.json`, using [ob_accuracy_report.m](../tests/ob_accuracy_report.m). The artifact is `simulink-accuracy-report`. The job does not fail on what it reports. |
 
 The Octave jobs run the stages that read reference JSON: `systems`, `api`,
 `builders`, `reference-conditional`, `reference-extended`,
-`reference-benchmarks`, `events`, `c-combined`, `c-codegen` and `c-event`.
+`reference-benchmarks`, `reference-edge`, `events`, `c-combined`,
+`c-codegen` and `c-event`. A stage that leaves no result line (the runner
+stopped) fails the run.
 They use [run-tests-linux.sh](../tests/run-tests-linux.sh) in the Octave
 container of the release preparation checks, with `OB_REQUIRE_IDA=1`.
 `environment.txt` records `OB_REFERENCE_DIR`. A suite that passes against the
 recorded file and fails against the fresh one means Simulink's answer
-changed (new release, other platform) or a producer is not reproducible;
-the drift table shows which.
+changed (new release, other platform) or a producer is not reproducible.
+The drift table separates the two only partly: a file that drifted changed;
+a file within tolerance lists every changed value and the largest, which is
+how a change smaller than the drift tolerance and larger than the suite's
+tolerance shows. The suite's own log (the accuracy report) names the case.
 
 Drift statuses, per recorded file:
 
 | Status | Meaning | Fails the job |
 | --- | --- | --- |
 | identical | Every compared value is equal (NaN equal to NaN). | no |
-| within-tolerance | Numeric values differ, all within the tolerance below. | no |
+| within-tolerance | Numeric values differ, all within the tolerance below. The changed paths (up to 25) and the largest change are listed. | no |
 | DRIFT | A key set, array size, class, logical value, `ok` flag or string differs, or a number differs by more than its tolerance. The first 25 differing paths are listed with both values, for example `cases.delay_s1_ode4.y(12)`. | yes |
-| MISSING | The producer ran but its file is absent. | yes |
+| MISSING | Selected (or recorded without a manifest) and absent, for example when the run stopped before its producer. | yes |
+| FAILED | Its producer threw (`ok` false in `run-manifest.json`); listed also for a file not recorded yet. | yes |
+| UNREADABLE | The recorded or the fresh file is not valid JSON; the other files are still compared. | yes |
 | not-run | Absent, and `run-manifest.json` shows its producer was not selected. | no |
 | extra | Only in the fresh folder. | no |
 | environment-only | `matlab-environment.json`: its values are reported for both sides. | no |
@@ -183,8 +190,8 @@ Mode `auto` compares exactly when both folders were recorded by the same
 MATLAB version on the same computer type, and with tolerances otherwise.
 The recorded files come from Windows (`PCWIN64`), so the Linux CI run is
 tolerant. Volatile fields are never compared, but their presence is: keys
-named `seconds` or ending in `seconds`, keys starting with `fast_restart`,
-and `computer`, `cores`, `c_compiler`, `matlab_version` and
+named `seconds` or ending in `seconds` (including the benchmark file's
+`fast_restart_*seconds`; `fast_restart_max_difference` is compared), and `computer`, `cores`, `c_compiler`, `matlab_version` and
 `simulink_version` (string or struct). Differences in the analysis file's
 `toolboxes` and the benchmark file's `runs` are reported without failing.
 Strings are compared after replacing temporary model names derived from
@@ -194,12 +201,17 @@ none.
 | Numeric leaves (tolerant mode) | rtol | atol |
 | --- | --- | --- |
 | Default | 1e-12 | 1e-12 |
-| Subtree of a case whose `solver`/`Solver` is variable-step (not `ode1`...`ode8`, `ode14x`, `ode1be`, `FixedStepDiscrete`, `FixedStepAuto` or `fixed`) | 1e-6 | 1e-6 |
-| `matlab-dde-reference.json`, `simulink-analysis-reference.json`, `simulink-benchmark-reference.json` | 1e-6 | 1e-6 |
+| Subtree of a case whose `solver`/`Solver`/`simulink_solver`/`solver_used` (or `extra.solver_used`, the solver a run with default settings reports) is variable-step (not `ode1`...`ode8`, `ode14x`, `ode1be`, `FixedStepDiscrete`, `FixedStepAuto`, `VariableStepDiscrete` or `fixed`) | 1e-6 | 1e-6 |
+| `matlab-dde-reference.json` (`dde23` at RelTol 1e-6) | 1e-6 | 1e-6 |
+| `simulink-analysis-reference.json`, paths `trim.*` (an optimizer result) | 1e-6 | 1e-6 |
+| `simulink-analysis-reference.json`, paths `linmod.*_v5` (perturbation linearization) | 1e-9 | 1e-9 |
 | `matlab-numeric-reference.json` | 4*eps | 0 |
 
-A value passes when |fresh - recorded| <= atol + rtol*|recorded|. Timings are
-never gated. The tables are declared at the top of `ob_reference_drift.m`
+A value passes when |fresh - recorded| <= atol + rtol*|recorded|; where two
+rows apply, the larger tolerance does. The variable-step tolerance is looser
+than many suite tolerances (`test_ob_simulink_delay_integrator` asserts
+2e-7 and 5e-8 on its ode45 cases), so a smaller change can still fail a
+suite: the suite's stage and the within-tolerance list show it. Timings are never gated. The tables are declared at the top of `ob_reference_drift.m`
 and are widened only with a comment naming the evidence.
 
 Both Octave jobs set `OB_ACCURACY_LOG`, so each reference suite logs every
@@ -213,9 +225,16 @@ error/tolerance ratio with its case, and the stage results of both runs. It
 then lists the drift table and every documented disagreement. A case is
 flagged "accuracy moved" when its error/tolerance ratio against the fresh
 files is more than 10 times its ratio against the recorded ones (and at
-least 1 % of its tolerance), when it is logged in only one of the two runs,
-or when its kind changes. A stage that passes against the recorded
-files and fails against the fresh ones is also flagged. How to read the
+least 1 % of its tolerance), when a documented difference grows or shrinks
+more than 10 times or disappears, when it is logged in only one of the two
+runs, or when its kind changes. A case that was pending without a
+measurement in the recorded run (no recorded reference) and is compared in
+the fresh one is counted as first compared, not moved. A suite that logs
+under half of its recorded cases in the fresh run is flagged once as
+"aborted?" (it probably stopped at a failed assertion) instead of once per
+case. A stage that passes against the recorded files and fails against the
+fresh ones is also flagged. Stage results are labelled with the stage, which
+can run several suites. How to read the
 report: [VALIDATION.md](VALIDATION.md#reading-the-accuracy-report).
 
 The artifacts are evidence. They are never committed automatically; a
@@ -250,15 +269,15 @@ and Commonly Used Delay, Memory, From Workspace and Discrete FIR Filter.
 
 | Group | Cases | Covers |
 | --- | --- | --- |
-| A | 54 | Saturation limits (equal, at the sample, non-finite, inverted, vector), Dead Zone edges, the Switch criteria grid (u2 in {-1, -0, 0, eps, 1}, Threshold 0 or 1, three criteria), NaN and Inf produced by 0/0, 1/0 and log(0) feeding Saturation, Dead Zone and Switch, zero crossings at a sample instant |
+| A | 60 | Saturation limits (equal, at the sample, non-finite, inverted, vector), Dead Zone edges, the Switch criteria grid (u2 in {-1, -0, 0, eps, 1}, Threshold 0 or 1, three criteria), vector inputs to Saturation, Dead Zone and Switch (the element-wise path), NaN and Inf produced by 0/0, 1/0 and log(0) feeding Saturation, Dead Zone and Switch, zero crossings at a sample instant (scalar and vector) |
 | B | 13 | Step at the start, at the stop and outside the run; stop times off the step grid; step larger than the run; StartTime = StopTime; `sim(model, 2)`; FixedStep `auto` for discrete models; StartTime 1e6; output times beyond the stop time |
-| C | 6 | Transport Delay of 0, -1, longer than the run, equal to h and 3h, matrix InitialOutput |
+| C | 7 | Transport Delay of 0, -1, longer than the run, equal to h and 3h, between samples (a quadratic input), matrix InitialOutput |
 | D | 12 | Matrix initial conditions (Integrator under ode4 and ode45, Unit Delay), Integrator limits equal or infinite, sample-time offsets (Unit Delay, Discrete-Time Integrator), Delay length 3 and 0, Memory |
 | E | 18 | Stiff State-Space under ode15s and ode45, Van der Pol (mu = 100) under ode15s and ode45, every substituted solver and FixedStepAuto on 1/(s+1), RelTol 1e-15 and 1e-2, MaxStep 1e-6, default solver settings |
 | F | 15 | Root external input under ode4 and ode45, a single sample, extrapolation, repeated timestamps, a [2 2] structure, data without time, a timeseries; From Workspace interpolation, hold, zero, sampled with offset, cyclic, into an Integrator |
 | G | 4 | Unit Delays at 0.2 and 0.3 (separate and summed), offsets, a root Zero-Order Hold with offset |
 | H | 8 | Multiport Switch with a NaN control, a control just below an integer and -0; MinMax with NaN and with signed zeros |
-| I | 17 | sqrt, log, exp, reciprocal, asin, division and atan2 outside or at the edge of their domains; rounding ties with Fcn `round(u)` and the Rounding Function block |
+| I | 18 | sqrt, log, exp, reciprocal, asin, division and atan2 outside or at the edge of their domains; rounding ties with Fcn `round(u)` and the Rounding Function block |
 | J | 4 | int8 and uint8 overflow, a boolean Constant, single precision |
 | K | 5 | Algebraic loops: scalar, singular, through an inactive and an active Saturation, a 2x2 Gain |
 | L | 8 | Resettable Subsystem reset at the start time, Function-Call Subsystem, Enable and Trigger on a 1e-9 zero plateau, a vector enable |
@@ -268,18 +287,26 @@ Each case carries a hint of the outcome expected before recording: `N(tol)`
 agreement, `D` documented difference or `E` both reject. Four cases run in
 Simulink only: three are slow in Octave Blocks (`stiff_ss_ode45` took 59 s;
 `vdp_ode45` and `tol_maxstep_tiny` need many more steps) and Octave cannot
-express the fourth (`ext_timeseries`). The other 164 ran in Octave Blocks
-1.2.0 under Octave 11.3.0 on Windows in 243 s, 27 s of it in
-`stiff_ss_ode15s` and `vdp_ode15s`.
+express the fourth (`ext_timeseries`). The first 164 of the other 171 ran
+in Octave Blocks 1.2.0 under Octave 11.3.0 on Windows in 243 s, 27 s of
+it in `stiff_ss_ode15s` and `vdp_ode15s`. A case run with default solver
+settings records the solver Simulink chose (`solver`), so the drift check
+applies the variable-step tolerance to it.
 
 **Status: not recorded.** The JSON has not been committed. On 2026-12-16 the
 desktop MATLAB stopped at the MathWorks sign-in window again, before running
 any code. Until a recorded file exists, the workflow's `simulink-producers`
 job writes it into the `simulink-live-references` artifact, `reference-drift`
 lists it as `extra`, and the overlay of `octave-fresh` lists it as
-`fresh-only`. No Octave suite reads it yet. The comparison suite
-`test_ob_simulink_edge_cases` and its stage `reference-edge` will be added
-with the recorded file, with one expectation per case.
+`fresh-only`. The suite
+[test_ob_simulink_edge_cases.m](../tests/test_ob_simulink_edge_cases.m)
+(stage `reference-edge`) holds one expectation per case. It always checks
+Octave Blocks against analytic or pinned values and, when the Simulink file
+is readable, compares each case with it: provisionally (disagreements are
+printed, not failed) while the file is only in the `octave-fresh` overlay,
+strictly once it is recorded. Cases whose Simulink outcome is uncertain are
+`pending` until the recorded file classifies them
+([VALIDATION.md](VALIDATION.md#live-simulink-accuracy-check)).
 
 ## Verification artifacts
 
