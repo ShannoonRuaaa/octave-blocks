@@ -631,13 +631,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   where an unprotected Rate Transition feeds a direct continuous consumer
   (1.1.0), so the results of other models stay as in 1.0. Set `MaxStep`
   explicitly to match Simulink's step bound in any model.
-- With `ode4`, a Step block transition that falls inside an RK4 step splits
-  the step at the transition, and a transition exactly on the grid is taken
-  as its left limit at the step's final stage. Simulink's ode4 does neither:
-  it samples the Step in each stage (a PID loop with a Step at t = 1 and
-  h = 0.02 differs by up to 1.7e-3; an integrated Step at 0.55 with h = 0.1
-  by h/6·(After − Before)). Octave Blocks' result is closer to the exact
-  solution. Ramp, built on a Step, behaves the same way.
+- With `ode4`, a Step transition exactly on the grid contributes the new
+  value to the fourth Runge–Kutta stage, as in Simulink. Native `ob_run`
+  uses the left limit by default. A transition inside the step still
+  splits the integration interval, unlike Simulink. This also affects Ramp.
 - An Integrator with `LimitOutput` on reaches a limit exactly at the RK4
   step that crosses it; Simulink's ode4 gates each stage and arrives one
   step later (0.7083 instead of 0.75 at t = 0.75 for a unit ramp limited to
@@ -668,7 +665,7 @@ MaskType, `Ports`, parameter names and default values, the
 `built-in/<BlockType>` paths and their defaults, parameter and error probes, the legacy `sim` outputs,
 `SolverInfo.Solver`, and the outputs of the scenarios above where the
 products agree (to 1e-9 or better, solver tolerance for adaptive runs; the
-PID loop, which differs by the documented Step sampling, to 2e-3). Each
+PID loop to 2e-3). Each
 difference listed above that the reference covers is checked to remain the
 documented Octave Blocks behaviour. Since 0.3.0 the record also holds the
 library and `built-in/<BlockType>` defaults of the nineteen new library

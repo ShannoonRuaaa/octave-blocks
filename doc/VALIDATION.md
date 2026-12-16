@@ -202,10 +202,11 @@ and the rejections with their messages. These rows are logged under
 `simulink-edge-cases-reference.json` is readable it also compares each
 case with Simulink by its class: `N` (agree within a tolerance), `E` (both
 reject), `default` (default solver settings, compared on Simulink's time
-grid at 1e-3 relative) or `pending` (logged, not asserted, until the
-recorded file classifies it). The comparison is provisional (printed,
-not failing) while the file is not recorded in `tests/reference`, as in
-the `octave-fresh` overlay, and strict once it is. A table entry without
+grid at 1e-3 relative) or a documented difference (`D`) with a pinned Simulink result and
+a link to the relevant limitation. The recorded and fresh comparisons
+both fail on unclassified cases or changes to either side of a documented
+difference. The four rounding cases also check the Simulink Fcn parser
+rejection independently of the numeric Rounding Function result. A table entry without
 an expectation, or a reference whose case list differs from the table,
 fails the suite.
 

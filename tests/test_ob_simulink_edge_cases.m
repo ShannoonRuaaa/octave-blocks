@@ -358,7 +358,7 @@ function [verdict, gap, detail] = compare_simulink (x, r, s, ref)
         detail = sprintf ('Octave vs Simulink gap %.3g exceeds the documented %.3g', gap, x.dmax);
       else
         verdict = 'documented';
-        detail = sprintf ('%s "%s"; %s; Octave vs Simulink: %s', x.doc{1}, x.doc{2}, pin_detail, detail);
+        detail = sprintf ('%s "%s"; %s; measured: %s', x.doc{1}, x.doc{2}, pin_detail, detail);
       endif
     case 'E'
       if (! s.ok)

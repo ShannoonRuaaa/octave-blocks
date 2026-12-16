@@ -224,10 +224,7 @@ function run_reference_cases (file)
 
   build_pid ();
   out = sim ('pid', 'StopTime', '12', 'Solver', 'ode4', 'FixedStep', '0.02');
-  % Documented difference: Octave's RK4 splits at, and takes the left limit
-  % of, the Step at t = 1, so the traces agree exactly only up to the step.
-  % After it, the PID (with D/N filter) and State-Space loop must stay within
-  % the recorded size of that difference (peak 1.72e-3).
+  % Keep both the tight pre-transition check and the historical whole-loop bound.
   before = C.pid.t <= 1 + 1e-12;
   compare ('pid until the step', out.yout(before), C.pid.y(before), 1e-12);
   expect (max (abs (C.pid.y)) > 0.9, 'reference: the pid trace should respond to the step');
