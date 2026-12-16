@@ -47,6 +47,34 @@ included; 0.27-0.35 s with `addpath`) and 0.019-0.026 s once parsed, and
 the path was left unchanged. `test_ob_error_identifiers`,
 `test_ob_help_text`, `test_ob_docs` and `test_ob_package_layout` passed.
 
+Third run, same day and machine, after review. A three-block model
+`x' = sin (x)`, `x(0) = 0.45096773443085603`, was accepted but differed
+from `accelerate = true` in the last bit at `t = 0` under rk4 and ode45:
+in small models GCC inlines the evaluation into `ob_model_init_inputs`,
+where the state is the literal initial condition, and folds `sin`. The
+constant-libm rule now treats Integrator outputs as constant on some path,
+so a C library call on a state alone is refused (`sin (x + t)` is still
+accepted); the corpus models that called one on a state alone
+(`functions_*`, `arrays_rk4`, the random models' feedback) now route
+through time, `sin_state` is refused, and new probes feed sin, cos, atan,
+tanh and exp directly from an Integrator at initial conditions where the
+folded and the run-time value differ under MinGW-w64 gcc 15.2 (found by a
+literal-versus-volatile C probe). With the rule off those six probes
+differ from `accelerate = true` in 2 of 15 values; with it on they are
+refused, and their `x + t` variants are identical, which the probe step
+now asserts for every accepted probe. Outside Windows the engine is used
+only in a cache private to the user (checked in WSL 2 Ubuntu, Octave
+11.1.0 without mkoctfile: a shared 777 cache, a private folder under one,
+a symbolic link to it and a planted engine file writable by others are
+refused with `octave_blocks:accelerate_unavailable`; a private folder
+under a sticky folder is accepted). The engine key now includes the
+resolved compiler file, and a `CC` with arguments is identified (and its
+engine reused) instead of being keyed to the session. `test_ob_engine`
+and `test_ob_engine ("mkoctfile")` passed: 219 cases, 116 identical, 95
+refused, 8 alike, 0 random models refused; `test_ob_error_identifiers`
+passed. Still not run: the Linux suite with a compiler (now in the Linux
+CI job), the installed-package archive and macOS.
+
 ## Rate Transition transfers — 2026-12-14
 
 Windows, GNU Octave 11.3. These runs were made on the 1.1.0 development

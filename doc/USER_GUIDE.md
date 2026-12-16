@@ -284,7 +284,8 @@ end_try_catch
 ```
 
 The subset, including the rule that refuses some C library functions of
-constant operands, is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
+constant operands or of a state alone (`sin (x)` of an Integrator output `x`;
+`sin (x + t)` is accepted), is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
 (precompiled engine).
 
 ## Upgrade and uninstall

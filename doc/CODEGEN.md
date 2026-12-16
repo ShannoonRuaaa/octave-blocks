@@ -327,16 +327,35 @@ the path unchanged. Old engines are never deleted automatically.
   `test_ob_engine` checks the identity on its corpus and fails when an
   emitter section the engine mirrors changes (digest gate).
 - *Compiler identity.* The engine key includes the C compiler (mkoctfile's
-  `CC`, its `-dumpfullversion` or `-dumpversion`, and `-dumpmachine`). The
-  probe runs once per toolchain; its result is kept in
+  `CC`, the file its program resolves to on `PATH`, and its
+  `-dumpfullversion` or `-dumpversion` and `-dumpmachine`, run with `CC`'s
+  own arguments such as `gcc -m64` or `ccache gcc`). For a `CC` that is a
+  single program the probe runs once per toolchain; its result is kept in
   `ob_engine_compiler_<key>.txt` in the cache (keyed like the toolchain
   record) and reused while the compiler file's time stamp and size are
-  unchanged. If the compiler cannot be identified, the engine is keyed to
-  the session (`OB_ENGINE_SESSION`), never reused by a later session, and
-  the warning `octave_blocks:accelerate_engine_compiler` says so once.
-  Identity is claimed for the toolchain that built both files: per-model
-  files in the cache are not keyed by the compiler version, so after an
-  in-place compiler upgrade, clear the cache.
+  unchanged. A `CC` with arguments is probed again in each session (a
+  wrapper's time stamp says nothing about the compiler behind it), with the
+  same identity, so its engine is still reused. If the compiler cannot be
+  identified, the engine is keyed to the session (`OB_ENGINE_SESSION`),
+  never reused by a later session, and the warning
+  `octave_blocks:accelerate_engine_compiler` says so once. Identity is
+  claimed for the toolchain that built both files: per-model files in the
+  cache are not keyed by the compiler version, so after an in-place
+  compiler upgrade, clear the cache.
+- *Private cache (outside Windows).* The engine's name is the same for
+  every model and can be computed by anyone with the same toolchain, so a
+  file planted under it in a shared folder would be loaded. Outside Windows
+  the engine is therefore looked up, built and loaded only when the cache
+  folder is owned by the user and not writable by other users, every folder
+  above it (before and after resolving symbolic links) is the user's or
+  root's and not writable by others unless sticky (like `/tmp`), any
+  symbolic link on the way belongs to the user or root, and the engine file
+  is private to the user (a compiler record that is not is ignored and
+  probed again). Otherwise the run raises
+  `octave_blocks:accelerate_unavailable` naming the offending folder or
+  file (set `OB_ACCELERATOR_CACHE` to a private folder). This covers the
+  `/tmp/octave-blocks/...` fallback used when `~/.cache` is not writable
+  and a shared `OB_ACCELERATOR_CACHE`.
 - *Program validation.* The engine checks every program before it runs:
   classes and sizes of the tables, every offset and count against the
   value, state and constant sizes (64-bit arithmetic), single assignment
@@ -364,10 +383,18 @@ the path unchanged. Old engines are never deleted automatically.
   library call on a constant operand itself, correctly rounded, where the
   engine calls the library at run time, whose result may differ in the last
   bit. Each value is classified as constant, constant on some path of the
-  per-model evaluation (Step, Saturation and Dead Zone outputs, `sign`,
+  per-model C (Integrator, Step, Saturation and Dead Zone outputs, `sign`,
   Switch with a constant data input, `min`/`max` with a constant operand,
-  arithmetic on such values), or dynamic (Time, Integrator and what depends
-  on them on every path). `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
+  arithmetic on such values), or dynamic (Time and what depends on it on
+  every path; the output times are a run-time argument). Integrator
+  outputs count as constant on some path because on the initialization
+  path (`ob_model_init_inputs`) every state is the literal initial
+  condition: in small models GCC inlines the evaluation there and folds the
+  call (on Windows with MinGW-w64 gcc 15.2, `x' = sin (x)` with `x(0) =
+  0.45096773443085603` gave a different first sample), and whether it
+  inlines depends on the model's size. So a C library call on a state
+  alone (`sin (x)`) is refused, while one on a state combined with time
+  (`sin (x + t)`) is not. `sin`, `cos`, `tan`, `asin`, `acos`, `atan`,
   `sinh`, `cosh`, `tanh`, `exp`, `log` and `log10` of a constant or
   path-constant value, and `power`, `atan2` and `hypot` with such an
   operand, are refused. `sqrt`, `abs`, `floor`, `ceil`, `round`, `sign`,

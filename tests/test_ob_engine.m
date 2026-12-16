@@ -12,7 +12,8 @@ function test_ob_engine (mode = 'direct')
   % Uses a fresh temporary OB_ACCELERATOR_CACHE and removes it afterwards.
   % OB_ENGINE_FUZZ_COUNT sets the number of random models (default 25; 300
   % for release gates), OB_ENGINE_VALIDATOR_COUNT the number of random
-  % program mutations (default 2000).
+  % program mutations (default 2000).  OB_ENGINE_TIMING_GATE=1 also asserts
+  % the second session's engine lookup times (otherwise reported only).
   test_path_cleanup = ob_test_setup ();
   if (! any (strcmp (mode, {'direct', 'mkoctfile'})))
     error ('test_ob_engine: mode must be ''direct'' or ''mkoctfile''');
@@ -32,6 +33,8 @@ function test_ob_engine (mode = 'direct')
     check_files (root);
     check_refusals (cache);
     engine = check_cache (cache, mode, root);
+    check_private_cache (cache, engine);
+    check_compiler_arguments (cache, engine);
     check_options ();
     tally = check_corpus (tally, fuzz, mode);
     check_run_path ();
@@ -287,10 +290,14 @@ function engine = check_cache (cache, mode, root)
   lookup = str2double (found{3});
   relookup = str2double (found{4});
   % A rebuild or a new compiler probe is caught above (cache_hit, record
-  % time stamp); the first lookup also parses the functions it calls, so
-  % its bound is loose.
-  assert (lookup < 0.5, 'engine lookup took %.3f s in a new session', lookup);
-  assert (relookup < 0.05, 'engine lookup took %.3f s with the functions parsed', relookup);
+  % time stamp).  The times are reported; they are asserted only with
+  % OB_ENGINE_TIMING_GATE=1 (a loaded machine, a virus scan of the new MEX
+  % file or a network home folder can exceed any bound).  The first lookup
+  % also parses the functions it calls, so its bound is loose.
+  if (strcmp (getenv ('OB_ENGINE_TIMING_GATE'), '1'))
+    assert (lookup < 0.5, 'engine lookup took %.3f s in a new session', lookup);
+    assert (relookup < 0.05, 'engine lookup took %.3f s with the functions parsed', relookup);
+  endif
   printf ('Engine cache: second session reused %s (lookup %.4f s, then %.4f s)\n', engine, ...
           lookup, relookup);
   % (e) an edited record: a stale stamp is probed again; another compiler
@@ -317,6 +324,75 @@ function engine = check_cache (cache, mode, root)
   [unused, after] = ob_accelerate (ob_example (), 0:0.1:1);
   assert (strcmp (before.mex, after.mex) && strncmp (before.mex, 'ob_accel_', 9));
   printf ('Engine cache: ok (%s, compiler %s)\n', engine, info.engine_compiler);
+endfunction
+
+function check_private_cache (cache, engine)
+  % Outside Windows the engine is used only in a cache private to the user:
+  % a folder other users can write to, or an engine file they could have
+  % planted (here: writable by others), raises accelerate_unavailable before
+  % anything is loaded or built.
+  if (ispc ())
+    printf ('Engine private cache: skipped on Windows (no POSIX ownership)\n');
+    return;
+  endif
+  text = 'needs an accelerator cache private to this user';
+  shared = tempname ();
+  unwind_protect
+    % (a) a cache folder writable by other users (as under /tmp).
+    assert (mkdir (shared));
+    assert (system (sprintf ('chmod 777 "%s"', shared)) == 0);
+    setenv ('OB_ACCELERATOR_CACHE', shared);
+    clear ob_accelerate;
+    expect_error (@() ob_accelerate (ob_oscillator (), 0:0.1:1, struct ('accelerate', 'engine')), ...
+                  'octave_blocks:accelerate_unavailable', {'ob_accelerate: accelerate = ''engine''', text});
+    assert (isempty (dir (fullfile (shared, 'ob_engine_*'))), 'an engine was built in a shared cache');
+    % (b) a private folder holding a planted engine file writable by others.
+    assert (system (sprintf ('chmod 755 "%s"', shared)) == 0);
+    planted = fullfile (shared, [engine '.' mexext()]);
+    write_text (planted, 'not a MEX file');
+    assert (system (sprintf ('chmod 666 "%s"', planted)) == 0);
+    clear ob_accelerate;
+    expect_error (@() ob_accelerate (ob_oscillator (), 0:0.1:1, struct ('accelerate', 'engine')), ...
+                  'octave_blocks:accelerate_unavailable', {'ob_accelerate: accelerate = ''engine''', text, planted});
+  unwind_protect_cleanup
+    setenv ('OB_ACCELERATOR_CACHE', cache);
+    clear ob_accelerate;
+    if (exist (shared, 'dir'))
+      confirm = confirm_recursive_rmdir (false);
+      [unused, unused_message] = rmdir (shared, 's');
+      confirm_recursive_rmdir (confirm);
+    endif
+  end_unwind_protect
+  printf ('Engine private cache: ok (shared folder and planted file refused)\n');
+endfunction
+
+function check_compiler_arguments (cache, engine)
+  % A CC with arguments ('<CC> -pipe') is identified by its program and
+  % arguments, without a warning: a later session (here: a cleared memo)
+  % reuses its engine, and no compiler record is written for it.
+  previous = getenv ('CC');
+  cc = strtrim (mkoctfile ('-p', 'CC'));
+  records = numel (dir (fullfile (cache, 'ob_engine_compiler_*.txt')));
+  unwind_protect
+    setenv ('CC', [cc ' -pipe']);
+    clear ob_accelerate;
+    lastwarn ('');
+    [unused, first] = ob_accelerate (ob_oscillator (), 0:0.1:1, struct ('accelerate', 'engine'));
+    [message, id] = lastwarn ();
+    assert (! strcmp (id, 'octave_blocks:accelerate_engine_compiler'), message);
+    assert (isempty (strfind (first.engine_compiler, 'unknown-compiler')), first.engine_compiler);
+    assert (! isempty (strfind (first.engine_compiler, [cc ' -pipe|'])), first.engine_compiler);
+    assert (! strcmp (first.mex, engine), 'CC with arguments gave the plain CC''s engine');
+    clear ob_accelerate;
+    [unused, second] = ob_accelerate (ob_oscillator (), 0:0.1:1, struct ('accelerate', 'engine'));
+    assert (second.cache_hit && strcmp (second.mex, first.mex), '%s then %s', first.mex, second.mex);
+    assert (numel (dir (fullfile (cache, 'ob_engine_compiler_*.txt'))) == records, ...
+            'a compiler record was written for a CC with arguments');
+  unwind_protect_cleanup
+    if (isempty (previous)), unsetenv ('CC'); else setenv ('CC', previous); endif
+    clear ob_accelerate;
+  end_unwind_protect
+  printf ('Engine compiler with arguments: ok (%s)\n', first.engine_compiler);
 endfunction
 
 function write_text (file, text)
@@ -454,15 +530,19 @@ function check_run_path ()
 endfunction
 
 function check_probe (engine)
-  % Constant-libm probe: each refused pattern is built with the rule off
-  % and run by the engine directly, against the per-model MEX's raw
-  % output (informational: evidence for relaxing the rule later).
+  % Constant-libm probe: each pattern is run by the engine directly against
+  % the per-model MEX's raw output.  A refused pattern (R9) is built with
+  % the rule off (informational: evidence for the rule, and for relaxing it
+  % later); an accepted one is built with the rule on and must be
+  % identical.
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}});
+  failures = {};
   for c = ob_engine_cases ('probe')
-    if (! strcmp (c.expect, 'R9')), continue; endif
+    if (! any (strcmp (c.expect, {'R9', 'accept'}))), continue; endif
+    accepted = strcmp (c.expect, 'accept');
     options = ob_solver_options (c.options);
     [flat, signal_map, paths] = ob_compile_model (c.model);
-    code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, options, false);
+    code = ob_engine_program (c.model, compiled_of (flat, signal_map, paths), plan, options, accepted);
     [unused, info] = ob_accelerate (c.model, c.t, setfield (options, 'accelerate', true));
     [va, unused_ticks, sa, fa, na] = feval (info.mex, c.t);
     [ve, unused_ticks, se, fe, ne] = feval (engine, code, c.t);
@@ -475,8 +555,12 @@ function check_probe (engine)
       verdict = sprintf ('differs in %d of %d values (max %.3g relative)', nnz (differ), numel (va), ...
                          max (abs (va(differ) - ve(differ)) ./ max (abs (va(differ)), realmin)));
     endif
-    printf ('  probe %-28s %s\n', c.name, verdict);
+    printf ('  probe %-28s %s%s\n', c.name, verdict, ifelse_text (accepted, ' (accepted)', ''));
+    if (accepted && ! strcmp (verdict, 'identical'))
+      failures{end+1} = sprintf ('%s: %s', c.name, verdict);
+    endif
   endfor
+  assert (isempty (failures), 'accepted constant-libm probes differ:\n  %s', strjoin (failures, "\n  "));
 endfunction
 
 function check_validator (engine, mutations)
@@ -622,11 +706,14 @@ endfunction
 function check_drift ()
   % The engine is a hand port of these emitter sections: when one of them
   % changes, its digest changes, and the engine's copy must be ported
-  % again (then record the new digest here).
+  % again (then record the new digest here).  The ob_eval digests also
+  % change with their reference models in ob_engine_cases (functions_model
+  % was rerouted through time for the constant-libm rule): record the new
+  % digest only when the emitters themselves are unchanged.
   sections = drift_sections ();
   recorded = struct ( ...
     'ob_multiply', '435f000bbf113da19d1f62aee65881aa6199a995', ...
-    'eval_functions', '4c8c0b96bfbf3a67604c9d735eebc772e19c71b5', ...
+    'eval_functions', 'fc74301591b579b1599979f53d2d931a5c0c98cb', ...
     'eval_limits', 'f7f23481a2f69a3ca0a1dda871cd1348568725ae', ...
     'eval_stepped', '08238637c1f79506f348eb77a5c0bc0d4a81f4c0', ...
     'ob_process_hits', 'a432b6ec181e0e5f7ce0b0f4a0d313f55405d983', ...

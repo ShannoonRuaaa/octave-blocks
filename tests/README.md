@@ -47,8 +47,10 @@ constant-libm probes and seeded random models): every accepted case must be
 bit-identical, every refused case must give the recorded reason, and both
 modes must fail alike where they fail. Hand-built refusals must give
 their exact message. It also checks the engine cache and compiler record
-(including a second Octave process, whose path must stay unchanged and
-whose engine lookup must take under 0.05 s once its functions are parsed),
+(including a second Octave process, which must reuse the engine and the
+record and whose path must stay unchanged; its engine lookup times are
+reported, and asserted (under 0.05 s once its functions are parsed) only
+with `OB_ENGINE_TIMING_GATE=1`),
 the program validator, op coverage, and the digests of the emitter
 sections the engine ports (`check_drift`: when one changes, re-port it and
 record the new digest). A fixture added under `fixtures/models/` needs a

@@ -174,15 +174,19 @@ endfunction
 
 function model = functions_model ()
   % Every unary and binary builtin with a C mapping on in-domain signals
-  % that depend on time or states (no constant operand reaches a C library
-  % call).  u = 0.5 + 0.4 sin-like state in (0.1, 0.9); w = 1 + t.
+  % that depend on time (an Integrator output is constant on the per-model
+  % initialization path, so a C library call must not read a state alone:
+  % constant-libm rule).  u = x + 0.5 + 0.01 t with x = 0.4 cos t, in
+  % (0.5, 0.91) for t in [0, 1.5]; w = 1 + t.
   unary = {'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'sinh', 'cosh', 'tanh', 'exp', ...
            'log', 'log10', 'sqrt', 'abs', 'floor', 'ceil', 'round', 'sign', 'uminus'};
   binary = {'plus', 'minus', 'times', 'rdivide', 'power', 'atan2', 'hypot', 'min', 'max'};
   model.blocks = [B('Integrator', 0.4, 'x') B('Integrator', 0, 'v') B('Gain', -1, 'k') ...
                   B('Constant', 0.5, 'half') B('Sum', [], 'u') B('Time', [], 't') ...
-                  B('Constant', 1, 'one') B('Sum', [], 'w')];
-  model.edges = [2 1 1 1; 1 1 3 1; 3 1 2 1; 1 1 5 1; 4 1 5 2; 6 1 8 1; 7 1 8 2];
+                  B('Constant', 1, 'one') B('Sum', [], 'w') B('Gain', 0.01, 'drift') ...
+                  B('Sum', [], 'h')];
+  model.edges = [2 1 1 1; 1 1 3 1; 3 1 2 1; 1 1 5 1; 10 1 5 2; 6 1 8 1; 7 1 8 2; ...
+                 6 1 9 1; 4 1 10 1; 9 1 10 2];
   u = 5; w = 8;
   for k = 1:numel (unary)
     model.blocks(end+1) = B ('Function', [], unary{k});
@@ -212,23 +216,31 @@ function model = functions_model ()
   model.blocks(end+1) = B ('Function', [], 'sin');
   s = numel (model.blocks);
   model.blocks(end+1) = B ('Function', [], 'cos');
-  model.edges(end+1:end+2, :) = [1 1 s 1; 1 1 s+1 1];
+  model.edges(end+1:end+2, :) = [u 1 s 1; u 1 s+1 1];
   model.blocks(end+1) = B ('Sum', [], 'sc');
   model.edges(end+1:end+2, :) = [s 1 s+2 1; s+1 1 s+2 2];
 endfunction
 
 function model = arrays_model ()
   % Array sum/min/max/vec on 3x2 and 1x4 values (with ties), matrix
-  % elementwise functions.
+  % elementwise functions (sin of the state plus time: a C library call
+  % must not read a state alone, constant-libm rule).
   model.blocks = [B('Integrator', [1 -1; 0.5 2; 0.5 -3], 'X') B('Gain', -0.5, 'k') ...
                   B('Integrator', [0.25 -0.25 0.25 1], 'R') B('Gain', 0.3, 'kr')];
   model.edges = [1 1 2 1; 2 1 1 1; 3 1 4 1; 4 1 3 1];
   for source = [1 3]
     for name = {'sum', 'min', 'max', 'vec', 'sin', 'abs', 'sign'}
+      input = source;
+      if (strcmp (name{1}, 'sin'))
+        model.blocks(end+1) = B ('Time', [], 'ts');
+        model.blocks(end+1) = B ('Sum', [], 'X + t');
+        input = numel (model.blocks);
+        model.edges(end+1:end+2, :) = [source 1 input 1; input-1 1 input 2];
+      endif
       model.blocks(end+1) = B ('Function', [], name{1});
       f = numel (model.blocks);
       model.blocks(end+1) = B ('Scope', [], name{1});
-      model.edges(end+1:end+2, :) = [source 1 f 1; f 1 f+1 1];
+      model.edges(end+1:end+2, :) = [input 1 f 1; f 1 f+1 1];
     endfor
   endfor
   % A reduction of a reduction and a matrix min with a broadcast column.
@@ -380,7 +392,30 @@ function cases = probe_cases ()
     cases(end+1) = entry (['exact_' name{1} '_constant'], libm_model ('Constant', name{1}), t, rk4, 'accept');
   endfor
   cases(end+1) = entry ('sin_time', libm_model ('Time', 'sin'), t, rk4, 'accept');
-  cases(end+1) = entry ('sin_state', libm_model ('Integrator', 'sin'), t, rk4, 'accept');
+  % An Integrator output is constant on the per-model initialization path
+  % (the literal initial condition), and GCC folds a C library call on it
+  % when ob_eval is inlined there (small models).
+  cases(end+1) = entry ('sin_state', libm_model ('Integrator', 'sin'), t, rk4, 'R9');
+  % x' = f (x), three blocks, with an initial condition where GCC's folded
+  % f differs from MinGW-w64 gcc 15.2's run-time f in the last bit (found
+  % by a literal-versus-volatile C probe).  sin at 0.45096773443085603 made
+  % the engine differ from accelerate = true at t = 0 before the rule
+  % covered states; all are refused on every platform.
+  initial = {{'sin', 0.45096773443085603}, {'cos', 0.43198688006462294}, ...
+             {'atan', 0.43870136278481109}, {'tanh', -1.0012397478936106}, ...
+             {'exp', -1.9710700247059649}};
+  for k = 1:numel (initial)
+    p = initial{k};
+    cases(end+1) = entry (['init_' p{1} '_rk4'], feedback_model (p{1}, p{2}), 0:0.25:1, rk4, 'R9');
+  endfor
+  cases(end+1) = entry ('init_sin_ode45', feedback_model ('sin', 0.45096773443085603), 0:0.25:1, ...
+                        struct ('solver', 'ode45'), 'R9');
+  % The same state plus time is dynamic on every path: accepted.
+  plus_time = feedback_model ('sin', 0.45096773443085603);
+  plus_time.blocks(end+1:end+2) = [B('Time', [], 't') B('Sum', [], 'x + t')];
+  plus_time.edges = [1 1 5 1; 4 1 5 2; 5 1 2 1; 2 1 1 1; 2 1 3 1];
+  cases(end+1) = entry ('init_sin_plus_time_rk4', plus_time, 0:0.25:1, rk4, 'accept');
+  cases(end+1) = entry ('init_sin_plus_time_ode45', plus_time, 0:0.25:1, struct ('solver', 'ode45'), 'accept');
   % sin (Time) with a Step split at a literal time, both solvers.
   split = libm_model ('Time', 'sin');
   split.blocks(end+1) = B ('Step', [0.4 0 1], 'u');
@@ -390,10 +425,16 @@ function cases = probe_cases ()
   split.edges(end+1:end+3, :) = [3 1 n 1; n-1 1 n 2; n 1 2 1];
   cases(end+1) = entry ('sin_time_split_rk4', split, t, rk4, 'accept');
   cases(end+1) = entry ('sin_time_split_ode45', split, t, struct ('solver', 'ode45'), 'accept');
-  both = libm_model ('Integrator', 'sin');
+  both = libm_model ('Time', 'sin');
   both.blocks(end+1) = B ('Function', [], 'cos');
-  both.edges(end+1, :) = [2 1 numel(both.blocks) 1];
+  both.edges(end+1, :) = [4 1 numel(both.blocks) 1];
   cases(end+1) = entry ('sin_cos_same_signal', both, t, rk4, 'accept');
+endfunction
+
+function model = feedback_model (name, initial)
+  % x' = name (x), x(0) = initial, with a Scope on name (x).
+  model.blocks = [B('Integrator', initial, 'x') B('Function', [], name) B('Scope', [], 'y')];
+  model.edges = [1 1 2 1; 2 1 1 1; 2 1 3 1];
 endfunction
 
 function cases = example_cases ()
@@ -482,7 +523,7 @@ function cases = random_cases (count, seed)
   % feedback, compatible shapes by construction, random finite parameters
   % (including -0, tiny and huge values), random solver settings and
   % increasing output times.  Functions are limited to the exact ones and
-  % to C library calls on dynamic (time or state) signals, so the
+  % to C library calls on dynamic (time-dependent) signals, so the
   % constant-libm rule refuses few of them; those are counted by the suite.
   state = rand ('state');
   rand ('state', seed);
@@ -507,14 +548,15 @@ function [model, t, options] = random_model ()
   blocks = [B('Time', [], 't')];
   edges = zeros (0, 4);
   % Signals: id, shape, dynamic (class D of the constant-libm rule: it
-  % depends on time or states on every path).
+  % depends on time on every path; an Integrator output is not: it is the
+  % literal initial condition on the per-model initialization path).
   signals = struct ('id', 1, 'shape', [1 1], 'dynamic', true);
   states = randi ([1 3]);
   integrators = zeros (1, states);
   for k = 1:states
     blocks(end+1) = B ('Integrator', random_values (shape) * 0.5, sprintf ('x%d', k));
     integrators(k) = numel (blocks);
-    signals(end+1) = struct ('id', numel (blocks), 'shape', shape, 'dynamic', true);
+    signals(end+1) = struct ('id', numel (blocks), 'shape', shape, 'dynamic', false);
   endfor
   count = randi ([3 12]);
   for k = 1:count
@@ -602,7 +644,12 @@ function [model, t, options] = random_model ()
     damp = numel (blocks);
     edges(end+1, :) = [x 1 damp 1];
     term = same_shape (signals([signals.dynamic]), shape);
-    if (term == 1 && ! isequal (shape, [1 1])), term = x; endif
+    if (term == 1 && ! isequal (shape, [1 1]))
+      % No dynamic signal of the state's shape: x t is one.
+      blocks(end+1) = B ('Product', [], 'x t');
+      term = numel (blocks);
+      edges(end+1:end+2, :) = [x 1 term 1; 1 1 term 2];
+    endif
     blocks(end+1) = B ('Function', [], 'tanh');
     bounded = numel (blocks);
     edges(end+1, :) = [term 1 bounded 1];

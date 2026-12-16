@@ -35,10 +35,16 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
   % on a constant operand itself (with MPFR, correctly rounded), where the
   % engine calls the library at run time; the results can differ in the
   % last bit.  Each value is classified S (constant), P (constant on some
-  % control path of the per-model ob_eval) or D (depends on time or
-  % states), and a model where sin, cos, tan, asin, acos, atan, sinh, cosh,
-  % tanh, exp, log or log10 reads an S or P value, or power, atan2 or hypot
-  % has an S or P operand, is refused.  sqrt, fabs, floor, ceil, round,
+  % control path of the per-model C) or D (depends on time on every path),
+  % and a model where sin, cos, tan, asin, acos, atan, sinh, cosh, tanh,
+  % exp, log or log10 reads an S or P value, or power, atan2 or hypot has
+  % an S or P operand, is refused.  Integrator outputs are P: on the
+  % initialization path (ob_model_init_inputs) every state is the literal
+  % initial condition, and in small models GCC inlines ob_eval there and
+  % folds the call (whether it does depends on the model's size, so it
+  % cannot be predicted from the program).  Only Time and what depends on
+  % it on every path is D: the output times are a run-time argument of the
+  % per-model MEX file.  sqrt, fabs, floor, ceil, round,
   % sign, negation, the arithmetic operators, min, max, sum and vec are
   % exact, so folding them cannot change a result.
   flat = compiled.flat;
@@ -111,6 +117,8 @@ function [code, generated, summary] = ob_engine_program (model, compiled, plan, 
         cls(id) = P; origin(id) = id;
       case 'Integrator'
         ops(:, k) = record (4, o, count, state_offsets(id));
+        % P: the literal initial condition on the initialization path.
+        cls(id) = P; origin(id) = id;
       case {'Scope', 'Inport', 'Outport'}
         ops(:, k) = record (5, o, count, offsets(src(1)));
         inherit (id, src(1));

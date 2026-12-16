@@ -119,11 +119,15 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % nothing model-specific is compiled.  The model becomes a program of
   % op records (private/ob_engine_program) that one model-independent
   % engine MEX file runs (private/ob_engine_source).  The engine is
-  % compiled once per Octave version, platform, compiler (its path, version
-  % and target, recorded in ob_engine_compiler_<key>.txt in the cache) and
-  % engine source, with the same flags and build machinery as above, and
-  % is reused by every later model and session.  On the same toolchain
-  % every result field is bit-identical to accelerate = true's, except
+  % compiled once per Octave version, platform, compiler (mkoctfile's CC,
+  % the compiler file it resolves to, its version and target, recorded in
+  % ob_engine_compiler_<key>.txt in the cache) and engine source, with the
+  % same flags and build machinery as above, and is reused by every later
+  % model and session.  Outside Windows the cache folder, and every folder
+  % above it that root does not own, must be private to the user, or the
+  % run raises octave_blocks:accelerate_unavailable (the engine's name is
+  % the same for every model).  On the same toolchain every result field
+  % is bit-identical to accelerate = true's, except
   % result.solver_options.accelerate ('engine').  Stage 1 covers flat
   % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
@@ -133,8 +137,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % refuses other block types, ode15s, user Functions, models that need
   % the typed exporter, and models where a C library function (sin, exp,
   % power, ...) reads a value that is constant on some path of the
-  % per-model C (GCC may evaluate such a call itself, which the engine
-  % cannot reproduce: the constant-libm rule), all with
+  % per-model C, an Integrator output alone included (GCC may evaluate
+  % such a call itself, which the engine cannot reproduce: the
+  % constant-libm rule), all with
   % octave_blocks:accelerate_unsupported and a reason after "model is
   % outside the accelerate='engine' subset".  There is no automatic
   % fallback (ob_run rethrows it); to fall back, catch that identifier and
@@ -407,8 +412,17 @@ function [engine, info] = engine_binary (cache, info)
   % reused across sessions and models.  It is built like a per-model file
   % (build: recorded direct commands or mkoctfile, published by hard
   % link), only when it does not exist.  Old engines are never deleted.
+  %
+  % Outside Windows the engine's name is the same for every model, and
+  % anyone with the same toolchain can compute it, so a file planted under
+  % that name in a shared folder (say /tmp/octave-blocks/..., the fallback
+  % when ~/.cache is not writable) would be loaded.  The engine is
+  % therefore looked up, built and loaded only in a cache folder that is
+  % private to this user along its whole path (require_private), and only
+  % from a file this user owns.
   persistent memo
   if (isempty (memo)), memo = containers.Map (); endif
+  require_private (cache, cache, 'folder');
   if (isKey (memo, cache))
     engine = memo(cache);
   else
@@ -425,7 +439,9 @@ function [engine, info] = engine_binary (cache, info)
   info.engine_compiler = engine.identity;
   info.compiler = ''; info.compiler_note = '';
   info.cache_hit = exist (engine.binary, 'file') != 0;
-  if (! info.cache_hit)
+  if (info.cache_hit)
+    require_private (cache, engine.binary, 'file');
+  else
     if (! exist (cache, 'dir'))
       [ok, message] = mkdir (cache);
       if (! ok), unavailable ('cannot create the cache directory %s: %s', cache, message); endif
@@ -433,7 +449,54 @@ function [engine, info] = engine_binary (cache, info)
     build_entry = struct ('source', engine.source, 'binary', engine.binary, ...
                           'text', ob_engine_source (), 'link_flags', {{}});
     [info.compiler, info.compiler_note] = build (build_entry, cache);
+    require_private (cache, engine.binary, 'file');
   endif
+endfunction
+
+function require_private (cache, item, kind)
+  % Outside Windows: raise octave_blocks:accelerate_unavailable unless item
+  % (the cache folder, kind 'folder', or a file in it) is private to this
+  % user.  For the folder, every directory on its path, before and after
+  % resolving symbolic links, must be private to this user (private_to_user)
+  % or owned by this user or root and not writable by others unless sticky
+  % (/, /home, /tmp); a symbolic link on the path must belong to this user
+  % or root.
+  if (ispc ()), return; endif
+  if (strcmp (kind, 'file'))
+    [details, err] = stat (item);
+    if (err != 0 || ! private_to_user (details))
+      refuse_cache (cache, item);
+    endif
+    return;
+  endif
+  absolute = make_absolute_filename (cache);
+  resolved = canonicalize_file_name (absolute);
+  if (isempty (resolved)), refuse_cache (cache, absolute); endif
+  for folder = {absolute, resolved}
+    current = folder{1};
+    while (true)
+      [details, err] = lstat (current);
+      if (err != 0)
+        refuse_cache (cache, current);
+      elseif (S_ISLNK (details.mode))
+        if (details.uid != geteuid () && details.uid != 0), refuse_cache (cache, current); endif
+      elseif (strcmp (current, absolute) || strcmp (current, resolved))
+        if (! private_to_user (details)), refuse_cache (cache, current); endif
+      elseif (! private_to_user (details) && ! (any (details.uid == [0 geteuid()]) ...
+              && (bitand (details.mode, 18) == 0 || bitand (details.mode, 512) != 0)))
+        refuse_cache (cache, current);
+      endif
+      parent = fileparts (current);
+      if (isempty (parent) || strcmp (parent, current)), break; endif
+      current = parent;
+    endwhile
+  endfor
+endfunction
+
+function refuse_cache (cache, item)
+  unavailable (['accelerate = ''engine'' needs an accelerator cache private to this user, and ' ...
+                '%s is owned by another user or writable by other users (cache %s); set ' ...
+                'OB_ACCELERATOR_CACHE to a folder only you can write to'], item, cache);
 endfunction
 
 function bind_engine (engine)
@@ -449,14 +512,19 @@ function bind_engine (engine)
 endfunction
 
 function identity = engine_compiler (cache)
-  % Identity of the C compiler that builds the engine: '<CC>|<version>|
-  % <target>' from mkoctfile -p CC, CC -dumpfullversion (or -dumpversion)
-  % and CC -dumpmachine.  Bit identity holds per compiler version, and the
+  % Identity of the C compiler that builds the engine: '<CC>|<file>|
+  % <version>|<target>' from mkoctfile -p CC, the file its program resolves
+  % to (on PATH), CC -dumpfullversion (or -dumpversion) and CC
+  % -dumpmachine, run as mkoctfile runs CC (its arguments included, such as
+  % 'gcc -m64' or 'ccache gcc').  Bit identity holds per compiler, and the
   % per-model key does not include it.  The probe (a few process starts)
-  % runs once per toolchain: its result is recorded in
-  % ob_engine_compiler_<key>.txt in the cache, keyed by mkoctfile's
-  % toolchain key, and reused while the compiler file's time stamp and size
-  % are unchanged.  When the compiler cannot be identified, the identity is
+  % runs once per toolchain when CC is a single program: its result is
+  % recorded in ob_engine_compiler_<key>.txt in the cache, keyed by
+  % mkoctfile's toolchain key, and reused while the compiler file's time
+  % stamp and size are unchanged.  A CC with arguments is probed in every
+  % session (its program may be a wrapper whose stamp says nothing about
+  % the compiler behind it), with the same identity, so its engine is
+  % still reused.  When the compiler cannot be identified, the identity is
   % unique to this session (kept in OB_ENGINE_SESSION), so an engine built
   % now is never reused by another session; a warning says so once.
   persistent warned
@@ -464,7 +532,7 @@ function identity = engine_compiler (cache)
   record = fullfile (cache, ['ob_engine_compiler_' chain_key(1:16) '.txt']);
   lines = {};
   try
-    if (exist (record, 'file'))
+    if (exist (record, 'file') && (ispc () || private_to_user (stat (record))))
       lines = regexp (fileread (record), '\r?\n', 'split');
     endif
   catch
@@ -473,10 +541,10 @@ function identity = engine_compiler (cache)
   if (numel (lines) >= 7 && strcmp (lines{1}, 'ob-engine-compiler-v1') ...
       && strcmp (lines{2}, chain_key) && ! isempty (lines{4}) && ! isempty (lines{6}) ...
       && strcmp (file_stamp (lines{4}), lines{5}))
-    identity = [lines{3} '|' lines{6} '|' lines{7}];
+    identity = strjoin (lines([3 4 6 7]), '|');
     return;
   endif
-  [cc, resolved, version, machine] = probe_compiler ();
+  [cc, resolved, version, machine, arguments] = probe_compiler ();
   if (isempty (version))
     session = getenv ('OB_ENGINE_SESSION');
     if (isempty (session))
@@ -492,9 +560,9 @@ function identity = engine_compiler (cache)
     endif
     return;
   endif
-  identity = [cc '|' version '|' machine];
+  identity = strjoin ({cc, resolved, version, machine}, '|');
   stamp = file_stamp (resolved);
-  if (! isempty (stamp))
+  if (! isempty (stamp) && isempty (arguments))
     % Best effort: without a record the next session probes again.  A stale
     % record (another compiler stamp) is replaced.
     if (exist (record, 'file')), [unused, unused_message] = unlink (record); endif
@@ -503,40 +571,58 @@ function identity = engine_compiler (cache)
   endif
 endfunction
 
-function [cc, resolved, version, machine] = probe_compiler ()
-  % mkoctfile's C compiler, its resolved file, version and target triple;
-  % version is '' when they cannot be read.
-  cc = ''; resolved = ''; version = ''; machine = '';
+function [cc, resolved, version, machine, arguments] = probe_compiler ()
+  % mkoctfile's C compiler, the file its program resolves to, its version
+  % and target triple, and the arguments CC passes to its program ('' when
+  % CC is a single program); version is '' when they cannot be read.  A CC
+  % that is not one program (an existing absolute file, or a name on PATH)
+  % is split at blanks into a program and its arguments, which every probe
+  % passes on, as mkoctfile does when it runs CC.
+  cc = ''; resolved = ''; version = ''; machine = ''; arguments = '';
   try
     cc = strtrim (mkoctfile ('-p', 'CC'));
   catch
     return;
   end_try_catch
   if (isempty (cc) || any (cc == char (10))), return; endif
-  if (exist (cc, 'file') == 2 && ! isempty (regexp (cc, '^([A-Za-z]:)?[\\/]', 'once')))
-    resolved = cc;
-  else
-    names = {cc};
-    if (ispc () && isempty (regexpi (cc, '\.exe$', 'once'))), names{end+1} = [cc '.exe']; endif
-    for k = 1:numel (names)
-      found = file_in_path (getenv ('PATH'), names{k});
-      if (! isempty (found)), resolved = found; break; endif
-    endfor
+  resolved = resolve_program (cc);
+  if (isempty (resolved))
+    words = regexp (cc, '\S+', 'match');
+    if (numel (words) < 2), return; endif
+    resolved = resolve_program (words{1});
+    if (isempty (resolved)), return; endif
+    arguments = strjoin (words(2:end), ' ');
   endif
-  if (isempty (resolved)), return; endif
-  quoted = ['"' resolved '"'];
-  [status, output] = system ([quoted ' -dumpfullversion']);
+  command = ['"' resolved '"'];
+  if (! isempty (arguments)), command = [command ' ' arguments]; endif
+  [status, output] = system ([command ' -dumpfullversion']);
   output = strtrim (output);
   if (status != 0 || isempty (output) || any (output == char (10)))
-    [status, output] = system ([quoted ' -dumpversion']);
+    [status, output] = system ([command ' -dumpversion']);
     output = strtrim (output);
   endif
   if (status != 0 || isempty (output) || any (output == char (10))), return; endif
-  [status, target] = system ([quoted ' -dumpmachine']);
+  [status, target] = system ([command ' -dumpmachine']);
   target = strtrim (target);
   if (status != 0 || isempty (target) || any (target == char (10))), return; endif
   version = output;
   machine = target;
+endfunction
+
+function resolved = resolve_program (name)
+  % An absolute path to an existing file, or name (with .exe on Windows)
+  % found on PATH; '' otherwise.
+  resolved = '';
+  if (exist (name, 'file') == 2 && ! isempty (regexp (name, '^([A-Za-z]:)?[\\/]', 'once')))
+    resolved = name;
+    return;
+  endif
+  names = {name};
+  if (ispc () && isempty (regexpi (name, '\.exe$', 'once'))), names{end+1} = [name '.exe']; endif
+  for k = 1:numel (names)
+    found = file_in_path (getenv ('PATH'), names{k});
+    if (! isempty (found)), resolved = found; return; endif
+  endfor
 endfunction
 
 function stamp = file_stamp (file)
