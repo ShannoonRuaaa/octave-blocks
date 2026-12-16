@@ -222,7 +222,7 @@ the suite, both in the scalar path and in the vector path
 interpolation in the Transport Delay failed `td_quadratic_offgrid`.
 
 Edge-case models on 2026-12-16 (Octave 11.3.0). The Simulink side is not
-recorded yet ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer-not-yet-recorded)),
+recorded yet ([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer)),
 so nothing below is a comparison with Simulink, and no agreement is
 claimed:
 
