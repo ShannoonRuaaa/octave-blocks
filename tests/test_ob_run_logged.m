@@ -43,7 +43,8 @@ function test_ob_run_logged ()
   ref = ob_run (d, t);
   r = ob_run_logged (d, t, 4, 'interpreted', 3);
   assert (isequal (r.values, cell2mat (ref.values(1:3:end, 4))));
-  rejected (@() ob_run_logged (d, t, 4, 'native'), 'Unsupported');
+  check_clocks (d);
+  rejected (@() ob_run_logged (ob_conditional_example (), t, 4, 'native'), 'Unsupported');
   changed.blocks(1).value = single (2);
   rejected (@() ob_run_logged (changed, t, 1, 'native'), 'Unsupported');
   changed.blocks(1).value = [1 2];
@@ -63,6 +64,37 @@ function test_ob_run_logged ()
   rejected (@() __ob_rk4_native__ (t, 3, 2, 1, 0, 1, 1), 'InvalidPlan');
   rejected (@() __ob_rk4_native__ (t, 1, 2, 0, 0, NaN, 1), 'InvalidPlan');
   disp ('Selective logging and native RK4/ode45 tests passed');
+endfunction
+
+function check_clocks (d)
+  % Explicit hits between retained rows must still advance continuous state.
+  grid = [0 .1 .35 .7 1 1.5];
+  for solver = {'rk4', 'ode45'}
+    opts = struct ('solver', solver{1});
+    ref = ob_run (d, grid, opts);
+    [r, info] = ob_run_logged (d, grid, 1:4, 'native', 2, opts);
+    assert (r.values, cell2mat (ref.values(1:2:end, :)), 1e-12);
+    assert (info.integration_steps, ref.integration_steps);
+    assert (r.values(end, 4), 0.375, 1e-12);
+  endfor
+  m = ob_oscillator ();
+  m.blocks(1).type = m.blocks(2).type = 'Unit Delay';
+  m.blocks(2).value = 2;
+  m.edges = [2 1; 1 2; 1 3; 2 4];
+  m.sample_times = [.5 0; 1 0; 0 0; 0 0];
+  r = ob_run_logged (m, 0:.5:2, [1 2], 'native');
+  assert (r.values, [1 2; 2 2; 2 1; 1 1; 1 2]);
+  m.blocks(1).type = 'Discrete Integrator';
+  m.sample_times = [.3 .1; 0 0; 0 0; 0 0];
+  grid = [10 10.1 10.15 10.4 10.6 10.7 11];
+  r = ob_run_logged (m, grid, 1:4, 'native');
+  assert (r.values, cell2mat (ob_run (m, grid).values), 1e-12);
+  d.blocks(2).type = 'Unit Delay';
+  d.sample_times(2, :) = [.1 0];
+  r = ob_run_logged (d, [0 100], 2, 'native');
+  assert (r.values(end), 99.9, 1e-12);
+  rejected (@() ob_run_logged (d, [1e16 1e16+2], 2, 'native'), 'InvalidClock');
+  rejected (@() __ob_rk4_native__ (grid, 8, 0, 1, 0, 1, 1, 1, [], [1 1]), 'InvalidPlan');
 endfunction
 
 function check_adaptive ()

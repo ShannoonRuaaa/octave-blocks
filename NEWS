@@ -6,6 +6,9 @@ Octave Blocks 1.2.0 (unreleased)
     RK4 and adaptive ode45 across supported models. Both engines report
     accepted integration steps. See doc/RUNTIME.md for requirements.
 
+ ** Native RK4 and ode45 schedule Unit Delay, Discrete Integrator and
+    Rate Transition blocks with explicit clocks or inherited hits.
+
  ** Standalone C CSV runners accept OB_LOG_STRIDE and OB_LOG_BLOCK
     to select rows and signals without changing the solver schedule.
 

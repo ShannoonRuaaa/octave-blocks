@@ -2,12 +2,14 @@ function plan = ob_native_plan (model)
   % Virtual boundaries use the same flattening and numbered port mapping
   % as ob_run. Flat models without Inports already have kernel indices.
   map = [];
+  holds = [];
   try
     if (! strcmp (ob_execution_mode (model), 'virtual'))
       error ('Expected virtual execution at the root');
     endif
     if (any (ismember ({model.blocks.type}, {'Subsystem', 'Inport'})))
       [model, map] = ob_compile_model (model);
+      holds = model.major_holds;
     else
       ob_validate_model (model, true);
     endif
@@ -19,9 +21,10 @@ function plan = ob_native_plan (model)
   if (n == 0)
     error ('ob_native:Unsupported', 'ob_native: expected a nonempty diagram');
   endif
-  % Opcode order is shared with the native kernel. The first three
-  % opcodes carry parameters, the remaining ones use only their inputs.
-  kinds = {'Constant', 'Integrator', 'Gain', 'Sum', 'Scope', 'Time', 'Product'};
+  % Opcode order is shared with the native kernel. A private major-step
+  % hold is a Rate Transition sampled at every scheduler boundary.
+  kinds = {'Constant', 'Integrator', 'Gain', 'Sum', 'Scope', 'Time', 'Product', ...
+           'Unit Delay', 'Discrete Integrator', 'Rate Transition'};
   [supported, op] = ismember ({blocks.type}, kinds);
   % Inports and Outports are identity operations on the flattened graph.
   % Top-level Inports have become External Input and remain unsupported.
@@ -33,13 +36,14 @@ function plan = ob_native_plan (model)
     endif
   endfor
   op(ports) = 5;
+  op(holds) = 11;
   supported(ports) = true;
   bad = find (! supported, 1);
   if (! isempty (bad))
     error ('ob_native:Unsupported', 'ob_native: unsupported %s', ob_block_label (blocks, bad));
   endif
   arg = zeros (n, 1);
-  for id = find (op <= 3)
+  for id = find (op <= 3 | op >= 8)
     value = blocks(id).value;
     if (! isa (value, 'double') || ! isscalar (value) || issparse (value) ...
         || ! isreal (value) || ! isfinite (value))
@@ -48,8 +52,8 @@ function plan = ob_native_plan (model)
     endif
     arg(id) = value;
   endfor
-  % Validation excludes clocks on these block types. The standard graph
-  % sort cuts only integrator dependencies here and rejects algebraic loops.
+  % Delayed inputs can form feedback paths. Rate transitions sample
+  % the current input, so their direct dependencies must stay ordered.
   try
     [order, edges] = ob_execution_order (model);
   catch err
@@ -66,4 +70,9 @@ function plan = ob_native_plan (model)
   endif
   plan = struct ('op', double (op(:)), 'arg', arg, 'a', a, 'b', b, 'order', order(:));
   plan.signal_map = map;
+  plan.rates = [];
+  if (any (op >= 8))
+    rates = ob_sample_times (model);
+    plan.rates = rates(:);
+  endif
 endfunction

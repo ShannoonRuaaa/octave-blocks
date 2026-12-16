@@ -42,10 +42,14 @@ execution. Acceleration and Function translation options are rejected.
 Only paths in the flattened signal map can be selected. For conditional
 subsystems select the exposed outputs, not internal child state.
 
-The optional `'native'` engine accepts continuous diagrams of Constant,
+The optional `'native'` engine accepts diagrams of Constant,
 Time, Gain, Sum, Product, Integrator and Scope blocks with finite real
 double scalar parameters. Virtual subsystems may nest and use numbered
-Inports and Outports. Both Sum and Product take two inputs. Sample clocks,
+Inports and Outports. Both Sum and Product take two inputs. Unit Delay,
+Discrete Integrator and Rate Transition support explicit periods and
+offsets or inherited hits. Solver intervals split at clock hits even
+between logged rows. Simultaneous delays commit together before sampling.
+Unsupported features include
 external inputs, algebraic loops, conditional subsystems, user functions,
 event localization and `ode15s` are outside this engine's subset.
 Unsupported models raise an error.
