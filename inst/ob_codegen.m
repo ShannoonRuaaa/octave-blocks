@@ -84,19 +84,26 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   if (options.zero_crossings || ob_has_continuous_control(model))
     reject_typed (model, options);
-    [info, guards] = ob_codegen_conditional (model, file, config, options);
+    [info, guards] = ob_codegen_conditional (model, file, config, options, [], build);
     if (build.event_inventory), info.event_inventory = guards; endif
     return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
-  [order, edges, stateful] = ob_execution_order (flat);
+  try
+    [order, edges, stateful] = ob_execution_order (flat);
+  catch err
+    if (strcmp (err.identifier, 'ob_execution_order:AlgebraicLoop'))
+      error ('ob_codegen:Unsupported', '%s', err.message);
+    endif
+    rethrow (err);
+  end_try_catch
   types = {flat.blocks.type};
   if (any (ismember (types, {'Conditional Subsystem', 'Multiple Function'})))
     reject_typed (model, options);
     % Reuse this compile; nothing above has changed model or its results.
     compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths}, ...
                        'order', {order}, 'edges', {edges}, 'stateful', {stateful});
-    [info, guards] = ob_codegen_conditional (model, file, config, options, compiled);
+    [info, guards] = ob_codegen_conditional (model, file, config, options, compiled, build);
     if (build.event_inventory), info.event_inventory = guards; endif
     return;
   endif
@@ -151,6 +158,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         build.record_times, rates(explicit, 1), steps, inputs, ...
                         ! isempty (continuous), build.count_steps && ! adaptive, ...
                         build.capacity_scale * (1 + 3 * adaptive));
+    delay.maxstep = Inf;
+    if (! adaptive && ! isempty (continuous)), delay.maxstep = double (options.maxstep); endif
   endif
   lines = {};
   method = 'RK4'; libraries = ob_c_solver_libraries (options.solver, ! isempty (continuous));
@@ -377,19 +386,36 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   lines = [lines ob_c_schedule_lines(flat, edges, offsets, state_offsets, sizes, sources_by_block, ...
                                      reset_lines(resettable, parameters, sources_by_block, offsets, state_offsets, sizes, labels, ! adaptive), ...
                                      delay_record_lines(delays))];
+  % Large flat rollback copies and output buffers can each exceed the
+  % host's entire main-thread stack. Allocate per call to keep reentrancy.
+  large = isempty (delays) && sum (sizes) + 2*state_size + 2*n > 32768;
+  if (large)
+    add ('#include <stdlib.h>', 'enum { OB_NO_MEMORY = 8 };');
+    alloc = {'  ob_model *work = malloc(sizeof(*work));', '  if (!work) return OB_NO_MEMORY;'};
+    commit = {'  if (status == OB_OK) *model = *work;', '  free(work);', '  return status;', '}'};
+    buffer = {'  double *values = malloc(sizeof(model->value));', '  if (!values) return OB_NO_MEMORY;'};
+    release = {'  free(values);'};
+  else
+    buffer = {'  double values[OB_VALUE_COUNT];'}; release = {};
+  endif
   add ('int ob_model_outputs(ob_model *model) {', ...
-       '  double values[OB_VALUE_COUNT];', ...
        '  if (!model || !model->initialized || !isfinite(model->time)) return OB_BAD_ARGUMENT;', ...
-       '  int status = ob_eval(model, model->time, model->state, values, 0, NULL, NULL);', ...
-       '  if (status == OB_OK) memcpy(model->value, values, sizeof(values));', ...
-       '  return status;', '}');
+       buffer{:}, '  int status = ob_eval(model, model->time, model->state, values, 0, NULL, NULL);', ...
+       '  if (status == OB_OK) memcpy(model->value, values, sizeof(model->value));', ...
+       release{:}, '  return status;', '}');
   provider_head = {'int ob_model_set_input_provider(ob_model *model, ob_input_provider provider, ob_input_event event, void *user) {', ...
                    '  if (!model || !model->initialized || (!provider && (event || user))) return OB_BAD_ARGUMENT;', ...
                    '  if (OB_INPUT_PORT_COUNT == 0 && provider) return OB_BAD_ARGUMENT;'};
   init_head = {'int ob_model_init_inputs(ob_model *model, double start_time, ob_input_provider provider, ob_input_event event, void *user) {', ...
                '  if (!model || !isfinite(start_time) || (!provider && (event || user))) return OB_BAD_ARGUMENT;', ...
                '  if (OB_INPUT_PORT_COUNT == 0 && provider) return OB_BAD_ARGUMENT;'};
-  if (isempty (delays))
+  if (large)
+    add (provider_head{:}, alloc{:}, '  *work = *model;', ...
+         '  work->input_provider = provider; work->input_event = event; work->input_user = user;', ...
+         '  int status = ob_model_outputs(work);', commit{:}, ...
+         'static int ob_init_work(ob_model *work, double start_time, ob_input_provider provider, ob_input_event event, void *user) {', ...
+         '  memset(work, 0, sizeof(*work));');
+  elseif (isempty (delays))
     add (provider_head{:}, '  ob_model work = *model;', ...
          '  work.input_provider = provider; work.input_event = event; work.input_user = user;', ...
          '  int status = ob_model_outputs(&work);', ...
@@ -418,7 +444,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   for id = find (stateful)
     add (sprintf ('  memcpy(work.state + %d, p%d, %d * sizeof(double));', state_offsets(id), id, sizes(id)));
   endfor
-  if (isempty (delays))
+  if (large)
+    lines(mark+1:end) = in_place (lines(mark+1:end));
+    add ('  return ob_process_hits(work, start_time, 1, 0);', '}', init_head{:}, alloc{:}, ...
+         '  int status = ob_init_work(work, start_time, provider, event, user);', commit{:});
+  elseif (isempty (delays))
     add ('  int status = ob_process_hits(&work, start_time, 1, 0);', '  if (status == OB_OK) *model = work;', ...
          '  return status;', '}');
   else
@@ -465,7 +495,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                '    return OB_BAD_ARGUMENT;', ...
                '  const double dt = next_time - model->time;', ...
                '  if (!isfinite(dt)) return OB_BAD_ARGUMENT;'};
-  if (isempty (delays)), add (step_head{:}, '  ob_model work = *model;'); endif
+  if (isempty (delays) && ! large), add (step_head{:}, '  ob_model work = *model;'); endif
   mark = numel (lines);
   add ('  int status = ob_model_outputs(&work);', '  if (status != OB_OK) return status;');
   for id = inherited
@@ -518,6 +548,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         add ('    status = ob_next_input_boundary(&work, start, &end);', ...
              '    if (status != OB_OK) return status;');
       endif
+      if (! adaptive && isfinite (options.maxstep))
+        lines = [lines ob_c_rk4_bound(options.maxstep)];
+      endif
       if (adaptive)
         add ('    {', '      size_t points;', '      double accepted;', ...
              '      status = ob_adaptive_step(&work, start, end, work.state, NULL, NULL, 0, &points, &accepted);', ...
@@ -541,9 +574,15 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '      if (status != OB_OK) return status;', major_update{:}, '    } else { work.time = end; }', ...
          '    start = end;', '  }');
   endif
-  if (isempty (delays))
+  runner_model = '  static ob_model model;';
+  if (large)
+    body = in_place (lines(mark+1:end));
+    lines(mark+1:end) = [];
+    add ('static int ob_step_work(ob_model *work, double next_time, double dt) {', '  (void)dt;', ...
+         body{:}, '  return OB_OK;', '}', step_head{:}, alloc{:}, '  *work = *model;', ...
+         '  int status = ob_step_work(work, next_time, dt);', commit{:});
+  elseif (isempty (delays))
     add ('  *model = work;', '  return OB_OK;', '}');
-    runner_model = '  ob_model model;';
   else
     % The step body works on the caller's context in place; ob_delay_finish
     % commits it or restores the state saved by ob_delay_begin.
@@ -554,8 +593,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '  ob_delay_undo undo;', '  ob_delay_begin(model, &undo);', ...
          '  const int status = ob_delay_step(model, next_time, dt);', ...
          '  ob_delay_finish(model, &undo, status);', '  return status;', '}');
-    % Histories can be large: keep the runner's context off the stack.
-    runner_model = '  static ob_model model;';
   endif
   if (build.standalone)
     lines = [lines ob_c_csv_runner(number_list(times), runner_model, true)];

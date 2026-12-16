@@ -13,7 +13,7 @@ function test_ob_accelerate_translate ()
   root = fileparts (fileparts (mfilename ('fullpath')));
   private_path = ob_test_private_path ();  % ob_function_translate is in inst/private
   addpath (fullfile (root, 'tests', 'benchmarks'));
-  cache = tempname ();
+  [cache, cache_cleanup] = ob_test_cache ();
   functions = tempname (); mkdir (functions);
   previous = getenv ('OB_ACCELERATOR_CACHE');
   setenv ('OB_ACCELERATOR_CACHE', cache);

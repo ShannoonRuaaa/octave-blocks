@@ -33,13 +33,13 @@ if (-not (Test-Path -LiteralPath $octaveExecutable)) { throw "Octave not found: 
 if (-not $Compiler) { $Compiler = Join-Path $binRoot 'gcc.exe' }
 if (-not (Test-Path -LiteralPath $Compiler)) { throw "C compiler not found: $Compiler" }
 if (-not $OutputDirectory) {
-    $OutputDirectory = Join-Path (Join-Path $PSScriptRoot '.artifacts') ('octave-blocks-event-edges-' + [guid]::NewGuid().ToString('N'))
+    $OutputDirectory = Join-Path (Join-Path $PSScriptRoot '.artifacts') ('octave-blocks-combined-' + [guid]::NewGuid().ToString('N'))
 }
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 $artifactRoot = (Resolve-Path -LiteralPath $OutputDirectory).Path
 $octaveSource = (Split-Path -Parent $PSScriptRoot).Replace('\', '/').Replace("'", "''")
 $octaveArtifacts = $artifactRoot.Replace('\', '/').Replace("'", "''")
-$eventEdgesPreviousPath = $env:PATH
+$combinedPreviousPath = $env:PATH
 try {
     $env:PATH = $binRoot + [IO.Path]::PathSeparator + (Split-Path -Parent $Compiler) + [IO.Path]::PathSeparator + $env:PATH
     $advanced = if ($AdvancedOnly) { 'true' } else { 'false' }
@@ -77,4 +77,4 @@ try {
     & $octaveExecutable --quiet --eval "addpath('$octaveSource'); ob_setup('tests'); test_ob_combined_codegen('$octaveArtifacts',true);"
     if ($LASTEXITCODE -ne 0) { throw 'Generated combined control C differs from Octave.' }
     Write-Output "Combined control code generation verification passed. Artifacts: $artifactRoot"
-} finally { $env:PATH = $eventEdgesPreviousPath }
+} finally { $env:PATH = $combinedPreviousPath }

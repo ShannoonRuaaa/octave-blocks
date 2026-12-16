@@ -264,7 +264,13 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
   const std::size_t ns = states.size ();
   std::unique_ptr<Adaptive> adaptive;
   double maxstep = std::numeric_limits<double>::infinity ();
-  if (args.length () == 9 || (scheduled && args(8).numel () != 0))
+  if (args.length () >= 9 && args(8).numel () == 1)
+    {
+      maxstep = vector_arg (args(8), "rk4")(0);
+      if (!(maxstep > 0))
+        error_with_id ("ob_native:InvalidPlan", "Invalid RK4 maximum step");
+    }
+  else if (args.length () == 9 || (scheduled && args(8).numel () != 0))
     {
       const NDArray settings = vector_arg (args(8), "ode45");
       if (settings.numel () != 3 || ! isfinite (settings(0)) || ! isfinite (settings(1))
@@ -300,7 +306,7 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
       evaluate (time);
       slopes (derivative);
     };
-  auto integrate = [&] (double begin, double end)
+  auto segment = [&] (double begin, double end)
     {
       if (! ns) return;
       for (std::size_t j = 0; j < ns; ++j)
@@ -325,6 +331,26 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
           for (std::size_t j = 0; j < ns; ++j)
             signals[states[j].id] = base[j] + h / 6 * (k1[j] + 2*k2[j] + 2*k3[j] + k4[j]);
         }
+    };
+  // Match ob_rk4_boundaries without dispatching clocks on internal steps.
+  auto integrate = [&] (double begin, double end)
+    {
+      if (! ns) return;
+      if (! adaptive && (end - begin) / maxstep > 1e6)
+        error_with_id ("ob_native:StepFailed", "RK4 needs more than 1e6 steps per segment");
+      while (! adaptive && end - begin > maxstep)
+        {
+          OCTAVE_QUIT;
+          const double next = begin + maxstep;
+          if (next <= begin)
+            error_with_id ("ob_native:StepFailed", "RK4 maxstep cannot advance time");
+          const double scale = std::max ({DBL_MIN, std::abs (begin), std::abs (end)});
+          if (end - next <= std::min ((next - begin) / 16, 8 * DBL_EPSILON * scale)) break;
+          segment (begin, next);
+          evaluate (next);
+          begin = next;
+        }
+      segment (begin, end);
     };
   // Mirror ob_runtime_engine's bounded tolerance, including at large origins.
   const double origin = t(0);
@@ -384,7 +410,7 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
               double event = end;
               for (const auto& clock : clocks)
                 if (clock.period > 0) event = std::min (event, clock.next);
-              if (major_holds) event = std::min (event, now + maxstep);
+              if (adaptive && major_holds) event = std::min (event, now + maxstep);
               if (coincident (event, end)) event = end;
               if (event <= now)
                 error_with_id ("ob_native:InvalidClock", "Discrete schedule cannot advance time");

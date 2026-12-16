@@ -167,6 +167,11 @@ function lines = ob_emit_c_event_root (root)
       add(sprintf('  for(size_t i=0;i<%d;++i){result->%sstate[%d+i]=origin->%sstate[%d+i]+h/6.0*(k1[%d+i]+2.0*k2[%d+i]+2.0*k3[%d+i]+k4[%d+i]);',e.size,e.access,e.state,e.access,e.state,offset,offset,offset,offset), ...
           sprintf('    if(!isfinite(result->%sstate[%d+i]))return OB_NONFINITE;}',e.access,e.state));offset+=e.size;
     endfor
+    % Trial contexts are discarded. Only the accepted flow's counter survives.
+    if (root.count_steps && ! isempty (entries))
+      active = strrep (strjoin (unique ({entries.guard}), ' || '), 'm->', 'origin->');
+      add (sprintf ('  if (%s) result->integration_steps += 1.0;', active));
+    endif
     add('  result->time=finish;return ob_event_evaluate(result,finish,left,mode);}');
   endfunction
 

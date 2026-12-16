@@ -11,7 +11,7 @@
 # OB_REFERENCE_DIR (unset for a release gate) points the reference suites at another
 # reference folder (tests/run-reference-accuracy.sh); environment.txt records it.
 set -u
-R="$(cd "$1" && pwd)"; G="$2"; J="${3:-6}"; shift 3 2>/dev/null || shift $#
+R="$(cd "$1" && pwd)" || exit 2; G="$2"; J="${3:-6}"; shift 3 2>/dev/null || shift $#
 ONLY=" $* "
 # As in Run-Tests.ps1, a gate must exercise the accelerator.
 if [ -n "${OB_SKIP_ACCELERATOR:-}" ]; then
@@ -19,15 +19,22 @@ if [ -n "${OB_SKIP_ACCELERATOR:-}" ]; then
   exit 2
 fi
 # Recorded, not enforced: a release gate runs on a clean fresh clone (0).
-rm -rf "$G"
+# Never delete the supplied directory. A gate owns a fresh output tree.
+[[ "$J" =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be positive" >&2; exit 2; }
+mkdir -p -- "$G" || exit 2
+G=$(cd -- "$G" && pwd -P) || exit 2
+[[ -z "$(ls -A -- "$G")" ]] || { echo "OUTDIR must be empty" >&2; exit 2; }
+export OB_REQUIRE_COMPILER=1
+export OB_ENGINE_FUZZ_COUNT=300
+command -v gcc >/dev/null || exit 2
 if S=$(git -C "$R" status --porcelain); then UNCOMMITTED=$(printf '%s' "$S" | grep -c .); else UNCOMMITTED=unknown; fi
-mkdir -p "$G"
 OCT="octave-cli --quiet --no-window-system"
 SETUP="addpath('$R'); ob_setup('tests');"
 CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
 { echo "revision $(git -C "$R" rev-parse HEAD)"; echo "uncommitted paths $UNCOMMITTED"
   octave-cli --version | head -1; gcc --version | head -1
   head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
+  echo "OB_ENGINE_FUZZ_COUNT $OB_ENGINE_FUZZ_COUNT"
   echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
   echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"; echo "OB_ACCURACY_LOG ${OB_ACCURACY_LOG:-unset}"
   echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
@@ -43,6 +50,7 @@ cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)
     else "$d/$name.bin" || { echo "RUN FAILED $name"; return 1; }; fi
     n=$((n+1))
   done < "$d/list.tsv"
+  (( n > 0 )) || { echo "No C cases compiled"; return 1; }
   echo "compiled (gcc ${CFLAGS[*]}) and ran $n cases"
   $OCT --eval "$SETUP $ver" || { echo "VERIFY FAILED"; return 1; }
 }
@@ -76,6 +84,11 @@ run_stage() {  # NAME KIND ARGS...
   [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $n "* ]] && return 0
   local d="$G/$n" s; mkdir -p "$d/scratch"; s=$(date +%s)
   ( export TMPDIR="$d/scratch" TMP="$d/scratch" TEMP="$d/scratch"; cd "$R" || exit 1
+    # Keep native binaries private even when HOME and OUTDIR are mounted
+    # from the host. Parallel stages must not share generated modules.
+    stage_cache=$(mktemp -d /tmp/ob-stage-XXXXXXXXXX) || exit 1
+    trap 'rm -rf -- "$stage_cache"' EXIT
+    export OB_ACCELERATOR_CACHE="$stage_cache"
     case $kind in
       oct) $OCT --eval "$SETUP $1" ;;
       cg) cg_stage "$d" "$@" ;;
@@ -92,6 +105,13 @@ sed -n "/^\\\$definitions = @(/,/^)/p" "$R/tests/Run-Tests.ps1" | grep -o "Name=
   name=$(sed "s/^Name='\([^']*\)'.*/\1/" <<<"$line"); code=$(sed "s/.*Code='\(.*\)'$/\1/" <<<"$line")
   printf '%s\t%s\n' "$name" "$code"
 done > "$STAGES_FILE"
+[[ -s "$STAGES_FILE" ]] || { echo "No Octave stages found" >&2; exit 2; }
+for requested in "$@"; do
+  case "$requested" in
+    c-codegen|c-combined|c-input|c-event|c-edges|c-hierarchy|package) ;;
+    *) cut -f1 "$STAGES_FILE" | grep -Fxq -- "$requested" || { echo "Unknown stage $requested" >&2; exit 2; } ;;
+  esac
+done
 while IFS=$'\t' read -r name code; do throttle; run_stage "$name" oct "$code" & done < "$STAGES_FILE"
 throttle; run_stage c-codegen cg manifest.json "test_ob_codegen('@OUT@');" "verify_ob_codegen('@OUT@');" &
 throttle; run_stage c-combined cg combined-manifest.json "test_ob_combined_codegen('@OUT@',false,false);" "test_ob_combined_codegen('@OUT@',true);" &
@@ -106,4 +126,4 @@ echo "finished $(date -u +%FT%TZ)" >> "$G/environment.txt"
 sort "$G/summary.txt"
 pass=$(grep -c ' exit=0 ' "$G/summary.txt"); total=$(wc -l < "$G/summary.txt")
 echo "$pass of $total stages passed (the editor and launcher stages are Windows-only)"
-[ "$pass" -eq "$total" ]
+[ "$total" -gt 0 ] && [ "$pass" -eq "$total" ]

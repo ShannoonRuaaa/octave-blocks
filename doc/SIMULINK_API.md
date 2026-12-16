@@ -1,5 +1,7 @@
 # Simulink-style command API
 
+**Trust model files as you would scripts.** Loading a MAT file restores parameter text. Opening, saving or simulating a model may evaluate it in the base workspace. Only `SrcWorkspace='base'` is supported. Saving preserves command parameters including solver names, automatic steps and external input expressions. Workspace variables themselves are not bundled. Equal start and stop times give one initial sample.
+
 Octave Blocks can be built and run from scripts with Simulink's programmatic
 commands. The commands produce ordinary Octave Blocks models, so the editor,
 all three solvers, save/load and the supported C exporter work on them.
@@ -219,7 +221,7 @@ Triggered subsystems require this setting.
 `Dataset`, `timeseries` and untimed structures for root `ExternalInput` are
 rejected with `ob_simulink:UnsupportedFeature`; a wrong number of data
 columns or an expression that cannot be evaluated raises
-`ob_simulink:InvalidParameter`. `save_system` does not keep
+`ob_simulink:InvalidParameter`. `save_system` preserves
 `LoadExternalInput` and `ExternalInput`, and saved models hold no workspace
 data. Checked by `test_ob_external_inputs`.
 
@@ -231,7 +233,7 @@ data. Checked by `test_ob_external_inputs`.
 | `Solver` | `ode4`/`FixedStepAuto` → RK4; `ode45`/`VariableStepAuto` → ode45; `ode15s` → ode15s. `ode23` and `ode113` run on ode45, `ode23s`, `ode23t` and `ode23tb` on ode15s, as the nearest available solvers. Other Simulink solvers are rejected. |
 | `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. A Rate Transition in a transfer mode counts its `OutPortSampleTime`, also when the deterministic slow-to-fast builder holds only its slower input rate (since 1.1.0; 1.0.0 left that output rate out). The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
 | `RelTol`, `AbsTol` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
-| `MaxStep` | Largest adaptive step. `auto` (the default) leaves `ode45` and `ode15s` unbounded, except in a model where an Integrity-off Rate Transition with a continuous input feeds an Integrator, a Limited Integrator's data port or continuous Gain/Sum/Product in the root diagram or a virtual subsystem: there `sim` uses (stop − start)/50, following Simulink (since 1.1.0; see [MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). `save_system` keeps `auto`, so the bound follows `StopTime`. |
+| `MaxStep` | Largest internal step. `auto` (the default) leaves `ode45` and `ode15s` unbounded, except in a model where an Integrity-off Rate Transition with a continuous input feeds an Integrator, a Limited Integrator's data port or continuous Gain/Sum/Product in the root diagram or a virtual subsystem: there `sim` uses (stop − start)/50, following Simulink (since 1.1.0; see [MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). `save_system` keeps `auto`, so the bound follows `StopTime`. |
 | `ZeroCrossControl` | `EnableAll` turns on event localization; `UseLocalSettings` (the default) and `DisableAll` run without it. |
 | `SaveFormat` | `Array` (default), `Structure`, `StructureWithTime` or `Dataset` for `yout` (and, with `Dataset`, `logsout`). Simulink defaults to `Dataset`; the Octave Blocks default stays `Array`, as in 0.2. |
 | `ReturnWorkspaceOutputs` | `on` (default) or `off`, which enables the legacy `[t, x, y] = sim(...)` outputs. |
@@ -427,10 +429,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 - Systems are Octave Blocks models, not `.slx`/`.mdl` files: `load_system`
   rejects `.slx`/`.mdl` even when the file exists, and `save_system` writes
   `.mat` files (which Simulink rejects). `save_system` keeps the run
-  settings and `OctaveMultiportDiagnostics` but not `SaveFormat` or
-  `ReturnWorkspaceOutputs`, and
-  `SimulationMode` `rapid-accelerator` comes back as `accelerator` (both
-  run the same accelerator). A file saved by `ob_save_model` with
+  settings, output format, workspace output preference and simulation mode. A file saved by `ob_save_model` with
   `accelerate = 'octave'` (1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
   loads as `normal` mode, since the generated Octave loop has no
   `SimulationMode`, so `save_system` writes it back with
@@ -619,9 +618,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   the interval, `sim` adds a shorter last step. Simulink ends at the last
   multiple of `FixedStep` not after StopTime (StopTime 1.05 with h = 0.1:
   Simulink ends at 1; h = 0.3 on [0 1]: at 0.9; h = 2 on [0 1]: only
-  t = 0). Common samples agree. `sim` also refuses StartTime equal to
-  StopTime, which Simulink runs as one sample at StartTime
-  ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)).
+  t = 0). Common samples agree. Equal start and stop times produce one sample.
 - Variable-step runs report outputs on the `FixedStep` grid rather than at
   every solver step (Simulink's default `Refine` output). Output times are
   built with different rounding and can differ from Simulink's by about

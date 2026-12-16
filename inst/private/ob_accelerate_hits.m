@@ -62,6 +62,7 @@ function hits = ob_accelerate_hits (runtime, t, ticks, rates)
     if (! isempty (row) && isequal (counts, ticks(row, :)))
       hits{id} = when{k};
     elseif (! isempty (row))
+      warning ('octave_blocks:clockReplay', 'Clock replay differs for block %d, reconstructing hits from compiled counters', id);
       hits{id} = from_counters (runtime, t, ticks(row, :), id, spacing);
     endif
   endfor

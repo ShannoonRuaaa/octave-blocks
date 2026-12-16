@@ -35,7 +35,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
   if (exist (reference, 'file'))
     simulink = jsondecode (fileread (reference));
   endif
-  cache = tempname ();
+  [cache, cache_cleanup] = ob_test_cache ();
   previous = getenv ('OB_ACCELERATOR_CACHE');
   setenv ('OB_ACCELERATOR_CACHE', cache);
   rows = struct ('name', {}, 'supported', {}, 'reason', {}, 'samples', {}, ...

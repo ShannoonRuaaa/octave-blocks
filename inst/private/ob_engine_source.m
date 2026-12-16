@@ -1,3 +1,17 @@
+% SPDX-License-Identifier: GPL-3.0-or-later
+% Copyright (C) 2006-2026 The Octave Project Developers
+% Copyright (C) 2026 Shannon Ruan
+%
+% Adapted for Octave Blocks from GNU Octave 11.3.0 solver implementation.
+% This program is free software: you can redistribute it and/or modify
+% it under the terms of the GNU General Public License as published by
+% the Free Software Foundation, either version 3 of the License, or
+% (at your option) any later version.
+% This program is distributed in the hope that it will be useful,
+% but WITHOUT ANY WARRANTY; without even the implied warranty of
+% MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See COPYING.
+% Sources and adaptation details: doc/LICENSING.md.
+
 function text = ob_engine_source ()
   % C source of the precompiled engine behind accelerate = 'engine'.
   %
@@ -5,8 +19,7 @@ function text = ob_engine_source ()
   %
   % The C is kept verbatim in the block comment at the end of this file,
   % between the OB_ENGINE_SOURCE_BEGIN and OB_ENGINE_SOURCE_END marker
-  % lines, and read back through mfilename: the package installs only .m
-  % files (doc/PACKAGE_LAYOUT.md), and a comment needs no escaping.  CRLF
+  % lines, and read back through mfilename: a comment needs no escaping.  CRLF
   % line ends are normalized to LF.  The Dormand-Prince tables (ob_ode_a,
   % ob_ode_b, ob_ode_c, ob_ode_e) are spliced in from ob_c_ode45_lines at
   % the OB_ENGINE_ODE45_TABLES placeholder, so the engine and the per-model
@@ -82,6 +95,11 @@ endfunction
 
 %{
 /* OB_ENGINE_SOURCE_BEGIN */
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2006-2026 The Octave Project Developers
+ * Copyright (C) 2026 Shannon Ruan
+ * Adaptive solver adapted from GNU Octave 11.3.0. See doc/LICENSING.md.
+ */
 /* Octave Blocks precompiled engine (accelerate = 'engine'), program format 2.
  *
  *   [values, ticks, status, failed, steps, message, call, log] = ob_engine_<key> (program, t)
@@ -101,7 +119,7 @@ endfunction
  *               bounds pool offset}: continuous states (Integrators and
  *               Limited Integrators in id order)
  *   steps       double Step switching times (block id order)
- *   ode         double [reltol abstol maxstep] (ode45; ignored by rk4)
+ *   ode         double [reltol abstol maxstep] (rk4 uses maxstep)
  *   clocks      int32 5 x e {block, kind, state offset, count, source value
  *               offset}: blocks with a positive sample period in id order
  *               (kind 0 Unit Delay, 1 Discrete Integrator, 2 Rate Transition)
@@ -178,7 +196,7 @@ endfunction
  * it is part of the result.  A program without user Functions runs on a
  * new worker thread exactly like the gateway's (same floating-point
  * environment).  A program with user Functions runs on Octave's thread
- * under the trap flag, calling each Function directly (the gateway's
+ * under the trap flag, calling each Function via the helper (the gateway's
  * main-thread case; the gateway uses a worker only when its stack-held
  * context is large, and the engine keeps nothing model-sized on the
  * stack): every call is made on Octave's thread in both, in the same
@@ -533,11 +551,13 @@ static int e_next_input_boundary(const e_program *p, double after, double *befor
     const size_t rows = (size_t)e[1];
     if (e[6]) {
       const double first = times[0], step = p->pool[e[7]];
-      double next = first;
-      if (after >= first) next += (ob_repeat_tick(after, first, step, 0)+1.0)*step;
+      const double tick = fmax((double)rows, floor((after-first)/step));
+      double next = first + tick*step;
+      if (next <= after) next = first + (tick+1.0)*step;
       if (!(next > after)) return OB_INPUT_ERROR;
       if (next < event) event = next;
-    } else {
+    }
+    {
       const size_t i = ob_input_upper_bound(times, rows, after);
       if (i < rows && times[i] < event) event = times[i];
     }
@@ -816,10 +836,8 @@ static void ob_accel_serve(ob_accel_host *host) {
     }
   }
   host->status = OB_OK;
-  /* Under the trap flag a failing call returns nonzero instead of
-     throwing; the helper then repeats it and returns its message. */
-  if (mexCallMATLAB(1, out, (int)arity, in + 2, p->names[index]) != 0) {
-    if (out[0]) { mxDestroyArray(out[0]); out[0] = NULL; }
+  /* The helper captures an error without re-executing the Function. */
+  {
     in[1] = mxCreateString(p->names[index]);
     if (mexCallMATLAB(2, out, (int)(2 + arity), in, "feval") != 0) out[0] = out[1] = NULL;
     if (!out[1]) {
@@ -1362,6 +1380,8 @@ static int e_delay_adaptive(const e_program *p, e_model *model, double start, do
   int status = e_adaptive_step(p, start, end, state, model->ode_t, model->ode_y, p->ode_points, &points, &steps);
   if (status == OB_OK) model->integration_steps += steps;
   for (size_t q = 0; status == OB_OK && q + 1 < points; ++q) {
+    /* Record only distinct interior samples, as in ob_c_ode_adapter. */
+    if (model->ode_t[q] <= start || model->ode_t[q] >= end || model->ode_t[q] == model->ode_t[q+1]) continue;
     double *sample = p->point_state, *values = p->point_values, *y = p->point_y;
     memcpy(sample, model->state, p->storage * sizeof(double));
     memcpy(y, model->ode_y + q * p->ode_count, p->ode_count * sizeof(double));
@@ -1394,6 +1414,12 @@ static int ob_delay_near(const e_program *p, double start, double finish, double
     const int *e = p->inputs + E_INPUT_ROWS*port;
     const double *knots = p->pool + e[0];
     const size_t rows = (size_t)e[1];
+    if (e[6]) {
+      const double step = p->pool[e[7]];
+      const double tick = fmax((double)rows, round((time-knots[0])/step));
+      const double knot = knots[0] + tick*step;
+      if (knot > start && knot < finish && ob_delay_same(knot,time,delay)) return OB_OK;
+    }
     for (size_t i = ob_input_upper_bound(knots, rows, time - delay/8.0);
          i < rows && knots[i] <= time + delay/8.0; ++i)
       if (knots[i] > start && knots[i] < finish && ob_delay_same(knots[i], time, delay)) return OB_OK;
@@ -1483,7 +1509,7 @@ static int ob_delay_interval_run(const e_program *p, e_model *work, double start
     if (next_jump < jump_count && jumps[next_jump] < next) next = jumps[next_jump];
     if (!isfinite(next) || next <= previous) return OB_BAD_ARGUMENT;
     const double gap = next - previous;
-    const double pieces = ceil(gap/p->delay_shortest*(1.0 - 4.0*DBL_EPSILON));
+    const double pieces = ceil(gap/(p->solver == 0 && p->ncont ? fmin(p->delay_shortest,p->maxstep) : p->delay_shortest)*(1.0 - 4.0*DBL_EPSILON));
     /* ob_run rejects more than 1e6 segments per scheduled interval gap. */
     if (!(pieces <= 1e6)) return OB_DELAY_SEGMENTS;
     const size_t count = pieces > 1.0 ? (size_t)pieces : 1;
@@ -1725,6 +1751,11 @@ static int e_step(const e_program *p, e_model *m, double next_time) {
         if (status != OB_OK) return status;
         m->integration_steps += accepted;
       } else {
+        if (isfinite(p->maxstep)) {
+          const double limit = fmin(end, start + fmin(p->maxstep, end-start));
+          if (end-limit > fmin((limit-start)/16, 8*DBL_EPSILON*fmax(DBL_MIN,fmax(fabs(start),fabs(end))))) end=limit;
+          if (!(end>start)) return OB_BAD_ARGUMENT;
+        }
         if (p->limited) status = e_integrate_limited(p, start, end, m->state, NULL);
         else status = e_integrate(p, start, end, m->state);
         if (status != OB_OK) return status;

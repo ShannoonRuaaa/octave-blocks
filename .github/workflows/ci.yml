@@ -77,6 +77,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/ob-ci
+          # The container's mounted HOME can belong to the host runner.
+          cache=$(mktemp -d /tmp/ob-ci-cache-XXXXXXXXXX)
+          echo "OB_ACCELERATOR_CACHE=$cache" >> "$GITHUB_ENV"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           { git rev-parse HEAD; octave-cli --version; gcc --version; mkoctfile --version; } > /tmp/ob-ci/environment.txt
           git archive --format=tar.gz --prefix=octave-blocks/ -o /tmp/ob-ci/octave-blocks.tar.gz HEAD
@@ -88,6 +91,10 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_model_format(); test_ob_api_contract(); test_ob_package_layout(); test_ob_docs();" 2>&1 | tee /tmp/ob-ci/contracts.log
+      - name: Check model editing, solver boundaries and compiled callback regressions
+        run: |
+          set -euo pipefail
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_audit_models(); test_ob_audit_regressions();" 2>&1 | tee /tmp/ob-ci/regressions.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail

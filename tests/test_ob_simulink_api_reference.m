@@ -228,7 +228,7 @@ function run_reference_cases (file)
   before = C.pid.t <= 1 + 1e-12;
   compare ('pid until the step', out.yout(before), C.pid.y(before), 1e-12);
   expect (max (abs (C.pid.y)) > 0.9, 'reference: the pid trace should respond to the step');
-  compare ('pid whole trace', out.yout, C.pid.y, 2e-3);
+  compare ('pid whole trace', out.yout, C.pid.y, 1e-11);
   checks += 2;
 
   build_mix ();
@@ -946,6 +946,7 @@ endfunction
 function compare (label, ours, theirs, tolerance)
   ours = double (ours(:)); theirs = double (theirs(:));
   expect (numel (ours) == numel (theirs), '%s: %d values, Simulink %d', label, numel (ours), numel (theirs));
+  expect (all (isfinite ([ours; theirs])), '%s: nonfinite comparison', label);
   error_value = max ([0; abs(ours - theirs)]);
   ob_test_accuracy ('test_ob_simulink_api_reference', label, 'match', error_value, tolerance);
   expect (error_value <= tolerance, '%s: max |Octave - Simulink| = %.3g > %.3g', label, error_value, tolerance);

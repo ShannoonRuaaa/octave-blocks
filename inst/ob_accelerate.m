@@ -126,8 +126,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % model and session.  Outside Windows the cache folder, and every folder
   % above it that root does not own, must be private to the user, or the
   % run raises octave_blocks:accelerate_unavailable (the engine's name is
-  % the same for every model).  On the same toolchain every result field
-  % is bit-identical to accelerate = true's, except
+  % the same for every model).  Tests on the same toolchain check
+  % bit identity with accelerate = true (compiler constant folding can vary), except
   % result.solver_options.accelerate ('engine').  The engine covers flat
   % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
@@ -196,6 +196,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   persistent memo recent
   if (isempty (memo)), memo = containers.Map (); recent = {}; endif
   cache = cache_directory ();
+  ob_require_private (cache, cache, 'folder');
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', '', 'external_functions', {{}}, ...
                  'translated_functions', {{}}, 'generate_time', 0, 'compile_time', 0, ...
@@ -235,6 +236,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     if (! cache_hit)
       [info.compiler, info.compiler_note] = build (entry, cache);
     endif
+    ob_require_private (cache, entry.binary, 'file');
     on_path = ostrsplit (path (), pathsep ());
     if (! any (same_folder (on_path, cache)))
       addpath (cache, '-end');
@@ -523,7 +525,8 @@ function [engine, info] = engine_binary (cache, info)
   % from a file this user owns.
   persistent memo
   if (isempty (memo)), memo = containers.Map (); endif
-  require_private (cache, cache, 'folder');
+  caller = 'ob_accelerate: accelerate = ''engine''';
+  ob_require_private (cache, cache, 'folder', caller);
   if (isKey (memo, cache))
     engine = memo(cache);
   else
@@ -541,7 +544,7 @@ function [engine, info] = engine_binary (cache, info)
   info.compiler = ''; info.compiler_note = '';
   info.cache_hit = exist (engine.binary, 'file') != 0;
   if (info.cache_hit)
-    require_private (cache, engine.binary, 'file');
+    ob_require_private (cache, engine.binary, 'file', caller);
   else
     if (! exist (cache, 'dir'))
       [ok, message] = mkdir (cache);
@@ -550,54 +553,8 @@ function [engine, info] = engine_binary (cache, info)
     build_entry = struct ('source', engine.source, 'binary', engine.binary, ...
                           'text', ob_engine_source (), 'link_flags', {{}});
     [info.compiler, info.compiler_note] = build (build_entry, cache);
-    require_private (cache, engine.binary, 'file');
+    ob_require_private (cache, engine.binary, 'file', caller);
   endif
-endfunction
-
-function require_private (cache, item, kind)
-  % Outside Windows: raise octave_blocks:accelerate_unavailable unless item
-  % (the cache folder, kind 'folder', or a file in it) is private to this
-  % user.  For the folder, every directory on its path, before and after
-  % resolving symbolic links, must be private to this user (private_to_user)
-  % or owned by this user or root and not writable by others unless sticky
-  % (/, /home, /tmp); a symbolic link on the path must belong to this user
-  % or root.
-  if (ispc ()), return; endif
-  if (strcmp (kind, 'file'))
-    [details, err] = stat (item);
-    if (err != 0 || ! private_to_user (details))
-      refuse_cache (cache, item);
-    endif
-    return;
-  endif
-  absolute = make_absolute_filename (cache);
-  resolved = canonicalize_file_name (absolute);
-  if (isempty (resolved)), refuse_cache (cache, absolute); endif
-  for folder = {absolute, resolved}
-    current = folder{1};
-    while (true)
-      [details, err] = lstat (current);
-      if (err != 0)
-        refuse_cache (cache, current);
-      elseif (S_ISLNK (details.mode))
-        if (details.uid != geteuid () && details.uid != 0), refuse_cache (cache, current); endif
-      elseif (strcmp (current, absolute) || strcmp (current, resolved))
-        if (! private_to_user (details)), refuse_cache (cache, current); endif
-      elseif (! private_to_user (details) && ! (any (details.uid == [0 geteuid()]) ...
-              && (bitand (details.mode, 18) == 0 || bitand (details.mode, 512) != 0)))
-        refuse_cache (cache, current);
-      endif
-      parent = fileparts (current);
-      if (isempty (parent) || strcmp (parent, current)), break; endif
-      current = parent;
-    endwhile
-  endfor
-endfunction
-
-function refuse_cache (cache, item)
-  unavailable (['accelerate = ''engine'' needs an accelerator cache private to this user, and ' ...
-                '%s is owned by another user or writable by other users (cache %s); set ' ...
-                'OB_ACCELERATOR_CACHE to a folder only you can write to'], item, cache);
 endfunction
 
 function bind_engine (engine)
@@ -781,9 +738,6 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   events = false; guards = [];
   % Adaptive typed exports already count accepted steps in the solver.
   if (strcmp (plan.exporter, 'typed'))
-    if (! (! strcmp (options.solver, 'rk4') && generated.continuous_state_count > 0))
-      source = instrument_steps (source);
-    endif
     [source, events] = instrument_events (source);
     if (events)
       % ob_codegen_conditional built this inventory for the source itself.
@@ -804,7 +758,7 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   calls = struct ('ids', plan.ids, 'names', {plan.names});
   gateway = ob_accelerate_gateway (! isempty (calls.ids), events);
   source = hide_export_symbols (source, generated.link_flags);
-  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() 'ob-accelerate-v3']);
+  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];
   entry = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                   'binary', fullfile (cache, [name '.' mexext()]), 'text', [source gateway], ...
@@ -843,47 +797,6 @@ function source = hide_export_symbols (source, link_flags)
   endif
   suffix = {'', guard, '#pragma GCC visibility pop', '#endif', ''};
   source = [strjoin(prefix, char (10)) source strjoin(suffix, char (10))];
-endfunction
-
-function source = instrument_steps (source)
-  % Add the step counter for exports without an adaptive integrator.
-  % Adaptive models count distinct accepted times directly. Every place that must be
-  % instrumented is matched exactly; a source of any other shape is
-  % rejected (unsupported) rather than miscounted.
-  %
-  % Steps: ob_run counts one step per RK4 segment that has continuous
-  % states to integrate (none while every enabled body with states is
-  % disabled and the root has none) and, with zero crossings, one per
-  % accepted event flow (each '*m=candidate;' commit in
-  % ob_integrate_events).
-  %
-  if (! isempty (strfind (source, 'integration_steps')) || ! isempty (strfind (source, 'ob_accel_')))
-    unsupported ('the typed export already declares accelerator fields');
-  endif
-  marker = '} ob_model;';
-  if (numel (strfind (source, marker)) != 1)
-    unsupported ('the typed export has no unique root context');
-  endif
-  source = strrep (source, marker, ['  double integration_steps;' char(10) marker]);
-  % Activity of the shared continuous states (ob_shared_rhs guards).
-  active = '1';
-  body = regexp (source, 'static int ob_shared_rhs\(.*?\n  return OB_OK;\}', 'match', 'once');
-  if (! isempty (body))
-    guards = regexp (body, '\n  if\(([^\n]*?)\)memcpy\(dy\+', 'tokens');
-    if (isempty (guards)), active = '0';
-    else active = strjoin (cellfun (@(g) ['(' strrep(g{1}, 'm->', 'work.') ')'], guards, 'uniformoutput', false), '||');
-    endif
-  endif
-  call = 'status=ob_integrate_shared(&work,start,end);';
-  source = strrep (source, call, ['work.integration_steps+=(' active ')?1.0:0.0;' call]);
-  call = 'status=ob_integrate(&work,start,end,work.state);';
-  source = strrep (source, call, ['work.integration_steps+=1.0;' call]);
-  source = strrep (source, '*m=candidate;', '*m=candidate;m->integration_steps+=1.0;');
-  uses = numel (regexp (source, 'ob_integrate(_shared)?\(&work', 'match')) ...
-         + numel (strfind (source, '*m=candidate;'));
-  if (uses != numel (strfind (source, 'integration_steps+=')))
-    unsupported ('the typed export integrates in a way the step counter does not recognize');
-  endif
 endfunction
 
 function [source, events] = instrument_events (source)

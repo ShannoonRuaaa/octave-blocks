@@ -173,7 +173,7 @@ support tools. `Test-Codegen.ps1` sets and restores that PATH automatically:
 The script generates fixtures and Octave references, compiles with
 `-std=c99 -O2 -Wall -Wextra -Werror`, runs each executable, and compares every
 CSV signal channel against Octave (scaled error below 1e-11, or below the
-case's manifest `tolerance`, 1e-9 for ode45 exports). It also exercises the
+case's manifest `tolerance`, typically 1e-9 for ode45 exports). Separate conditional, event and combined suites use their own limits of 1e-8 or 2e-8. It also exercises the
 C API's independent instances and error handling. It retains sources,
 binaries, references, CSVs, and a manifest in the reported artifact
 directory. `Launch-Blocks.ps1 -SelfTest` includes these compiled-code checks
@@ -363,7 +363,7 @@ the path unchanged. Old engines are never deleted automatically.
   `accelerate = true`'s, and so do the capacity error (after the last
   enlargement, or "cannot be enlarged further (export size limit)") and
   the segment-count error (`OB_DELAY_SEGMENTS`).
-- *Contract.* On the same toolchain every result field is bit-identical to
+- *Contract.* Compiler constant folding can differ across builds. The engine checks known unsupported expressions and its differential suite compares accepted cases. On the tested toolchains the engine targets bit identity with
   `accelerate = true`'s (`isequaln` and the same bit patterns, so `-0`
   and NaN payloads count, in the same field order), except
   `result.solver_options.accelerate` (`'engine'`). Each engine routine is a
@@ -661,9 +661,8 @@ the path unchanged. Old engines are never deleted automatically.
   host is the gateway's (`ob_accel_serve`, ported with only the table
   substitutions): each argument is copied into a new array, a non-scalar
   one again through `private/ob_accelerate_call.m` into storage Octave
-  owns (a function may keep its inputs); the call goes to the function by
-  name with `mexCallMATLAB` under the trap flag, and only a failed call is
-  repeated through the helper for its message. An error raises
+  owns. Calls go through the helper under the trap flag so an error
+  is captured on the first invocation. An error raises
   `OB_EXTERNAL_ERROR` (`octave_blocks:accelerate_runtime`, "Function
   '<name>' failed (OB_EXTERNAL_ERROR): <message>"); another class, a
   complex value or another shape `OB_EXTERNAL_SHAPE`, and a NaN or Inf
@@ -757,10 +756,8 @@ thread (a thread handshake per call cost several times the call itself);
 larger models keep the simulation thread, which posts each call and waits.
 Octave lends a non-scalar `mexCallMATLAB` argument's buffer to the function,
 so each non-scalar input is first copied into an array Octave owns (through
-the same helper); a function may keep its inputs. The call goes straight to
-the function with `mexCallMATLAB` under the trap flag; a failed call is repeated through `private/ob_accelerate_call.m`
-(`feval` by name from the same folder as `ob_runtime_eval`), which returns
-the error message. The result must be a real double matrix of the compiled
+the same helper). The gateway invokes `private/ob_accelerate_call.m` once per
+evaluation to return either the value or the error message. The result must be a real double matrix of the compiled
 shape. An error inside the function fails the run with that message
 (`OB_EXTERNAL_ERROR`, `octave_blocks:accelerate_runtime`, as `ob_run`
 fails); a result of another class, a complex value or another shape
@@ -1008,7 +1005,7 @@ int main(void) {
 ```
 
 Each `ob_model` owns its state and outputs. Instances advance independently.
-Only the stiff solver allocates temporary solver storage on the heap. Host
+The stiff solver allocates temporary solver storage on the heap. Host
 code controls the output schedule by passing a strictly increasing finite
 `next_time` to `ob_model_step`. Every step applies the same continuous/discrete
 timing as `ob_run` with the corresponding output times. A shortened final
@@ -1028,7 +1025,7 @@ the previous context intact. Initialize before using a context, and check every 
 Large models use proportionally large context and stack scratch arrays; host
 applications must provide sufficient memory. Without Transport Delays,
 `ob_model_init_inputs`, `ob_model_set_input_provider` and `ob_model_step`
-each keep one copy of `ob_model` on the stack for rollback. With Transport
+each keep a rollback copy of `ob_model`. Large flat models (estimated context above 256 KiB) allocate the copy and output scratch on the heap and return `OB_NO_MEMORY` on failure. Solver stages and typed models still require stack space proportional to the model. With Transport
 Delays they roll back in place and need only `OB_DELAY_CORE_BYTES` (the
 context without its histories) plus a few value arrays; the CSV runner keeps
 its context in static storage.

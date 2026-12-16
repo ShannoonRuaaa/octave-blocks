@@ -122,6 +122,7 @@ function test_ob_octave_accelerate ()
     % (3) Every model fixture of every release (ode15s ones need IDA).
     root = fileparts (mfilename ('fullpath'));
     folder = fullfile (root, 'fixtures', 'models');
+    before_fixtures = generated;
     releases = dir (folder);
     releases = releases([releases.isdir] & ! ismember ({releases.name}, {'.', '..'}));
     for r = 1:numel (releases)
@@ -138,6 +139,8 @@ function test_ob_octave_accelerate ()
         generated += strcmp (info.mode, 'octave');
       endfor
     endfor
+
+    assert (generated > before_fixtures, 'No fixture ran generated code');
 
     % (4) Extra models, each with rk4 and ode45.
     models = struct ('name', {}, 'model', {}, 't', {});
@@ -295,6 +298,7 @@ function test_ob_octave_accelerate ()
       assert (! isempty (strfind (message, 'input must be a finite real matrix')), 'pole: %s', message);
     endfor
     % (ode45 would take thousands of steps towards the singularity.)
+    require_generated (blowups, 'rk4');
     same_failure ('two blow-ups rk4', @() ob_run (blowups, 0:0.1:3), @() ob_run (blowups, 0:0.1:3, octave));
 
     % (5) User Functions are called as often as by the interpreter.
@@ -335,12 +339,14 @@ function test_ob_octave_accelerate ()
         nonfinite.blocks = [B('Time', [], 'Time') B('Function', [], name{1}) B('Integrator', 0, 'x') ...
                             B('Scope', [], 'Scope')];
         nonfinite.edges = [1 2; 2 3; 3 4];
+        require_generated (nonfinite, solver{1});
         same_failure ([name{1} ' derivative ' solver{1}], @() ob_run (nonfinite, 0:0.1:1, struct ('solver', solver{1})), ...
                       @() ob_run (nonfinite, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave')));
       endfor
     endfor
     square.blocks = [B('Integrator', 1, 'x') B('Product', [], 'Square') B('Scope', [], 'Scope')];
     square.edges = [1 1 2 1; 1 1 2 2; 2 1 1 1; 1 1 3 1];
+    require_generated (square, 'rk4');
     same_failure ('blow-up rk4', @() ob_run (square, 0:0.1:3), ...
                   @() ob_run (square, 0:0.1:3, octave));
 
@@ -350,6 +356,7 @@ function test_ob_octave_accelerate ()
                         B('Scope', [], 'Scope')];
       failing.edges = [1 2; 2 3; 3 4];
       for solver = {'rk4', 'ode45'}
+        require_generated (failing, solver{1});
         id = same_failure ([name{1} ' ' solver{1}], @() ob_run (failing, 0:0.1:1, struct ('solver', solver{1})), ...
                            @() ob_run (failing, 0:0.1:1, struct ('solver', solver{1}, 'accelerate', 'octave')));
         assert (strcmp (id, ifelse_text (strcmp (name{1}, 'ob_oct_fail_id'), 'ob_oct:too_large', '')));
@@ -358,6 +365,7 @@ function test_ob_octave_accelerate ()
     inf_input.blocks = [B('Time', [], 'Time') B('Function', [], 'ob_oct_inf_late') ...
                         B('Saturation', [0 3], 'Clamp') B('Scope', [], 'Scope')];
     inf_input.edges = [1 2; 2 3; 3 4];
+    require_generated (inf_input, 'rk4');
     same_failure ('Inf into a control', @() ob_run (inf_input, 0:0.1:1), @() ob_run (inf_input, 0:0.1:1, octave));
 
     % (8) The session cache.
@@ -479,13 +487,7 @@ function text = difference (a, b, where)
   % '' when A and B are bitwise equal (class, size, sparsity, complexity,
   % field names in order and the bits of every float, so -0 and NaN
   % payloads count), otherwise where they first differ.
-  % A run's options reach nested contexts (a conditional subsystem's child
-  % keeps them), where accelerate records the request, as with 'auto'.
   text = '';
-  if (numel (where) >= 22 && strcmp (where(end-21:end), '.options(1).accelerate') ...
-      && isequal (a, false) && isequal (b, 'octave'))
-    return;
-  endif
   if (! strcmp (class (a), class (b)))
     text = sprintf ('%s: class %s, %s', where, class (a), class (b)); return;
   endif
@@ -538,6 +540,13 @@ endfunction
 
 function b = bits (x)
   b = typecast (x(:), 'uint8');
+endfunction
+
+function require_generated (model, solver)
+  % The generator's decision depends on the start time, not the stop
+  % time. Check a safe prefix before exercising the failure.
+  [~, info] = ob_run (model, [0 .1], struct ('solver', solver, 'accelerate', 'octave'));
+  assert (strcmp (info.mode, 'octave'), 'Unexpected fallback: %s', info.reason);
 endfunction
 
 function id = same_failure (label, interpreted, octave)

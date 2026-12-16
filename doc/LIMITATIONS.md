@@ -1,6 +1,6 @@
 # Limitations and workarounds
 
-This page lists the user-facing limits of Octave Blocks 1.1.0. Detailed
+This page lists the user-facing limits of Octave Blocks 1.2.0. Detailed
 feature gaps remain in [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md);
 dated evidence is in [VALIDATION.md](VALIDATION.md).
 

@@ -102,6 +102,8 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % A value the fingerprint cannot serialize (a classdef object, say) leaves
   % the run to the interpreter, without the cache, so the caller sees the
   % interpreter's own result or error.
+  % Acceleration selects this driver only. Nested contexts are interpreted.
+  options.accelerate = false;
   key = ''; unkeyed = '';
   try
     key = fingerprint (model, options, t(1));
@@ -233,10 +235,12 @@ function reason = define (texts, names)
   % function, a temporary script that defines it is sourced and deleted.
   reason = '';
   for k = 1:numel (texts)
+    detail = '';
     if (exist (names{k}) == 103), continue; endif
     try
       eval (texts{k});
-    catch
+    catch err
+      detail = err.message;
     end_try_catch
     if (exist (names{k}) != 103)
       file = [tempname() '.m'];
@@ -245,12 +249,13 @@ function reason = define (texts, names)
         fprintf (fid, '1;\n%s\n', texts{k});
         fclose (fid);
         source (file);
-      catch
+      catch err
+        detail = err.message;
       end_try_catch
       if (exist (file, 'file')), unlink (file); endif
     endif
     if (exist (names{k}) != 103)
-      reason = sprintf ('the generated function %s could not be defined', names{k});
+      reason = sprintf ('the generated function %s could not be defined: %s', names{k}, detail);
       return;
     endif
   endfor
@@ -673,6 +678,7 @@ function [reason, m] = analyze (runtime, options)
   endfor
 
   m = struct ();
+  m.step_endpoint = isfield (model, 'step_endpoint') && model.step_endpoint;
   m.count = count; m.slots = slots; m.ops = ops; m.first = program.first; m.second = program.second;
   m.inputs = program.inputs; m.deps = deps; m.kind = kind; m.root = root; m.slot_of = slot_of;
   m.jof = jof; m.ds = ds; m.kept = kept;
@@ -718,6 +724,8 @@ function [reason, m] = analyze (runtime, options)
   W.inputs = model.inputs;
   W.reltol = runtime.options.reltol; W.abstol = runtime.options.abstol;
   W.maxstep = runtime.options.maxstep;
+  m.bounded = m.nint > 0 && ! m.ode45 && isfinite (W.maxstep);
+  if (m.bounded), W.refine = @ob_rk4_boundaries; endif
   m.W = W;
 endfunction
 
@@ -795,6 +803,7 @@ function [reason, name, texts, names] = generate (m)
   if (! isempty (m.delays))
     % delay_boundaries' shortest delay, with its own min chain.
     c = put (c, 1, 'G_sh = Inf;');
+    if (m.bounded), c = put (c, 1, 'G_sh = double (W.maxstep);'); endif
     for d = m.delays, c = put (c, 1, sprintf ('G_sh = min (G_sh, R%d.delay);', d)); endfor
   endif
   if (! isempty (dp))
@@ -888,7 +897,7 @@ function c = integration (c, d, m, dp)
   % advance's lite step from G_b0 to G_b1 (ob_runtime_integrate).
   % Boundaries: the interval, Step times strictly inside (enabled_boundaries),
   % input knots, unique, and delay_boundaries.
-  if (isempty (m.steps) && ! m.has_inputs && isempty (m.delays))
+  if (! m.bounded && isempty (m.steps) && ! m.has_inputs && isempty (m.delays))
     % The boundaries are [G_b0 G_b1]: the segment loop's single pass,
     % without the loop (integrators only, so G_seg would always be 1).
     c = put (c, d, 'G_beg = G_b0;');
@@ -946,6 +955,9 @@ function c = integration (c, d, m, dp)
     c = put (c, d+1, 'G_ref(end+1) = G_b(G_k);');
     c = put (c, d, 'endfor');
     c = put (c, d, 'G_b = G_ref;');
+  endif
+  if (m.bounded && isempty (m.delays))
+    c = put (c, d, 'if (G_b1 - G_b0 > double (W.maxstep)), G_b = W.refine (G_b, W.maxstep); endif');
   endif
   c = put (c, d, 'for G_seg = 1:numel (G_b) - 1');
   c = put (c, d+1, 'G_beg = G_b(G_seg);');
@@ -1283,7 +1295,7 @@ function c = emit_op (c, d, m, site, k, id, op)
       c = emit_input (c, d, site, id);
     case 4
       % Step
-      if (strcmp (site.LL, 'false'))
+      if (m.step_endpoint || strcmp (site.LL, 'false'))
         test = [site.T ' < ' P '(1)'];
       elseif (strcmp (site.LL, 'true'))
         test = [site.T ' < ' P '(1) || ' site.T ' == ' P '(1)'];
