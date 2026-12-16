@@ -48,6 +48,22 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 source does not compile without that host function
   %   event_inventory true adds info.event_inventory, the typed exporter's
   %                 event guard inventory (default false)
+  %   function_translations struct array (id, expression, inputs, note) of
+  %                 external_shapes blocks that ob_accelerate translated to a
+  %                 C expression of ob_in[0..inputs-1] (translate_functions;
+  %                 flat exports only, default none); a block whose inputs
+  %                 and output are all 1x1 in the export is computed by that
+  %                 expression, with note as a C comment, and calls
+  %                 ob_external_call only for an evaluation whose C value is
+  %                 NaN or Inf (Octave then decides, e.g. a complex result
+  %                 where C has a domain error); others keep the call.  The
+  %                 expression may use the helpers ob_tr_pow, ob_tr_min,
+  %                 ob_tr_max and ob_tr_hypot (NaN for any NaN operand),
+  %                 which the export then defines.  When it is nonempty,
+  %                 info.translated_functions lists the flat ids
+  %                 translated.  The solver option translate_functions has no
+  %                 effect on ob_codegen itself: a standalone export has no
+  %                 host, so user Functions stay ob_codegen:Unsupported.
   %
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
@@ -107,6 +123,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (n == 0), error ('ob_codegen:EmptyModel', "ob_codegen: add at least one block before export"); endif
   sources_by_block = ob_c_adjacency (n, edges);
   [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources_by_block, external);
+  translated = split_translations (build.function_translations, external, shapes, sources_by_block);
   sizes = cellfun (@prod, shapes);
   offsets = cumsum ([0 sizes(1:end-1)]);
   state_offsets = zeros (1, n); state_size = 0;
@@ -169,6 +186,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (external.ids))
     lines = [lines external_declarations(external, flat, shapes, sources_by_block)];
   endif
+  if (! isempty (translated.ids)), lines = [lines translation_helpers(translated.expressions)]; endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('declarations', delay)]; endif
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
@@ -304,6 +322,27 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                       o, a, ashape(1), ashape(2), offsets(bsource), bshape(1), bshape(2)));
       case {'Sum', 'Function'}
         host = find (external.ids == id, 1);
+        slot = find (translated.ids == id, 1);
+        if (! isempty (slot))
+          % A user Function translated to C by ob_accelerate (scalar inputs
+          % and output; see split_translations).  A NaN or Inf value, which
+          % includes every C domain error where Octave's value would be
+          % complex, is left to the Octave function through the host call
+          % below, so such an evaluation behaves exactly as without the
+          % translation.
+          add ('  {', ['    /* ' translated.notes{slot} ' */'], ...
+               sprintf ('    const double ob_in[%d] = {%s};', numel (sources), ...
+                        strjoin (arrayfun (@(s) sprintf ('v[%d]', offsets(s)), sources, 'uniformoutput', false), ', ')));
+          if (isempty (strfind (translated.expressions{slot}, 'ob_in['))), add ('    (void)ob_in;'); endif
+          add (sprintf ('    const double ob_r = %s;', translated.expressions{slot}), ...
+               '    if (isfinite(ob_r)) {', sprintf ('      v[%d] = ob_r;', o), ...
+               '    } else {', ...
+               sprintf ('      const double *arguments[%d] = {%s};', numel (sources), ...
+                        strjoin (arrayfun (@(s) sprintf ('v + %d', offsets(s)), sources, 'uniformoutput', false), ', ')), ...
+               sprintf ('      const int external_status = ob_external_call(%d, arguments, v + %d);', host - 1, o), ...
+               '      if (external_status != OB_OK) return external_status;', '    }', '  }');
+          continue;
+        endif
         if (! isempty (host))
           % No C mapping: the host evaluates the Octave function (accelerated
           % builds only); it checks the result's class and shape.
@@ -537,7 +576,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (fid < 0), error ('ob_codegen:WriteFailed', 'ob_codegen: cannot write the output directory'); endif
     written = fwrite (fid, text, 'char'); status = fclose (fid); fid = -1;
     if (written != numel (text) || status != 0), error ('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
-    [ok, message] = movefile (temporary, file, 'f');
+    [ok, message] = ob_store_file (temporary, file);
     if (! ok), error ('ob_codegen:WriteFailed', 'ob_codegen: %s', message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose (fid); endif
@@ -555,6 +594,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'continuous_state_count', sum(sizes(continuous)), ...
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
+  if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -591,7 +631,7 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', [], 'event_inventory', false);
+                     'external_shapes', [], 'event_inventory', false, 'function_translations', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
@@ -649,6 +689,71 @@ function external = build_externals (shapes, flat, types)
     external.ids(end+1) = item.id;
     external.shapes{end+1} = double (item.shape);
   endfor
+endfunction
+
+function translated = split_translations (translations, external, shapes, sources)
+  % Blocks of build.function_translations whose inputs and output are all
+  % 1x1 in this export are computed in C (translated); any other block
+  % keeps calling the host, silently.  Translated blocks stay in the
+  % ob_external_call list (external, whose order is the host's call
+  % order): the host evaluates them when their C value is not finite.
+  translated = struct ('ids', zeros (1, 0), 'expressions', {{}}, 'notes', {{}});
+  if (isempty (translations)), return; endif
+  if (! isstruct (translations) || ! all (isfield (translations, {'id', 'expression', 'inputs', 'note'})))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: function_translations must be a struct array with id, expression, inputs and note');
+  endif
+  for item = reshape (translations, 1, [])
+    host = [];
+    if (isnumeric (item.id) && isscalar (item.id)), host = find (external.ids == item.id, 1); endif
+    if (isempty (host) || any (translated.ids == item.id) ...
+        || ! isnumeric (item.inputs) || ! isscalar (item.inputs) || item.inputs < 1 ...
+        || item.inputs != numel (sources{item.id}) ...
+        || ! ischar (item.expression) || rows (item.expression) != 1 || isempty (item.expression) ...
+        || any (item.expression < 32) ...
+        || ! ischar (item.note) || rows (item.note) != 1 || any (item.note < 32) ...
+        || ! isempty (strfind (item.note, '*/')))
+      error ('ob_codegen:InvalidOption', ['ob_codegen: function_translations entries must name ' ...
+             'external_shapes blocks once, with their input count, a C expression and a comment']);
+    endif
+    if (! isequal (external.shapes{host}, [1 1]) ...
+        || ! all (cellfun (@(shape) isequal (shape, [1 1]), shapes(sources{item.id}))))
+      continue;
+    endif
+    translated.ids(end+1) = item.id;
+    translated.expressions{end+1} = item.expression;
+    translated.notes{end+1} = item.note;
+  endfor
+endfunction
+
+function lines = translation_helpers (expressions)
+  % The helpers that translated expressions use (ob_function_translate):
+  % NaN for any NaN operand, so that the export hands a C domain error
+  % (where Octave's value is complex) to the Octave function instead of
+  % turning it into a finite value.  ob_tr_pow is also NaN for a negative
+  % base with an exponent that Octave's xisint does not accept (not an
+  % integer, or outside the int range), where Octave's power is complex.
+  % For other operands they are pow, Octave's two-argument min and max
+  % (a tie gives the first operand) and hypot.  Only the helpers used are
+  % defined.
+  text = strjoin (expressions, ' ');
+  helpers = { ...
+    'ob_tr_pow', {'static double ob_tr_pow(double a, double b) {', ...
+                  '  if (isnan(a) || isnan(b)) return NAN;', ...
+                  '  if (a < 0.0 && !(b > -2147483648.0 && b < 2147483647.0 && b == floor(b))) return NAN;', ...
+                  '  return pow(a, b);', '}'}; ...
+    'ob_tr_min', {'static double ob_tr_min(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (b < a ? b : a); }'}; ...
+    'ob_tr_max', {'static double ob_tr_max(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (b > a ? b : a); }'}; ...
+    'ob_tr_hypot', {'static double ob_tr_hypot(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : hypot(a, b); }'}};
+  lines = {};
+  for k = 1:rows (helpers)
+    if (! isempty (strfind (text, [helpers{k, 1} '('])))
+      lines = [lines helpers{k, 2}];
+    endif
+  endfor
+  if (! isempty (lines))
+    lines = [{'/* Helpers of the user Functions translated to C (translate_functions): NaN', ...
+              '   for a NaN operand, so that the Octave function decides such an evaluation. */'} lines];
+  endif
 endfunction
 
 function d = delay_info (delays, parameters, shapes, sources, offsets, flat, ...

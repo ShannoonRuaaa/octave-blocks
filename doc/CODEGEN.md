@@ -159,7 +159,10 @@ as well as the Octave test suites.
 
 ## Accelerated simulation
 
-Like Simulink's Accelerator mode, a model can run as compiled C from Octave:
+Like Simulink's Accelerator mode, a model can run as compiled C from Octave
+(`accelerate = 'octave'` instead generates Octave code with bit-identical
+results and no compiler; see
+[RUNTIME.md](RUNTIME.md#generated-octave-runs)):
 
 ```octave
 result = ob_run (model, 0:0.01:10, struct ('solver', 'rk4', 'accelerate', true));
@@ -168,9 +171,10 @@ result = ob_run (model, 0:0.01:10, struct ('solver', 'rk4', 'accelerate', true))
 
 `ob_accelerate` exports the model with `ob_codegen` (without the CSV runner,
 with Transport Delay histories sized for the requested times), appends a MEX
-gateway and compiles it with `mkoctfile --mex` (flags `-O2
--ffp-contract=off`). The C code initializes at `t(1)`, steps through every
-requested time exactly as `ob_run` does, and returns all values at once. The
+gateway and compiles it as `mkoctfile --mex` does (flags `-O2
+-ffp-contract=off`; see Builds below). The C code initializes at `t(1)`,
+steps through every requested time exactly as `ob_run` does, and returns all
+values at once. The
 result has the same fields, field order and value shapes as an interpreted
 run: `t`, root `values`, `flat_values`, `integration_steps`, `sample_hits`
 and `events`, plus the static fields (`order`, `signal_map`, `block_paths`,
@@ -208,16 +212,66 @@ elsewhere. Each build is named `ob_accel_<key>`, where the key is a SHA-1 of
 the generated source, the gateway, the compiler flags and the Octave version,
 so any change to the model, its parameters, inputs or settings, or to the
 generator gives a new build, and repeated runs reuse it. The source is kept
-next to the binary. Builds are compiled under a private name and renamed, so
-concurrent sessions can share the cache. The cache directory is appended to
-the end of the Octave path. Within a session, exports are also remembered by
+next to the binary. Builds are compiled under a private name and then given
+their cache name with a hard link, which fails instead of replacing a file
+that another session stored (and may have loaded) first; where links are
+unavailable, the existence check and `movefile` of earlier versions are
+used. So concurrent sessions can share the cache. The cache directory is
+appended to the end of the Octave path. Within a session, exports are also
+remembered by
 a digest of the model, options, times and how each Function name currently
 resolves (builtin or file), so a repeated run skips export and interpreted
 initialization (`info.reused_export`; `clear ob_accelerate` forgets them).
 Shadowing a C-mapped builtin with a user file, or removing that file, gives a
-new export. A remembered export fixes the output shapes of user Functions; if
-an edited function returns another shape, the export is regenerated once.
-Delete the cache directory to remove all builds.
+new export. With `translate_functions = true` the remembered exports are also
+keyed by the path and text of every user Function file and by how the
+builtins it calls resolve (see translated user Functions below). A
+remembered export fixes the output shapes of user Functions; if an edited
+function returns another shape, the export is regenerated once. Delete the
+cache directory to remove all builds.
+
+**Builds.** The first build with a toolchain in a cache runs `mkoctfile
+--mex --verbose` in the cache folder, with mkoctfile's temporary files in a
+private subfolder, and records the commands it echoes: the compile of the
+source, the compile of mkoctfile's MEX version source (which defines
+`__octave_mex_soversion__`) and the link. The record
+(`ob_toolchain_<key>.txt`) and mkoctfile's compiled MEX version object
+(`ob_toolchain_<key>.o`) are kept in the cache. Later builds, also in later
+sessions, run the recorded compile and link commands with their own file
+names in one shell call in the cache folder (`info.compiler` is `'direct'`),
+which skips the mkoctfile process, its MEX version compile, the `cd`,
+`movefile` and `rehash` calls of the mkoctfile path and their process
+starts. The compiler, flags, include and library options and link order are
+mkoctfile's own, so the compiled code and the results are the same. The key
+is a SHA-1 of the Octave version and platform, the `mkoctfile` function and
+driver (path, time stamp and size), the libraries and every environment
+variable mkoctfile reads (with `PATH`, which finds the compiler), so a
+changed toolchain is recorded again. A new build is found without a
+`rehash`: Octave rescans a load-path folder whose time stamp changed when a
+name is not found, and `ob_accelerate` calls `rehash` and retries only if
+that still misses the new file.
+
+mkoctfile is used, exactly as before, whenever the direct commands are not
+available: `OB_ACCELERATOR_DIRECT=0` in the environment, a cache path
+containing `%` or `!` on Windows, a toolchain whose echoed commands are not
+exactly those three (`info.compiler_note` says why), a mkoctfile that deletes
+its MEX version object and source (on Windows it leaves the object behind;
+where it deletes both, as expected on Linux, builds stay on mkoctfile, whose
+process starts are cheap there), or a recorded command that fails (mkoctfile
+then builds the file, and the record and its MEX version object are dropped
+and recorded again in the next session; the compiler's messages from the
+failed commands are discarded, mkoctfile's build shows them). The first
+build's mkoctfile run also retries without `-lsundials_core` for SUNDIALS 6,
+as the mkoctfile path always has. Its errors
+(`octave_blocks:accelerate_unavailable`) are unchanged. The record holds
+commands that the shell runs; like the compiled files beside it, the cache
+must only be writable by its user. On Linux and macOS a record is therefore
+used, or written, only when the cache folder and the record are owned by the
+user and writable by no other user (group write only for the user's own
+group); otherwise builds stay on mkoctfile. On the 7700X (Windows), the mkoctfile
+path spent 0.2-0.7 s of a 0.53-0.96 s first-call compile outside the
+compiler (process starts, `cd` and `rehash`); a direct build runs only the
+source compile, the link and one shell.
 
 **Supported subset.**
 
@@ -228,6 +282,7 @@ Delete the cache directory to remove all builds.
 | Continuous states in sampled conditional hierarchies without events | typed `ob_codegen_conditional` | `rk4`, `ode45`, `ode15s` |
 | `zero_crossings=true` or continuous controls | typed `ob_codegen_conditional` | `rk4`, `ode45`, `ode15s` |
 | Function blocks whose function has no C mapping (user `.m` functions, shadowed builtins), in flat models only | flat, through `ob_external_call` | `rk4`, `ode45`, `ode15s` |
+| One-assignment scalar user Functions with `translate_functions = true` ([translated](#accelerated-simulation)), in flat models only | flat, compiled to C | `rk4`, `ode45`, `ode15s` |
 
 Adaptive integration with `reltol`, `abstol` or `maxstep` of a class
 other than double (`ob_run` then runs Octave's `ode45` in that class), user
@@ -295,6 +350,91 @@ in a model that needs it is unsupported. An interrupt (Ctrl-C) inside the functi
 unwinds out of the MEX file; on the simulation-thread path the waiting
 thread then stays blocked, harmlessly, until Octave exits.
 
+**Translated user Functions (opt-in).** With the solver option
+`translate_functions = true` (default `false`; 1.2.0), an accelerated run
+compiles simple user Functions to C instead of calling Octave, which removes
+the per-call cost that dominates models such as Mackey-Glass:
+
+```octave
+[result, info] = ob_accelerate (model, t, struct ('translate_functions', true));
+info.translated_functions   % Function blocks computed in C
+info.external_functions     % Function blocks evaluated by Octave at every evaluation
+```
+
+A Function block is translated when all of the following hold; otherwise it
+silently keeps the Octave call described above, so the option never makes a
+model fail to build:
+
+- its name resolves (as `ob_runtime_eval` resolves it: by name, from
+  `inst/private`) to a user `.m` file outside the package: not a builtin,
+  command-line, compiled (`.oct`, `.mex`), private, class or package
+  function, and no `@double` method of that name is on the path (Octave
+  would call the method for double inputs);
+- the file's only code is the header with one output and at least one plain
+  input name (no `varargin`, `varargout`, `~` or defaults) and one
+  assignment `OUT = EXPR;` ending with a semicolon, optionally followed by
+  `end` or `endfunction`; comments, block comments and blank lines are
+  allowed, while subfunctions, `persistent`, `global`, control flow,
+  further statements, strings, transposes and `...` continuations are not;
+- `EXPR` uses only decimal literals (no imaginary, hexadecimal, binary or
+  `d` exponent forms), the input names (not indexed), binary `+ - * / .*
+  ./ ^ .^`, unary `-` and `+`, parentheses and calls of the builtins that
+  Function blocks map to C (the unary and binary names above, `min` and
+  `max` with two arguments) with matching arity, each of them the builtin
+  itself: not shadowed by a file on the path, by a command-line function,
+  by a `private` function next to the user file, or by a `@double` method;
+  `nargin`, `pi`, `Inf` and other names are not translated;
+- the block has as many inputs as the function declares, and every input and
+  the output are 1x1 in the compiled model (checked in the export), so matrix
+  and element operators are the same operation.
+
+The C expression follows Octave's precedence and associativity
+(`oct-parse.yy`): `+ -` below `* / .* ./`, below unary minus and plus,
+below `^ .^`, every binary operator left-associative. So `-2^2` is -4,
+`2^3^2` is 64, `a/b/c` is `(a/b)/c` and `2^-1` is 0.5; a signed
+exponent followed by another power (`2^-1^2`) is not translated. The C is
+fully parenthesized in Octave's evaluation order, literals round-trip
+(`%.17g`) and calls use the mapped C functions; powers (`^`, `.^`,
+`power`), two-argument `min` and `max` and `hypot` use small helpers of
+the export (`ob_tr_pow`, `ob_tr_min`, `ob_tr_max`, `ob_tr_hypot`) that
+equal `pow`, Octave's `min` and `max` and `hypot` but return NaN for a
+NaN operand (`ob_tr_pow` also for a negative base with a non-integer
+exponent), so that no NaN inside the expression becomes a finite value.
+`ob_bench_mackey_term` (`y = 0.2 * z ./ (1 + z.^10);`) becomes
+`((0.20000000000000001 * ob_in[0]) / (1.0 + ob_tr_pow(ob_in[0], 10.0)))`.
+Arithmetic is the same IEEE double arithmetic, but the C library's `pow`,
+`exp`, `atan2` and other functions may round differently from Octave in
+the last bits, exactly as for builtin Function blocks mapped to C.
+
+When the C value of a translated block is NaN or Inf, that evaluation calls
+the Octave function instead, through the same host call as an untranslated
+block. This covers every C domain error where Octave's value is complex
+(`sqrt`, `log` or `log10` of a negative number, `asin` or `acos`
+outside [-1, 1], a negative base to a non-integer power): `abs (sqrt (x))`
+at x = -4 gets Octave's 2, `max (x ./ x, 0)` at x = 0 gets Octave's 0, and
+a NaN, Inf or complex Octave value ends the run exactly as without the
+option (`OB_EXTERNAL_NONFINITE` or `OB_EXTERNAL_SHAPE`, raised as
+`octave_blocks:accelerate_unsupported`, so `'auto'` falls back to
+interpretation). Only finite C values are used without Octave.
+The interpreted initialization still runs as before (static result fields
+and Function output shapes). Each translated block's C carries a comment
+with the SHA-1 of the file's path and text, so the compiled file's key
+changes with them (an edit of a comment recompiles once), and the
+session's remembered exports are keyed by the same digests and by whether
+each translation succeeded, so editing, moving or shadowing a function, or
+shadowing a builtin it calls, is never served a stale translation.
+`test_ob_accelerate_translate` checks the Mackey-Glass term (bit-identical
+to the Octave call), the fallbacks, these keys and the precedence rules
+against Octave's own evaluation, and the NaN cases against the Octave
+call. The option applies to flat models only
+(user Functions remain unsupported in typed models), has no effect on interpreted runs or on standalone
+`ob_codegen` exports (which have no host, so user Functions remain
+`ob_codegen:Unsupported`), and is not exposed by the command API (`sim`,
+`set_param`) or the editor's settings dialog, which rebuild the options
+without it. `ob_save_model` writes it only when it is true. With the
+default `false` nothing is read or translated and the generated source,
+the build keys and the results are those of earlier releases.
+
 Transport Delay histories have a fixed compiled capacity (see below). If a
 run fills one (`OB_DELAY_OVERFLOW`), typically because delayed
 discontinuities keep multiplying through feedback, `ob_accelerate` rebuilds
@@ -312,7 +452,8 @@ the compiled model (`OB_NONFINITE`, `OB_DELAY_SEGMENTS`, `OB_STEP_FAILED`,
 whose C-mapped blocks produce complex or infinite values (`sqrt(-1)`,
 `log(0)`), which an interpreted run may pass to a Scope, fails when
 accelerated, also with `'auto'`. Only nonfinite results of user Functions
-fall back (see above).
+fall back (see above), also those of translated ones, which Octave then
+evaluates.
 
 A fallback is never silent. Every `ob_run` result has `accelerated` (true
 when the compiled model produced it) and `accelerate_fallback`: empty, or,
@@ -321,14 +462,25 @@ after `'auto'` interpreted the model, a struct with the `identifier` and
 the fallback in `SimulationMetadata.ExecutionInfo`.
 
 `info` reports `mex`, `source`, `cache`, `cache_hit`, `reused_export`,
-`exporter` (`flat` or `typed`), `external_functions`, `generate_time`
-(export and hashing), `compile_time` (mkoctfile on the first call, 1.3-1.5 s
-in the measurement below),
-`run_time` (the compiled simulation), `assemble_time`, `delay_capacity` and
-`capacity_retries`. The context is heap-allocated (`mxMalloc`) and the
-simulation runs on a worker thread with a 64 MB reserved stack, because
-evaluation and the integrators keep value-sized arrays on the stack (small
-models with user Functions run on the main thread, see above). The MEX gateway
+`exporter` (`flat` or `typed`), `external_functions` (the Function blocks
+evaluated by Octave at every evaluation, one name per block),
+`translated_functions` (those compiled to C by `translate_functions`, one
+name per block, which call Octave only for a NaN or Inf C value; empty by
+default), `generate_time`
+(export and hashing), `compile_time` (the build on the first call, 1.3-1.5 s
+with mkoctfile in the measurement below),
+`run_time` (the compiled simulation), `assemble_time`, `delay_capacity`,
+`capacity_retries`, `compiler` (`'direct'` or `'mkoctfile'` for a new build,
+empty when cached) and `compiler_note` (why a build was not direct). The
+context is heap-allocated (`mxMalloc`) and the simulation runs on a worker
+thread with a 64 MB reserved stack, because evaluation and the integrators
+keep value-sized arrays on the stack (small models with user Functions run
+on the main thread, see above). On Windows the gateway declares the few
+kernel32 thread and event functions it calls
+(`CreateThread`, `CreateEventA`, `SetEvent`, `WaitForSingleObject`,
+`WaitForMultipleObjects`, `CloseHandle`) with their types and constants,
+copied exactly from the mingw-w64 headers, instead of including
+`<windows.h>`, whose parsing took about 0.3 s of a first compile. The MEX gateway
 is verified with the Octave 11.3.0 MinGW toolchain on Windows and, through
 POSIX threads, with gcc on Linux (Octave 11.1.0 and 11.3.0; the accelerator
 stage and the release smoke test, [VALIDATION.md](VALIDATION.md)).
@@ -386,8 +538,8 @@ and do not establish a speed guarantee elsewhere.
 C export and the accelerator refuse what they cannot run with an identified
 error instead of substituting another computation.
 `test_ob_error_identifiers` fails on any unidentified `error` call in
-`ob_codegen`, its subset checks, `ob_accelerate` and the runtime support
-check, and on any identifier missing from this table or from
+`ob_codegen`, its subset checks, `ob_accelerate`, the generated Octave
+runs (`ob_octave_codegen`) and the runtime support check, and on any identifier missing from this table or from
 [SIMULINK_API.md](SIMULINK_API.md#error-identifiers).
 
 | Identifier | Raised when |
@@ -405,6 +557,7 @@ check, and on any identifier missing from this table or from
 | `octave_blocks:accelerate_capacity` | a Transport Delay history outgrew every compiled capacity tried (`'auto'` falls back) |
 | `octave_blocks:accelerate_runtime` | the compiled model failed while running, for example on a nonfinite signal (raised also under `'auto'`) |
 | `octave_blocks:accelerate_argument` | `ob_accelerate` is called with an invalid model, time vector or retry count |
+| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'` or `'octave'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.2.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 
