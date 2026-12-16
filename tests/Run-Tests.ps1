@@ -36,7 +36,7 @@ $accuracyLog = if ($env:OB_ACCURACY_LOG) { [string]$env:OB_ACCURACY_LOG } else {
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
-    @{Name='engine'; Code='test_ob_run(); test_ob_editor_core(); test_ob_user_guide(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
+    @{Name='engine'; Code='test_ob_run(); test_ob_scope_csv(); test_ob_editor_core(); test_ob_user_guide(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
     @{Name='conditional'; Code='test_ob_conditional(); test_ob_enabled_continuous(); test_ob_enabled_multirate(); test_ob_combined_controls(); test_ob_nested_reset();'},
     @{Name='events'; Code='test_ob_zero_crossings(); test_ob_continuous_controls();'},
     @{Name='systems'; Code='test_ob_linear_systems(); test_ob_analysis(); test_ob_matlab_numeric(); test_ob_multioutput(); test_ob_algebraic(); test_ob_delay_integrator(); test_ob_delay_matlab();'},
@@ -50,7 +50,7 @@ $definitions = @(
     @{Name='reference-extended'; Code='test_ob_simulink_extended();'},
     @{Name='reference-benchmarks'; Code='test_ob_simulink_benchmarks("",false,true);'},
     @{Name='reference-edge'; Code='test_ob_simulink_edge_cases();'},
-    @{Name='accelerator'; Code='test_ob_accelerate(); test_ob_accelerate_translate(); test_ob_octave_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s");'},
+    @{Name='accelerator'; Code='test_ob_run_logged(); test_ob_csv_runner(); test_ob_accelerate(); test_ob_accelerate_translate(); test_ob_octave_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s");'},
     @{Name='c-codegen'; Script='Test-Codegen.ps1'},
     @{Name='c-combined'; Script='Test-CombinedCodegen.ps1'},
     @{Name='c-input'; Script='Test-CInputLookup.ps1'},
@@ -70,7 +70,7 @@ function Get-SourceHashes {
     $hashes = [ordered]@{}
     foreach ($directory in @('inst','tests','tools')) {
         Get-ChildItem -LiteralPath (Join-Path $root $directory) -File -Recurse |
-            Where-Object { $_.FullName -notlike '*\.artifacts\*' -and $_.Extension -in @('.m','.ps1') } |
+            Where-Object { $_.FullName -notlike '*\.artifacts\*' -and $_.Extension -in @('.m','.ps1','.cc') } |
             Sort-Object FullName | ForEach-Object {
                 $relative = [IO.Path]::GetRelativePath($root,$_.FullName).Replace('\','/')
                 $hashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash

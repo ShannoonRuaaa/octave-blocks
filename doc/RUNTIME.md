@@ -1,5 +1,79 @@
 # Resumable Octave execution
 
+## Selective logging and native execution
+
+For a numeric log of selected outputs, use `ob_run_logged`.
+
+```octave
+m = ob_oscillator ();
+t = 0:0.01:20;
+[r, info] = ob_run_logged (m, t, [1 2], 'native', 5);
+plot (r.t, r.values);
+legend ('Position', 'Velocity');
+```
+
+Each column of `r.values` corresponds to one block in `r.ids`, in request
+order, including repeated IDs. Numeric IDs select the first output port
+of each root block. Each selected signal must carry a real
+numeric scalar. The log stores doubles. A stride of 5 records samples
+1, 6, 11 and so on, using their original times. All intervals still run.
+Only the retained samples have a signal history. Solver state and the
+time grid still use memory. For full metadata, port selection after a
+run or matrix signals, keep using `ob_run`.
+
+For nested virtual blocks or numbered outputs, supply a struct vector
+instead. Here the first column records block 2 inside subsystem 1 and
+the second records the root Scope. Both selectors use output port 1.
+
+```octave
+m = ob_subsystem_example ();
+ids = struct ('path', {[1 2], 4}, 'port', {1, 1});
+opts = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10);
+r = ob_run_logged (m, 0:0.1:2, ids, 'interpreted', 2, opts);
+[fast, info] = ob_run_logged (m, 0:0.1:2, ids, 'native', 2, opts);
+assert (max (abs (fast.values(:) - r.values(:))) < 1e-8);
+```
+
+The default engine is `'interpreted'` with stride 1 and RK4. It uses the
+usual scheduler including discrete updates. The sixth argument accepts
+`ob_run` solver settings including `ode45`, `ode15s` (requires SUNDIALS
+IDA) and zero-crossing localization. Use the engine argument to select
+execution. Acceleration and Function translation options are rejected.
+Only paths in the flattened signal map can be selected. For conditional
+subsystems select the exposed outputs, not internal child state.
+
+The optional `'native'` engine accepts diagrams of Constant,
+Time, Gain, Sum, Product, Integrator and Scope blocks with finite real
+double scalar parameters. Virtual subsystems may nest and use numbered
+Inports and Outports. Both Sum and Product take two inputs. Unit Delay,
+Discrete Integrator and Rate Transition support explicit periods and
+offsets or inherited hits. Solver intervals split at clock hits even
+between logged rows. Simultaneous delays commit together before sampling.
+Unsupported features include
+external inputs, algebraic loops, conditional subsystems, user functions,
+event localization and `ode15s` are outside this engine's subset.
+Unsupported models raise an error.
+
+Native execution defaults to RK4. Select `ode45` for adaptive Dormand–Prince
+integration with double-precision `reltol`, `abstol` and `maxstep`.
+The solver advances to every requested time even when a stride suppresses
+that row. Both engines report `info.integration_steps`, the total number
+of accepted integration steps, including those between logged rows.
+The native solver uses the same stage arithmetic and step controller as
+standalone C. Differences in floating-point summation can affect adaptive
+step choices. Native `ode45` raises `ob_native:StepFailed` if an interval
+cannot reach its endpoint.
+
+Native execution requires a working Octave `mkoctfile` and C++ compiler
+on first use. On distributions that split development files, install the
+matching Octave development package. The compiled module is cached under
+`OB_ACCELERATOR_CACHE` or the user cache, keyed by source, platform and
+Octave version and generated adaptive solver code. Only the last validated model plan is kept in memory.
+`info.plan_reused` indicates a match and `info.build_time` reports seconds
+spent building the module, zero for a cached build.
+
+## Resuming a simulation
+
 The Octave engine exposes an independent execution context. `ob_run` uses this
 same scheduler to collect a sequence of output samples. A host can instead
 request one output at a time, copy a context to explore another continuation,

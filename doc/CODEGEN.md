@@ -27,6 +27,28 @@ or Octave libraries. Existing output files are replaced only after successful
 validation and source generation. The editor places export metadata in
 `ob_last_export`.
 
+## Selecting standalone CSV output
+
+By default the standalone runner writes every time and numeric signal.
+For a smaller CSV, compile a wrapper such as `runner.c` alongside the
+generated `model.c`. This example keeps the first and last flattened
+blocks and records samples 1, 6, 11 and so on.
+
+```c
+#define OB_STANDALONE
+#define OB_LOG_STRIDE 5
+#define OB_LOG_BLOCK(b) ((b) == 0 || (b) + 1 == OB_BLOCK_COUNT)
+#include "model.c"
+```
+
+Compile the wrapper alone with the link flags from the generated file.
+`OB_LOG_STRIDE` must be a positive integer. `OB_LOG_BLOCK` takes a
+zero-based index into `ob_block_path`. Use a side-effect-free predicate,
+since the runner evaluates it for both the header and data rows. All
+elements of each selected matrix are written in column order. The time
+column is always present. Filtering affects only CSV output. Every
+requested step runs, including discrete updates between retained rows.
+
 ## Supported models
 
 | Feature | Generated behavior |
