@@ -125,7 +125,9 @@ end
 function table = producer_table ()
   % Every producer of tests/reference and the file name it is recorded under.
   % reference_ob_reset_* are helpers that return traces (no JSON) and are
-  % not listed.  args are the documented default arguments after the file.
+  % not listed, nor is ob_edge_case_models.m (the shared edge-case builder
+  % reference_ob_simulink_edge_cases runs).  args are the documented default
+  % arguments after the file.
   rows = {
     'reference_ob_environment',              'matlab-environment.json',                     {}
     'reference_ob_matlab_numeric',           'matlab-numeric-reference.json',               {}
@@ -144,6 +146,7 @@ function table = producer_table ()
     'reference_ob_routing_builders',         'simulink-routing-builders-reference.json',    {}
     'reference_ob_analysis',                 'simulink-analysis-reference.json',            {}
     'reference_ob_simulink_benchmarks',      'simulink-benchmark-reference.json',           {7}
+    'reference_ob_simulink_edge_cases',      'simulink-edge-cases-reference.json',          {}
   };
   table = struct ('name', rows(:, 1)', 'file', rows(:, 2)', 'args', rows(:, 3)');
 end
