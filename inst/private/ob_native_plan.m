@@ -1,21 +1,39 @@
 function plan = ob_native_plan (model)
-  % Lower a flat, continuous model to the vector ABI of __ob_rk4_native__.
-  % The supported blocks have one scalar output and keep their original
-  % IDs. No subsystem expansion or proxy allocation is needed.
+  % Virtual boundaries use the same flattening and numbered port mapping
+  % as ob_run. Flat models without Inports already have kernel indices.
+  map = [];
   try
-    ob_validate_model (model, true);
+    if (! strcmp (ob_execution_mode (model), 'virtual'))
+      error ('Expected virtual execution at the root');
+    endif
+    if (any (ismember ({model.blocks.type}, {'Subsystem', 'Inport'})))
+      [model, map] = ob_compile_model (model);
+    else
+      ob_validate_model (model, true);
+    endif
   catch err
     error ('ob_native:Unsupported', 'ob_native: %s', err.message);
   end_try_catch
   blocks = model.blocks;
   n = numel (blocks);
-  if (n == 0 || ! strcmp (ob_execution_mode (model), 'virtual'))
-    error ('ob_native:Unsupported', 'ob_native: expected a nonempty flat model with virtual execution');
+  if (n == 0)
+    error ('ob_native:Unsupported', 'ob_native: expected a nonempty diagram');
   endif
   % Opcode order is shared with the native kernel. The first three
   % opcodes carry parameters, the remaining ones use only their inputs.
   kinds = {'Constant', 'Integrator', 'Gain', 'Sum', 'Scope', 'Time', 'Product'};
   [supported, op] = ismember ({blocks.type}, kinds);
+  % Inports and Outports are identity operations on the flattened graph.
+  % Top-level Inports have become External Input and remain unsupported.
+  ports = ismember ({blocks.type}, {'Inport', 'Outport'});
+  for id = find (ports)
+    spec = blocks(id).value;
+    if (numel (spec) == 3)
+      ob_check_port_shape (spec(1), spec(2:3), [1 1]);
+    endif
+  endfor
+  op(ports) = 5;
+  supported(ports) = true;
   bad = find (! supported, 1);
   if (! isempty (bad))
     error ('ob_native:Unsupported', 'ob_native: unsupported %s', ob_block_label (blocks, bad));
@@ -47,4 +65,5 @@ function plan = ob_native_plan (model)
     b(target(! first)) = edges(! first, 1);
   endif
   plan = struct ('op', double (op(:)), 'arg', arg, 'a', a, 'b', b, 'order', order(:));
+  plan.signal_map = map;
 endfunction

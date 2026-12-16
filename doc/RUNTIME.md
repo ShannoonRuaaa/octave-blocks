@@ -2,7 +2,7 @@
 
 ## Selective logging and native RK4
 
-For a numeric log of selected root outputs, use `ob_run_logged`.
+For a numeric log of selected outputs, use `ob_run_logged`.
 
 ```octave
 m = ob_oscillator ();
@@ -13,20 +13,40 @@ legend ('Position', 'Velocity');
 ```
 
 Each column of `r.values` corresponds to one block in `r.ids`, in request
-order, including repeated IDs. The first output port must carry a real
+order, including repeated IDs. Numeric IDs select the first output port
+of each root block. Each selected signal must carry a real
 numeric scalar. The log stores doubles. A stride of 5 records samples
 1, 6, 11 and so on, using their original times. All intervals still run.
 Only the retained samples have a signal history. Solver state and the
 time grid still use memory. For full metadata, port selection after a
 run or matrix signals, keep using `ob_run`.
 
-The default engine is `'interpreted'` with stride 1. It uses the usual
-RK4 scheduler, including discrete updates. The optional `'native'` engine
-accepts flat continuous diagrams of Constant, Time, Gain, Sum, Product,
-Integrator and Scope blocks with finite real double scalar parameters.
-Both Sum and Product take two inputs. No sample clocks, algebraic loops,
-subsystems or user functions are supported in this engine. Unsupported
-models raise an error. Use the interpreter for a wider range of diagrams.
+For nested virtual blocks or numbered outputs, supply a struct vector
+instead. Here the first column records block 2 inside subsystem 1 and
+the second records the root Scope. Both selectors use output port 1.
+
+```octave
+m = ob_subsystem_example ();
+ids = struct ('path', {[1 2], 4}, 'port', {1, 1});
+opts = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10);
+r = ob_run_logged (m, 0:0.1:2, ids, 'interpreted', 2, opts);
+```
+
+The default engine is `'interpreted'` with stride 1 and RK4. It uses the
+usual scheduler including discrete updates. The sixth argument accepts
+`ob_run` solver settings including `ode45`, `ode15s` (requires SUNDIALS
+IDA) and zero-crossing localization. Use the engine argument to select
+execution. Acceleration and Function translation options are rejected.
+Only paths in the flattened signal map can be selected. For conditional
+subsystems select the exposed outputs, not internal child state.
+
+The optional `'native'` RK4 engine accepts continuous diagrams of Constant,
+Time, Gain, Sum, Product, Integrator and Scope blocks with finite real
+double scalar parameters. Virtual subsystems may nest and use numbered
+Inports and Outports. Both Sum and Product take two inputs. Sample clocks,
+external inputs, algebraic loops, conditional subsystems, user functions
+and variable-step solvers are outside this engine's subset. Unsupported
+models raise an error.
 
 Native execution requires a working Octave `mkoctfile` and C++ compiler
 on first use. On distributions that split development files, install the

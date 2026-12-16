@@ -1,14 +1,17 @@
-function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', stride = 1)
-  % Run fixed-step RK4 and retain only selected scalar outputs.
+function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', stride = 1, options = struct ())
+  % Simulate a model and retain only selected scalar outputs.
   %
-  %   [result, info] = ob_run_logged (model, t, ids, engine, stride)
+  %   [result, info] = ob_run_logged (model, t, ids, engine, stride, options)
   %
   % Inputs:
   %   model   An ob_run model. The native subset is described in RUNTIME.md.
   %   t       Strictly increasing finite output times.
-  %   ids     Root block indices. Log the first port in the given order.
+  %   ids     Root indices (port 1), or a vector of structs with path
+  %           (block index vector) and port (positive integer) fields.
   %   engine  'interpreted' (default) or 'native' (requires mkoctfile and C++).
   %   stride  Keep samples 1, 1 + stride, ... without changing solver steps.
+  %   options Interpreted ob_run solver settings, including ode45 and
+  %           ode15s. Acceleration options are excluded. Native uses RK4.
   %
   % Outputs:
   %   result  t (column), ids (row) and values (one double column per ID).
@@ -26,23 +29,51 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
     error ('ob_native:InvalidTime', 'Times must be finite and strictly increasing');
   endif
   if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
-      || ! isnumeric (ids) || ! isreal (ids) || ! isvector (ids) || isempty (ids) ...
-      || any (! isfinite (ids) | ids != fix (ids) | ids < 1 | ids > numel (model.blocks)))
+      || ! isvector (ids) || isempty (ids))
     error ('ob_native:InvalidSelection', 'Select one or more valid root block indices');
   endif
-  ids = full (double (ids(:)'));
+  if (isstruct (ids) && all (isfield (ids, {'path', 'port'})))
+    ids = reshape (ids, 1, []);
+    for k = 1:numel (ids)
+      path = ids(k).path;
+      port = ids(k).port;
+      if (! isnumeric (path) || ! isreal (path) || ! isvector (path) || isempty (path) ...
+          || any (! isfinite (path) | path < 1 | path != fix (path)) ...
+          || ! isnumeric (port) || ! isreal (port) || ! isscalar (port) ...
+          || ! isfinite (port) || port < 1 || port != fix (port))
+        error ('ob_native:InvalidSelection', 'Expected positive integer path indices and port');
+      endif
+      ids(k).path = full (double (path(:)'));
+      ids(k).port = full (double (port));
+    endfor
+  elseif (isnumeric (ids) && isreal (ids) && all (isfinite (ids) & ids == fix (ids) ...
+          & ids >= 1 & ids <= numel (model.blocks)))
+    ids = full (double (ids(:)'));
+  else
+    error ('ob_native:InvalidSelection', 'Expected block indices or path and port selectors');
+  endif
   if (! isnumeric (stride) || ! isreal (stride) || ! isscalar (stride) ...
       || ! isfinite (stride) || stride < 1 || stride != fix (stride))
     error ('ob_native:InvalidStride', 'Stride must be a positive integer');
   endif
   stride = min (numel (t), full (double (stride)));
   info = struct ('engine', engine, 'plan_reused', false, 'build_time', 0);
+  if (nargin >= 6)
+    options = ob_solver_options (options);
+    if (! isequal (options.accelerate, false) || isfield (options, 'translate_functions'))
+      error ('ob_native:InvalidEngine', 'Choose the engine with the engine argument');
+    endif
+    if (strcmp (engine, 'native') && (! strcmp (options.solver, 'rk4') || options.zero_crossings))
+      error ('ob_native:Unsupported', 'Native execution requires RK4 without event localization');
+    endif
+  endif
   if (ischar (engine) && strcmp (engine, 'native'))
     [p, info.plan_reused] = cached_plan (model);
+    slots = signal_slots (ids, p.signal_map, numel (model.blocks));
     info.build_time = ob_native_load ();
-    values = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, ids, stride);
+    values = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, slots, stride);
   elseif (ischar (engine) && strcmp (engine, 'interpreted'))
-    values = simulate (model, t, ids, stride);
+    values = simulate (model, t, ids, stride, options);
   else
     error ('ob_native:InvalidEngine', 'Choose interpreted or native');
   endif
@@ -64,18 +95,41 @@ function [p, reused] = cached_plan (model)
   endif
 endfunction
 
-function values = simulate (model, t, ids, stride)
-  runtime = ob_runtime_init (model, t(1));
-  slots = zeros (1, numel (model.blocks));
-  for item = runtime.signal_map
-    if (numel (item.path) == 1 && ! isempty (item.outputs))
-      slots(item.path) = item.outputs(1);
-    endif
-  endfor
-  slots = slots(ids);
-  if (any (! slots))
-    error ('ob_native:InvalidSelection', 'Selected block has no output');
+function slots = signal_slots (ids, map, count)
+  if (! isstruct (ids))
+    if (isempty (map)), slots = ids; return; endif
+    roots = zeros (1, count);
+    for item = map
+      if (numel (item.path) == 1 && ! isempty (item.outputs))
+        roots(item.path) = item.outputs(1);
+      endif
+    endfor
+    slots = roots(ids);
+  else
+    slots = zeros (1, numel (ids));
+    for j = 1:numel (ids)
+      path = ids(j).path;
+      port = ids(j).port;
+      if (isempty (map))
+        if (numel (path) == 1 && path <= count && port == 1), slots(j) = path; endif
+      else
+        for item = map
+          if (isequal (item.path, path) && port <= numel (item.outputs))
+            slots(j) = item.outputs(port);
+            break;
+          endif
+        endfor
+      endif
+    endfor
   endif
+  if (any (! slots))
+    error ('ob_native:InvalidSelection', 'Selected path or output port is unavailable');
+  endif
+endfunction
+
+function values = simulate (model, t, ids, stride, options)
+  runtime = ob_runtime_init (model, t(1), options);
+  slots = signal_slots (ids, runtime.signal_map, numel (model.blocks));
   values = zeros (ceil (numel (t) / stride), numel (ids));
   fresh = false; memo = []; next = 1; row = 0;
   for i = 1:numel (t)
@@ -87,7 +141,7 @@ function values = simulate (model, t, ids, stride)
       for j = 1:numel (slots)
         x = runtime.current{slots(j)};
         if (! isnumeric (x) || ! isreal (x) || ! isscalar (x))
-          error ('ob_native:InvalidSignal', 'Block %d must have a real numeric scalar output', ids(j));
+          error ('ob_native:InvalidSignal', 'Selected channel %d must have a real numeric scalar output', j);
         endif
         values(row, j) = x;
       endfor
