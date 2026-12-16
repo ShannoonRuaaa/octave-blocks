@@ -19,6 +19,33 @@ function run_command_cases ()
   bdclose ('all');
   cases = 0;
 
+  % Native RK4 retains the left limit. The command API takes the new Step
+  % value at the same endpoint in both interpreted and compiled execution.
+  B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0, 'y', 0);
+  native.blocks = [B('Step', [0.5 0 1], 'u'), B('Integrator', 0, 'x'), B('Outport', 1, 'y')];
+  native.edges = [1 1 2 1; 2 1 3 1];
+  raw = ob_run (native, 0:0.25:1);
+  assert (cell2mat (raw.values(:, 3)), [0; 0; 0; 0.25; 0.5], 1e-15);
+  new_system ('endpoint');
+  add_block ('simulink/Sources/Step', 'endpoint/u', 'Time', '0.5');
+  add_block ('simulink/Continuous/Integrator', 'endpoint/x');
+  add_block ('simulink/Sinks/Out1', 'endpoint/y');
+  add_line ('endpoint', 'u/1', 'x/1'); add_line ('endpoint', 'x/1', 'y/1');
+  set_param ('endpoint', 'Solver', 'ode4', 'FixedStep', '0.25', 'StopTime', '1');
+  for mode = {'normal', 'accelerator'}
+    sample = sim ('endpoint', 'SimulationMode', mode{1});
+    assert (sample.yout, [0; 0; 1/24; 7/24; 13/24], 1e-15);
+    if (strcmp (mode{1}, 'accelerator') && ...
+        (! isempty (file_in_path (getenv ('PATH'), 'gcc.exe')) || ! isempty (file_in_path (getenv ('PATH'), 'gcc'))))
+      assert (sample.SimulationMetadata.Accelerated);
+    endif
+  endfor
+  bdclose ('endpoint');
+  assert (ob_simulink_atan2 ([-0 0], [-1 -1]), [-pi pi]);
+  assert (! any (signbit (ob_simulink_atan2 ([-0 0], [0 -0]))));
+  assert (! any (signbit (ob_simulink_sqrt ([-0 0]))));
+  cases += 1;
+
   % Sources, an integrator and a root Outport.
   new_system ('api');
   assert (bdIsLoaded ('api'));
