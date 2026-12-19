@@ -518,7 +518,16 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
       ob_ode15s_available (true);
       settings = ob_ode_settings (settings, "InitialSlope", rhs(start_time, initial));
     endif
-    [times, solution] = feval (options.solver, rhs, [start_time end_time], initial, settings);
+    % IDA rejects endpoints separated by only a few ulps at a large
+    % origin. Keep the solver, the physical RHS times and the jump intact.
+    duration = end_time - start_time;
+    if (strcmp (options.solver, "ode15s") ...
+        && duration <= 1024 * eps (1) * max (abs ([start_time end_time])))
+      [elapsed, solution] = ode15s (@(s,y) rhs (start_time + s, y), [0 duration], initial, settings);
+      times = start_time + elapsed;
+    else
+      [times, solution] = feval (options.solver, rhs, [start_time end_time], initial, settings);
+    endif
   endif
   endpoint_tolerance = 8 * eps (1) * max ([realmin() abs(start_time) abs(end_time)]);
   if (numel (times) < 2 || ! isfinite (times(end)) || times(end) <= start_time ...
