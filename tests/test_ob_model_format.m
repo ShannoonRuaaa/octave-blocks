@@ -39,8 +39,8 @@ function test_ob_model_format ()
     failed = false;
     try
       ob_save_model (file, invalid, config);
-    catch
-      failed = true;
+    catch err
+      failed = ! isempty (strfind (err.message, 'connections must be valid'));
     end_try_catch
     assert (failed && strcmp (original, hash ('sha256', fileread (file))));
 

@@ -246,7 +246,7 @@ function test_ob_conditional ()
                 struct('mode','enabled','initial_outputs',{{NaN}}), ...
                 struct('mode','enabled','initial_control',Inf), struct('mode','enabled','unknown',1)}
     invalid = ob_conditional_example (); invalid.blocks(3).value.execution = config{1};
-    assert_fails (@() ob_validate_model(invalid));
+    assert_error (@() ob_validate_model(invalid), 'ob_execution_options:');
   endfor
   invalid = ob_conditional_example ();
   invalid.blocks(3).value.blocks(2).type = 'Integrator';
@@ -455,11 +455,6 @@ function model = two_port_example (outputs)
   model.edges(end+1,:) = [3 2 5 1];
 endfunction
 
-function assert_fails (callback)
-  caught = false;
-  try callback (); catch caught = true; end_try_catch
-  assert (caught);
-endfunction
 
 function assert_error (callback, text)
   caught = false;
