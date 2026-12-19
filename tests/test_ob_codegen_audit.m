@@ -26,6 +26,18 @@ function test_ob_codegen_audit ()
   assert (ref.integration_steps, 9);
   assert (fast.integration_steps, ref.integration_steps);
   assert (ob_scope_data (fast,3), ob_scope_data (ref,3), 1e-14);
+  % The gate enables its sole continuous state only between .2 and .7.
+  [gate, opts] = ob_continuous_control_example ();
+  for solver = {'rk4', 'ode45'}
+    opts.solver = solver{1};
+    opts.accelerate = false;
+    slow = ob_run (gate, 0:.1:2, opts);
+    opts.accelerate = true;
+    compiled = ob_run (gate, 0:.1:2, opts);
+    if (strcmp (solver{1}, 'rk4')), assert (slow.integration_steps, 5); endif
+    assert (compiled.integration_steps, slow.integration_steps);
+    assert (ob_scope_data (compiled, 6), ob_scope_data (slow, 6), 1e-10);
+  endfor
   file = [tempname() '.c'];
   unwind_protect
     build = struct ('standalone', false, 'count_steps', true);

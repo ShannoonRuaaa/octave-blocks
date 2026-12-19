@@ -104,7 +104,7 @@ function lines = ob_emit_c_conditional (root, times)
       endif
     endif
     if (u.root), add('  ob_input_provider input_provider; ob_input_event input_event; void *input_user;'); endif
-    if (u.root && adaptive), add ('  double integration_steps;'); endif
+    if (u.root && (adaptive || root.count_steps)), add ('  double integration_steps;'); endif
     if(u.root&&event_mode)
       add('  double clock_tick[OB_CLOCK_STORAGE];size_t event_count;double last_event_time;', ...
           '  ob_event_snapshot event_snapshot;int event_mode[OB_EVENT_STORAGE];', ...
@@ -769,8 +769,14 @@ function lines = ob_emit_c_conditional (root, times)
   endfunction
 
   function emit_rk4_schedule (u)
-    if (! adaptive && isfinite (root.maxstep))
-      lines = [lines ob_c_rk4_bound(root.maxstep)];
+    if (adaptive), return; endif
+    if (isfinite (root.maxstep)), lines = [lines ob_c_rk4_bound(root.maxstep)]; endif
+    if (root.count_steps)
+      states = continuous_entries (u, '', '1');
+      if (! isempty (states))
+        active = strrep (strjoin (unique ({states.guard}), ' || '), 'm->', 'work.');
+        add (sprintf ('    if (%s) work.integration_steps += 1.0;', active));
+      endif
     endif
   endfunction
 

@@ -10,6 +10,7 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
   unit = ob_c_conditional_unit (model);
+  unit.count_steps = build.count_steps;
   unit.maxstep = options.maxstep;
   % The recursive count includes states hidden inside conditional children.
   % Without states or events the clock scheduler has no ODE steps to take.
@@ -32,9 +33,6 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
   if (build.standalone), times = ob_time_grid (config(1), config(2), config(3)); endif
   lines = ob_emit_c_conditional (unit, times);
   text = [strjoin(lines, char(10)) char(10)];
-  if (build.count_steps && ! isfield (unit, 'adaptive_options'))
-    text = instrument_steps (text, unit.continuous_count > 0);
-  endif
   folder = fileparts(file); if (isempty(folder)), folder = pwd(); endif
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
@@ -74,46 +72,4 @@ function unit = event_flow_units (unit)
   endfor
   unit.continuous_controls = controls;
   unit.needs_flow = unit.has_continuous || unit.clocked || controls;
-endfunction
-
-function source = instrument_steps (source, continuous)
-  % Add the step counter for exports without an adaptive integrator.
-  % Adaptive models count distinct accepted times directly. Every place that must be
-  % instrumented is matched exactly; a source of any other shape is
-  % rejected (unsupported) rather than miscounted.
-  %
-  % Steps: ob_run counts one step per RK4 segment that has continuous
-  % states to integrate (none while every enabled body with states is
-  % disabled and the root has none) and, with zero crossings, one per
-  % accepted event flow (each '*m=candidate;' commit in
-  % ob_integrate_events).
-  %
-  if (! isempty (strfind (source, 'integration_steps')) || ! isempty (strfind (source, 'ob_accel_')))
-    error ('ob_codegen:Unsupported', 'ob_codegen: the typed export already declares accelerator fields');
-  endif
-  marker = '} ob_model;';
-  if (numel (strfind (source, marker)) != 1)
-    error ('ob_codegen:Unsupported', 'ob_codegen: the typed export has no unique root context');
-  endif
-  source = strrep (source, marker, ['  double integration_steps;' char(10) marker]);
-  if (! continuous), return; endif
-  % Activity of the shared continuous states (ob_shared_rhs guards).
-  active = '1';
-  body = regexp (source, 'static int ob_shared_rhs\(.*?\n  return OB_OK;\}', 'match', 'once');
-  if (! isempty (body))
-    guards = regexp (body, '\n  if\(([^\n]*?)\)memcpy\(dy\+', 'tokens');
-    if (isempty (guards)), active = '0';
-    else active = strjoin (cellfun (@(g) ['(' strrep(g{1}, 'm->', 'work.') ')'], guards, 'uniformoutput', false), '||');
-    endif
-  endif
-  call = 'status=ob_integrate_shared(&work,start,end);';
-  source = strrep (source, call, ['work.integration_steps+=(' active ')?1.0:0.0;' call]);
-  call = 'status=ob_integrate(&work,start,end,work.state);';
-  source = strrep (source, call, ['work.integration_steps+=1.0;' call]);
-  source = strrep (source, '*m=candidate;', '*m=candidate;m->integration_steps+=1.0;');
-  uses = numel (regexp (source, 'ob_integrate(_shared)?\(&work', 'match')) ...
-         + numel (strfind (source, '*m=candidate;'));
-  if (uses != numel (strfind (source, 'integration_steps+=')))
-    error ('ob_codegen:Unsupported', 'ob_codegen: the typed export integrates in a way the step counter does not recognize');
-  endif
 endfunction
