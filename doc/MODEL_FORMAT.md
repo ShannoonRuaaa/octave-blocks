@@ -3,6 +3,11 @@
 Octave Blocks saves MATLAB v7 binary MAT files with `ob_save_model` or the
 command API's `save_system`.
 
+Open only trusted files. Model expressions and callbacks can execute code.
+The optional `model.simulink_params` structure retains command API settings.
+The native loader records the initial settings so that an unchanged field
+does not overwrite a command API expression during a later save.
+
 ## Top-level variables
 
 | Variable | Meaning |

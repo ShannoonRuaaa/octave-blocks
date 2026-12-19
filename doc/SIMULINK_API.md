@@ -225,11 +225,20 @@ data. Checked by `test_ob_external_inputs`.
 
 ## Model configuration
 
+Only load trusted models. Opening, saving and simulating a diagram can
+evaluate expressions and call Octave functions. Use the base workspace
+for parameters. Other values of `SrcWorkspace` are rejected.
+
+`save_system` keeps parameter expressions alongside native settings.
+Reloading requires the corresponding workspace variables. Editing native
+settings overrides only fields changed since loading. Older files without
+the saved parameter text use their numeric settings and defaults.
+
 | Parameter | Mapping |
 | --- | --- |
-| `StartTime`, `StopTime` | Simulation interval. |
+| `StartTime`, `StopTime` | Simulation interval. Equal start and stop request one sample. |
 | `Solver` | `ode4`/`FixedStepAuto` → RK4; `ode45`/`VariableStepAuto` → ode45; `ode15s` → ode15s. `ode23` and `ode113` run on ode45, `ode23s`, `ode23t` and `ode23tb` on ode15s, as the nearest available solvers. Other Simulink solvers are rejected. |
-| `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
+| `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for fixed-step models with explicit rates, including mixed continuous and discrete models, and for purely discrete models. The fallback is (stop − start)/50 bounded by `MaxStep`. The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
 | `RelTol`, `AbsTol`, `MaxStep` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
 | `ZeroCrossControl` | `EnableAll` turns on event localization; `UseLocalSettings` (the default) and `DisableAll` run without it. |
 | `SaveFormat` | `Array` (default), `Structure`, `StructureWithTime` or `Dataset` for `yout` (and, with `Dataset`, `logsout`). Simulink defaults to `Dataset`; the Octave Blocks default stays `Array`, as in 0.2. |

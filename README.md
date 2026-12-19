@@ -1,5 +1,7 @@
 # Octave Blocks
 
+**Use trusted models only.** Opening, saving or simulating a model can evaluate workspace expressions and call functions named in the file. Treat shared MAT files like scripts.
+
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
 [![Release: 1.0.0](https://img.shields.io/badge/release-1.0.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)

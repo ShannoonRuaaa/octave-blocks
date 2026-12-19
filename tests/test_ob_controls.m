@@ -78,12 +78,12 @@ function test_ob_controls ()
   for type = {'Saturation', 'Dead Zone'}
     for value = {[], 1, [1 2 3], [2 1], [NaN 1], [0 Inf], [0 1i], 'limits'}
       invalid = unary_model (type{1}, value{1}, 0);
-      assert_fails (@() ob_validate_model (invalid));
+      assert_error (@() ob_validate_model (invalid), type{1});
     endfor
   endfor
   for value = {[], [0 1], NaN, Inf, 1i, 'threshold'}
     invalid = switch_model (1, -1, 0, value{1});
-    assert_fails (@() ob_validate_model (invalid));
+    assert_error (@() ob_validate_model (invalid), 'Switch');
   endfor
   invalid = switch_model (ones(2), 0, 1, 0);
   assert_error (@() ob_run (invalid, [0 1]), 'identical shapes');
@@ -192,16 +192,6 @@ function assert_error (callback, fragment)
     callback ();
   catch err
     caught = ! isempty(strfind(err.message, fragment));
-  end_try_catch
-  assert (caught);
-endfunction
-
-function assert_fails (callback)
-  caught = false;
-  try
-    callback ();
-  catch
-    caught = true;
   end_try_catch
   assert (caught);
 endfunction
