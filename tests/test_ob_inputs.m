@@ -83,6 +83,14 @@ function test_ob_inputs ()
     assert (isequal (result.t, times(:)));
     assert_close (ob_scope_data(result, 1)', [1 1 3 4 4], 1e-12);
 
+    % A single output interval spans two complete cycles. Every held
+    % sample contributes its full width, including at each wrap.
+    periodic = model;
+    periodic.inputs = {ob_input_signal(struct ('t', [0 .1 .2 .3], ...
+        'values', [1; 2; 3; 4], 'repeat_step', .1))};
+    result = ob_run (periodic, [0 .8], options);
+    assert_close (ob_scope_data(result, 3)', [0 2], 2e-6);
+
     % Linear segments include their analytic area and hold their endpoint value
     % outside the supplied range; none of the interior knots is an output time.
     linear = model;

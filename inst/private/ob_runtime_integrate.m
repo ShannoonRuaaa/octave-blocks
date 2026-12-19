@@ -58,8 +58,12 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     states = refresh_endpoint (model, edges, order, states, reached, plan);
     return;
   endif
+  bound = Inf;
+  if (! isempty (ids) && strcmp (options.solver, 'rk4')), bound = double (options.maxstep); endif
   if (! isempty (delays))
-    boundaries = delay_boundaries (model, states, delays, boundaries, plan);
+    boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
+  elseif (isfinite (bound) && end_time - start_time > bound)
+    boundaries = ob_rk4_boundaries (boundaries, bound);
   endif
   % The active graph is fixed throughout these smooth segments. Resolve each
   % derivative's source once, before solver stages change only numeric states.
@@ -304,12 +308,12 @@ function stage = flat_stage (states, ids, packed, k, row, scale)
   endif
 endfunction
 
-function boundaries = delay_boundaries (model, states, delays, boundaries, plan)
+function boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound)
   % Delayed discontinuities become segment boundaries, and no segment is
   % longer than the shortest delay.  Solver stages then read only recorded
   % history: time - delay never passes the segment's start.
   begin = boundaries(1); finish = boundaries(end);
-  shortest = Inf;
+  shortest = bound;
   added = false;
   for id = delays
     if (isempty (plan)), params = ob_runtime_parameters (model, id);

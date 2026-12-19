@@ -16,6 +16,23 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
     endfor
     flat.constant_inputs = find (fixed & strcmp (types, 'External Input'));
   endif
+  % Propagate only through inherited, stateless operations. A clock,
+  % Function or feedback loop must never become constant by assumption.
+  if (any (strcmp (types, 'Conditional Subsystem')))
+    inherited = ismember (types, {'Inport','Outport','Gain','Sum','Product', ...
+                                  'Switch','Saturation','Dead Zone'}) ...
+                & (flat.sample_times(:, 1)' == 0);
+    pending = find (inherited);
+    while (! isempty (pending))
+      before = nnz (fixed);
+      for id = pending
+        sources = flat.edges(flat.edges(:, 3) == id, 1);
+        fixed(id) = ! isempty (sources) && all (fixed(sources));
+      endfor
+      if (nnz (fixed) == before), break; endif
+      pending = pending(! fixed(pending));
+    endwhile
+  endif
   for id = find (strcmp (types, 'Conditional Subsystem'))
     incoming = flat.edges(flat.edges(:, 3) == id, :);
     ports = incoming(fixed(incoming(:, 1)), 4);
