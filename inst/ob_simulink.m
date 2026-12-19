@@ -87,18 +87,32 @@ function varargout = ob_simulink (command, varargin)
         % Saved From Workspace blocks are root Inports; store the placeholder.
         for id = from_workspace_ids (model), model.blocks(id).type = 'Constant'; model.blocks(id).value = 0; endfor
         params = params_from_settings (default_params (), config, options);
+        if (isfield (model, 'simulink_params'))
+          stored = model.simulink_params;
+          model = rmfield (model, 'simulink_params');
+          if (isstruct (stored) && isscalar (stored))
+            for key = fieldnames (params)'
+              field = key{1};
+              if (isfield (stored, field) && ischar (stored.(field)) && rows (stored.(field)) <= 1)
+                params.(field) = stored.(field);
+              endif
+            endfor
+          endif
+        endif
         systems(end+1) = new_entry (name, model, params, file);
       endif
       if (nargout > 0), varargout{1} = name; endif
     case 'open_system'
       index = require_entry (systems, varargin{1});
-      model = realize_model (systems(index).model);
+      model = realize_model (systems(index).model, false);
+      [config, options] = run_settings (systems(index).params, model);
       try
-        % Workspace data for From Workspace and ExternalInput, when defined.
-        [config, options] = run_settings (systems(index).params, model);
         model = external_inputs (model, systems(index).params, config, varargin{1});
       catch
+        % Allow editing a model before its workspace inputs are defined.
       end_try_catch
+      model.simulink_params = systems(index).params;
+      model.simulink_params.NativeSnapshot = struct ('config', config, 'options', options);
       varargout{1} = octave_blocks (model);
       if (nargout == 0), varargout = {}; endif
     case 'close_system'
@@ -273,6 +287,7 @@ function entry = save_entry (entry, file)
   % prevent saving (Simulink evaluates it only when compiling).
   model = realize_model (entry.model, false);
   [config, options] = run_settings (entry.params, model);
+  model.simulink_params = entry.params;
   ob_save_model (file, model, config, options);
   entry.file = file;
   entry.dirty = false;
@@ -572,7 +587,7 @@ function params = builtin_defaults (path, params)
   % table, and only the 1-D configuration is supported, so it keeps the
   % 1-D Lookup Table defaults (documented in SIMULINK_API.md).
   switch (path)
-    case {'built-in/UnitDelay', 'built-in/DiscreteIntegrator', 'built-in/DiscreteStateSpace'}
+    case {'built-in/ZeroOrderHold', 'built-in/UnitDelay', 'built-in/DiscreteIntegrator', 'built-in/DiscreteStateSpace'}
       params.SampleTime = '1';
     case 'built-in/Step'
       params.SampleTime = '-1';
@@ -582,6 +597,8 @@ function params = builtin_defaults (path, params)
       params.InitialCondition = '0.0';
     case 'built-in/ZeroPole'
       params.Poles = '[0 1]';
+    case 'built-in/FromWorkspace'
+      params.VariableName = 'simulink_input';
     case 'built-in/ToWorkspace'
       params.VariableName = 'simulink_output'; params.SaveFormat = 'Array';
     case 'built-in/Lookup'
@@ -1424,10 +1441,21 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   if (numel (parts) < 2), error ('ob_simulink:Usage', 'add_block: destination must be system/name'); endif
   options = varargin;
   unique_name = false;
+  position = [];
   keep = true (size (options));
   for k = 1:2:numel (options) - 1
     if (strcmpi (options{k}, 'MakeNameUnique'))
       unique_name = is_true (options{k+1}); keep(k:k+1) = false;
+    elseif (strcmp (options{k}, 'Name'))
+      parts{end} = options{k+1};
+      if (! ischar (parts{end}) || isempty (parts{end}) || rows (parts{end}) != 1)
+        error ('ob_simulink:InvalidName', 'add_block: expected a nonempty Name');
+      endif
+      keep(k:k+1) = false;
+    elseif (strcmp (options{k}, 'Position'))
+      position = options{k+1};
+      position_to_xy (position);
+      keep(k:k+1) = false;
     endif
   endfor
   options = options(keep);
@@ -1478,6 +1506,7 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   endfor
   count = numel (diagram.blocks);
   [x, y] = default_position (count);
+  if (! isempty (position)), [x, y] = position_to_xy (position); endif
   block = leaf ('Constant', 0, name, x, y);
   block.simulink = meta;
   if (strcmp (kind, 'SubSystem'))
@@ -2345,7 +2374,6 @@ endfunction
 %% ---------------------------------------------------------------- params
 
 function meta = set_block_param (meta, name, value, label = '')
-  if (strcmp (name, 'Name') || strcmp (name, 'Position')), meta.(['Pending' name]) = value; return; endif
   field = param_field (meta, name);
   if (isempty (field))
     error ('ob_simulink:UnknownParameter', 'set_param: %s block does not have a parameter named ''%s'' (supported: %s)', meta.BlockType, ...
@@ -2677,11 +2705,12 @@ function [config, options] = run_settings (params, model)
   maxstep = Inf;
   if (! strcmpi (params.MaxStep, 'auto')), maxstep = E('MaxStep'); options.maxstep = maxstep; endif
   if (strcmpi (params.FixedStep, 'auto'))
-    % Simulink uses the fundamental sample time (GCD of the discrete periods
-    % and offsets) for a model without continuous states, and otherwise
-    % (stop - start) / 50 bounded by MaxStep.
+    % Fixed-step models respect periodic hits even with continuous states.
     step = [];
-    if (nargin > 1 && ! ob_has_continuous (model)), step = fundamental_step (model); endif
+    if (nargin > 1 && (strcmp (options.solver, 'rk4') || ! ob_has_continuous (model)))
+      step = fundamental_step (model);
+    endif
+    if (isempty (step) && span == 0), step = min (1, maxstep); endif
     if (isempty (step)), step = min (span / 50, maxstep); endif
   else
     step = E('FixedStep');
@@ -2779,7 +2808,13 @@ function varargout = simulate (systems, count, name, varargin)
   for k = 1:2:numel (rest)
     match = find (strcmpi (fields, rest{k}), 1);
     if (isempty (match))
-      if (any (strcmpi (rest{k}, {'SaveOutput', 'SaveTime', 'SrcWorkspace'}))), continue; endif
+      if (strcmpi (rest{k}, 'SrcWorkspace'))
+        if (! strcmpi (rest{k+1}, 'base'))
+          error ('ob_simulink:UnsupportedFeature', 'sim: only SrcWorkspace base is supported');
+        endif
+        continue;
+      endif
+      if (any (strcmpi (rest{k}, {'SaveOutput', 'SaveTime'}))), continue; endif
       error ('ob_simulink:UnknownParameter', 'sim: unsupported parameter ''%s''', rest{k});
     endif
     params.(fields{match}) = as_text (rest{k+1});
