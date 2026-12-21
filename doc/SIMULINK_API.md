@@ -423,6 +423,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | --- | --- |
 | `ob_simulink:UnsupportedBlock` | `add_block` names a library path Octave Blocks does not provide, or a block has an unsupported BlockType |
 | `ob_simulink:UnknownParameter` | a block, model or `sim` parameter name does not exist (`add_block`, `set_param`, `get_param`, `sim`) |
+| `ob_simulink:OutputTimesOutOfBounds` | With `OutputOption` set to `SpecifiedOutputTimes`, the requested `OutputTimes` extend outside `StartTime` to `StopTime`. Use a strictly increasing vector inside that interval. |
 | `ob_simulink:InvalidParameter` | a parameter value is invalid or outside what Octave Blocks supports (for example a discrete Step `SampleTime`, an unsupported Gain `Multiplication`, an unevaluable expression) |
 | `ob_simulink:UnsupportedFeature` | a combination the engine does not implement (for example Reset with Enable or Trigger ports, a matrix Product of more than two inputs, a Product whose first input divides) |
 | `ob_simulink:UnsupportedSolver` | `Solver` is not one of the supported or mapped solvers (`ode1`, `ode2`, `ode3`, `ode5`, `ode8`, ...) |
