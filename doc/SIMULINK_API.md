@@ -31,6 +31,44 @@ The wrappers deliberately take precedence over same-named functions already
 on the path. They are thin wrappers around `ob_simulink (command, ...)`, which
 can be called directly instead without enabling them.
 
+## Optional R2026b compatibility
+
+The default is `native`. The following sections describe that mode unless
+specified otherwise. To compare models with Simulink R2026b, select the
+profile before opening a system or building routing subsystems.
+
+```octave
+ob_simulink ('compatibility', 'R2026b');
+ob_simulink ('new_system', 'demo');
+ob_simulink ('add_block', 'simulink/Sinks/To Workspace', 'demo/Log');
+ob_simulink ('get_param', 'demo/Log', 'SaveFormat')  % Timeseries
+ob_simulink ('close_system', 'demo', 0);
+ob_simulink ('compatibility', 'native');
+```
+
+Call `ob_simulink ('compatibility')` to read the current setting. It applies
+to the entire Octave session and is separate from the model file. Close
+all command systems before changing it. Select the same profile again
+before reopening a saved model.
+
+- R2026b enables inherited discrete PID periods, the indexed Fcn
+  expression, a two-dimensional built-in lookup default, zero-length
+  Delay and a Timeseries view implemented as an Octave struct.
+- Mux and Demux builders accept row vectors in this profile. They
+  flatten wider inputs in column-major order. Deterministic protected
+  Rate Transition can target a continuous output from a discrete input.
+- Fixed-step runs use grid-aligned times, stage-local integrator limits
+  and linear delay history. FixedStepAuto can use the third-order
+  Bogacki–Shampine method for continuous models without event location.
+  Adaptive delay and level-reset policies cover a subset of continuous
+  models and require interpretation. See `inst/private/ob_simulink_flow_policy.m`
+  for the eligibility checks. This profile does not guarantee identical
+  results for arbitrary diagrams.
+- For saturation linearization, `ob_simulink ('linmod', name)` uses unity
+  incremental gain, including beyond the limits. Pass `'v5'` for the
+  alternative finite-difference calculation. Function-call subsystems
+  support construction only.
+
 ## Commands
 
 | Command | Behavior |
@@ -385,6 +423,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | --- | --- |
 | `ob_simulink:UnsupportedBlock` | `add_block` names a library path Octave Blocks does not provide, or a block has an unsupported BlockType |
 | `ob_simulink:UnknownParameter` | a block, model or `sim` parameter name does not exist (`add_block`, `set_param`, `get_param`, `sim`) |
+| `ob_simulink:OutputTimesOutOfBounds` | With `OutputOption` set to `SpecifiedOutputTimes`, the requested `OutputTimes` extend outside `StartTime` to `StopTime`. Use a strictly increasing vector inside that interval. |
 | `ob_simulink:InvalidParameter` | a parameter value is invalid or outside what Octave Blocks supports (for example a discrete Step `SampleTime`, an unsupported Gain `Multiplication`, an unevaluable expression) |
 | `ob_simulink:UnsupportedFeature` | a combination the engine does not implement (for example Reset with Enable or Trigger ports, a matrix Product of more than two inputs, a Product whose first input divides) |
 | `ob_simulink:UnsupportedSolver` | `Solver` is not one of the supported or mapped solvers (`ode1`, `ode2`, `ode3`, `ode5`, `ode8`, ...) |

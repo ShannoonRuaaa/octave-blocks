@@ -1752,6 +1752,7 @@ static int e_step(const e_program *p, e_model *m, double next_time) {
         m->integration_steps += accepted;
       } else {
         if (isfinite(p->maxstep)) {
+          if ((end-start)/p->maxstep > 1e6) return OB_BAD_ARGUMENT;
           const double limit = fmin(end, start + fmin(p->maxstep, end-start));
           if (end-limit > fmin((limit-start)/16, 8*DBL_EPSILON*fmax(DBL_MIN,fmax(fabs(start),fabs(end))))) end=limit;
           if (!(end>start)) return OB_BAD_ARGUMENT;

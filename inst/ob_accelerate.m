@@ -237,10 +237,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       [info.compiler, info.compiler_note] = build (entry, cache);
     endif
     ob_require_private (cache, entry.binary, 'file');
-    on_path = ostrsplit (path (), pathsep ());
-    if (! any (same_folder (on_path, cache)))
-      addpath (cache, '-end');
-    endif
+    bind_binary (entry);
     info.cache_hit = cache_hit;
     info.compile_time += toc (clock);
 
@@ -355,7 +352,9 @@ function [result, info] = run_engine (model, t, options, retries)
   % which the engine calls for the copies of matrix inputs and for the
   % message of a failed call.
   persistent memo recent
-  if (isempty (memo)), memo = containers.Map (); recent = {}; endif
+  % Digest keys are fixed-width hex. Use a scalar struct to avoid the
+  % containers.Map key validation and sorting on every model insertion.
+  if (isempty (memo)), memo = struct (); recent = {}; endif
   cache = cache_directory ();
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', 'engine', 'external_functions', {{}}, ...
@@ -365,9 +364,9 @@ function [result, info] = run_engine (model, t, options, retries)
                  'engine_compiler', '');
   clock = tic ();
   [translations, names] = ob_accelerate_translations (model, options);
-  fingerprint = export_fingerprint (model, options, t, cache, translations, names);
-  if (isKey (memo, fingerprint))
-    entry = memo(fingerprint);
+  fingerprint = ['k' export_fingerprint(model, options, t, cache, translations, names)];
+  if (isfield (memo, fingerprint))
+    entry = memo.(fingerprint);
     info.reused_export = true;
     recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   else
@@ -383,14 +382,14 @@ function [result, info] = run_engine (model, t, options, retries)
   % path (addpath rescans every path folder, about 0.15 s).
   clock = tic ();
   [engine, info] = engine_binary (cache, info);
-  bind_engine (engine);
+  bind_binary (engine);
   info.compile_time = toc (clock);
 
   while (true)
     info.delay_capacity = entry.meta.delay_capacity;
     % The Function blocks Octave evaluates at every evaluation, and those
     % compiled to C (translate_functions), in host order.
-    translated = ismember (entry.meta.calls.ids, entry.meta.translated);
+    translated = lookup (sort (entry.meta.translated), entry.meta.calls.ids, 'b');
     info.external_functions = entry.meta.calls.names(! translated);
     info.translated_functions = entry.meta.calls.names(translated);
     inputs = {entry.code, t};
@@ -419,7 +418,7 @@ function [result, info] = run_engine (model, t, options, retries)
       % Functions' output shapes when it was built, and a function may have
       % been edited since.  Rebuild once from a fresh plan and interpreted
       % initialization, at the same capacity scale (as accelerate = true).
-      remove (memo, fingerprint);
+      memo = rmfield (memo, fingerprint);
       recent(strcmp (recent, fingerprint)) = [];
       clock = tic ();
       [plan, compiled] = ob_accelerate_plan (model, options, translations);
@@ -453,8 +452,8 @@ function [result, info] = run_engine (model, t, options, retries)
     % exactly in the per-model C, where this C library returns other bits
     % (the engine checks them before it runs anything): refused (R13),
     % after the engine lookup, and never remembered.
-    if (isKey (memo, fingerprint))
-      remove (memo, fingerprint);
+    if (isfield (memo, fingerprint))
+      memo = rmfield (memo, fingerprint);
       recent(strcmp (recent, fingerprint)) = [];
     endif
     error ('octave_blocks:accelerate_unsupported', '%s', ...
@@ -480,16 +479,17 @@ function [result, info] = run_engine (model, t, options, retries)
   clock = tic ();
   if (isempty (entry.statics))
     % The interpreted context of the per-model path (accelerate = true).
-    entry.statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true));
+    init_options = options;
+    init_options.accelerate = true;
+    entry.statics = ob_accelerate_statics (model, t, init_options, entry.compiled);
   endif
-  if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
+  if (info.capacity_retries > 0 || ! isfield (memo, fingerprint))
     % Remember this (possibly enlarged) program for repeated calls.
-    if (memo.Count >= 64 && ! isKey (memo, fingerprint))
-      if (isempty (recent)), recent = keys (memo); endif
-      remove (memo, recent{1});
+    if (numel (recent) >= 64 && ! isfield (memo, fingerprint))
+      memo = rmfield (memo, recent{1});
       recent(1) = [];
     endif
-    memo(fingerprint) = entry;
+    memo.(fingerprint) = entry;
     recent = [recent(! strcmp (recent, fingerprint)) {fingerprint}];
   endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, []);
@@ -501,7 +501,7 @@ function entry = engine_entry (model, compiled, plan, options, t, scale, statics
   % scale (ob_engine_build: statics and the output shape check of user
   % Functions first, computed here when statics is empty; builder errors
   % worded as generate words ob_codegen's).
-  [code, generated, unused_summary, meta, statics] = ob_engine_build (model, compiled, plan, options, ...
+  [code, generated, ~, meta, statics] = ob_engine_build (model, compiled, plan, options, ...
                                                                        t, scale, statics);
   entry = struct ('code', code, 'generated', generated, 'statics', statics, 'meta', meta, ...
                   'capacity_scale', scale, 'plan', plan, 'compiled', compiled);
@@ -524,11 +524,12 @@ function [engine, info] = engine_binary (cache, info)
   % private to this user along its whole path (require_private), and only
   % from a file this user owns.
   persistent memo
-  if (isempty (memo)), memo = containers.Map (); endif
+  if (isempty (memo)), memo = struct (); endif
   caller = 'ob_accelerate: accelerate = ''engine''';
   ob_require_private (cache, cache, 'folder', caller);
-  if (isKey (memo, cache))
-    engine = memo(cache);
+  slot = ['c' hash('sha256', cache)];
+  if (isfield (memo, slot) && strcmp (memo.(slot).cache, cache))
+    engine = memo.(slot);
   else
     text = ob_engine_source ();
     identity = engine_compiler (cache);
@@ -536,7 +537,8 @@ function [engine, info] = engine_binary (cache, info)
     name = ['ob_engine_' key(1:32)];
     engine = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                      'binary', fullfile (cache, [name '.' mexext()]), 'identity', identity);
-    memo(cache) = engine;
+    engine.cache = cache;
+    memo.(slot) = engine;
   endif
   info.mex = engine.name;
   info.source = engine.source;
@@ -557,16 +559,17 @@ function [engine, info] = engine_binary (cache, info)
   endif
 endfunction
 
-function bind_engine (engine)
-  % Bind the engine's name to its MEX file with autoload (cheap, unlike
-  % addpath).  A copy loaded earlier (perhaps from another cache folder) is
-  % cleared first so the bound file is the one that runs.
+function bind_binary (engine)
+  % Resolve the exact checked file. Searching the load path can return
+  % a stale location or a different cache's copy of a same-named MEX.
+  % Remember each binding separately for nested and repeated calls.
   persistent bound
+  if (isempty (bound)), bound = struct (); endif
   file = make_absolute_filename (engine.binary);
-  if (ischar (bound) && strcmp (bound, file)), return; endif
+  if (isfield (bound, engine.name) && strcmp (bound.(engine.name), file)), return; endif
   clear (engine.name);
   autoload (engine.name, file);
-  bound = file;
+  bound.(engine.name) = file;
 endfunction
 
 function identity = engine_compiler (cache)
@@ -900,14 +903,6 @@ function file = function_file (name)
   end_try_catch
 endfunction
 
-function yes = same_folder (folders, folder)
-  if (ispc ())
-    yes = strcmpi (strrep (folders, '\', '/'), strrep (folder, '\', '/'));
-  else
-    yes = strcmp (folders, folder);
-  endif
-endfunction
-
 function guards = event_guards (model)
   % The typed exporter's static guard inventory, as ob_codegen_conditional
   % builds it: C record index i (zero-based) is guards(i+1), whose public
@@ -922,9 +917,17 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   n = numel (blocks);
   % The gateway stores each sample in a column, with each matrix in
   % column-major order. Reshape the block slice directly.
-  flat_values = cell (count, n);
   cores = false (1, n);
-  for id = 1:n
+  if (isempty (records) && ! any (strcmp ({blocks.type}, 'Conditional Subsystem') ...
+                                   | strcmp ({blocks.type}, 'Multiple Function')) ...
+      && all (cellfun (@prod, generated.shapes) == 1))
+    flat_values = num2cell (values(generated.offsets + 1, :).');
+    remaining = [];
+  else
+    flat_values = cell (count, n);
+    remaining = 1:n;
+  endif
+  for id = remaining
     shape = generated.shapes{id};
     width = prod (shape);
     columns = generated.offsets(id) + (1:width);

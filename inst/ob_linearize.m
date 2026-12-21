@@ -12,6 +12,8 @@ function sys = ob_linearize (model, varargin)
 %     'Perturbation'  relative step DEL (default 1e-5, linmod's default)
 %     'Method'        'central' (default): state/input j is perturbed by
 %                     h = DEL*(1 + |x_j|) both ways, (f(+h) - f(-h))/(2h);
+%                     'linmod': central differences with unity incremental
+%                     gain through Saturation at the actual operating point.
 %                     'v5': linmod(...,'v5')'s rule, the forward difference
 %                     (f(+h) - f(0))/h with h = DEL*(1 + 1e-3*|x_j|)
 %   The result describes
@@ -55,7 +57,7 @@ function sys = ob_linearize (model, varargin)
 %     u0     input vector, or a cell {u1, u2, ...} with one value per root
 %            Inport (default []: zeros)
 %     name, value  'Time' (default 0), 'Perturbation' (default 1e-5) and
-%            'Method' ('central', default, or 'v5') as described above
+%            'Method' ('central', default, 'linmod' or 'v5') as described above
 %
 %   Outputs:
 %     sys  struct with the fields listed above: the matrices A, B, C, D,
@@ -113,8 +115,8 @@ function [x0, u0, opts] = parse_arguments (args)
                             'ob_linearize', 'Perturbation');
         opts.Perturbation = double (value);
       case 'method'
-        if (! ischar (value) || ! any (strcmpi (value, {'central', 'v5'})))
-          error ('ob_linearize:arguments', 'ob_linearize: Method must be ''central'' or ''v5''');
+        if (! ischar (value) || ! any (strcmpi (value, {'central', 'v5', 'linmod'})))
+          error ('ob_linearize:arguments', 'ob_linearize: Method must be ''central'', ''v5'' or ''linmod''');
         endif
         opts.Method = lower (value);
       otherwise

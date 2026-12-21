@@ -114,7 +114,8 @@ function lines = ob_emit_c_conditional (root, times)
     endfor
     if (u.root)
       emit_metadata(u);
-      lines=[lines ob_c_input_lines(u.flat.inputs,u.has_continuous || event_mode)];
+      ode4 = isfield (u.flat, 'simulink_ode4') && u.flat.simulink_ode4;
+      lines=[lines ob_c_input_lines(u.flat.inputs,u.has_continuous || event_mode,ode4)];
     else
       initial=[];
       for output=u.options.initial_outputs, initial=[initial output{1}(:)']; endfor
@@ -666,8 +667,8 @@ function lines = ob_emit_c_conditional (root, times)
     add('    const double scheduled_end=end;');
     if(u.has_continuous)
       emit_tree_boundaries(u,'work.','1');
-      emit_rk4_schedule (u);
       if(u.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif
+      emit_rk4_schedule (u);
       add('    status=ob_integrate_shared(&work,start,end);if(status!=OB_OK)return status;');
     else
       add('    status=ob_eval(&work,end,work.state,work.value,1,NULL,NULL,&work,0.0,0,NULL);if(status!=OB_OK)return status;');
@@ -763,8 +764,8 @@ function lines = ob_emit_c_conditional (root, times)
     add('    const double scheduled_end=end;');
     if(u.has_continuous)
       emit_tree_boundaries(u,'work.','1');
-      emit_rk4_schedule (u);
       if(u.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif
+      emit_rk4_schedule (u);
       if(u.has_continuous_children || adaptive),add('    status=ob_integrate_shared(&work,start,end);if(status!=OB_OK)return status;');
       else add('    status=ob_integrate(&work,start,end,work.state);if(status!=OB_OK)return status;');endif
     endif

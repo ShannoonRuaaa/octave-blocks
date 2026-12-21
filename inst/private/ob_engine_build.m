@@ -25,18 +25,27 @@ function [code, generated, summary, meta, statics] = ob_engine_build (model, com
   % the accelerated C subset: " and the message without "ob_codegen: ".
   % The outputs are ob_engine_program's, and statics (empty when the model
   % has no user Functions and none was given).
+  persistent check_shapes
+  if (isempty (check_shapes)), check_shapes = @ob_accelerate_shapes; endif
   build = struct ('t', t, 'scale', scale);
+  graph = [];
   for name = fieldnames (extra)'
     build.(name{1}) = extra.(name{1});
   endfor
   if (! isempty (plan.ids))
     if (isempty (statics))
-      statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true));
+      init_options = options;
+      init_options.accelerate = true;
+      [statics, graph] = ob_accelerate_statics (model, t, init_options, compiled);
     endif
-    build.external_shapes = ob_accelerate_shapes (statics, plan.ids, t);
+    build.external_shapes = check_shapes (statics, plan.ids, t);
   endif
   try
-    [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build);
+    if (isargout (3))
+      [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build, graph);
+    else
+      [code, generated, ~, meta] = ob_engine_program (model, compiled, plan, options, build, graph);
+    endif
   catch err
     if (strcmp (err.identifier, 'octave_blocks:accelerate_unsupported')), rethrow (err); endif
     error ('octave_blocks:accelerate_unsupported', '%s', ...

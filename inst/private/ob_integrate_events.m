@@ -61,6 +61,10 @@ function [states, accepted, records, memory, reached, dispatch_flow] = ob_integr
         accepted += count; cursor = finish;
         continue;
       endif
+      % An active guard search advances one interval even without ODE
+      % states. Count it once, never the trial evaluations used to locate
+      % the root. Unguarded stateless segments above still count zero.
+      if (isempty (ids)), accepted += 1; endif
       [candidate, count, bracket] = search_segment (model, edges, order, ids, fast, ...
           states, cursor, finish, options, flow, start, simple);
       if (isempty (bracket))

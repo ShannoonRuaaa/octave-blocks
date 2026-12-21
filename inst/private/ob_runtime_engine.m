@@ -16,6 +16,9 @@ function [value, fresh, memo] = ob_runtime_engine (action, varargin)
       [value, fresh, memo] = advance (varargin{:});
     case 'init'
       value = initialize (varargin{:});
+    case 'init-compiled'
+      % Only the flat engine path supplies a model compiled on this call.
+      value = initialize (varargin{1:3}, [], false, true, struct (), [], true, varargin{4});
     case 'init-static'
       % 'init' (model, start_time, options) in two parts, for
       % ob_octave_codegen: 'init-static' is everything before the first
@@ -50,25 +53,34 @@ function [value, fresh, memo] = ob_runtime_engine (action, varargin)
   endswitch
 endfunction
 
-function runtime = initialize (model, start_time, options, origin = [], embedded = false, major = true, events = struct (), reset_source = [], first_hit = true)
+function runtime = initialize (model, start_time, options, origin = [], embedded = false, major = true, events = struct (), reset_source = [], first_hit = true, compiled = [])
   % FIRST_HIT false ('init-static') returns before the first hit.
+  persistent transport
+  if (isempty (transport)), transport = @ob_transport_delay; endif
   if (! valid_time (start_time))
     error ('ob_runtime_init: start_time must be a finite real numeric scalar');
   endif
-  options = ob_solver_options (options);
+  % init-compiled receives the accelerator's already normalized options.
+  if (isempty (compiled)), options = ob_solver_options (options); endif
   runtime.kind = 'octave-blocks-runtime-v1';
   % Conditional subsystems hold scalar InitialOutputs expanded to their port
   % shapes from the start, also when their first evaluation comes after it
   % (explicit sample offset), as Simulink and the C exporters do.  Embedded
   % children are expanded by their conditional parent (ob_conditional_eval).
   % A malformed model is left to ob_compile_model, which reports it.
-  if (! embedded)
+  if (! embedded && isempty (compiled))
     try
       model = ob_expand_initial_outputs (model);
     catch
     end_try_catch
   endif
-  [runtime.model, runtime.signal_map, runtime.block_paths] = ob_compile_model (model);
+  if (isempty (compiled))
+    [runtime.model, runtime.signal_map, runtime.block_paths] = ob_compile_model (model);
+  else
+    runtime.model = compiled.flat;
+    runtime.signal_map = compiled.signal_map;
+    runtime.block_paths = compiled.paths;
+  endif
   runtime.model.continuous_controls = ob_has_continuous_control (runtime.model);
   if (runtime.model.continuous_controls && ! options.zero_crossings)
     error ('ob_runtime_init: continuous subsystem controls require zero_crossings=true');
@@ -76,7 +88,7 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
   runtime.root_block_count = numel (model.blocks);
   [runtime.order, runtime.edges, runtime.stateful, runtime.model.algebraic_loops] = ...
       ob_execution_order (runtime.model, true);
-  runtime.model = ob_prepare_runtime_model (runtime.model, runtime.order);
+  runtime.model = ob_prepare_runtime_model (runtime.model, runtime.order, runtime.edges);
   if (! isempty (runtime.model.algebraic_loops))
     runtime.model.algebraic_paths = runtime.block_paths;
   endif
@@ -111,7 +123,7 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
       descriptor = ob_runtime_execution (runtime.model,id);
       runtime.states{id} = ob_conditional_state (runtime.model.blocks(id).value, runtime.time, descriptor.options);
     elseif (strcmp (runtime.types{id}, 'Transport Delay'))
-      runtime.states{id} = ob_transport_delay ('init');
+      runtime.states{id} = transport ('init');
     elseif (strcmp (runtime.types{id}, 'Limited Integrator'))
       params = ob_runtime_parameters (runtime.model, id);
       runtime.states{id} = params.initial;

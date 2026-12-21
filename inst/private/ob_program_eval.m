@@ -29,10 +29,18 @@ function current = ob_program_eval (program, parameters, model, time, states, le
     % Ordered by how often solver stages meet them, as in ob_runtime_eval.
     if (op == 5)
       % Gain
-      current{id} = blocks(id).value * current{first(k)};
+      u = current{first(k)};
+      if (isinteger (u) && isfield (model, 'simulink_controls') && isa (blocks(id).value, 'double'))
+        u = double (u);
+      endif
+      current{id} = blocks(id).value * u;
     elseif (op == 6)
       % Sum
-      current{id} = current{first(k)} + current{second(k)};
+      if (isinteger (current{first(k)}) && isfield (model, 'simulink_controls'))
+        current{id} = ob_simulink_sum (current{first(k)}, current{second(k)});
+      else
+        current{id} = current{first(k)} + current{second(k)};
+      endif
     elseif (op == 12)
       % Scope, Inport, Outport read by another block
       current{id} = current{first(k)};
@@ -54,7 +62,8 @@ function current = ob_program_eval (program, parameters, model, time, states, le
         scalar = isreal (packed) && ! issparse (packed) && all (isfinite (packed));
       endif
       if (! scalar)
-        current{id} = ob_control_output (blocks(id), inputs, id, mode);
+        current{id} = ob_control_output (blocks(id), inputs, id, mode, ...
+                                         isfield (model, 'simulink_controls') && model.simulink_controls(id));
         continue;
       endif
       value = double (blocks(id).value);
@@ -91,7 +100,9 @@ function current = ob_program_eval (program, parameters, model, time, states, le
     elseif (op == 20)
       % Transport Delay
       if (isempty (shared))
-        current{id} = ob_delay_output (parameters{id}, states{id}, time, left_limit);
+        current{id} = ob_delay_output (parameters{id}, states{id}, time, left_limit, ...
+          (isfield (model, 'simulink_ode4') && model.simulink_ode4) ...
+          || isfield (model, 'simulink_major_delay') || isfield (model, 'simulink_delay45'));
       else
         current{id} = shared{id};
       endif
@@ -132,7 +143,8 @@ function current = ob_program_eval (program, parameters, model, time, states, le
           knot = lookup (knots, time);
           zoh = strcmp (signal.method, 'zoh');
           if (knots(knot) == time)
-            if (left_limit && (zoh || isa (time, 'double')))
+            if (left_limit && (zoh || isa (time, 'double')) ...
+                && ! (! zoh && isfield (model, 'simulink_ode4') && model.simulink_ode4))
               while (knot > 1 && knots(knot-1) == time), knot -= 1; endwhile
               if (zoh && knot > 1), knot -= 1; endif
             endif

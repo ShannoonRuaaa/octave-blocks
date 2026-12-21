@@ -1,8 +1,22 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** Use ob_simulink ('compatibility', 'R2026b') before opening systems
+    to opt into Simulink block defaults, fixed and adaptive delay history,
+    reset timing, and vector routing. The default remains 'native'.
+    See doc/SIMULINK_API.md for the supported subset and limitations.
+
+ ** Add linmod-style saturation linearization, rounding operations and
+    specified adaptive output times. Preserve native settings edited
+    after loading a command API model. Compiled execution now rejects
+    symbolic links to cached binaries on POSIX systems.
+
+ ** The reusable engine now reuses the compiled flat model during
+    initialization and its acyclic execution order when preparing user
+    Functions. Normal runs skip unused instruction coverage summaries.
+
  ** RK4 now honors finite maxstep even with zero crossings disabled.
-    This can change results and integration_steps. Stateless flows no
-    longer count phantom integration steps. ode15s can advance across
+    This can change results and integration_steps. Stateless flows count only
+    intervals with active zero-crossing searches. ode15s can advance across
     very short intervals between source transitions and output times.
 
  ** Relay builders switch off at equality with the lower threshold.

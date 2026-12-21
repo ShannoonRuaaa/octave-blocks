@@ -14,11 +14,18 @@ function [shapes, expressions] = ob_c_shapes (model, order, edges, paths, source
   learned = cell (1, numel (model.blocks));
   [shapes, expressions] = propagate (model, order, paths, sources, learned, external);
   if (! isempty (delays))
+    changed = false;
     for id = delays
-      params = ob_block_parameters (model.blocks(id));
-      if (isscalar (params.initial)), learned{id} = shapes{sources{id}(1)}; endif
+      if (prod (shapes{id}) == 1)
+        learned{id} = shapes{sources{id}(1)};
+        changed |= prod (learned{id}) != 1;
+      endif
     endfor
-    [shapes, expressions] = propagate (model, order, paths, sources, learned, external);
+    % Only a scalar initial output that learns a nonscalar input can
+    % change the shapes or expressions from the probe.
+    if (changed)
+      [shapes, expressions] = propagate (model, order, paths, sources, learned, external);
+    endif
     for id = delays
       params = ob_block_parameters (model.blocks(id));
       input = shapes{sources{id}(1)};
@@ -32,7 +39,8 @@ function [shapes, expressions] = ob_c_shapes (model, order, edges, paths, source
       endif
     endfor
   endif
-  for id = find (ismember (types, {"Integrator", "Unit Delay", "Discrete Integrator", "Rate Transition"}))
+  for id = find (strcmp (types, 'Integrator') | strcmp (types, 'Unit Delay') ...
+                 | strcmp (types, 'Discrete Integrator') | strcmp (types, 'Rate Transition'))
     source = sources{id};
     if (! isequal (shapes{id}, shapes{source}))
       error ('ob_codegen:InvalidShape', "ob_codegen: state input shape must match its initial condition at block %s", ...
@@ -112,6 +120,10 @@ function [shapes, expressions] = propagate (model, order, paths, sources, learne
         [expressions{id}, arity] = ob_c_function (block.name, numel (inputs));
         if (numel (inputs) != arity)
           error ('ob_codegen:Unsupported', "ob_codegen: block %s Function %s needs %d inputs for C export", location, block.name, arity);
+        endif
+        if (any (strcmp (block.name, {'ob_simulink_lower', 'ob_simulink_upper'})) ...
+            && prod (inputs{1}) > 1 && prod (inputs{2}) > 1 && ! isequal (inputs{1}, inputs{2}))
+          error ('ob_codegen:InvalidShape', 'ob_codegen: Saturation input and limit sizes must match');
         endif
         if (arity == 1), shapes{id} = ob_c_unary_shape (block.name, inputs{1});
         else shapes{id} = broadcast_shape (inputs{1}, inputs{2}, location); endif

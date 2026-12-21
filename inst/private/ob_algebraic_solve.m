@@ -14,6 +14,55 @@ function [current, states] = ob_algebraic_solve (model, edges, ids, current, sta
     if (cached), sources{k} = model.runtime_info.sources{id};
     else sources{k} = edges(edges(:, 2) == id, 1)'; endif
   endfor
+  if (isfield (model,'simulink_controls') && all (counts == 1) ...
+      && any (cellfun (@(value) numel (value) > 1, {model.blocks(ids).value})))
+    % Algebraic loops need a shape at every port before fsolve can pack
+    % the unknowns. Propagate shapes from known external signals and matrix
+    % gains. Never execute arbitrary user functions to infer dimensions.
+    known = current;
+    known(ids) = {[]};
+    for pass = 1:numel (ids)
+      changed = false;
+      for j = 1:numel (ids)
+        id = ids(j); block = model.blocks(id);
+        if (! isempty (known{id})), continue; endif
+        inputs = known(sources{j});
+        available = inputs(! cellfun (@isempty, inputs));
+        if (strcmp (block.type,'Gain') && ! isscalar (block.value) && columns (block.value) > 1 ...
+            && isempty (available))
+          % The Matrix(K*u) (u vector) adapter has a vec input.
+          source = model.blocks(sources{j}(1));
+          if (strcmp (source.type,'Function') && strcmp (source.name,'vec'))
+            known{id} = zeros (rows (block.value), 1);
+          endif
+        elseif (! isempty (available))
+          switch (block.type)
+            case {'Inport','Outport','Scope','Saturation'}
+              known{id} = zeros (size (available{1}));
+            case 'Gain'
+              known{id} = zeros (size (block.value * available{1}));
+            case 'Sum'
+              if (numel (available) == 2)
+                known{id} = zeros (size (available{1} + available{2}));
+              elseif (! isscalar (available{1}))
+                known{id} = zeros (size (available{1}));
+              endif
+            case 'Function'
+              if (strcmp (block.name,'vec')), known{id} = zeros (numel (available{1}), 1); endif
+          endswitch
+        endif
+        changed |= ! isempty (known{id});
+      endfor
+      if (! changed), break; endif
+    endfor
+    for j = 1:numel (ids)
+      id = ids(j);
+      if (numel (known{id}) > 1)
+        states{id} = known{id};
+        shapes{j} = size (known{id}); counts(j) = numel (known{id});
+      endif
+    endfor
+  endif
   offsets = [0 cumsum(counts)];
   initial = zeros (offsets(end), 1);
   for k = 1:numel(ids), initial(offsets(k)+(1:counts(k))) = states{ids(k)}(:); endfor
@@ -27,6 +76,18 @@ function [current, states] = ob_algebraic_solve (model, edges, ids, current, sta
   for attempt = 1:numel(attempts)
     try
       [solution, unused, status] = fsolve (@residual, initial, attempts{attempt});
+      if (isfield (model,'simulink_controls'))
+        % A converged solution can exceed a hard bound by a few ulps.
+        % Project onto the feasible interval before the independent
+        % residual and Jacobian checks, never after accepting the state.
+        for j = 1:numel (ids)
+          block = model.blocks(ids(j));
+          if (strcmp (block.type,'Saturation') && numel (block.value) == 2)
+            range = offsets(j) + (1:counts(j));
+            solution(range) = min (block.value(2), max (block.value(1), solution(range)));
+          endif
+        endfor
+      endif
       % Fresh independent acceptance checks also run after library-managed
       % finite differences and approximate Broyden updates.
       [error_value, unused] = residual (solution);

@@ -135,8 +135,8 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     if (isempty (ids))
       % Only delay histories advance; no state is integrated.
     elseif (! strcmp (options.solver, "rk4"))
-      [states, count, times, solution] = adaptive_segment (model, edges, order, ids, routes, limits, ...
-                                                           states, begin, finish, options, program, plan);
+      [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
+                                                                   states, begin, finish, options, program, plan, memory);
       accepted += count;
       if (! isempty (delays))
         % Accepted interior solver points refine the delayed signal history.
@@ -153,6 +153,24 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
       endif
+    elseif (isfield (model, 'simulink_ode3') && model.simulink_ode3)
+      % Fixed-step Bogacki-Shampine (Simulink FixedStepAuto). Use the
+      % third-order weights only. No embedded estimate or endpoint stage.
+      accepted += 1;
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, limits);
+      stage = set_integrator_states (states, ids, k1, h / 2);
+      middle = evaluate (model, edges, order, program, plan, begin + h / 2, stage, false);
+      k2 = derivatives (middle, ids, routes, limits);
+      stage = set_integrator_states (states, ids, k2, 3 * h / 4);
+      middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 4, stage, false);
+      k3 = derivatives (middle, ids, routes, limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
     % The condition below is scalar_row (states(flat_ids)) inlined, with the
     % same tests in the same short-circuit order (flat_ids is nonempty here,
     % since the isempty (ids) branch comes first).  It also assigns values,
@@ -193,7 +211,19 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       accepted += 1;
       % Fixed steps decide saturation from the step's initial state, so a
       % step that reaches a bound lands on it rather than stopping short.
-      step_limits = saturation_at (states, ids, limits);
+      if (isfield (model, 'simulink_ode4') && model.simulink_ode4)
+        % derivatives reads each stage's clipped output instead of freezing
+        % the saturation mask at the start of the step.
+        step_limits = limits;
+        % Preserve the fixed solver's period through floating-point grid
+        % subtraction. A one-ulp change can flip an exact stage limit.
+        if (isfield (model, 'ode4_period') && ...
+            abs (h - model.ode4_period) <= 8 * eps * max (abs (begin), abs (finish)))
+          h = model.ode4_period;
+        endif
+      else
+        step_limits = saturation_at (states, ids, limits);
+      endif
       % The right-limit record above cannot change any output at 'begin'
       % (delays read history before it), so its evaluation is the first stage.
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
@@ -390,6 +420,9 @@ function boundaries = delay_boundaries (model, states, delays, boundaries, plan,
       params = plan.parameters{id};
       if (! isstruct (params)), params = ob_block_parameters (model.blocks(id)); endif
     endif
+    % A major-step delay uses extrapolation when the delay is shorter
+    % than a hit interval. Native models retain delay-bounded subdivision.
+    if ((isfield (model, 'simulink_ode4') && model.simulink_ode4) || isfield (model, 'simulink_major_delay')), continue; endif
     shortest = min (shortest, params.delay);
     jumps = ob_transport_delay('jumps', params, states{id}, begin, finish, boundaries);
     added = added || ! isempty (jumps);
@@ -569,7 +602,7 @@ function k = derivatives (current, integrators, routes, limits)
   endfor
 endfunction
 
-function [states, accepted, times, solution] = adaptive_segment (model, edges, order, ids, routes, limits, states, start_time, end_time, options, program, plan)
+function [states, accepted, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, states, start_time, end_time, options, program, plan, memory)
   initial = pack_states (states, ids);
   maxstep = min (options.maxstep, end_time - start_time);
   packed_ids = num2cell (1:numel(ids));
@@ -581,7 +614,24 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
     flat_ids = [ids{:}];
   endif
   rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, end_time, flat_ids, program, plan);
-  if (lean_ode45 (options, maxstep))
+  if (isfield (model, 'simulink_level45'))
+    control = struct ();
+    if (isfield (memory, 'adaptive')), control = memory.adaptive; endif
+    params = ob_runtime_parameters (model, ids{1});
+    control.initial = params.initial(:);
+    control.gate = @(t) level_gate (model, edges, order, states, t, limits{1}.reset);
+    [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
+      options.reltol, options.abstol, min (maxstep, model.simulink_level45), [], control);
+    memory.adaptive = rmfield (control, {'gate', 'initial'});
+  elseif (isfield (model, 'simulink_delay45'))
+    % Persist step-size control in the first delay's run-local history.
+    id = find (strcmp ({model.blocks.type}, 'Transport Delay'), 1);
+    control = struct ();
+    if (isfield (states{id}, 'control')), control = states{id}.control; endif
+    [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
+      options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control);
+    states{id}.control = control;
+  elseif (lean_ode45 (options, maxstep))
     [times, solution] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
                                            options.reltol, options.abstol, maxstep);
   else
@@ -610,6 +660,11 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
   endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
+endfunction
+
+function yes = level_gate (model, edges, order, states, t, source)
+  current = ob_runtime_eval (model, edges, order, t, states);
+  yes = current{source} != 0;
 endfunction
 
 function yes = lean_ode45 (options, maxstep)
@@ -703,6 +758,13 @@ function boundaries = enabled_boundaries (model, states, begin, finish)
   for id = ids
     block = model.blocks(id);
     if (strcmp (block.type, 'Step'))
+      if (isfield (model, 'simulink_level45')), continue; endif
+      % A fixed-step Simulink solver samples an off-grid Step at its
+      % RK stages. Preserve the native subdivision in conditional graphs.
+      if (isfield (model, 'simulink_ode4') && model.simulink_ode4 ...
+          && ! any (ismember ({model.blocks.type}, {'Conditional Subsystem', 'Multiple Function'})))
+        continue;
+      endif
       event = block.value(1);
       if (event > begin && event < finish), boundaries(end + 1) = event; endif
     elseif (strcmp (block.type, 'Conditional Subsystem'))

@@ -1,5 +1,6 @@
-function output = ob_control_output (block, inputs, id, mode = [])
-  % Shared finite real-matrix semantics for nonlinear control primitives.
+function output = ob_control_output (block, inputs, id, mode = [], simulink = false)
+  % Native primitives require finite matrices. The command API allows
+  % nonfinite signals at its explicit control ports during interpretation.
   count = 1;
   if (strcmp (block.type, "Switch")), count = 3; endif
   if (numel (inputs) != count)
@@ -23,7 +24,7 @@ function output = ob_control_output (block, inputs, id, mode = [])
     for port = 1:count
       input = inputs{port};
       if (! isnumeric (input) || ! isreal (input) || isempty (input) ...
-          || ndims (input) > 2 || any (! isfinite (input(:))))
+          || ndims (input) > 2 || (! simulink && any (! isfinite (input(:)))))
         error ("ob_run: %s block %d input %d must be a nonempty finite real numeric matrix", ...
                block.type, id, port);
       endif
@@ -47,6 +48,15 @@ function output = ob_control_output (block, inputs, id, mode = [])
       output(below) = input(below) - value(1);
       output(above) = input(above) - value(2);
     case "Switch"
+      if (simulink)
+        % The command API expands scalar data to the control width.
+        first = find (cellfun ('prodofsize', inputs) != 1, 1);
+        if (! isempty (first))
+          for k = [1 3]
+            if (isscalar (inputs{k})), inputs{k} = repmat (inputs{k}, size (inputs{first})); endif
+          endfor
+        endif
+      endif
       % Inputs are validated 2-D above, so size_equal matches comparing sizes.
       if (! size_equal (inputs{1}, inputs{3}))
         error ("ob_run: Switch block %d data inputs 1 and 3 must have identical shapes", id);
@@ -64,7 +74,10 @@ function output = ob_control_output (block, inputs, id, mode = [])
     otherwise
       error ("ob_run: unsupported control block '%s'", block.type);
   endswitch
-  if (any (! isfinite (output(:))))
+  if (simulink && count == 1)
+    % Octave min/max ignore NaN. Simulink propagates it on these paths.
+    output(isnan (inputs{1})) = NaN;
+  elseif (! simulink && any (! isfinite (output(:))))
     error ("ob_run: %s block %d produced nonfinite output", block.type, id);
   endif
 endfunction

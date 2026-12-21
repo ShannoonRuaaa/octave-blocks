@@ -57,7 +57,7 @@ function translation = ob_function_translate (name, file, text)
   translation = struct ('ok', false, 'reason', '', 'expression', '', 'inputs', 0, ...
                         'octave', '', 'calls', 0, 'integer_powers', false);
   persistent parses
-  if (isempty (parses)), parses = containers.Map (); endif
+  if (isempty (parses)), parses = struct (); endif
   if (! ischar (name) || ! ischar (file) || ! ischar (text) || rows (name) != 1 ...
       || rows (file) != 1 || isempty (file) || ! isvarname (name))
     translation.reason = 'not a user .m file';
@@ -68,17 +68,17 @@ function translation = ob_function_translate (name, file, text)
     translation.reason = 'not a function file (the file name differs from the function name)';
     return;
   endif
-  key = hash ('sha1', [name char(0) text]);
-  if (isKey (parses, key))
-    parsed = parses(key);
+  key = ['p' hash('sha1', [name char(0) text])];
+  if (isfield (parses, key))
+    parsed = parses.(key);
   else
     [parsed, reason] = parse_file (name, text);
     if (! isempty (reason))
       translation.reason = reason;
       return;
     endif
-    if (parses.Count >= 256), parses = containers.Map (); endif
-    parses(key) = parsed;
+    if (numfields (parses) >= 256), parses = struct (); endif
+    parses.(key) = parsed;
   endif
   reason = check_calls (parsed.calls, file);
   if (! isempty (reason))
@@ -95,12 +95,13 @@ function [parsed, reason] = parse_file (name, text)
                    'integer_powers', false);
   reason = '';
   % Code lines without comments.
-  lines = strsplit (strrep (text, "\r", ''), "\n");
+  lines = regexp (strrep (text, "\r", ''), '\n+', 'split');
   code = {};
   depth = 0;
   for k = 1:numel (lines)
     line = lines{k};
-    trimmed = strtrim (line);
+    trimmed = line;
+    if (any (line == '{' | line == '}')), trimmed = strtrim (line); endif
     if (any (strcmp (trimmed, {'%{', '#{'})))
       depth += 1;
       continue;
@@ -111,7 +112,7 @@ function [parsed, reason] = parse_file (name, text)
     endif
     cut = find (line == '%' | line == '#', 1);
     if (! isempty (cut)), line = line(1:cut-1); endif
-    if (! isempty (strtrim (line))), code{end+1} = line; endif
+    if (any (! isspace (line))), code{end+1} = line; endif
   endfor
   if (depth > 0)
     reason = 'not a function file (unterminated block comment)';
@@ -166,7 +167,7 @@ function [parsed, reason] = parse_file (name, text)
     reason = 'inputs (at least one named input is needed)';
     return;
   endif
-  inputs = strtrim (strsplit (header{3}, ','));
+  inputs = strtrim (regexp (header{3}, ',+', 'split'));
   for k = 1:numel (inputs)
     if (! isvarname (inputs{k}) || strcmp (inputs{k}, 'varargin') ...
         || any (strcmp (inputs(1:k-1), inputs{k})))
@@ -224,7 +225,8 @@ function [text, integer_powers] = octave_text (s)
       if (! isempty (k)), parts{p} = sprintf ('@%d@', k); endif
     endif
   endfor
-  text = strjoin (parts, ' ');
+  text = sprintf ('%s ', parts{:});
+  text(end) = [];
   integer_powers = true;
   for p = find (strcmp (s.texts, '^') | strcmp (s.texts, '.^'))
     q = p + 1;
@@ -255,9 +257,10 @@ function [tokens, reason] = tokenize (text)
       reason = 'too complex (more than 512 tokens)';
       return;
     endif
-    rest = text(p:end);
+    kind = 'op';
+    value = NaN;
     if (any (c == digits) || (c == '.' && p < n && any (text(p+1) == digits)))
-      m = regexp (rest, '^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?', 'match', 'once');
+      m = regexp (text(p:end), '^(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?', 'match', 'once');
       q = p + numel (m);
       % '2.^x' is 2 .^ x and '2./x' is 2 ./ x: Octave leaves the dot to
       % the operator.
@@ -281,40 +284,37 @@ function [tokens, reason] = tokenize (text)
         reason = sprintf ('number %s is not finite', m);
         return;
       endif
-      tokens = push (tokens, 'number', m, value);
+      kind = 'number';
       p = q;
     elseif (any (c == letters))
-      m = regexp (rest, '^[A-Za-z]\w*', 'match', 'once');
+      m = regexp (text(p:end), '^[A-Za-z]\w*', 'match', 'once');
       if (iskeyword (m))
         reason = sprintf ('unsupported name ''%s'' (keyword)', m);
         return;
       endif
-      tokens = push (tokens, 'name', m, NaN);
+      kind = 'name';
       p += numel (m);
     else
       two = '';
       if (p < n), two = text(p:p+1); endif
       if (any (strcmp (two, {'.*', './', '.^'})))
-        tokens = push (tokens, 'op', two, NaN);
+        m = two;
         p += 2;
       elseif (any (strcmp (two, {'++', '--'})))
         reason = sprintf ('token ''%s'' (increment or decrement)', two);
         return;
       elseif (any (c == '+-*/^(),'))
-        tokens = push (tokens, 'op', c, NaN);
+        m = c;
         p += 1;
       else
         reason = sprintf ('token ''%s''', c);
         return;
       endif
     endif
+    tokens.kinds{end+1} = kind;
+    tokens.texts{end+1} = m;
+    tokens.values(end+1) = value;
   endwhile
-endfunction
-
-function tokens = push (tokens, kind, text, value)
-  tokens.kinds{end+1} = kind;
-  tokens.texts{end+1} = text;
-  tokens.values(end+1) = value;
 endfunction
 
 function yes = is_op (s, p, list)

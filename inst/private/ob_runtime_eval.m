@@ -94,11 +94,19 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
     if (code == 5)
       % Gain
       if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
-      current{id} = blocks(id).value * current{sources};
+      u = current{sources};
+      if (isinteger (u) && isfield (model, 'simulink_controls') && isa (blocks(id).value, 'double'))
+        u = double (u);
+      endif
+      current{id} = blocks(id).value * u;
     elseif (code == 6)
       % Sum
       if (numel (sources) != 2), require_inputs (sources, 2, blocks, id); endif
-      current{id} = current{sources(1)} + current{sources(2)};
+      if (isinteger (current{sources(1)}) && isfield (model, 'simulink_controls'))
+        current{id} = ob_simulink_sum (current{sources(1)}, current{sources(2)});
+      else
+        current{id} = current{sources(1)} + current{sources(2)};
+      endif
     elseif (code == 12)
       % Scope, Inport, Outport
       if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
@@ -109,14 +117,22 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       endif
     elseif (code == 8 || code == 9 || code == 10)
       % Saturation, Dead Zone, Switch
+      if (code == 8 && isfield (flow, 'linear_saturation'))
+        point = flow.linear_saturation{id};
+        current{id} = point{2} + (current{sources} - point{1});
+        continue;
+      endif
       mode = [];
       if (has_modes), mode = flow.modes{id}; endif
-      current{id} = ob_control_output (blocks(id), current(sources), id, mode);
+      current{id} = ob_control_output (blocks(id), current(sources), id, mode, ...
+                                       isfield (model, 'simulink_controls') && model.simulink_controls(id));
     elseif (code == 20)
       % The plan carries the prepared parameters (see ob_runtime_parameters).
       if (planned), params = plan.parameters{id};
       else params = ob_runtime_parameters (model, id); endif
-      current{id} = ob_delay_output (params, states{id}, time, left_limit);
+      current{id} = ob_delay_output (params, states{id}, time, left_limit, ...
+          (isfield (model, 'simulink_ode4') && model.simulink_ode4) ...
+          || isfield (model, 'simulink_major_delay') || isfield (model, 'simulink_delay45'));
     elseif (code == 11)
       % Function
       if (isempty (sources)), error ('ob_run: Function needs an input'); endif
@@ -166,7 +182,8 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
           knot = lookup (knots, time);
           zoh = strcmp (signal.method, 'zoh');
           if (knots(knot) == time)
-            if (left_limit && (zoh || isa (time, 'double')))
+            if (left_limit && (zoh || isa (time, 'double')) ...
+                && ! (! zoh && isfield (model, 'simulink_ode4') && model.simulink_ode4))
               while (knot > 1 && knots(knot-1) == time), knot -= 1; endwhile
               if (zoh && knot > 1), knot -= 1; endif
             endif
@@ -244,6 +261,17 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
         descriptor = ob_runtime_execution (model,id);
       endif
       execution = descriptor.options;
+      if (isfield (model,'simulink_controls') && ! isempty (inputs) ...
+          && (strcmp (execution.mode,'enabled') || ob_is_combined_mode (execution.mode)))
+        channel = numel (inputs) - ob_is_combined_mode (execution.mode);
+        if (channel > 0)
+          enable = inputs{channel};
+          if (isvector (enable) && numel (enable) > 1 && (isnumeric (enable) || islogical (enable)) ...
+              && isreal (enable) && all (isfinite (enable)))
+            inputs{channel} = any (enable > 0);
+          endif
+        endif
+      endif
       child_paths = {};
       if (has_paths)
         for path = events.paths

@@ -8,8 +8,8 @@ function ob_require_private (cache, item, kind, caller = 'Compiled execution')
   % or root.
   if (ispc ()), return; endif
   if (strcmp (kind, 'file'))
-    [details, err] = stat (item);
-    if (err != 0 || ! private_to_user (details))
+    [details, err] = lstat (item);
+    if (err != 0 || ! S_ISREG (details.mode) || ! private_to_user (details))
       refuse_cache (caller, cache, item);
     endif
     return;

@@ -77,4 +77,10 @@ function [model, config, options, format_version] = ob_load_model (file)
   if (isfield (loaded, "options")), options = loaded.options; endif
   options = ob_solver_options (options);
   model = loaded.model;
+  % Keep the original settings in memory so a subsequent native Save As
+  % can distinguish edits from unchanged command API expressions.
+  if (isfield (model, 'simulink_params') && isstruct (model.simulink_params) ...
+      && isscalar (model.simulink_params))
+    model.simulink_params.NativeSnapshot = struct ('config', config, 'options', options);
+  endif
 endfunction

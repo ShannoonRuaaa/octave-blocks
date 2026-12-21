@@ -14,7 +14,8 @@ function model = ob_relational_operator (op = '<=')
 %   Limits: the output is double 0/1 rather than Simulink's default
 %   boolean (OutDataTypeStr = boolean), since engine signals are real
 %   doubles; the one-input operators isInf, isNaN and isFinite are not
-%   provided (engine signals are finite).
+%   provided. Use finite inputs. Interpreted arithmetic can produce
+%   nonfinite values and compiled execution can reject them.
 %
 %   The comparison signal d = 0.5*u1 - 0.5*u2 + (atan(u1) - atan(u2)) is
 %   finite and has exactly the sign of u1 - u2 for all finite operands, so
@@ -50,7 +51,7 @@ function model = ob_relational_operator (op = '<=')
   ops = {'==', '~=', '!=', '<', '<=', '>=', '>'};
   if (! ischar (op) || rows (op) != 1 || ! any (strcmp (op, ops)))
     if (ischar (op) && any (strcmpi (op, {'isInf', 'isNaN', 'isFinite'})))
-      error ('ob_relational_operator: one-input operator ''%s'' is not supported (engine signals are finite)', op);
+      error ('ob_relational_operator: one-input operator ''%s'' is not supported', op);
     endif
     error ('ob_relational_operator: op must be one of ==, ~=, <, <=, >=, >');
   endif

@@ -460,6 +460,11 @@ function [reason, m] = analyze (runtime, options)
   reason = ''; m = [];
   model = runtime.model;
   plan = [];
+  if (isfield (model, 'simulink_ode4') && model.simulink_ode4 ...
+      && (! isempty (model.inputs) || any (ismember ({model.blocks.type}, {'Limited Integrator', 'Transport Delay', 'Step'}))))
+    reason = 'Simulink ode4 stage or history semantics require interpreted execution';
+    return;
+  endif
   if (isfield (model, 'runtime_info'))
     info = model.runtime_info;
     if (isstruct (info) && isscalar (info) && isfield (info, 'kind') && isfield (info, 'plan') ...
@@ -1695,7 +1700,7 @@ function [dp, reason] = dormand_prince_parts ()
     reason = 'ob_dormand_prince.m cannot be read'; return;
   end_try_catch
   lines = strsplit (text, "\n");
-  main = find (! cellfun ('isempty', regexp (lines, '^\s*function\s+\[times,\s*solution\]\s*=\s*ob_dormand_prince\s*\(', 'once')));
+  main = find (! cellfun ('isempty', regexp (lines, '^\s*function\s+\[times,\s*solution,\s*control\]\s*=\s*ob_dormand_prince\s*\(', 'once')));
   norm = find (! cellfun ('isempty', regexp (lines, '^\s*function\s+retval\s*=\s*abs_rel_norm\s*\(', 'once')));
   ends = find (! cellfun ('isempty', regexp (lines, '^\s*endfunction\s*$', 'once')));
   if (numel (main) != 1 || numel (norm) != 1)
@@ -1713,6 +1718,14 @@ function [dp, reason] = dormand_prince_parts ()
     trimmed = strtrim (line);
     if (isempty (trimmed) || any (trimmed(1) == '%#'))
       k += 1; continue;
+    endif
+    % The generated solver only implements the default (empty control)
+    % algorithm. Omit exactly the interpreted controller dispatch.
+    if (strcmp (trimmed, 'if (! isempty (control))') && k + 3 < main_end ...
+        && strcmp (strtrim (lines{k+1}), ['[times, solution, control] = simulink_policy ' ...
+                                          '(fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a, b, c);']) ...
+        && strcmp (strtrim (lines{k+2}), 'return;') && strcmp (strtrim (lines{k+3}), 'endif'))
+      k += 4; continue;
     endif
     if (strncmp (trimmed, 'persistent ', 11))
       statement = trimmed(12:end);
