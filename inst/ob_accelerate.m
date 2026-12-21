@@ -525,7 +525,8 @@ function [engine, info] = engine_binary (cache, info)
   % from a file this user owns.
   persistent memo
   if (isempty (memo)), memo = struct (); endif
-  ob_require_private (cache, cache, 'folder');
+  caller = 'ob_accelerate: accelerate = ''engine''';
+  ob_require_private (cache, cache, 'folder', caller);
   slot = ['c' hash('sha256', cache)];
   if (isfield (memo, slot) && strcmp (memo.(slot).cache, cache))
     engine = memo.(slot);
@@ -545,7 +546,7 @@ function [engine, info] = engine_binary (cache, info)
   info.compiler = ''; info.compiler_note = '';
   info.cache_hit = exist (engine.binary, 'file') != 0;
   if (info.cache_hit)
-    ob_require_private (cache, engine.binary, 'file');
+    ob_require_private (cache, engine.binary, 'file', caller);
   else
     if (! exist (cache, 'dir'))
       [ok, message] = mkdir (cache);
@@ -554,7 +555,7 @@ function [engine, info] = engine_binary (cache, info)
     build_entry = struct ('source', engine.source, 'binary', engine.binary, ...
                           'text', ob_engine_source (), 'link_flags', {{}});
     [info.compiler, info.compiler_note] = build (build_entry, cache);
-    ob_require_private (cache, engine.binary, 'file');
+    ob_require_private (cache, engine.binary, 'file', caller);
   endif
 endfunction
 
