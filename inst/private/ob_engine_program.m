@@ -1,4 +1,4 @@
-function [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build = struct ())
+function [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build = struct (), graph = [])
   % Program for the precompiled engine (accelerate = 'engine').
   %
   %   [code, generated, summary, meta] = ob_engine_program (model, compiled, plan, options, build)
@@ -118,7 +118,14 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   if (strcmp (options.solver, 'ode15s'))
     refuse ('solver ode15s is not supported (rk4 and ode45 only)');
   endif
-  [order, edges, stateful] = ob_execution_order (flat);
+  % Only a fresh acyclic initialization supplies an execution graph.
+  if (isempty (graph))
+    [order, edges, stateful] = ob_execution_order (flat);
+  else
+    order = graph.order;
+    edges = graph.edges;
+    stateful = graph.stateful;
+  endif
   types = {flat.blocks.type};
   n = numel (types);
   known = {'Constant', 'Time', 'Step', 'Gain', 'Product', 'Sum', 'Saturation', 'Dead Zone', ...
@@ -480,9 +487,11 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
                  'folds', double (folds));
   if (isempty (code.pool)), code.pool = zeros (1, 0); endif
   generated = struct ('shapes', {shapes}, 'offsets', offsets, 'sample_times', flat.sample_times);
-  summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
-                    'binary', unique (binary_ids), 'reduce', unique (reduce_ids), ...
-                    'vm', unique (vm_ops), 'vm_calls', unique (vm_calls));
+  if (isargout (3))
+    summary = struct ('ops', unique (ops(1, :)), 'unary', unique (unary_ids), ...
+                      'binary', unique (binary_ids), 'reduce', unique (reduce_ids), ...
+                      'vm', unique (vm_ops), 'vm_calls', unique (vm_calls));
+  endif
   locations = arrayfun (@(id) location (paths, id), fold_blocks, 'uniformoutput', false);
   meta = struct ('delay_capacity', capacity, 'delay_shortest', delay_shortest, ...
                  'calls', struct ('ids', plan.ids, 'names', {plan.names}), ...

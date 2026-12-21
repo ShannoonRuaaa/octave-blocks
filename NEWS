@@ -1,5 +1,9 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** The reusable engine now reuses the compiled flat model during
+    initialization and its acyclic execution order when preparing user
+    Functions. Normal runs skip unused instruction coverage summaries.
+
  ** RK4 now honors finite maxstep even with zero crossings disabled.
     This can change results and integration_steps. Stateless flows no
     longer count phantom integration steps. ode15s can advance across

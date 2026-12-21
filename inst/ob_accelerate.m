@@ -480,7 +480,7 @@ function [result, info] = run_engine (model, t, options, retries)
   clock = tic ();
   if (isempty (entry.statics))
     % The interpreted context of the per-model path (accelerate = true).
-    entry.statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true));
+    entry.statics = ob_accelerate_statics (model, t, setfield (options, 'accelerate', true), entry.compiled);
   endif
   if (info.capacity_retries > 0 || ! isKey (memo, fingerprint))
     % Remember this (possibly enlarged) program for repeated calls.
@@ -501,7 +501,7 @@ function entry = engine_entry (model, compiled, plan, options, t, scale, statics
   % scale (ob_engine_build: statics and the output shape check of user
   % Functions first, computed here when statics is empty; builder errors
   % worded as generate words ob_codegen's).
-  [code, generated, unused_summary, meta, statics] = ob_engine_build (model, compiled, plan, options, ...
+  [code, generated, ~, meta, statics] = ob_engine_build (model, compiled, plan, options, ...
                                                                        t, scale, statics);
   entry = struct ('code', code, 'generated', generated, 'statics', statics, 'meta', meta, ...
                   'capacity_scale', scale, 'plan', plan, 'compiled', compiled);

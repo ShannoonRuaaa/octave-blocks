@@ -14,6 +14,8 @@ function [plan, compiled] = ob_accelerate_plan (model, options, translations)
   % plan: exporter ('flat' or 'typed'), ids and names (the Function blocks
   % without a C mapping, in flat id order: the host call order), and
   % translations (struct array id, name, expression, inputs, digest).
+  persistent mapping
+  if (isempty (mapping)), mapping = @ob_c_function; endif
   if (! isstruct (model) || ! isscalar (model) || ! isfield (model, 'blocks') ...
       || ! isstruct (model.blocks) || ! isfield (model.blocks, 'type'))
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: expected a model struct with blocks');
@@ -28,7 +30,8 @@ function [plan, compiled] = ob_accelerate_plan (model, options, translations)
   if (isempty (types))
     unsupported ('the model has no blocks');
   endif
-  typed = any (ismember (types, {'Conditional Subsystem', 'Multiple Function', 'Function Output'})) ...
+  typed = any (strcmp (types, 'Conditional Subsystem') | strcmp (types, 'Multiple Function') ...
+               | strcmp (types, 'Function Output')) ...
           || ob_has_continuous_control (model) || options.zero_crossings;
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}, ...
                  'translations', struct ('id', {}, 'name', {}, 'expression', {}, ...
@@ -44,11 +47,13 @@ function [plan, compiled] = ob_accelerate_plan (model, options, translations)
     unsupported ('%s C export needs double reltol, abstol and maxstep', options.solver);
   endif
   % Function blocks without a C mapping (ob_c_function) call Octave.
+  ids = find (strcmp (types, 'Function'));
+  if (isempty (ids)), return; endif
   counts = accumarray (flat.edges(:,3), 1, [numel(types) 1]);
-  for id = find (strcmp (types, 'Function'))
+  for id = ids
     name = flat.blocks(id).name;
     try
-      ob_c_function (name, counts(id));
+      mapping (name, counts(id));
     catch
       if (! ischar (name) || ! isvarname (name))
         unsupported ('Function block %d has no valid function name', id);
