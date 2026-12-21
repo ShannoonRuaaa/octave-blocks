@@ -1,4 +1,4 @@
-Octave Blocks 1.0.1 (unreleased)
+Octave Blocks 1.0.1
 
  ** RK4 honors finite maxstep. Integration excludes phantom stateless
     steps, respects repeating input knots and handles conditional Step

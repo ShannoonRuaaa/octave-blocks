@@ -1,0 +1,179 @@
+{
+  "Revision": "6a98d790f8f32d7fad4f807f697990701300d670",
+  "Octave": "GNU Octave (x86_64-w64-mingw32) version 11.3.0",
+  "Compiler": "gcc.exe (GCC) 15.2.0",
+  "PowerShell": "7.7.0",
+  "OB_SKIP_ACCELERATOR": "",
+  "OB_REQUIRE_IDA": "1",
+  "FullGate": true,
+  "ReferenceDirectory": "",
+  "UncommittedPaths": 0,
+  "StartedUtc": "2026-12-21T09:16:12.6325799Z",
+  "Stages": [
+    {
+      "Name": "engine",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\engine.log",
+      "Seconds": 139.2250898,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\engine.stderr.log"
+    },
+    {
+      "Name": "performance",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\performance.log",
+      "Seconds": 106.3551578,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\performance.stderr.log"
+    },
+    {
+      "Name": "systems",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\systems.log",
+      "Seconds": 497.0901938,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\systems.stderr.log"
+    },
+    {
+      "Name": "embedded",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\embedded.log",
+      "Seconds": 20.9964308,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\embedded.stderr.log"
+    },
+    {
+      "Name": "audit",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\audit.log",
+      "Seconds": 417.1623822,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\audit.stderr.log"
+    },
+    {
+      "Name": "conditional",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\conditional.log",
+      "Seconds": 703.2147271,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\conditional.stderr.log"
+    },
+    {
+      "Name": "release-contract",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\release-contract.log",
+      "Seconds": 52.1869766,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\release-contract.stderr.log"
+    },
+    {
+      "Name": "events",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\events.log",
+      "Seconds": 734.9966152,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\events.stderr.log"
+    },
+    {
+      "Name": "reference-conditional",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\reference-conditional.log",
+      "Seconds": 317.7298682,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\reference-conditional.stderr.log"
+    },
+    {
+      "Name": "api",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\api.log",
+      "Seconds": 592.2852301,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\api.stderr.log"
+    },
+    {
+      "Name": "reference-benchmarks",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\reference-benchmarks.log",
+      "Seconds": 188.0932494,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\reference-benchmarks.stderr.log"
+    },
+    {
+      "Name": "reference-extended",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\reference-extended.log",
+      "Seconds": 646.4030479,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\reference-extended.stderr.log"
+    },
+    {
+      "Name": "builders",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\builders.log",
+      "Seconds": 886.6519628,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\builders.stderr.log"
+    },
+    {
+      "Name": "c-input",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-input.log",
+      "Seconds": 9.1099398,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-input.stderr.log"
+    },
+    {
+      "Name": "c-codegen",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-codegen.log",
+      "Seconds": 457.7298564,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-codegen.stderr.log"
+    },
+    {
+      "Name": "c-edges",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-edges.log",
+      "Seconds": 19.2876368,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-edges.stderr.log"
+    },
+    {
+      "Name": "c-hierarchy",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-hierarchy.log",
+      "Seconds": 55.2664989,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-hierarchy.stderr.log"
+    },
+    {
+      "Name": "package",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\package.log",
+      "Seconds": 53.664815,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\package.stderr.log"
+    },
+    {
+      "Name": "launcher",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\launcher.log",
+      "Seconds": 1.5305054,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\launcher.stderr.log"
+    },
+    {
+      "Name": "accelerator",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\accelerator.log",
+      "Seconds": 749.2984591,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\accelerator.stderr.log"
+    },
+    {
+      "Name": "c-event",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-event.log",
+      "Seconds": 292.23312,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-event.stderr.log"
+    },
+    {
+      "Name": "c-combined",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-combined.log",
+      "Seconds": 956.206171,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\c-combined.stderr.log"
+    },
+    {
+      "Name": "editor",
+      "ExitCode": 0,
+      "Stdout": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\editor.log",
+      "Seconds": 114.5303597,
+      "Stderr": "<project>\\tests\\.artifacts\\gate-539b0aebc24c4a7bb1ece1f305df89f2\\editor.stderr.log"
+    }
+  ],
+  "SourceUnchanged": true,
+  "Complete": true,
+  "FinishedUtc": "2026-12-21T09:57:10.0968683Z",
+  "Passed": true
+}
