@@ -1,4 +1,4 @@
-Octave Blocks 1.1.0
+Octave Blocks 1.1.0 (unreleased)
 
 A minor release of the 1.x line. It adds grouped Multiport Switch
 indices, automatic Rate Transition input rates for the command API and
@@ -148,14 +148,14 @@ can check the affected blocks and solvers.
     and the model compiler, and doc/SIMULINK_API.md lists the new
     identifiers.
 
- ** Model files keep format_version 1, and files saved by 1.0.0 and
+ ** Model files keep format_version 1, and files saved by 1.0.1 and
     earlier load unchanged. 1.1.0 can write new content: the
     block.simulink metadata fields TransferRate (a Rate Transition's
     output rate) and SwitchKeys (a Multiport Switch's selecting
     controls), the Multiport Switch parameter DataPortIndices,
-    OctaveInputSampleTime 'auto', the optional model field
-    simulink_params (written by save_system only for
-    OctaveMultiportDiagnostics 'on') and the child-model field
+    OctaveInputSampleTime 'auto', the OctaveMultiportDiagnostics setting
+    in simulink_params alongside the settings introduced in 1.0.1,
+    and the child-model field
     unprotected_transfer (doc/MODEL_FORMAT.md). Later 1.x releases load
     these files; earlier releases are not required to. Octave Blocks
     1.0.x cannot run models that use DataPortOrder 'Specify indices' or
@@ -177,6 +177,33 @@ can check the affected blocks and solvers.
     the build it had just made, so a session with more than 64
     accelerated models exported again more often than needed. Results
     do not change.
+
+Octave Blocks 1.0.1
+
+ ** RK4 honors finite maxstep. Integration excludes phantom stateless
+    steps, respects repeating input knots and handles conditional Step
+    boundaries in compiled models. Virtual ports preserve constant inputs.
+    Inactive bodies no longer invoke user functions to infer output size.
+    Specify an initial output of the required shape before activation.
+    Resumable runs reject unsupported acceleration options.
+
+ ** New Relay diagrams turn off at the lower threshold. Lookup tables
+    evaluate each segment from its local value to reduce cancellation.
+    Rebuild those generated diagrams to adopt the changes. Linearization
+    uses interior perturbations near Limited Integrator bounds.
+
+ ** Model saves preserve command API settings and native edits. FixedStep
+    auto accounts for explicit rates in mixed models. A zero-duration run
+    returns one sample. Editor changes preserve control wiring and precision.
+    Only open trusted models. Parameter expressions can execute code.
+
+ ** Compiled callbacks preserve nested state and propagate failures once.
+    Accelerator cache keys include the compiler. The loader checks private
+    cache permissions on POSIX. Large flat C exports reduce stack usage.
+
+ ** Fix ode15s failures when a Step or external input breakpoint falls
+    within a few floating-point increments of an output time. This also
+    restores the documented 0:0.05:5 run of ob_algebraic_example.
 
 Octave Blocks 1.0.0
 

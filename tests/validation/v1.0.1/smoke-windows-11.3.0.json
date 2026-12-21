@@ -1,0 +1,16 @@
+{
+  "octave": "11.3.0",
+  "platform": "x86_64-w64-mingw32",
+  "tarball_sha256": "a24b8c2bd72877aafc4ac0770a302913433f48dd461619cc4d95efbb03913635",
+  "installed": true,
+  "runtime": true,
+  "model_format": true,
+  "command_api": true,
+  "generated_c": true,
+  "accelerator": "passed",
+  "unloaded": true,
+  "uninstalled": true,
+  "registry_restored": true,
+  "complete": true,
+  "compiler": "<octave-home>/mingw64/bin/gcc.exe"
+}

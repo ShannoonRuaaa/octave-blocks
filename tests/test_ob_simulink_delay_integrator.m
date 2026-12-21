@@ -16,6 +16,7 @@ function test_ob_simulink_delay_integrator ()
     c = ref.cases.(id);
     if (! c.ok), error ('%s: the Simulink reference run failed: %s', id, c.error); endif
     [t, sl, ob, first] = run_case (c);
+    assert (all (isfinite ([sl(:); ob(:)])), '%s: nonfinite signal', id);
     h = 0.1;
     switch (id)
       % --- Transport Delay -------------------------------------------------

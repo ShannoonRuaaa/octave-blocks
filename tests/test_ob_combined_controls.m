@@ -66,7 +66,7 @@ function test_ob_combined_controls ()
   runtime.model.inputs{2}=ob_input_signal([0 2.75],[-1;1]);
   runtime=ob_runtime_step(runtime,2.5);
   before=runtime;
-  failed=false; try ob_runtime_step(runtime,2.75); catch failed=true; end_try_catch
+  failed=false; try ob_runtime_step(runtime,2.75); catch err; failed=!isempty(strfind(err.message,'combined_body_error')); end_try_catch
   assert(failed && isequaln(before.states,runtime.states));
   % Checkpoint persistence retains separate enable and trigger history.
   model=ob_combined_control_example(); runtime=ob_runtime_init(model);

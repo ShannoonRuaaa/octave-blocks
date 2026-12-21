@@ -1,15 +1,10 @@
 # Roadmap
 
-Status: **1.0.0 released; 1.1.0 in release preparation**, reviewed
-2026-12-14. 1.0.0 is tagged `v1.0.0` on the commit after its gate; the
-gate of the release commit `c29f11e` is recorded in
-`tests/validation/v1.0.0/`. The tag before it is `v0.9.0`, the
-[0.9.0 release candidate](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v0.9.0)
-(earlier tags are `v0.3.0`, `v0.2.1-preview.1` and `v0.2.0-preview.1`).
-`DESCRIPTION` and [NEWS](../NEWS) now say 1.1.0, the first minor release
-of the 1.x line ([1.1.0](#110) below). It follows the same steps
-([RELEASING.md](RELEASING.md)): its gate is recorded in
-`tests/validation/v1.1.0/` of the commit tagged `v1.1.0`.
+[1.0.1](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.1)
+is the current stable release. The [1.1.0 development line](#110)
+includes its maintenance fixes. The earlier validation records under
+`tests/validation/v1.1.0/` predate this integration. Follow the
+[release procedure](RELEASING.md) to validate the final candidate.
 
 The sections up to "Intermediate releases" record how 1.0 was reached and
 what it promises; the promises hold for every 1.x release.

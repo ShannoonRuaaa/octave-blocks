@@ -67,8 +67,12 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     states = refresh_endpoint (model, edges, order, states, reached, plan);
     return;
   endif
+  bound = Inf;
+  if (! isempty (ids) && strcmp (options.solver, 'rk4')), bound = double (options.maxstep); endif
   if (! isempty (delays))
-    boundaries = delay_boundaries (model, states, delays, boundaries, plan);
+    boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
+  elseif (isfinite (bound) && end_time - start_time > bound)
+    boundaries = ob_rk4_boundaries (boundaries, bound);
   endif
   % The active graph is fixed throughout these smooth segments. Resolve each
   % derivative's source once, before solver stages change only numeric states.
@@ -319,12 +323,12 @@ function stage = flat_stage (states, ids, packed, k, row, scale)
   endif
 endfunction
 
-function boundaries = delay_boundaries (model, states, delays, boundaries, plan)
+function boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound)
   % Delayed discontinuities become segment boundaries, and no segment is
   % longer than the shortest delay.  Solver stages then read only recorded
   % history: time - delay never passes the segment's start.
   begin = boundaries(1); finish = boundaries(end);
-  shortest = Inf;
+  shortest = bound;
   added = false;
   for id = delays
     if (isempty (plan)), params = ob_runtime_parameters (model, id);
@@ -533,7 +537,16 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
       ob_ode15s_available (true);
       settings = ob_ode_settings (settings, "InitialSlope", rhs(start_time, initial));
     endif
-    [times, solution] = feval (options.solver, rhs, [start_time end_time], initial, settings);
+    % IDA rejects endpoints separated by only a few ulps at a large
+    % origin. Keep the solver, the physical RHS times and the jump intact.
+    duration = end_time - start_time;
+    if (strcmp (options.solver, "ode15s") ...
+        && duration <= 1024 * eps (1) * max (abs ([start_time end_time])))
+      [elapsed, solution] = ode15s (@(s,y) rhs (start_time + s, y), [0 duration], initial, settings);
+      times = start_time + elapsed;
+    else
+      [times, solution] = feval (options.solver, rhs, [start_time end_time], initial, settings);
+    endif
   endif
   endpoint_tolerance = 8 * eps (1) * max ([realmin() abs(start_time) abs(end_time)]);
   if (numel (times) < 2 || ! isfinite (times(end)) || times(end) <= start_time ...

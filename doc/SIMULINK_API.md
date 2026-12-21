@@ -225,11 +225,20 @@ data. Checked by `test_ob_external_inputs`.
 
 ## Model configuration
 
+Only load trusted models. Opening, saving and simulating a diagram can
+evaluate expressions and call Octave functions. Use the base workspace
+for parameters. Other values of `SrcWorkspace` are rejected.
+
+`save_system` keeps parameter expressions alongside native settings.
+Reloading requires the corresponding workspace variables. Editing native
+settings overrides only fields changed since loading. Older files without
+the saved parameter text use their numeric settings and defaults.
+
 | Parameter | Mapping |
 | --- | --- |
-| `StartTime`, `StopTime` | Simulation interval. |
+| `StartTime`, `StopTime` | Simulation interval. Equal start and stop request one sample. |
 | `Solver` | `ode4`/`FixedStepAuto` → RK4; `ode45`/`VariableStepAuto` → ode45; `ode15s` → ode15s. `ode23` and `ode113` run on ode45, `ode23s`, `ode23t` and `ode23tb` on ode15s, as the nearest available solvers. Other Simulink solvers are rejected. |
-| `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. A Rate Transition in a transfer mode counts its `OutPortSampleTime`, also when the deterministic slow-to-fast builder holds only its slower input rate (since 1.1.0; 1.0.0 left that output rate out). The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
+| `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for fixed-step models with explicit rates, including mixed continuous and discrete models, and for purely discrete models. The fallback is (stop − start)/50 bounded by `MaxStep`. A Rate Transition in a transfer mode counts its `OutPortSampleTime`, also when the deterministic slow-to-fast builder holds only its slower input rate (since 1.1.0; 1.0.0 left that output rate out). The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
 | `RelTol`, `AbsTol` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
 | `MaxStep` | Largest adaptive step. `auto` (the default) leaves `ode45` and `ode15s` unbounded, except in a model where an Integrity-off Rate Transition with a continuous input feeds an Integrator, a Limited Integrator's data port or continuous Gain/Sum/Product in the root diagram or a virtual subsystem: there `sim` uses (stop − start)/50, following Simulink (since 1.1.0; see [MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). `save_system` keeps `auto`, so the bound follows `StopTime`. |
 | `ZeroCrossControl` | `EnableAll` turns on event localization; `UseLocalSettings` (the default) and `DisableAll` run without it. |

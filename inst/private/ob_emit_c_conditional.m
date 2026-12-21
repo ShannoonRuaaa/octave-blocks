@@ -49,8 +49,9 @@ function lines = ob_emit_c_conditional (root, times)
       '    for(size_t k=0;k<ac;++k){x+=a[r+k*ar]*b[k+c*br];} o[r+c*ar]=x;}', '}');
   endif
   emit_unit(root);
+  if (isempty (times)), return; endif
   add('#ifdef OB_STANDALONE',['static const double ob_times[]={' nums(times) '};'], ...
-    'int main(void){ ob_model model; if(ob_model_init(&model,ob_times[0])!=OB_OK)return 1;', ...
+    'int main(void){ static ob_model model; if(ob_model_init(&model,ob_times[0])!=OB_OK)return 1;', ...
     '  printf("time"); for(size_t b=0;b<OB_BLOCK_COUNT;++b)', ...
     '    for(size_t e=0;e<ob_block_rows[b]*ob_block_cols[b];++e)printf(",b%s_e%zu",ob_block_path[b],e+1);', ...
     '  printf("\n");', ...
@@ -103,7 +104,7 @@ function lines = ob_emit_c_conditional (root, times)
       endif
     endif
     if (u.root), add('  ob_input_provider input_provider; ob_input_event input_event; void *input_user;'); endif
-    if (u.root && adaptive), add ('  double integration_steps;'); endif
+    if (u.root && (adaptive || root.count_steps)), add ('  double integration_steps;'); endif
     if(u.root&&event_mode)
       add('  double clock_tick[OB_CLOCK_STORAGE];size_t event_count;double last_event_time;', ...
           '  ob_event_snapshot event_snapshot;int event_mode[OB_EVENT_STORAGE];', ...
@@ -433,7 +434,8 @@ function lines = ob_emit_c_conditional (root, times)
     endfor
     add(sprintf('  return %sclock_process(m,time,input,major,interval,frame);}',p), ...
         sprintf('static int %sclock_event(%s *m,double time,const double *input,double control,double inherited_interval,ob_interval_kind interval_kind,int major,const ob_clock_frame *frame){',p,t), ...
-        '  if(!frame||!isfinite(control))return OB_BAD_ARGUMENT;', ...
+        '  if(!frame)return OB_BAD_ARGUMENT;', ...
+        '  if(!isfinite(control))return OB_NONFINITE;', ...
         '  int active=m->was_enabled,reset=0;', ...
         '  if(major){if(m->last_executed){const double elapsed=time-m->last_sample;', ...
         '    switch(interval_kind){', ...
@@ -668,6 +670,7 @@ function lines = ob_emit_c_conditional (root, times)
     if(u.has_continuous)
       emit_tree_boundaries(u,'work.','1');
       if(u.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif
+      emit_rk4_schedule (u);
       add('    status=ob_integrate_shared(&work,start,end);if(status!=OB_OK)return status;');
     else
       add('    status=ob_eval(&work,end,work.state,work.value,1,NULL,NULL,&work,0.0,0,NULL);if(status!=OB_OK)return status;');
@@ -762,19 +765,27 @@ function lines = ob_emit_c_conditional (root, times)
     lines = [lines major];
     add('    const double scheduled_end=end;');
     if(u.has_continuous)
-      if(u.has_continuous_children),emit_tree_boundaries(u,'work.','1');
-      else
-        for id=reshape(find(strcmp(u.types,'Step')),1,[])
-          time=num(u.flat.blocks(id).value(1));add(sprintf('    if(%s>start&&%s<end)end=%s;',time,time,time));
-        endfor
-      endif
+      emit_tree_boundaries(u,'work.','1');
       if(u.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif
+      emit_rk4_schedule (u);
       if(u.has_continuous_children || adaptive),add('    status=ob_integrate_shared(&work,start,end);if(status!=OB_OK)return status;');
       else add('    status=ob_integrate(&work,start,end,work.state);if(status!=OB_OK)return status;');endif
     endif
     add('    if(!isfinite(end)||end<=start){return OB_BAD_ARGUMENT;} const int output=end==next_time;', ...
       ['    if(end==scheduled_end){status=ob_process_hits(&work,end,output,output);if(status!=OB_OK)return status;' mupd '}'], ...
       '    else {work.time=end;} start=end;', '  }*model=work;return OB_OK;}');
+  endfunction
+
+  function emit_rk4_schedule (u)
+    if (adaptive), return; endif
+    if (isfinite (root.maxstep)), lines = [lines ob_c_rk4_bound(root.maxstep)]; endif
+    if (root.count_steps)
+      states = continuous_entries (u, '', '1');
+      if (! isempty (states))
+        active = strrep (strjoin (unique ({states.guard}), ' || '), 'm->', 'work.');
+        add (sprintf ('    if (%s) work.integration_steps += 1.0;', active));
+      endif
+    endif
   endfunction
 
   function emit_tree_boundaries(u,access,enabled)
@@ -784,7 +795,7 @@ function lines = ob_emit_c_conditional (root, times)
     endfor
     for id=1:u.n
       child=u.children{id};
-      if(!isempty(child)&&(child.has_continuous||(clock_mode&&child.clocked)))
+      if(!isempty(child)&&(strcmp(child.options.mode,'enabled')||ob_is_resettable_mode(child.options.mode)))
         next=sprintf('%schild_%d.',access,id);
         guard=sprintf('(%s)&&%sinitialized&&%swas_enabled',enabled,next,next);
         emit_tree_boundaries(child,next,guard);

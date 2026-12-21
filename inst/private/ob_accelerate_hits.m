@@ -35,6 +35,7 @@ function hits = ob_accelerate_hits (runtime, t, ticks, rates)
   if (isfield (runtime, 'nested_clocks') && ! isempty (runtime.nested_clocks))
     nested = runtime.nested_clocks;
   endif
+  if (isempty (explicit) && isempty (nested)), return; endif
   roots = arrayfun (@(c) c.path(1), nested);
   unions = [];
   for id = unique (roots)
@@ -62,6 +63,7 @@ function hits = ob_accelerate_hits (runtime, t, ticks, rates)
     if (! isempty (row) && isequal (counts, ticks(row, :)))
       hits{id} = when{k};
     elseif (! isempty (row))
+      warning ('octave_blocks:clockReplay', 'Clock replay differs for block %d, reconstructing hits from compiled counters', id);
       hits{id} = from_counters (runtime, t, ticks(row, :), id, spacing);
     endif
   endfor

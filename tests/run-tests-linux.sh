@@ -8,8 +8,10 @@
 # Refuses to run with OB_SKIP_ACCELERATOR set. Set OB_REQUIRE_IDA=1 for a release
 # gate, so the ode15s checks fail instead of skipping where SUNDIALS IDA is missing
 # (a Linux Octave without IDA fails the stages with ode15s cases anyway).
+# OB_REFERENCE_DIR (unset for a release gate) points the reference suites at another
+# reference folder (tests/run-reference-accuracy.sh); environment.txt records it.
 set -u
-R="$(cd "$1" && pwd)"; G="$2"; J="${3:-6}"; shift 3 2>/dev/null || shift $#
+R="$(cd "$1" && pwd)" || exit 2; G="$2"; J="${3:-6}"; shift 3 2>/dev/null || shift $#
 ONLY=" $* "
 # As in Run-Tests.ps1, a gate must exercise the accelerator.
 if [ -n "${OB_SKIP_ACCELERATOR:-}" ]; then
@@ -17,9 +19,15 @@ if [ -n "${OB_SKIP_ACCELERATOR:-}" ]; then
   exit 2
 fi
 # Recorded, not enforced: a release gate runs on a clean fresh clone (0).
-rm -rf "$G"
+# Never delete the supplied directory. A gate owns a fresh output tree.
+[[ "$J" =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be positive" >&2; exit 2; }
+mkdir -p -- "$G" || exit 2
+G=$(cd -- "$G" && pwd -P) || exit 2
+contents=$(ls -A -- "$G") || exit 2
+[[ -z "$contents" ]] || { echo "OUTDIR must be empty" >&2; exit 2; }
+export OB_REQUIRE_COMPILER=1
+command -v gcc >/dev/null || exit 2
 if S=$(git -C "$R" status --porcelain); then UNCOMMITTED=$(printf '%s' "$S" | grep -c .); else UNCOMMITTED=unknown; fi
-mkdir -p "$G"
 OCT="octave-cli --quiet --no-window-system"
 SETUP="addpath('$R'); ob_setup('tests');"
 CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
@@ -27,6 +35,7 @@ CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
   octave-cli --version | head -1; gcc --version | head -1
   head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
   echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
+  echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"
   echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
 
 cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)
@@ -40,6 +49,7 @@ cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)
     else "$d/$name.bin" || { echo "RUN FAILED $name"; return 1; }; fi
     n=$((n+1))
   done < "$d/list.tsv"
+  (( n > 0 )) || { echo "No C cases compiled"; return 1; }
   echo "compiled (gcc ${CFLAGS[*]}) and ran $n cases"
   $OCT --eval "$SETUP $ver" || { echo "VERIFY FAILED"; return 1; }
 }
@@ -65,7 +75,11 @@ pkg_stage() {  # tests/Test-Package.ps1, with -nodeps when Octave is older than 
   expr=${expr//\$folder/$d}; expr=${expr//\$releaseVersion/$v}
   expr=$(sed "s/pkg('install',/pkg('install',pkg_install_args{:},/" <<<"$expr")
   expr="if compare_versions(OCTAVE_VERSION,'$dep','<'), printf('Octave %s is below Depends $dep: installing with -nodeps\n',OCTAVE_VERSION); pkg_install_args={'-nodeps'}; else pkg_install_args={}; end; $expr"
-  $OCT --eval "$expr"
+  [[ "$expr" == *package-adaptive.c* ]] || return 1
+  $OCT --eval "$expr" || return 1
+  gcc "${CFLAGS[@]}" -DOB_STANDALONE "$d/package-adaptive.c" -lm -o "$d/package-adaptive" || return 1
+  "$d/package-adaptive" > "$d/package-adaptive.csv" || return 1
+  [[ -s "$d/package-adaptive.csv" ]]
 }
 
 run_stage() {  # NAME KIND ARGS...
@@ -84,11 +98,18 @@ run_stage() {  # NAME KIND ARGS...
 }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 1; done; }
 
-STAGES_FILE=$(mktemp)
+STAGES_FILE="$G/stages.tsv"
 sed -n "/^\\\$definitions = @(/,/^)/p" "$R/tests/Run-Tests.ps1" | grep -o "Name='[^']*'; Code='[^']*'" | while read -r line; do
   name=$(sed "s/^Name='\([^']*\)'.*/\1/" <<<"$line"); code=$(sed "s/.*Code='\(.*\)'$/\1/" <<<"$line")
   printf '%s\t%s\n' "$name" "$code"
 done > "$STAGES_FILE"
+[[ -s "$STAGES_FILE" ]] || { echo "No Octave stages found" >&2; exit 2; }
+for requested in "$@"; do
+  case "$requested" in
+    c-codegen|c-combined|c-input|c-event|c-edges|c-hierarchy|package) ;;
+    *) cut -f1 "$STAGES_FILE" | grep -Fxq -- "$requested" || { echo "Unknown stage $requested" >&2; exit 2; } ;;
+  esac
+done
 while IFS=$'\t' read -r name code; do throttle; run_stage "$name" oct "$code" & done < "$STAGES_FILE"
 throttle; run_stage c-codegen cg manifest.json "test_ob_codegen('@OUT@');" "verify_ob_codegen('@OUT@');" &
 throttle; run_stage c-combined cg combined-manifest.json "test_ob_combined_codegen('@OUT@',false,false);" "test_ob_combined_codegen('@OUT@',true);" &
@@ -98,9 +119,11 @@ throttle; run_stage c-edges cg event-edge-manifest.json "test_ob_event_codegen_e
 throttle; run_stage c-hierarchy cg event-hierarchy-manifest.json "test_ob_event_codegen_hierarchy('@OUT@',false,false);" "test_ob_event_codegen_hierarchy('@OUT@',true);" &
 throttle; run_stage package pkg &
 wait
-rm -f "$STAGES_FILE"
+expected=$(($(wc -l < "$STAGES_FILE")+7))
+if [ "$#" -gt 0 ]; then expected=$#; fi
+[[ $(wc -l < "$G/summary.txt") -eq $expected ]] || { echo "Missing stage results" >&2; exit 1; }
 echo "finished $(date -u +%FT%TZ)" >> "$G/environment.txt"
 sort "$G/summary.txt"
 pass=$(grep -c ' exit=0 ' "$G/summary.txt"); total=$(wc -l < "$G/summary.txt")
 echo "$pass of $total stages passed (the editor and launcher stages are Windows-only)"
-[ "$pass" -eq "$total" ]
+[ "$total" -gt 0 ] && [ "$pass" -eq "$total" ]

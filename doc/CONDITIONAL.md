@@ -73,8 +73,7 @@ with one `'held'` or `'reset'` per numbered Outport, in port order, for
 example `{'held','reset','held'}`; a single string applies to every port.
 Trigger modes without an enable require held states and outputs (every
 listed policy `'held'`). Combined modes support independent policies, also
-per port; see [COMBINED_CONTROLS.md](COMBINED_CONTROLS.md). The child initializes lazily on its
-first execution, so inactive Function blocks are not evaluated.
+per port; see [COMBINED_CONTROLS.md](COMBINED_CONTROLS.md). The child commits its state on first execution. Static shape inference does not invoke Functions in an inactive body.
 
 Declare one finite real numeric initial output per numbered Outport. The
 default is a scalar zero for each port. A matrix initial output fixes its
@@ -91,9 +90,9 @@ subsystem whose first evaluation comes after the start (an explicit sample
 offset) also holds the expanded value from `t = 0`: the root runtime
 initialization (`ob_run`, `ob_runtime_init`) applies `ob_expand_initial_outputs`
 to the root model, as the editor and `sim` do before a run.
-A port behind a block whose result shape is only known by evaluating it (a
-Function block) is found by a discarded trial initialization of the body
-while it is disabled, or by its first execution. A scalar value fixes the
+When a Function determines the shape, the first actual execution resolves it.
+Supply a correctly shaped initial output to keep a fixed width before activation.
+A scalar value fixes the
 shape only when it is not the still-unexpanded initial output of a nested
 subsystem. Once known, every later output must keep it.
 

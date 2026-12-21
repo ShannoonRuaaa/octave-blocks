@@ -3,6 +3,11 @@
 Octave Blocks saves MATLAB v7 binary MAT files with `ob_save_model` or the
 command API's `save_system`.
 
+Open only trusted files. Model expressions and callbacks can execute code.
+The optional `model.simulink_params` structure retains command API settings.
+The native loader records the initial settings so that an unchanged field
+does not overwrite a command API expression during a later save.
+
 ## Top-level variables
 
 | Variable | Meaning |
@@ -51,7 +56,7 @@ described here.
 | Field | Written by | Meaning |
 | --- | --- | --- |
 | `unprotected_transfer` | `ob_rate_transition`, in the child model (the `value` of the Subsystem block) of a transfer with continuous input and integrity off | Logical `true`. The compiler gives the transfer's direct continuous consumers a major-step hold ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). Subsystems built by 1.0.0 lack it and keep the output-rate hold until the transfer is rebuilt; `sim` rebuilds command-API blocks on every run. |
-| `simulink_params` | `save_system`, in the model struct, only when the model parameter `OctaveMultiportDiagnostics` is `on` | Struct `OctaveMultiportDiagnostics = 'on'`. `load_system` restores the parameter and removes the field; without it the parameter is `off`. `ob_load_model` returns the field unchanged and `ob_run` ignores it. |
+| `simulink_params` | `save_system`, in the model struct, alongside the settings saved since 1.0.1 | `load_system` restores `OctaveMultiportDiagnostics` alongside the other command settings. Missing or invalid diagnostic settings default to `off`. `ob_load_model` returns the field unchanged and `ob_run` ignores it. |
 | `block.simulink.Params.DataPortIndices` | the command API, for Multiport Switch blocks | Simulink's `DataPortIndices` text (default `{1,2,3}`), used with `DataPortOrder` `Specify indices`. Multiport Switches saved by 1.0.0 lack it; loading adds the default after `Inputs`. |
 | `block.simulink.Params.OctaveInputSampleTime` | the command API, for Rate Transition blocks | May now be `auto`. Such a block is saved realized when its input rate can be inferred, and otherwise as the native hold; `sim` infers the rate again on every run. |
 | `block.simulink.TransferRate` | the command API, for Rate Transition blocks | `[period offset]` output rate of the transfer, used by clock inference and by `FixedStep` `auto`. Recomputed from the parameters when the block is realized. |

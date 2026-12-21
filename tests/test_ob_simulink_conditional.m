@@ -41,6 +41,7 @@ function [value, first] = compare (c, model)
     error ('test_ob_simulink_conditional: %s has shape %s, Simulink %s', c.name, ...
            mat2str (size (actual)), mat2str (size (c.expected)));
   endif
+  assert (all (isfinite ([actual(:); c.expected(:)])), 'Nonfinite trace comparison');
   difference = max (abs (actual - c.expected), [], 2);
   value = max (difference);
   first = find (difference > 1e-9, 1);

@@ -82,13 +82,13 @@ The current settings are fixed in `private/ob_algebraic_solve.m`:
 | `TolX`, `TolFun` | `1e-12` |
 | Maximum iterations | 100 |
 | Maximum function evaluations | `max(200, 100*(N+1))`, for N scalar unknowns |
-| Automatic scaling / Jacobian updating | Both off |
+| Automatic scaling / Jacobian updating | Scaling off, Broyden updates on for the first attempt |
 | Final acceptance | Positive solver status and maximum absolute residual at most `1e-9` |
 
 The evaluation limit is `fsolve`'s budget; Jacobian probes also evaluate block
 functions while computing a requested Jacobian.
 
-The runtime supplies a forward finite-difference Jacobian. A nonfinite
+The first attempt lets Octave estimate the Jacobian. A retry starts from the original guess with updating off and a supplied forward finite-difference Jacobian. A nonfinite
 Jacobian or reciprocal condition estimate `rcond <= eps` causes an error.
 This check applies during solver Jacobian evaluation and at the final
 candidate, including a candidate whose initial residual is already zero.
