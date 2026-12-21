@@ -114,8 +114,10 @@ can check the affected blocks and solvers.
     source: a declared sample time (including a preceding Rate Transition
     or a From Workspace block with an explicit SampleTime), or a
     continuous rate for a Clock, Integrator, Limited Integrator or From
-    Workspace block with SampleTime 0. Inference also follows Gain, Sum
-    and Product in the same diagram: Constants impose no clock, matching
+    Workspace block with SampleTime 0. Inference also follows Gain, Sum,
+    Product, Abs, Saturation, Dead Zone, MinMax, Switch and Multiport Switch
+    in one diagram. All switch ports count, including unselected data
+    inputs. Constants impose no clock, matching
     discrete clocks pass through and a continuous input makes the block
     continuous. The inferred rate selects the same Integrity and
     Deterministic modes as an explicit rate, and is recomputed on every

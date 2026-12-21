@@ -569,7 +569,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   the native hold by default, because Octave Blocks does not propagate
   sample times. Set a positive `OutPortSampleTime` and use
   `OctaveInputSampleTime` = `auto` for a declared clock or a clock inferred
-  through Gain, Sum or Product in the same diagram. Alternatively, give
+  through Gain, Sum, Product, Abs, Saturation, Dead Zone, MinMax, Switch
+  or Multiport Switch in the same diagram. Alternatively, give
   the input rate explicitly to use the Integrity/Deterministic modes
   described in [MULTIRATE.md](MULTIRATE.md#rate-transition). `sim` and
   `get_model` raise `ob_simulink:InvalidParameter` when an `auto` rate

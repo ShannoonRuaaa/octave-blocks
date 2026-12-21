@@ -128,10 +128,17 @@ Rate Transition, in this order of rules:
   outputs (the command API realizes an Integrator with `LimitOutput` or
   `ExternalReset` as a Limited Integrator) and From Workspace blocks with
   `SampleTime` 0. No other block counts as continuous.
-- Inference follows Gain, Sum and Product in the same diagram, even if you
-  add the downstream blocks first. Constants impose no timing constraint,
-  matching discrete periods and offsets pass through unchanged, and a
-  continuous input makes the arithmetic continuous.
+- Inference follows Gain, Sum, Product, Abs, Saturation, Dead Zone, MinMax,
+  Switch and Multiport Switch in the same diagram, even when you add the
+  downstream blocks first. Constants impose no timing constraint. Matching
+  discrete periods and offsets pass through unchanged. A continuous input
+  gives the block a continuous clock when all inputs are resolved.
+- Both switch blocks use every control and data input, including unselected
+  ports. For example, a 0.75 s hold followed by Abs and Saturation keeps its
+  0.75 s clock. A switch that combines it with a 0.5 s hold needs an explicit
+  rate. Changing a source period takes effect on the next run.
+- This setting only infers the transfer's input rate. It does not change
+  which consumers receive major-step values from an unprotected transfer.
 - Everything else is unresolved: different discrete clocks meeting in one
   block, constant-only paths, Step, Sine Wave and Ramp sources (realized
   as subsystems), root Inports, From Workspace blocks with an inherited
