@@ -100,8 +100,7 @@ RK4 trajectory exact. Unrepresentable time progress and nonsettling outgoing
 modes fail explicitly. See [ZERO_CROSSINGS.md](ZERO_CROSSINGS.md) and
 [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md) for equality/initialization rules.
 
-Adaptive C solver emission for event exports, general guard registration, combined/resettable
-gate variants and other gaps remain open in
+Adaptive C emission is available for the supported event subset. See the remaining guard and gate limitations in
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md). Recorded Simulink traces cover only the
 scenarios listed in [REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md), together with
 their limits.

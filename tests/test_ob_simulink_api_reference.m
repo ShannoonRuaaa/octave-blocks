@@ -936,6 +936,7 @@ endfunction
 function compare (label, ours, theirs, tolerance)
   ours = double (ours(:)); theirs = double (theirs(:));
   expect (numel (ours) == numel (theirs), '%s: %d values, Simulink %d', label, numel (ours), numel (theirs));
+  expect (all (isfinite ([ours; theirs])), '%s: nonfinite signal', label);
   error_value = max ([0; abs(ours - theirs)]);
   expect (error_value <= tolerance, '%s: max |Octave - Simulink| = %.3g > %.3g', label, error_value, tolerance);
 endfunction

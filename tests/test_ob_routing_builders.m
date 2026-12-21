@@ -473,6 +473,9 @@ function test_ob_routing_builders (reference_file)
   directory = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'routing-builders');
   if (! exist (directory, 'dir')), mkdir (directory); endif
   gcc = find_gcc ();
+  if (isempty (gcc) && strcmp (getenv ('OB_REQUIRE_COMPILER'), '1'))
+    error ('Release checks require gcc for C export comparisons');
+  endif
   for k = 1:numel (compiled)
     [name, model, config, options] = compiled{k}{:};
     if (isempty (gcc))
@@ -697,6 +700,7 @@ function compare_reference (id, model, c, tolerance)
     got = ob_scope_data (r, scopes(k));
     expect (isequal (size (got), size (want{k})), '%s output %d: size %s, Simulink %s', id, k, ...
             mat2str (size (got)), mat2str (size (want{k})));
+    assert (all (isfinite ([got(:); want{k}(:)])), 'Nonfinite routing reference');
     err = max (abs (got(:) - want{k}(:)));
     expect (err <= tolerance, '%s output %d: max error %.3g > %.3g', id, k, err, tolerance);
   endfor
@@ -746,6 +750,7 @@ function c_compare (gcc, directory, name, model, config, options)
   endfor
   expect (isequal (size (actual), size (expected)), '%s: C output size %s, ob_run %s', name, ...
           mat2str (size (actual)), mat2str (size (expected)));
+  assert (all (isfinite ([actual(:); expected(:)])), 'Nonfinite trace comparison');
   err = max (abs (actual(:) - expected(:)) ./ max (1, abs (expected(:))));
   tolerance = 1e-11;
   if (isfield (options, 'solver') && strcmp (options.solver, 'ode45')), tolerance = 1e-9; endif
@@ -765,6 +770,7 @@ function accelerated_compare (name, model, t, options)
   if (isfield (options, 'solver') && strcmp (options.solver, 'ode45')), tolerance = 1e-9; endif
   for scope = find (strcmp ({model.blocks.type}, 'Scope'))
     a = ob_scope_data (plain, scope); b = ob_scope_data (fast, scope);
+    assert (all (isfinite ([a(:); b(:)])), 'Nonfinite trace comparison');
     err = max (abs (a(:) - b(:)) ./ max (1, abs (a(:))));
     expect (err < tolerance, '%s: accelerated scope %d differs by %.3g', name, scope, err);
   endfor

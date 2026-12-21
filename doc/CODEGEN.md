@@ -205,12 +205,13 @@ counters.
 `%LOCALAPPDATA%\octave-blocks\accelerator\<Octave version>-<platform>` on
 Windows and `$XDG_CACHE_HOME` (or `~/.cache`)`/octave-blocks/accelerator/...`
 elsewhere. Each build is named `ob_accel_<key>`, where the key is a SHA-1 of
-the generated source, the gateway, the compiler flags and the Octave version,
+the generated source, the gateway, compiler identity and flags, and the Octave version,
 so any change to the model, its parameters, inputs or settings, or to the
 generator gives a new build, and repeated runs reuse it. The source is kept
 next to the binary. Builds are compiled under a private name and renamed, so
-concurrent sessions can share the cache. The cache directory is appended to
-the end of the Octave path. Within a session, exports are also remembered by
+concurrent sessions can share the cache. The loader binds the checked binary by absolute path.
+On POSIX systems it checks ownership and permissions. On Windows use
+a private user directory with restricted write access. Within a session, exports are also remembered by
 a digest of the model, options, times and how each Function name currently
 resolves (builtin or file), so a repeated run skips export and interpreted
 initialization (`info.reused_export`; `clear ob_accelerate` forgets them).

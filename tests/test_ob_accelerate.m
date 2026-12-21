@@ -61,6 +61,7 @@ function test_ob_accelerate ()
     % history (tau = 17) for many delays.
     worst = 0;
     benchmarks = ob_benchmark_models ();
+    assert (! isempty (benchmarks), 'No benchmark models');
     for item = benchmarks
       t = item.t;
       if (strncmp (item.name, 'mackey', 6)), t = t(t <= 60); endif
@@ -70,7 +71,9 @@ function test_ob_accelerate ()
 
     % A broad sample of C gate models: hierarchy, inputs, clocks, linear
     % systems, matrix signals, controls, delays and limited integrators.
-    for item = sample_models ()
+    samples = sample_models ();
+    assert (! isempty (samples), 'No accelerator sample models');
+    for item = samples
       worst = max (worst, compare (item.name, item.model, item.t, item.options));
       cases += 1;
     endfor
@@ -120,6 +123,14 @@ function test_ob_accelerate ()
     assert (info.cache_hit && strncmp (info.mex, 'ob_accel_', 9));
     assert (strncmp (info.source, cache, numel (cache)) && exist (info.source, 'file'));
     assert (numel (info.delay_capacity) == 1 && info.delay_capacity >= 64);
+    % A same-name function earlier on the search path must never hijack a cache hit.
+    first_mex = info.mex;
+    write_function (functions, first_mex, 'error (''unexpected path lookup'');', 'varargout', 'varargin');
+    clear (first_mex); clear ob_accelerate; rehash ();
+    [again, hit] = ob_accelerate (dde.model, dde.t, dde.options);
+    assert (hit.cache_hit && isequal (again.flat_values, first.flat_values));
+    assert (is_same_file (which (first_mex), fullfile (cache, [first_mex '.' mexext()])));
+    assert (! any (strcmp (strsplit (path (), pathsep ()), cache)));
     via_run = ob_run (dde.model, dde.t, struct ('solver', 'rk4', 'accelerate', true));
     assert (isequal (via_run.flat_values, first.flat_values));
     assert (via_run.solver_options.accelerate == true);
@@ -443,7 +454,10 @@ function worst = scaled_error (name, actual, expected)
     if (! isnumeric (e)), continue; endif   % typed cores: compared in compare ()
     assert (isa (a, 'double') && isequal (size (a), size (e)), [name ': value shape']);
     e = double (e);
-    worst = max ([worst; abs(a(:) - e(:)) ./ max(1, abs(e(:)))]);
+    assert (isequal (isnan (a), isnan (e)) && ! any (isinf (a(:))) && ! any (isinf (e(:))), ...
+            [name ': unexpected nonfinite value']);
+    valid = ! isnan (e(:));
+    worst = max ([worst; abs(a(valid) - e(valid))(:) ./ max(1, abs(e(valid))(:))]);
   endfor
 endfunction
 

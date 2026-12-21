@@ -10,12 +10,12 @@ function test_ob_inputs ()
   assert (ob_input_value (held, 1, true) == 3);
   assert (ob_input_value (held, 2) == 5);
   invalid_cycle = held; invalid_cycle.repeat_step = 0.4;
-  assert_fails (@() ob_input_signal (invalid_cycle));
+  assert_error (@() ob_input_signal (invalid_cycle), 'repeat_step needs');
   invalid_cycle = ob_input_signal ([0 1], [1; 2], [], 'linear');
   invalid_cycle.repeat_step = 1;
-  assert_fails (@() ob_input_signal (invalid_cycle));
+  assert_error (@() ob_input_signal (invalid_cycle), 'repeat_step needs');
   invalid_cycle.method = 'zoh'; invalid_cycle.zero_after = true;
-  assert_fails (@() ob_input_signal (invalid_cycle));
+  assert_error (@() ob_input_signal (invalid_cycle), 'repeat_step needs');
   % Decimal grids repeat although 0.3 != 3*0.1; the given times are kept.
   for knots = {0:0.1:0.3, [0 .1 .2 .3]}
     cycle = ob_input_signal (struct ('t', knots{1}, 'values', [1; 2; 3; 4], 'repeat_step', 0.1));
@@ -53,7 +53,7 @@ function test_ob_inputs ()
   single_knot = ob_input_signal (0, [2 4], [1 2], 'linear', true);
   assert (ob_input_value (single_knot, 0), [2 4]);
   assert (ob_input_value (single_knot, eps), [0 0]);
-  assert_fails (@() ob_input_signal (0, 1, [], 'linear', 'yes'));
+  assert_error (@() ob_input_signal (0, 1, [], 'linear', 'yes'), 'zero_after must');
   constant = ob_input_signal (0, [2 4], [1 2], 'linear');
   assert (isequal (ob_input_value (constant, -3), [2 4]));
   assert (isequal (ob_input_value (constant, 10, true), [2 4]));
@@ -63,8 +63,8 @@ function test_ob_inputs ()
   assert (isequal (normalized.t, [0; 1]) && isequal (raw.t, [0 1]));
   extremes = ob_input_signal ([0 1], [-realmax; realmax], [1 1], 'linear');
   assert (ob_input_value (extremes, 0.5) == 0);
-  assert_fails (@() ob_input_value (held, [0 1]));
-  assert_fails (@() ob_input_value (held, NaN));
+  assert_error (@() ob_input_value (held, [0 1]), 'query time must');
+  assert_error (@() ob_input_value (held, NaN), 'query time must');
 
   matrix_signal = ob_input_signal ([0 1], [1 3 2 4; 2 6 4 8], [2 2], 'linear');
   assert (isequal (ob_input_value (matrix_signal, 0), [1 2; 3 4]));
@@ -82,6 +82,14 @@ function test_ob_inputs ()
     assert_close (ob_scope_data(result, 3)', expected, 2e-6);
     assert (isequal (result.t, times(:)));
     assert_close (ob_scope_data(result, 1)', [1 1 3 4 4], 1e-12);
+
+    % A single output interval spans two complete cycles. Every held
+    % sample contributes its full width, including at each wrap.
+    periodic = model;
+    periodic.inputs = {ob_input_signal(struct ('t', [0 .1 .2 .3], ...
+        'values', [1; 2; 3; 4], 'repeat_step', .1))};
+    result = ob_run (periodic, [0 .8], options);
+    assert_close (ob_scope_data(result, 3)', [0 2], 2e-6);
 
     % Linear segments include their analytic area and hold their endpoint value
     % outside the supplied range; none of the interior knots is an output time.
@@ -158,41 +166,41 @@ function test_ob_inputs ()
     assert (ob_input_value (jump, 1, true), 2 + strcmp (method{1}, 'linear'));
     assert (ob_input_value (jump, 2, true), 5 + strcmp (method{1}, 'linear'));
   endfor
-  assert_fails (@() ob_input_signal ([1 0], [1; 2]));
-  assert_fails (@() ob_input_signal ([0 Inf], [1; 2]));
-  assert_fails (@() ob_input_signal ([-realmax realmax], [1; 2]));
-  assert_fails (@() ob_input_signal ([0 1i], [1; 2]));
-  assert_fails (@() ob_input_signal ([], []));
-  assert_fails (@() ob_input_signal ([0 1], [1 2]));
-  assert_fails (@() ob_input_signal (0, 'x'));
-  assert_fails (@() ob_input_signal (0, NaN));
-  assert_fails (@() ob_input_signal (0, Inf));
-  assert_fails (@() ob_input_signal (0, 1i));
-  assert_fails (@() ob_input_signal (0, single(1)));
-  assert_fails (@() ob_input_signal (0, sparse(1)));
-  assert_fails (@() ob_input_signal (0, [1 2 3], [2 2]));
-  assert_fails (@() ob_input_signal (0, 1, [0 1]));
-  assert_fails (@() ob_input_signal (0, [1 2], [1.5 2]));
-  assert_fails (@() ob_input_signal (0, 1, [1 1 1]));
-  assert_fails (@() ob_input_signal (0, 1, [1 1], 'nearest'));
+  assert_error (@() ob_input_signal ([1 0], [1; 2]), 'nondecreasing');
+  assert_error (@() ob_input_signal ([0 Inf], [1; 2]), 'times must');
+  assert_error (@() ob_input_signal ([-realmax realmax], [1; 2]), 'nondecreasing');
+  assert_error (@() ob_input_signal ([0 1i], [1; 2]), 'times must');
+  assert_error (@() ob_input_signal ([], []), 'times must');
+  assert_error (@() ob_input_signal ([0 1], [1 2]), 'values must');
+  assert_error (@() ob_input_signal (0, 'x'), 'values must');
+  assert_error (@() ob_input_signal (0, NaN), 'values must');
+  assert_error (@() ob_input_signal (0, Inf), 'values must');
+  assert_error (@() ob_input_signal (0, 1i), 'values must');
+  assert_error (@() ob_input_signal (0, single(1)), 'values must');
+  assert_error (@() ob_input_signal (0, sparse(1)), 'values must');
+  assert_error (@() ob_input_signal (0, [1 2 3], [2 2]), 'shape must');
+  assert_error (@() ob_input_signal (0, 1, [0 1]), 'shape must');
+  assert_error (@() ob_input_signal (0, [1 2], [1.5 2]), 'shape must');
+  assert_error (@() ob_input_signal (0, 1, [1 1 1]), 'shape must');
+  assert_error (@() ob_input_signal (0, 1, [1 1], 'nearest'), 'method must');
   invalid_signal = raw; invalid_signal.extra = 1;
-  assert_fails (@() ob_input_signal (invalid_signal));
+  assert_error (@() ob_input_signal (invalid_signal), 'signal fields');
 
   partial = root_integrator ();
   ob_validate_model (partial); % Editing/saving before data configuration is allowed.
-  assert_fails (@() ob_run (partial, [0 1]));
+  assert_error (@() ob_run (partial, [0 1]), 'configure a dataset');
   partial.inputs = {[]}; ob_validate_model (partial);
-  assert_fails (@() ob_run (partial, [0 1]));
+  assert_error (@() ob_run (partial, [0 1]), 'configure a dataset');
   invalid = model; invalid.inputs = [1 2];
-  assert_fails (@() ob_validate_model (invalid));
+  assert_error (@() ob_validate_model (invalid), 'must be a cell vector');
   invalid = model; invalid.inputs{2} = model.inputs{1};
-  assert_fails (@() ob_validate_model (invalid));
+  assert_error (@() ob_validate_model (invalid), 'datasets exceed');
   invalid = model; invalid.inputs{1} = rmfield (model.inputs{1}, 'values');
-  assert_fails (@() ob_validate_model (invalid));
+  assert_error (@() ob_validate_model (invalid), 'root Inport 1:');
   invalid = nested; invalid.blocks(2).value.inputs = model.inputs;
-  assert_fails (@() ob_validate_model (invalid));
+  assert_error (@() ob_validate_model (invalid), 'belong to the root');
   invalid = ob_example (); invalid.inputs = model.inputs;
-  assert_fails (@() ob_validate_model (invalid));
+  assert_error (@() ob_validate_model (invalid), 'datasets exceed');
 
   file = [tempname() '.mat'];
   unwind_protect
@@ -206,7 +214,7 @@ function test_ob_inputs ()
     ob_save_model (file, partial, config);
     loaded = ob_load_model (file);
     assert (isequal (loaded.inputs, {[]}));
-    assert_fails (@() ob_run (loaded, times));
+    assert_error (@() ob_run (loaded, times), 'configure a dataset');
   unwind_protect_cleanup
     if (exist (file, 'file')), unlink (file); endif
   end_unwind_protect
@@ -225,12 +233,12 @@ function assert_close (actual, expected, tolerance)
   assert (max (abs(actual(:)-expected(:))) < tolerance);
 endfunction
 
-function assert_fails (callback)
-  caught = false;
+function assert_error (callback, fragment)
   try
     callback ();
-  catch
-    caught = true;
+  catch err
+    assert (! isempty (strfind (err.message, fragment)), err.message);
+    return;
   end_try_catch
-  assert (caught);
+  error ('Expected failure containing %s', fragment);
 endfunction

@@ -96,7 +96,7 @@ function result = ob_run (model, t, options = struct ())
       fallback = struct ('identifier', err.identifier, 'message', err.message);
     end_try_catch
   endif
-  runtime = ob_runtime_init (model, t(1), options);
+  runtime = ob_runtime_engine ('init', model, t(1), options);
   values = cell (numel (t), numel (runtime.model.blocks));
   values(1, :) = runtime.current;
   for sample = 2:numel (t)

@@ -36,7 +36,7 @@ function [order, edges, stateful, loops] = ob_execution_order (model, allow_loop
     self_loop = direct(direct(:,1) == direct(:,2), 1);
     cyclic = find (cellfun (@numel, components) > 1 | cellfun (@(ids) any (ismember (ids, self_loop)), components), 1);
     names = arrayfun (@(id) ob_block_label (model.blocks, id), sort (components{cyclic}), 'UniformOutput', false);
-    error ("ob_execution_order: algebraic loop without a stateful block through %s", strjoin (names, ", "));
+    error ("ob_execution_order:AlgebraicLoop", "ob_execution_order: algebraic loop without a stateful block through %s", strjoin (names, ", "));
   endif
 
   dag = unique ([membership(direct(:, 1))' membership(direct(:, 2))'], 'rows');

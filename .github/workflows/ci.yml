@@ -73,6 +73,10 @@ jobs:
       - name: Record toolchain and archive the checked-out revision
         run: |
           set -euo pipefail
+          # The runner-mounted HOME may be owned by a different UID.
+          # Give compiled modules a private cache inside this job container.
+          cache=$(mktemp -d /tmp/ob-accelerator.XXXXXXXX)
+          echo "OB_ACCELERATOR_CACHE=$cache" >> "$GITHUB_ENV"
           mkdir -p /tmp/ob-ci
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           { git rev-parse HEAD; octave-cli --version; gcc --version; mkoctfile --version; } > /tmp/ob-ci/environment.txt

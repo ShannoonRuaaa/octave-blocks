@@ -26,6 +26,7 @@ if ($env:OB_SKIP_ACCELERATOR) {
 # run here: with OB_REQUIRE_IDA set, a missing IDA fails the stage instead of
 # skipping it. Only the stage processes get the variable.
 $requireIda = '1'
+$fullStageSet = -not $Stages
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
@@ -38,11 +39,11 @@ $definitions = @(
     @{Name='embedded'; Code='test_ob_execution_order_bist(); test_ob_edges_bist(); test_ob_zc_snapshot_bist(); test_ob_block_parameters_bist(); test_ob_transport_delay_bist(); test_ob_ode_settings_bist(); test_ob_dormand_prince_bist();'},
     @{Name='api'; Code='test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_library_insert();'},
     @{Name='release-contract'; Code='test_ob_model_format(); test_ob_api_contract(); test_ob_model_fixtures(); test_ob_help_text();'},
-    @{Name='builders'; Code='test_ob_nonlinear_builders(); test_ob_routing_builders();'},
+    @{Name='builders'; Code='test_ob_patch_builders(); test_ob_nonlinear_builders(); test_ob_routing_builders();'},
     @{Name='reference-conditional'; Code='test_ob_simulink_conditional();'},
     @{Name='reference-extended'; Code='test_ob_simulink_extended();'},
     @{Name='reference-benchmarks'; Code='test_ob_simulink_benchmarks("",false,true);'},
-    @{Name='accelerator'; Code='test_ob_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s");'},
+    @{Name='accelerator'; Code='test_ob_codegen_audit(); test_ob_accelerate(); test_ob_ode45_agreement(); test_ob_ode45_agreement("ode15s");'},
     @{Name='c-codegen'; Script='Test-Codegen.ps1'},
     @{Name='c-combined'; Script='Test-CombinedCodegen.ps1'},
     @{Name='c-input'; Script='Test-CInputLookup.ps1'},
@@ -96,7 +97,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not read the working tree status.' }
 $version = & $cli --version | Select-Object -First 1
 $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
-$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; OB_REQUIRE_IDA=$requireIda; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; OB_REQUIRE_IDA=$requireIda; FullGate=$fullStageSet; ReferenceDirectory=[string]$env:OB_REFERENCE_DIR; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
 $manifestFile = Join-Path $run 'manifest.json'
 function Save-Manifest {
     # Write a temporary file and move it into place, retrying while a reader
@@ -127,6 +128,7 @@ while ($queue.Count -or $active.Count) {
         $start.WorkingDirectory = $root; $start.RedirectStandardOutput = $true; $start.RedirectStandardError = $true
         foreach ($argument in $arguments) { $start.ArgumentList.Add($argument) }
         $start.Environment['OB_REQUIRE_IDA'] = $requireIda
+        $start.Environment['OB_REQUIRE_COMPILER'] = '1'
         $process = [Diagnostics.Process]::Start($start)
         $active.Add(@{Definition=$definition; Process=$process; OutTask=$process.StandardOutput.ReadToEndAsync(); ErrTask=$process.StandardError.ReadToEndAsync(); Started=[DateTime]::UtcNow; Out=$stdout; Err=$stderr})
         Write-Output "Started $($definition.Name)"
@@ -148,7 +150,8 @@ while ($queue.Count -or $active.Count) {
 $after = Get-SourceHashes
 $manifest.SourceUnchanged = (($before | ConvertTo-Json -Compress) -ceq ($after | ConvertTo-Json -Compress))
 $manifest.FinishedUtc = [DateTime]::UtcNow.ToString('o')
-$manifest.Complete = ($manifest.SourceUnchanged -and @($manifest.Stages | Where-Object ExitCode -NE 0).Count -eq 0)
+$manifest.Passed = ($manifest.SourceUnchanged -and $manifest.Stages.Count -eq $definitions.Count -and @($manifest.Stages | Where-Object ExitCode -NE 0).Count -eq 0)
+$manifest.Complete = ($manifest.Passed -and $manifest.FullGate -and -not $manifest.ReferenceDirectory)
 Save-Manifest
-if (-not $manifest.Complete) { throw "Verification failed or source changed; inspect $manifestFile" }
-Write-Output "All $($manifest.Stages.Count) stages passed with unchanged source. Manifest: $manifestFile"
+if (-not $manifest.Passed) { throw "Verification failed or source changed; inspect $manifestFile" }
+Write-Output "All $($manifest.Stages.Count) selected stages passed with unchanged source. Manifest: $manifestFile"

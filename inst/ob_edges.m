@@ -32,6 +32,7 @@ function edges = ob_edges (model)
   ## @end deftypefn
 
   raw = model.edges;
+  if (isnumeric (raw) && isequal (size (raw), [0 0])), raw = zeros (0, 4); endif
   if (! isnumeric (raw) || ! isreal (raw) || ndims (raw) != 2 ...
       || ! any (columns (raw) == [2 4]) || any (! isfinite (raw(:))) ...
       || any (raw(:) < 1) || any (raw(:) != fix (raw(:))))

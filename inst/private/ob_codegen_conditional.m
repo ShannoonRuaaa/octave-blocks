@@ -1,10 +1,17 @@
-function info = ob_codegen_conditional (model, file, config, options = struct ())
+function info = ob_codegen_conditional (model, file, config, options = struct (), build = [])
+  if (isempty (build))
+    build = struct ('standalone', true, 'count_steps', false);
+  elseif (! isempty (build.external_shapes) || build.capacity_scale != 1)
+    error ('ob_codegen:InvalidOption', 'ob_codegen: typed models do not support external shapes or delay history scaling');
+  endif
   % Atomic bodies are typed recursive units, never flattened into double state.
   options = ob_solver_options (options);
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
   unit = ob_c_conditional_unit (model);
+  unit.count_steps = build.count_steps;
+  unit.maxstep = options.maxstep;
   % The recursive count includes states hidden inside conditional children.
   % Without states or events the clock scheduler has no ODE steps to take.
   if (! strcmp (options.solver, 'rk4') && unit.continuous_count > 0)
@@ -22,7 +29,9 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
     unit.event_inventory = guards;
     unit.event_options = options;
   endif
-  lines = ob_emit_c_conditional (unit, ob_time_grid(config(1),config(2),config(3)));
+  times = [];
+  if (build.standalone), times = ob_time_grid (config(1), config(2), config(3)); endif
+  lines = ob_emit_c_conditional (unit, times);
   text = [strjoin(lines, char(10)) char(10)];
   folder = fileparts(file); if (isempty(folder)), folder = pwd(); endif
   temporary = [tempname(folder) '.c']; fid = -1;
