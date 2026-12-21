@@ -49,6 +49,7 @@ function [order, edges, stateful, loops] = ob_execution_order (model, allow_loop
   self_loop = false (1, n);
   self_loop(direct(direct(:,1)==direct(:,2),1)) = true;
   allowed = {'Gain', 'Sum', 'Product', 'Function', 'Scope', 'Inport', 'Outport'};
+  if (isfield (model, 'simulink_controls')), allowed{end+1} = 'Saturation'; endif
   while (head <= tail)
     component = queue(head); head += 1;
     ids = components{component};

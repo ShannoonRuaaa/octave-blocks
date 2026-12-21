@@ -5,8 +5,8 @@ function model = ob_mux (inputs = 2, widths = [])
 %   MODEL = OB_MUX(N) concatenates N >= 1 scalar inputs into an N-by-1
 %   column vector.
 %   MODEL = OB_MUX(N, WIDTHS) declares the width of each input: WIDTHS is a
-%   vector of N positive integers, and input k must be a WIDTHS(k)-by-1
-%   column vector (a scalar when the width is 1).  The output is the
+%   vector of N positive integers, and input k must have WIDTHS(k)
+%   elements (column, scalar for width 1).  The output is the
 %   SUM(WIDTHS)-by-1 concatenation, input 1 first.
 %   MODEL = OB_MUX(WIDTHS) with a vector of two or more widths is the same
 %   as OB_MUX(NUMEL(WIDTHS), WIDTHS), like Simulink's Inputs = '[2 1]'.
@@ -14,11 +14,9 @@ function model = ob_mux (inputs = 2, widths = [])
 %   Simulink's default is Inputs = 2.  Simulink infers the width of each
 %   input (and its Inputs width -1 means inherited); Octave Blocks needs the
 %   widths when the subsystem is built, so inputs that are not scalars must
-%   be declared.  Inputs must be column vectors: Simulink's Mux also
-%   accepts a row vector (Mux(2) of [1 2] and 3 gives [1;2;3]), but the
-%   native Gain selection needs a column, so a row vector, like a signal of
-%   the wrong width, is reported by ob_run or ob_codegen as a Gain
-%   dimension error ("nonconformant").  Use this builder to bundle signals
+%   be declared. In R2026b compatibility mode, wider inputs also
+%   accept rows and are flattened in column-major
+%   order with vec. Use this builder to bundle signals
 %   into a vector (the role of a virtual Bus Creator, which Octave Blocks
 %   does not provide).
 %
@@ -78,6 +76,9 @@ function model = ob_mux (inputs = 2, widths = [])
   for k = 1:n
     y = 0.85 - 0.70 * (k - 1) / max (1, n - 1);
     [model, u] = ob_builder_block (model, 'Inport', k, sprintf ('u%d', k), 0.08, y);
+    if (widths(k) > 1 && ob_r2026b ())
+      [model, u] = ob_builder_block (model, 'Function', [], 'vec', 0.21, y, u);
+    endif
     [model, g] = ob_builder_block (model, 'Gain', identity(:, last(k)-widths(k)+1:last(k)), ...
                                    sprintf ('rows %d:%d', last(k)-widths(k)+1, last(k)), 0.35, y, u);
     if (isempty (chain))

@@ -115,6 +115,18 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
       state.last_rising = false; state.last_falling = false;
       state.trigger_seen = true;
     endif
+    if (isfield (model, 'simulink_trigger') && model.simulink_trigger)
+      % A departure after a positive-duration zero plateau is a second
+      % event. The two sides of an instantaneous crossing remain one hit.
+      if (current_sign == 0 && state.previous_sign != 0)
+        state.zero_arrival = time;
+      elseif (current_sign != 0 && isfield (state,'zero_arrival'))
+        if (time > state.zero_arrival)
+          state.last_rising = false; state.last_falling = false;
+        endif
+        state = rmfield (state,'zero_arrival');
+      endif
+    endif
     rising = (state.previous_sign < 0 && current_sign >= 0) || (state.previous_sign == 0 && current_sign > 0);
     falling = (state.previous_sign > 0 && current_sign <= 0) || (state.previous_sign == 0 && current_sign < 0);
     active = (any (strcmp (options.mode, {'rising','either'})) && rising && ! state.last_rising) ...

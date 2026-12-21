@@ -98,7 +98,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   %
   % Translated expressions are classified node by node (translated_record):
   % a literal is S, an input has its source's class, the exact operations
-  % keep their operands' class, and sin ... log10, atan2 and hypot on a
+  % keep their operands' class (sign selects literals), and sin ... log10, atan2 and hypot on a
   % node that is not D are refused (R9).  For ob_tr_pow the translated-power
   % rule applies: GCC expands pow (x, c) for a visible c in -1, 0, 1, 2 and
   % folds pow (1, y), which the library does not match, so an exponent that
@@ -108,6 +108,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % non-D operands must be exact for every pair of their values
   % (exact_power; otherwise R9): each pair is a fold row that the engine
   % checks against its C library before it runs (status 11, R13).
+  persistent delay_capacity
+  if (isempty (delay_capacity)), delay_capacity = @ob_c_delay_capacity; endif
   build = build_options (build);
   flat = compiled.flat;
   paths = compiled.paths;
@@ -118,7 +120,6 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   if (strcmp (options.solver, 'ode15s'))
     refuse ('solver ode15s is not supported (rk4 and ode45 only)');
   endif
-  % Only a fresh acyclic initialization supplies an execution graph.
   if (isempty (graph))
     [order, edges, stateful] = ob_execution_order (flat);
   else
@@ -127,12 +128,16 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     stateful = graph.stateful;
   endif
   types = {flat.blocks.type};
+  if (isfield (flat, 'simulink_ode4') && flat.simulink_ode4 ...
+      && (! isempty (flat.inputs) || any (ismember (types, {'Limited Integrator', 'Transport Delay', 'Step'}))))
+    refuse ('Simulink ode4 stage or history semantics require the per-model accelerator');
+  endif
   n = numel (types);
   known = {'Constant', 'Time', 'Step', 'Gain', 'Product', 'Sum', 'Saturation', 'Dead Zone', ...
            'Switch', 'Function', 'Integrator', 'Scope', 'Inport', 'Outport', 'Unit Delay', ...
            'Discrete Integrator', 'Rate Transition', 'Limited Integrator', 'External Input', ...
            'Transport Delay'};
-  outside = find (! ismember (types, known), 1);
+  outside = find (! lookup (sort (known), types, 'b'), 1);
   if (! isempty (outside))
     refuse ('block %s type %s is not supported yet', location (paths, outside), types{outside});
   endif
@@ -150,7 +155,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
   % Rate Transition blocks (ob_sample_times); conditional subsystems took
   % the typed exporter above.
   kinds = {'Unit Delay', 'Discrete Integrator', 'Rate Transition'};
-  outside = explicit(find (! ismember (types(explicit), kinds), 1));
+  outside = explicit(find (! lookup (sort (kinds), types(explicit), 'b'), 1));
   if (! isempty (outside))
     refuse ('block %s type %s with an explicit sample time is not supported yet', location (paths, outside), ...
             types{outside});
@@ -223,7 +228,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     endfor
     adaptive = strcmp (options.solver, 'ode45');
     capacity = build.scale * (1 + 3 * adaptive) ...
-               * ob_c_delay_capacity (delay_time, build.t, rates(explicit, 1), ...
+               * delay_capacity (delay_time, build.t, rates(explicit, 1), ...
                                       numel (find (strcmp (types, 'Step'))), inputs);
     bytes = sum (capacity .* (8 * widths + 9) + 8 * (floor (capacity / 2) + 1));
     if (bytes > 2^28)
@@ -547,6 +552,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
             stack(end) = node (D, [], false, 0);
           elseif (a.cls == S)
             stack(end) = node (S, exact_call (arg, a.k), true, a.origin);
+          elseif (arg == 18)
+            stack(end) = node (P, [], false, id);  % sign selects literals
           else
             stack(end) = node (a.cls, [], false, a.origin);
           endif
@@ -596,7 +603,7 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     % pow (x, c) for a visible constant c in -1, 0, 1, 2 and folds
     % pow (1, y), which the C library does not match bit for bit; a pair
     % of constants must be exact (a fold row the engine verifies).
-    if (b.cls != D && (! b.known || any (ismember (b.k, [-1 0 1 2]))))
+    if (b.cls != D && (! b.known || any (b.k == -1 | b.k == 0 | b.k == 1 | b.k == 2)))
       power_rule ('the exponent may be -1, 0, 1 or 2');
     endif
     if (a.cls != D && b.cls == D && (! a.known || any (a.k == 1)))
@@ -812,12 +819,9 @@ function [code, literal, depth] = vm_parse (text)
     code = zeros (2, 0); literal = zeros (1, 0);
     return;
   endif
-  level = 0;
-  for q = 1:columns (code)
-    if (any (code(1, q) == [1 2])), level += 1;
-    elseif (any (code(1, q) == [3 4 5 6 9 10 11 12 13])), level -= 1; endif
-    depth = max (depth, level);
-  endfor
+  % Literal and input push, unary ops preserve depth, binary ops pop one.
+  effect = [1 1 -1 -1 -1 -1 0 0 -1 -1 -1 -1 -1];
+  depth = max (cumsum (effect(code(1,:))));
 endfunction
 
 function [code, literal, p, ok] = vm_node (text, p, depth)

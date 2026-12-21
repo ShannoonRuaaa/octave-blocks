@@ -2,6 +2,9 @@ function model = ob_logical_operator (op = 'AND', inputs = 2)
 % OB_LOGICAL_OPERATOR  Build a Simulink-style Logical Operator subsystem.
 %   model = ob_logical_operator (op, inputs)
 %
+%   Use finite signals. NaN inputs can propagate in interpreted runs
+%   or stop compiled runs.
+%
 %   MODEL = OB_LOGICAL_OPERATOR([OP[, INPUTS]]) combines INPUTS signals,
 %   each nonzero element counting as true, and outputs 1 (true) or 0:
 %     'AND'  (Simulink's default)  all inputs true

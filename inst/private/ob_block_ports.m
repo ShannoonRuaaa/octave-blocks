@@ -16,7 +16,7 @@ function [inputs, outputs, minimum] = ob_block_ports (block)
       inputs = 1 + ! strcmp (params.reset, 'none');
     case "Function"
       inputs = Inf;
-      outputs = ob_function_output_count (block);
+      if (isfield (block, 'outputs')), outputs = ob_function_output_count (block); endif
     case "Subsystem"
       types = {block.value.blocks.type};
       inputs = sum (strcmp (types, "Inport"));

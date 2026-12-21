@@ -185,6 +185,15 @@ release.
 | `ob_signal_values` | stable | `inst/` |
 | `ob_simulink_setup` | stable | `inst/` |
 | `ob_simulink_atan2` | experimental | `inst/` |
+| `ob_simulink_fcn_builtin` | experimental | `inst/` |
+| `ob_simulink_fcn_default` | experimental | `inst/` |
+| `ob_simulink_log` | experimental | `inst/` |
+| `ob_simulink_log10` | experimental | `inst/` |
+| `ob_simulink_asin` | experimental | `inst/` |
+| `ob_simulink_acos` | experimental | `inst/` |
+| `ob_simulink_reciprocal` | experimental | `inst/` |
+| `ob_simulink_lower` | experimental | `inst/` |
+| `ob_simulink_upper` | experimental | `inst/` |
 | `ob_simulink_sqrt` | experimental | `inst/` |
 | `ob_simulink` | stable | `inst/` |
 | `ob_state_space` | stable | `inst/` |

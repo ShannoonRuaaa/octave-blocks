@@ -12,7 +12,7 @@
 % MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See COPYING.
 % Sources and adaptation details: doc/LICENSING.md.
 
-function [times, solution] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol, maxstep, monitor = [])
+function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol, maxstep, monitor = [], control = [])
   % ode45 (fcn, [t0 tf], x0, odeset ('RelTol', reltol, 'AbsTol', abstol,
   % 'MaxStep', maxstep, 'Refine', 1, 'OutputFcn', monitor)) of Octave 11.3,
   % without its per-call option handling.
@@ -49,6 +49,10 @@ function [times, solution] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol,
   persistent c = [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84];
   persistent c_prime = [5179/57600, 0, 7571/16695, 393/640, ...
                         -92097/339200, 187/2100, 1/40];
+  if (! isempty (control))
+    [times, solution, control] = simulink_policy (fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a, b, c);
+    return;
+  endif
   order = 5;
   have_monitor = ! isempty (monitor);
   x0 = x0(:);
@@ -163,6 +167,58 @@ function [times, solution] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol,
   endif
   times = output_t(1:iout).';
   solution = output_x(:, 1:iout).';
+endfunction
+
+function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, absolute, bound, state, a, b, c)
+  % Retarded equations use linear history at accepted steps. The initial
+  % step follows the scaled slope. Rejected steps must never enter history.
+  persistent e = [71/57600; 0; -71/16695; 71/1920; -17253/339200; 22/525; -1/40];
+  times = t; solution = x';
+  k = zeros (numel (x), 7);
+  k(:,1) = rhs (t, x);
+  if (! isfield (state, 'step'))
+    state.scale = max (abs (x), absolute / rel);
+    slope = max (abs (k(:,1)) ./ state.scale);
+    state.step = bound;
+    if (slope > 0), state.step = min (bound, 0.8 * rel^0.2 / slope); endif
+  endif
+  rejected = false;
+  while (t < finish)
+    h = min ([state.step, bound, finish-t]);
+    if (! (t + h > t) || numel (times) > 1e6)
+      error ('ob_run: adaptive command solver cannot advance at %.17g', t);
+    endif
+    for s = 2:6
+      k(:,s) = rhs (t + b(s)*h, x + h*(k(:,1:s-1)*a(s,1:s-1)'));
+    endfor
+    y = x + h*(k(:,1:6)*c');
+    k(:,7) = rhs (t+h, y);
+    scale = max (state.scale, abs (y));
+    err = max (abs (h*(k*e)) ./ scale) / rel;
+    if (! isfinite (err) || any (! isfinite (y)))
+      error ('ob_run: nonfinite adaptive command solver stage at %.17g', t);
+    endif
+    factor = 0.8 / max (err, realmin ())^0.2;
+    if (err > 1)
+      if (rejected), state.step = h / 2;
+      else state.step = h * max (0.1, factor); endif
+      rejected = true;
+      continue;
+    endif
+    if (isfield (state, 'gate') && (state.gate (t) || state.gate (t+h)))
+      % A level reset acts at the first accepted point on entry and
+      % release. A reset invalidates the cached endpoint derivative.
+      y = state.initial;
+      k(:,7) = rhs (t+h, y);
+      scale = max (state.scale, abs (y));
+    endif
+    t += h; x = y; k(:,1) = k(:,7);
+    times(end+1,1) = t; solution(end+1,:) = x';
+    state.scale = scale;
+    if (rejected), state.step = h;
+    else state.step = h * min (5, factor); endif
+    rejected = false;
+  endwhile
 endfunction
 
 function retval = abs_rel_norm (x, x_old, AbsTol, RelTol, y)

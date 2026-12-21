@@ -7,7 +7,7 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   transfers a signal produced at IN_RATE to OUT_RATE with Simulink's
 %   single-tasking Rate Transition semantics.  IN_RATE is the sample time
 %   of the block that drives the input: 0 for a continuous signal, Ts or
-%   [Ts offset] for a discrete one.  OUT_RATE is Ts or [Ts offset] with
+%   [Ts offset] for a discrete one.  OUT_RATE is 0, Ts or [Ts offset] with
 %   Ts > 0 (Simulink's OutPortSampleTime).  IC is InitialCondition
 %   (default 0).  DET ('Ensure deterministic data transfer') and INTEGRITY
 %   ('Ensure data integrity during data transfer') are logical scalars,
@@ -31,8 +31,9 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   first sample (an IN_RATE offset larger than the OUT_RATE offset) and
 %   the start value of the two delaying slow-to-fast modes; without
 %   INTEGRITY such hits output 0.  Before the first OUT_RATE hit (OUT_RATE
-%   offset > 0) the output is 0, as Simulink logs it.  OUT_RATE = 0
-%   (discrete to continuous) and -1 (inherited) are rejected. Supply both
+%   offset > 0) the output is 0, as Simulink logs it. OUT_RATE = 0
+%   in R2026b mode supports deterministic discrete-to-continuous transfer with a one-hit
+%   delay. Inherited rates (-1) are rejected. Supply both
 %   rates to this builder. The command API can infer the input rate.
 %
 %   Continuous input with INTEGRITY off (an unprotected transfer) also sets
@@ -75,7 +76,7 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %
 %   Inputs (input_rate and output_rate are required):
 %     input_rate         IN_RATE: 0 (continuous), Ts or [Ts offset]
-%     output_rate        OUT_RATE: Ts or [Ts offset] with Ts > 0
+%     output_rate        OUT_RATE: 0, Ts or [Ts offset] with Ts > 0
 %     initial_condition  IC, a finite real array (default 0)
 %     deterministic      DET, a logical scalar (default true)
 %     integrity          INTEGRITY, a logical scalar (default true)
@@ -114,8 +115,8 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
     error ('ob_rate_transition:Usage', ...
            'ob_rate_transition: supply input_rate, output_rate[, initial_condition, deterministic, integrity, signal_size]');
   endif
-  in_rate = sample_rate (input_rate, 'input_rate', true);
-  out_rate = sample_rate (output_rate, 'output_rate', false);
+  in_rate = sample_rate (input_rate, 'input_rate');
+  out_rate = sample_rate (output_rate, 'output_rate');
   validateattributes (initial_condition, {'numeric'}, {'nonempty', '2d', 'real', 'finite', 'nonsparse'}, ...
                       'ob_rate_transition', 'initial_condition');
   det = flag (deterministic, 'deterministic');
@@ -124,13 +125,20 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
   zero = zeros (size (ic));
 
   det = det && integrity;
+  if (out_rate(1) == 0 && ! ob_r2026b ())
+    error ('ob_rate_transition:InvalidRate', 'ob_rate_transition: discrete to continuous transfer is not supported in native mode');
+  endif
+  if (out_rate(1) == 0 && (! det || in_rate(1) == 0))
+    error ('ob_rate_transition:InvalidRate', ...
+           'ob_rate_transition: continuous output needs a discrete input and deterministic protected transfer');
+  endif
   if (det)
     if (any ([in_rate(2) out_rate(2)] != 0))
       error ('ob_rate_transition:Deterministic', ...
              ['ob_rate_transition: deterministic transfer needs zero sample-time offsets on both rates; ' ...
               'use deterministic = false']);
     endif
-    if (in_rate(1) > 0 && ! integer_multiple (in_rate(1), out_rate(1)))
+    if (in_rate(1) > 0 && out_rate(1) > 0 && ! integer_multiple (in_rate(1), out_rate(1)))
       error ('ob_rate_transition:Deterministic', ...
              ['ob_rate_transition: deterministic transfer needs periods that are integer multiples ' ...
               '(%g and %g); use deterministic = false'], in_rate(1), out_rate(1));
@@ -176,7 +184,7 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
   if (! integrity && in_rate(1) == 0), model.unprotected_transfer = true; endif
 endfunction
 
-function rate = sample_rate (value, name, allow_continuous)
+function rate = sample_rate (value, name)
   validateattributes (value, {'numeric'}, {'nonempty', 'vector', 'real', 'finite'}, 'ob_rate_transition', name);
   if (numel (value) > 2)
     error ('ob_rate_transition:InvalidRate', 'ob_rate_transition: %s must be Ts or [Ts offset]', name);
@@ -185,10 +193,6 @@ function rate = sample_rate (value, name, allow_continuous)
   if (rate(1) == -1)
     error ('ob_rate_transition:InvalidRate', ...
            'ob_rate_transition: inherited %s (-1) is not supported; give the sample time explicitly', name);
-  endif
-  if (rate(1) == 0 && ! allow_continuous)
-    error ('ob_rate_transition:InvalidRate', ...
-           'ob_rate_transition: %s must be positive (discrete to continuous transfer is not supported)', name);
   endif
   if (rate(1) < 0 || (rate(1) == 0 && rate(2) != 0) || (rate(1) > 0 && (rate(2) < 0 || rate(2) >= rate(1))))
     error ('ob_rate_transition:InvalidRate', ...

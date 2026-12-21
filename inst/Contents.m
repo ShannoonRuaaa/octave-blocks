@@ -17,6 +17,15 @@
 ##   ob_simulink                 - Dispatch Simulink-style modeling commands
 ##   ob_simulink_setup           - Opt in to Simulink-named command wrappers
 ##   ob_simulink_atan2           - Simulink angle at the signed-zero origin
+##   ob_simulink_fcn_builtin     - Default built-in/Fcn expression
+##   ob_simulink_fcn_default     - Default Simulink Fcn expression
+##   ob_simulink_log             - Simulink natural logarithm
+##   ob_simulink_log10           - Simulink base-10 logarithm
+##   ob_simulink_asin            - Simulink inverse sine
+##   ob_simulink_acos            - Simulink inverse cosine
+##   ob_simulink_reciprocal      - Simulink reciprocal
+##   ob_simulink_lower           - Lower Saturation limit with scalar expansion
+##   ob_simulink_upper           - Upper Saturation limit with scalar expansion
 ##   ob_simulink_sqrt            - Simulink square root with positive zero
 ## Simulink-style commands (opt in with ob_simulink_setup)
 ##   new_system                  - Create a model

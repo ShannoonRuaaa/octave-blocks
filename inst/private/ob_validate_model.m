@@ -1,4 +1,4 @@
-function ob_validate_model (model, complete = false, depth = 0)
+function [edges, rates, inputs] = ob_validate_model (model, complete = false, depth = 0)
   if (depth > 32), error ("ob_validate_model: subsystem nesting exceeds 32 levels"); endif
   if (! isstruct (model) || ! isscalar (model) ...
       || ! isfield (model, "blocks") || ! isfield (model, "edges") ...
@@ -13,10 +13,18 @@ function ob_validate_model (model, complete = false, depth = 0)
   if (any (edges(:, [1 3])(:) > n))
     error ("ob_validate_model: connections must use valid block indices");
   endif
-  if (rows (unique (model.edges, "rows")) != rows (model.edges))
+  % A duplicate canonical wire necessarily repeats a destination port.
+  % Legacy two-column wires receive distinct port numbers during conversion.
+  conflict = false;
+  if (rows (edges) > 1 && columns (model.edges) == 4)
+    dest = sortrows (edges(:, [3 4]));
+    conflict = any (all (dest(2:end,:) == dest(1:end-1,:), 2));
+  endif
+  if ((conflict || columns (model.edges) == 2) ...
+      && rows (unique (model.edges, "rows")) != rows (model.edges))
     error ("ob_validate_model: duplicate connections are not allowed");
   endif
-  if (rows (unique (edges(:, [3 4]), "rows")) != rows (edges))
+  if (conflict)
     error ("ob_validate_model: each input port can have only one connection");
   endif
   input_counts = output_counts = minimums = zeros (1, n);
@@ -44,7 +52,6 @@ function ob_validate_model (model, complete = false, depth = 0)
         error ("ob_validate_model: subsystem %d (%s): %s", id, block.name, err.message);
       end_try_catch
     endif
-    if (strcmp (block.type, 'Function')), ob_function_output_count (block); endif
     if (any (strcmp (block.type, {'Transport Delay', 'Limited Integrator'})))
       try
         ob_block_parameters (block);
@@ -55,6 +62,8 @@ function ob_validate_model (model, complete = false, depth = 0)
     try
       [input_counts(id), output_counts(id), minimums(id)] = ob_block_ports (block);
     catch err
+      % The port query already validates the Function output count.
+      if (strcmp (block.type, 'Function')), rethrow (err); endif
       error ("ob_validate_model: %s has unknown type '%s'", ob_block_label (model.blocks, id), block.type);
     end_try_catch
     if (strcmp (block.type, "Function") && ! isvarname (block.name))
@@ -125,7 +134,7 @@ function ob_validate_model (model, complete = false, depth = 0)
              minimums(id), input_counts(id), missing);
     endif
   endif
-  ob_sample_times (model);
+  rates = ob_sample_times (model);
   if (isfield (model, 'port_shapes'))
     shapes = model.port_shapes;
     if (! iscell (shapes) || ! isvector (shapes) || numel (shapes) > sum (strcmp ({model.blocks.type}, 'Inport')))
@@ -140,7 +149,7 @@ function ob_validate_model (model, complete = false, depth = 0)
   endif
   ob_execution_options (model);
   if (depth == 0)
-    ob_model_inputs (model, complete);
+    inputs = ob_model_inputs (model, complete);
   elseif (isfield (model, 'inputs') && ! isempty (model.inputs))
     error ('ob_validate_model: input datasets belong to the root model, not a subsystem');
   endif

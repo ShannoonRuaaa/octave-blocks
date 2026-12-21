@@ -1,4 +1,4 @@
-function y = ob_delay_output (params, history, time, left_limit = false)
+function y = ob_delay_output (params, history, time, left_limit = false, ode4 = false)
   % Transport Delay output at TIME from its input history (see
   % ob_transport_delay, which documents the history and also answers its
   % 'output' operation through this function).  Solver stages query outputs
@@ -22,7 +22,11 @@ function y = ob_delay_output (params, history, time, left_limit = false)
   % The initial output holds before start + T.  At start + T the output is
   % right-continuous, y = u(start), but its left limit is still the initial
   % output: RK4 and adaptive end stages evaluate that limit.
-  if (isempty (t) || (time < boundary && ! at_start) || (left_limit && at_start))
+  % Simulink ode4 tests the represented instant without ULP snapping:
+  % 3 * 0.1 already lies beyond a delay of 0.3.
+  initial_sample = (time < boundary && ! at_start) || (left_limit && at_start);
+  if (ode4), initial_sample = time <= boundary; endif
+  if (isempty (t) || initial_sample)
     % initial_output (params, history), inlined.
     y = params.initial;
     if (isscalar (y) && ! isempty (history.shape) && prod (history.shape) != 1)
@@ -33,6 +37,21 @@ function y = ob_delay_output (params, history, time, left_limit = false)
   n = numel (t);
   tau = max (time - delay, start);
   if (at_start), tau = start; endif
+  if (ode4)
+    % Simulink fixed-step Transport Delay uses the committed history.
+    % Exclude provisional records for the instant being evaluated.
+    past = n;
+    while (past > 1 && t(past) >= time), past -= 1; endwhile
+    if (tau > t(past))
+      row = history.u(past, :);
+      if (past > 1 && t(past-1) < t(past))
+        fraction = (tau - t(past)) / (t(past) - t(past-1));
+        row += fraction * (row - history.u(past-1, :));
+      endif
+      y = reshape (row, history.shape);
+      return;
+    endif
+  endif
   k = lookup (t, tau);  % last index with t(k) <= tau, 0 before t(1)
   % A query at a sample's shifted time t(j) + T reads exactly t(j), so the
   % left and right limits of a delayed jump are exact at its boundary.
@@ -76,6 +95,11 @@ function y = ob_delay_output (params, history, time, left_limit = false)
   % same continuous piece.  It is C1 between samples, so adaptive solvers see
   % no artificial kinks, and third-order accurate on smooth inputs.
   h = b - a; w = (tau - a) / h;
+  if (ode4)
+    u = history.u(k, :);
+    y = reshape (u + w * (history.u(k+1, :) - u), history.shape);
+    return;
+  endif
   if (k > 1 && k + 2 <= n && t(k-1) < a && t(k+2) > b)
     % Interior interval, the usual case: both slope () calls take their
     % two-sided branch, which shares the middle difference quotient.  The

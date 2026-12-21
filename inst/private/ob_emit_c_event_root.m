@@ -204,6 +204,16 @@ function lines = ob_emit_c_event_root (root)
         '    }', ...
         '    ob_model origin=*m,candidate;ob_event_snapshot sampled;', ...
         '    double lower=begin,upper=finish;');
+    if (root.count_steps && ! isempty (guards))
+      % Charge an active guard-only interval once in the shared origin.
+      active = '0';
+      if (! isempty (entries))
+        active = strjoin (unique ({entries.guard}), ' || ');
+      endif
+      add (sprintf ('    if (!(%s)) {', active), ...
+           '      for (size_t i=0;i<OB_EVENT_COUNT;++i) if (at.active[i]) { origin.integration_steps+=1.0; break; }', ...
+           '    }');
+    endif
     if (adaptive)
       add('    ob_ode_search search={&origin,mode,begin,finish,begin,0,&at,0};', ...
           '    status=ob_event_bracket(&search,&candidate,&sampled,&lower,&upper);if(status!=OB_OK)return status;');

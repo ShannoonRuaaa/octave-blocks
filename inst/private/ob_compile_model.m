@@ -2,11 +2,48 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   % Inline virtual subsystem boundaries before dependency sorting/integration.
   % Clock inheritance needs the same port mapping before workspace input
   % tables exist. That graph is for analysis only and cannot be executed.
-  ob_validate_model (model, ! topology_only);
-  [flat, signal_map, block_paths] = compile_level (model, []);
+  [edges, rates, inputs] = ob_validate_model (model, ! topology_only);
+  % Plain single-output graphs already use flat block numbers and ports.
+  % Reuse validated edges and strip editor metadata just as compile_level
+  % does. Root Inports, nested graphs and output proxies require remapping.
+  blocks = model.blocks;
+  kinds = {blocks.type};
+  if (! isempty (blocks) && ! any (strcmp (kinds, 'Subsystem') | strcmp (kinds, 'Inport')) ...
+      && ! isfield (blocks, 'outputs') && ! any (cellfun ('isclass', {blocks.value}, 'cell')))
+    flat.blocks = struct ('type', {blocks(:).type}, 'value', {blocks(:).value}, ...
+                          'name', {blocks(:).name}, 'x', {blocks(:).x}, 'y', {blocks(:).y});
+    flat.edges = full (double (edges));
+    flat.sample_times = rates;
+    flat.major_holds = [];
+    block_paths = num2cell (1:numel (blocks));
+    signal_map = struct ('path', block_paths, 'outputs', block_paths);
+  else
+    [flat, signal_map, block_paths] = compile_level (model, []);
+  endif
   if (topology_only), return; endif
-  flat.inputs = ob_model_inputs (model, true);
+  flat.inputs = inputs;
   if (isfield (model, 'step_endpoint')), flat.step_endpoint = model.step_endpoint; endif
+  % Only user-facing control blocks have these rules. Switches used as
+  % implementation details (e.g. Multiport Switch) still reject NaN indices.
+  if (isfield (model, 'simulink_controls') && model.simulink_controls)
+    flat.simulink_controls = false (1, numel (block_paths));
+    for id = 1:numel (block_paths)
+      path = block_paths{id};
+      if (any (path == 0)), continue; endif
+      source = model;
+      for level = path(1:end-1), source = source.blocks(level).value; endfor
+      b = source.blocks(path(end));
+      flat.simulink_controls(id) = isfield (b, 'simulink') && isstruct (b.simulink) ...
+          && isfield (b.simulink, 'BlockType') ...
+          && any (strcmp (b.simulink.BlockType, {'Saturate','Switch','DeadZone'}));
+    endfor
+  endif
+  if (isfield (model, 'simulink_ode4')), flat.simulink_ode4 = model.simulink_ode4; endif
+  if (isfield (model, 'simulink_major_delay')), flat.simulink_major_delay = model.simulink_major_delay; endif
+  if (isfield (model, 'simulink_delay45')), flat.simulink_delay45 = model.simulink_delay45; endif
+  if (isfield (model, 'simulink_level45')), flat.simulink_level45 = model.simulink_level45; endif
+  if (isfield (model, 'simulink_ode3')), flat.simulink_ode3 = model.simulink_ode3; endif
+  if (isfield (model, 'ode4_period')), flat.ode4_period = model.ode4_period; endif
   % A constant feeding an enabled body does not give a clocked expression
   % an extra hit when the body activates between two clock ticks.
   types = {flat.blocks.type};
@@ -19,10 +56,10 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   endif
   % Propagate only through inherited, stateless operations. A clock,
   % Function or feedback loop must never become constant by assumption.
-  inherited = ismember (types, {'Inport','Outport','Gain','Sum','Product', ...
-                                'Switch','Saturation','Dead Zone'}) ...
-              & (flat.sample_times(:, 1)' == 0);
   if (any (strcmp (types, 'Conditional Subsystem')))
+    inherited = ismember (types, {'Inport','Outport','Gain','Sum','Product', ...
+                                  'Switch','Saturation','Dead Zone'}) ...
+                & (flat.sample_times(:, 1)' == 0);
     pending = find (inherited);
     while (! isempty (pending))
       before = nnz (fixed);

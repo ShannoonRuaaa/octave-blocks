@@ -89,6 +89,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
+  if (isfield (flat, 'simulink_delay45') || isfield (flat, 'simulink_level45'))
+    error ('ob_codegen:Unsupported', 'ob_codegen: adaptive Simulink stage history needs the interpreter');
+  endif
   try
     [order, edges, stateful] = ob_execution_order (flat);
   catch err
@@ -115,6 +118,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     error ('ob_codegen:InvalidOption', 'ob_codegen: %s C export needs double reltol, abstol and maxstep', options.solver);
   endif
   external = build_externals (build.external_shapes, flat, types);
+  ode4 = isfield (flat, 'simulink_ode4') && flat.simulink_ode4;
   stateful |= strcmp (types, 'Rate Transition');
   % A Transport Delay keeps an input history instead of a numeric state;
   % it is stateful only for execution ordering.
@@ -143,6 +147,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   inherited = find ((strcmp (types, 'Unit Delay') | strcmp (types, 'Discrete Integrator')) & rates(:, 1)' == 0);
   continuous = find (strcmp (types, "Integrator") | strcmp (types, 'Limited Integrator'));
   steps = find (strcmp (types, "Step"));
+  if (ode4), steps = []; endif
   inputs = {};
   if (isfield (flat, 'inputs')), inputs = flat.inputs; endif
   input_sizes = cellfun (@(signal) prod(signal.shape), inputs);
@@ -261,7 +266,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '        out[r + c*ar] = value;', '      }', '    }', '  }', '}');
   endif
   % Delay intervals split at input knots even without continuous states.
-  lines = [lines ob_c_input_lines(inputs, ! isempty(continuous) || ! isempty(delays))];
+  lines = [lines ob_c_input_lines(inputs, ! isempty(continuous) || ! isempty(delays), ode4)];
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('support', delay)]; endif
   add ('static int ob_eval(const ob_model *model, double time, const double *state, double *v, int side, const unsigned char *hit, double *sampled_state) {', ...
        '  const int left = side > 0;', ...
@@ -487,7 +492,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);', ...
          '  return OB_OK;', '}');
   elseif (! isempty (continuous))
-    lines = [lines limited_integrate_lines(continuous, limited, parameters, sources_by_block, offsets, state_offsets, sizes, types)];
+    period = [];
+    if (ode4 && ! isempty (limited) && isfield (flat, 'ode4_period')), period = flat.ode4_period; endif
+    lines = [lines limited_integrate_lines(continuous, limited, parameters, sources_by_block, offsets, state_offsets, sizes, types, ode4, period)];
   endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('interval', delay)]; endif
   step_head = {'int ob_model_step(ob_model *model, double next_time) {', ...
@@ -793,6 +800,7 @@ function d = delay_info (delays, parameters, shapes, sources, offsets, flat, ...
               'capacity', zeros (1, count), 'initial', {cell(1, count)}, ...
               'steps', zeros (1, 0), 'inputs', {inputs}, ...
               'continuous', continuous, 'count_steps', count_steps);
+  d.ode4 = (isfield (flat, 'simulink_ode4') && flat.simulink_ode4) || isfield (flat, 'simulink_major_delay');
   for k = 1:count
     id = delays(k); params = parameters{id}; source = sources{id}(1);
     d.delay(k) = params.delay;
@@ -881,7 +889,7 @@ function lines = delay_record_lines (delays)
            '    if (delay_status != OB_OK) return delay_status;', '  }'};
 endfunction
 
-function lines = limited_integrate_lines (continuous, limited, parameters, sources, offsets, state_offsets, sizes, types)
+function lines = limited_integrate_lines (continuous, limited, parameters, sources, offsets, state_offsets, sizes, types, ode4, period)
   % RK4 with Limited Integrator saturation decided from the step's initial
   % state (ob_runtime_integrate saturation_at): a saturated component stops
   % integrating outward, a nonzero level reset holds the whole state, and
@@ -896,9 +904,14 @@ function lines = limited_integrate_lines (continuous, limited, parameters, sourc
       continue;
     endif
     o = state_offsets(id);
+    if (ode4)
+      gate = sprintf ('    dy[%d + i] = (v[%d + i] >= hi%d[i] && rate > 0.0) || (v[%d + i] <= lo%d[i] && rate < 0.0) ? 0.0 : rate;', o, offsets(id), id, offsets(id), id);
+    else
+      gate = sprintf('    dy[%d + i] = ((saturated[%d + i] & 1u) && rate > 0.0) || ((saturated[%d + i] & 2u) && rate < 0.0) ? 0.0 : rate;', o, o, o);
+    endif
     lines = [lines {sprintf('  for (size_t i = 0; i < %d; ++i) {', sizes(id)), ...
                     sprintf('    const double rate = v[%d + i];', offsets(source(1))), ...
-                    sprintf('    dy[%d + i] = ((saturated[%d + i] & 1u) && rate > 0.0) || ((saturated[%d + i] & 2u) && rate < 0.0) ? 0.0 : rate;', o, o, o), ...
+                    gate, ...
                     '  }'}];
     if (any (strcmp (parameters{id}.reset, {'level', 'level hold'})))
       lines = [lines {sprintf('  if (v[%d] != 0.0)', offsets(source(2))), ...
@@ -918,7 +931,11 @@ function lines = limited_integrate_lines (continuous, limited, parameters, sourc
     lines = [lines {sprintf('  for (size_t i = 0; i < %d; ++i)', sizes(id)), ...
                     sprintf('    saturated[%d + i] = (unsigned char)((state[%d + i] >= hi%d[i] ? 1u : 0u) | (state[%d + i] <= lo%d[i] ? 2u : 0u));', o, o, id, o, id)}];
   endfor
-  lines = [lines {'  const double h = end - start;', '  int status = OB_OK;', ...
+  h = '  const double h = end - start;';
+  if (! isempty (period))
+    h = sprintf ('  const double period = %.17g, h = fabs((end-start)-period) <= 8.0*DBL_EPSILON*fmax(fabs(start),fabs(end)) ? period : end-start;', period);
+  endif
+  lines = [lines {h, '  int status = OB_OK;', ...
     '  if (initial) ob_derivatives(initial, saturated, k1);', ...
     '  else { status = ob_rhs(model, start, state, k1, 0, saturated); if (status != OB_OK) return status; }', ...
     '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k1[i];', ...

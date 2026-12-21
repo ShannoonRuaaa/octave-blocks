@@ -57,7 +57,8 @@ function [result, info] = ob_run (model, t, options = struct ())
   %     solver_options       Normalized options struct (the six fields
   %                          above, and translate_functions when true).
   %     integration_steps    Integration intervals taken, summed across
-  %                          solver restarts.
+  %                          solver restarts. Includes accepted guard searches
+  %                          without ODE states, excluding localization trials.
   %     flat_values          Cell array of every compiled block's first
   %                          output, one row per output time.
   %     signal_map           Struct array mapping hierarchy paths to

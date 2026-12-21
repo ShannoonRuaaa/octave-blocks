@@ -7,7 +7,18 @@ function sys = ob_linearize_jacobian (ctx, x, u, del, method = 'central')
   %   METHOD 'v5': Simulink linmod(...,'v5')'s rule, a forward difference
   %     (f(+h) - f(0)) / h with h = DEL*(1 + 1e-3*|value_j|).  Error O(h);
   %     at a kink it gives the right-hand slope, as linmod 'v5' does.
-  [dx0, y0] = ob_linearize_eval (ctx, x, u);
+  [dx0, y0, unused, current] = ob_linearize_eval (ctx, x, u);
+  if (strcmp (method, 'linmod') && any (strcmp (ctx.rt.types, 'Saturation')))
+    % Only perturbations see unity gain. Preserve the clamped nominal
+    % signal entering every downstream nonlinear operation.
+    for id = find (strcmp (ctx.rt.types, 'Saturation'))
+      source = ctx.rt.edges(ctx.rt.edges(:,2) == id, 1);
+      ctx.linear_saturation{id} = {current{source}, current{id}};
+    endfor
+    if (isfield (ctx.rt.model, 'runtime_info'))
+      ctx.rt.model = rmfield (ctx.rt.model, 'runtime_info');
+    endif
+  endif
   forward = strcmp (method, 'v5');
   n = numel (x); m = numel (u); p = numel (y0);
   A = zeros (n, n); C = zeros (p, n);

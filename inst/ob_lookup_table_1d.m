@@ -4,7 +4,7 @@ function model = ob_lookup_table_1d (breakpoints, table_data, extrapolate = 'cli
 %   model = ob_lookup_table_1d (breakpoints, table_data, extrapolate)
 %
 %   The returned subsystem realizes a piecewise-linear 1-D lookup table
-%   using Constant, Gain, Sum and Switch blocks. Each segment starts
+%   using Constant, Gain, Sum, Saturation and Switch blocks. Each segment starts
 %   from its own table value, so errors from earlier segments cannot
 %   accumulate at later breakpoints.
 %
@@ -91,9 +91,17 @@ function model = ob_lookup_table_1d (breakpoints, table_data, extrapolate = 'cli
     base = add_block ('Constant', td(k), sprintf ('y%d', k), 0.42, y);
     delta = zero;
     if (k <= n_seg || ! clip)
+      % Each branch is evaluated even when its Switch selects another.
+      % Bound the operand before subtracting to prevent remote segments
+      % overflowing on a finite input in the clipped range.
+      lo = bp(k); hi = bp(min(k+1,end));
+      if (! clip && k == 1), lo = -realmax (); endif
+      if (k > n_seg), hi = realmax (); endif
+      bounded = add_block ('Saturation', [lo hi], 'Segment domain', 0.12, y);
+      wire (id_u, bounded);
       offset = add_block ('Constant', -bp(k), sprintf ('-x%d', k), 0.13, y);
       shift = add_block ('Sum', [], 'Offset', 0.23, y);
-      wire (id_u, shift); wire (offset, shift, 2);
+      wire (bounded, shift); wire (offset, shift, 2);
       delta = add_block ('Gain', slopes(min(k,n_seg)), 'Slope', 0.33, y);
       wire (shift, delta);
     endif
