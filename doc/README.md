@@ -21,7 +21,7 @@
 
 ## Planned features
 
-The links below point to development versions. See [NEWS](../NEWS) for changes in the 1.0.1 maintenance update.
+The links below point to development versions. See [NEWS](../NEWS) for fixes shipped in 1.0.1.
 
 | Version | Features and documentation |
 | --- | --- |
