@@ -101,6 +101,18 @@ new_system ('loop');
 In a source checkout, `ob_setup ('simulink')` does the same. The wrappers
 deliberately take precedence over same-named functions on the path.
 
+## Planned features
+
+The [1.0.1 maintenance update](NEWS) is in preparation. The latest published download is [1.0.0](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0).
+
+| Version | Status | Planned features |
+| --- | --- | --- |
+| 1.1.0 | [Validated on Windows and Linux](https://github.com/ShannoonRuaaa/octave-blocks/blob/development/1.1.0/tests/validation/v1.1.0/README.md) | Group Multiport Switch indices, report when the switch uses its default port, and infer Rate Transition input rates in the command API. |
+| 1.2.0 | In development | Log selected signals, export Scope data to CSV, and accelerate supported models with generated Octave code or a reusable compiled engine. |
+| 1.3.0 | TBD | TBD |
+
+See the [development documentation](doc/README.md#planned-features) for examples and supported models.
+
 ## What you can build
 
 | Capability | Available in 1.0.0 |
