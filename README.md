@@ -1,8 +1,10 @@
 # Octave Blocks
 
+**Use trusted models only.** Opening, saving or simulating a model can evaluate workspace expressions and call functions named in the file. Treat shared MAT files like scripts.
+
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
-[![Release: 1.0.0](https://img.shields.io/badge/release-1.0.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+[![Release: 1.0.1](https://img.shields.io/badge/release-1.0.1-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.1)
 [![GNU Octave](https://img.shields.io/badge/GNU%20Octave-11.3.0-0790c0)](https://octave.org/)
 [![License: GPL--3.0--or--later](https://img.shields.io/badge/license-GPL--3.0--or--later-2b8a65)](LICENSE)
 
@@ -12,10 +14,13 @@ functions and inspect scalar, vector or matrix signals in a Scope.
 Models use Octave Blocks' own `.mat` format. Simulink `.slx` and `.mdl`
 files cannot be opened.
 
-**Download Octave Blocks 1.0.0**
-· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.zip)
-· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.tar.gz)
-· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0)
+**Download Octave Blocks 1.0.1**
+
+This maintenance release fixes solver timing at input changes, preserves editor settings and wiring, and improves compiled simulation reliability.
+
+· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.zip)
+· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.tar.gz)
+· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.1)
 
 With GNU Octave 11.1 or newer and Qt installed, extract the ZIP, open
 Octave in the folder containing `ob_setup.m` and run the following.
@@ -67,12 +72,12 @@ See the [user guide](doc/USER_GUIDE.md) for input data and subsystem editing.
 
 ## Install as an Octave package
 
-Download the [1.0.0 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.0/octave-blocks-1.0.0.tar.gz)
+Download the [1.0.1 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.tar.gz)
 and run these commands in Octave from the download folder. Install once
 and repeat the load command in each new session.
 
 ```octave
-pkg install octave-blocks-1.0.0.tar.gz
+pkg install octave-blocks-1.0.1.tar.gz
 pkg load octave-blocks;
 octave_blocks();
 ```
@@ -98,6 +103,18 @@ new_system ('loop');
 
 In a source checkout, `ob_setup ('simulink')` does the same. The wrappers
 deliberately take precedence over same-named functions on the path.
+
+## Planned features
+
+This branch includes the [1.0.1 fixes](NEWS) and the 1.1.0 features below. The stable download above stays on 1.0.1.
+
+| Version | Status | Planned features |
+| --- | --- | --- |
+| 1.1.0 | In development | Group Multiport Switch indices, report when the switch uses its default port, and infer Rate Transition input rates in the command API. |
+| 1.2.0 | In development | Log selected signals, export Scope data to CSV, and accelerate supported models with generated Octave code or a reusable compiled engine. |
+| 1.3.0 | TBD | TBD |
+
+See the [development documentation](doc/README.md#planned-features) for examples and supported models.
 
 ## What you can build
 

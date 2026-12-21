@@ -344,7 +344,10 @@ function count = bode_cases (ref)
   base = ob_bode (A, B, C, D);
   w = [1e-3 0.1 1 10];
   r = ob_bode (Q * A * Q', Q * B, C * Q', D, w);
-  assert_close (squeeze (r.phase)', -270 + 2 * atand (w) - atand (w / 10), 1e-4);
+  actual = squeeze (r.phase)';
+  expected = -270 + 2 * atand (w) - atand (w / 10);
+  assert_close (actual(1), expected(1), 1e-4);
+  assert_close (actual(2:end), expected(2:end), 1e-6);
   assert (numel (r.margins.GainMargin) == 1 && numel (base.margins.GainMargin) == 1);
   assert_close ([r.Gm r.Wcg r.Pm r.Wcp], [base.Gm base.Wcg base.Pm base.Wcp], 1e-7);
   % Linearized pendulum: H = 1/(s^2+0.2s+1) from ob_linearize's struct.
@@ -454,6 +457,7 @@ function count = export_cases (scratch)
   m.edges = [m.edges; 1 1 10 1; 10 1 11 1];
   [result, ~] = export_and_compare (m, grid, scratch, 'linearize');
   nonlinear = ob_scope_data (result, 9); linear = ob_scope_data (result, 11);
+  assert (all (isfinite ([nonlinear(:); linear(:)])), 'Nonfinite trace comparison');
   assert (max (abs (nonlinear - linear)) < 1e-3 * max (abs (nonlinear)));
   % ob_findop: starting at the operating point the model stays there.
   op = ob_findop (pendulum (), [0; 0.5], 0.5, [], [], 1, []);
@@ -499,6 +503,9 @@ function [result, csv] = export_and_compare (model, grid, scratch, name)
   assert (! isempty (strfind (text, 'int main(void)')));
   csv = [];
   gcc = compiler ();
+  if (isempty (gcc) && strcmp (getenv ('OB_REQUIRE_COMPILER'), '1'))
+    error ('Release checks require gcc for C export comparisons');
+  endif
   if (isempty (gcc))
     printf ('  %s: gcc not found; C export written but not compiled\n', name);
     return;
@@ -519,6 +526,7 @@ function [result, csv] = export_and_compare (model, grid, scratch, name)
     expected = [expected traces];
   endfor
   assert (isequal (size (csv), size (expected)), 'C output shape differs for %s', name);
+  assert (all (isfinite ([csv(:); expected(:)])), 'Nonfinite trace comparison');
   err = max (abs (csv(:) - expected(:)) ./ max (1, abs (expected(:))));
   assert (err < 1e-11, 'C/Octave mismatch for %s: %g', name, err);
   printf ('  %s: strict C99 export compiled, worst scaled error %.3g; accelerated run matches\n', name, err);
@@ -685,6 +693,7 @@ endfunction
 function assert_close (actual, expected, tol)
   assert (isequal (size (actual), size (expected)), 'size %s vs %s', ...
           mat2str (size (actual)), mat2str (size (expected)));
+  assert (all (isfinite ([actual(:); expected(:)])), 'Nonfinite trace comparison');
   err = max (abs (actual(:) - expected(:)));
   if (isempty (err)), return; endif
   assert (err <= tol, 'error %.3g exceeds %.3g: %s vs %s', err, tol, ...

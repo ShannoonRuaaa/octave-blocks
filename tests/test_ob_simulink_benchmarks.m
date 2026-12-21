@@ -91,6 +91,7 @@ function [table, failures] = run_cases (ref, time_octave, accelerated)
       failures{end+1} = sprintf ('%s: Simulink output %s, Octave %s', b.name, mat2str (size (sl)), mat2str (size (ob)));
       continue;
     endif
+    assert (all (isfinite ([sl(:); ob(:)])), 'Nonfinite benchmark trace');
     value = max (abs (sl(:) - ob(:)));
     entry = find (strcmp (b.name, {pending.id}));
     if (! isempty (entry))
@@ -154,7 +155,9 @@ function [seconds, status, failures] = accelerated_case (b, result, sl, scopes, 
     % histories beyond the compiled capacity.
     switch (err.identifier)
       case 'octave_blocks:accelerate_unsupported', status = 'interpreted';
-      case 'octave_blocks:accelerate_unavailable', status = 'no compiler';
+      case 'octave_blocks:accelerate_unavailable'
+        if (strcmp (getenv ('OB_REQUIRE_COMPILER'), '1')), rethrow (err); endif
+        status = 'no compiler';
       case 'octave_blocks:accelerate_capacity', status = 'capacity';
       otherwise, rethrow (err);
     endswitch
@@ -167,12 +170,14 @@ function [seconds, status, failures] = accelerated_case (b, result, sl, scopes, 
   endif
   actual = cell2mat (cellfun (@(v) double (v(:)'), compiled.values(:, scopes), 'UniformOutput', false));
   expected = cell2mat (cellfun (@(v) double (v(:)'), result.values(:, scopes), 'UniformOutput', false));
+  assert (all (isfinite ([actual(:); expected(:)])), 'Nonfinite benchmark trace');
   difference = max (abs (actual(:) - expected(:)) ./ max (1, abs (expected(:))));
   if (difference > 1e-12)
     failures{end+1} = sprintf ('%s: compiled and interpreted outputs differ by %.3g', b.name, difference);
     status = 'DIFFERS';
     return;
   endif
+  assert (all (isfinite ([sl(:); actual(:)])), 'Nonfinite benchmark trace');
   value = max (abs (sl(:) - actual(:)));
   if (strcmp (interpreted_status, 'pending')), status = 'pending';
   elseif (value <= tolerance), status = 'agrees';

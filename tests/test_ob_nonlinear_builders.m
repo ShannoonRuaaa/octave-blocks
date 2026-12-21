@@ -273,6 +273,7 @@ function check_reference (ref)
     sl = c.y;
     if (isvector (sl) && numel (t) > 1), sl = sl(:); endif
     assert (isequal (size (y), size (sl)), sprintf ('%s: output shape', id));
+    assert (all (isfinite ([y(:); sl(:)])), 'Nonfinite trace comparison');
     err = max (abs (y(:) - sl(:)) ./ max (1, abs (sl(:))));
     assert (err <= tolerance, sprintf ('%s: max scaled error %.3g against Simulink', id, err));
     worst = max (worst, err * (tolerance == 1e-12)); compared += 1;
@@ -353,6 +354,9 @@ function check_compiled (ref)
   root = fullfile (fileparts (mfilename ('fullpath')), '.artifacts', 'nonlinear-builders');
   if (! exist (root, 'dir')), mkdir (root); endif
   gcc = compiler ();
+  if (isempty (gcc) && strcmp (getenv ('OB_REQUIRE_COMPILER'), '1'))
+    error ('Release checks require gcc for C export comparisons');
+  endif
   cases = {'backlash', 'backlash_ts_offset', 'backlash_widths', 'backlash_widths_scalar', ...
            'backlash_widths_ts', 'quantizer_half', 'quantizer_ts', 'minmax_expand', ...
            'satdyn_vec', 'sign_vec', 'dzdyn_inv', 'cvf_default', 'relop_vec', 'logic_nxor3', 'logic_vec', ...
@@ -417,6 +421,7 @@ function check_compiled (ref)
       if (zc), assert (info.exporter, 'typed'); else assert (info.exporter, 'flat'); endif
       for id = [numel(model.blocks) - 1, numel(model.blocks)]    % DUT output and its integral
         a = ob_scope_data (fast, id); b = ob_scope_data (expected, id);
+        assert (all (isfinite ([a(:); b(:)])), 'Nonfinite trace comparison');
         assert (max (abs (a(:) - b(:)) ./ max (1, abs (b(:)))) <= 1e-12, [name ' accelerate']);
       endfor
       accelerated += 1;
@@ -452,6 +457,7 @@ function compare_c (gcc, root, name, model, config, options, result)
   lines = strsplit (strtrim (output), "\n");
   actual = str2num (strjoin (lines(2:end), ';'));
   assert (isequal (size (actual), size (expected)), [name ': C output shape']);
+  assert (all (isfinite ([actual(:); expected(:)])), 'Nonfinite trace comparison');
   err = max (abs (actual(:) - expected(:)) ./ max (1, abs (expected(:))));
   assert (err < 1e-11, sprintf ('%s: C/Octave mismatch %.3g', name, err));
 endfunction

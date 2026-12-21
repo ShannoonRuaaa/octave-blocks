@@ -17,7 +17,8 @@ function run_command_cases ()
   here = fileparts (mfilename ('fullpath'));
   addpath (fullfile (fileparts (here), 'inst', 'simulink'));
   bdclose ('all');
-  cases = 0;
+  check_setting_roundtrip ();
+  cases = 1;
 
   % Sources, an integrator and a root Outport.
   new_system ('api');
@@ -655,8 +656,7 @@ function run_command_cases ()
     assert (isempty (fast.SimulationMetadata.ExecutionInfo.WarningDiagnostics));
     assert (fast.yout, normal.yout, 1e-12);
   endif
-  % save_system keeps the accelerator setting (rapid-accelerator comes back
-  % as accelerator).
+  % save_system retains the requested accelerator mode.
   folder = tempname (); mkdir (folder);
   save_system ('pp', fullfile (folder, 'saved_mode.mat'));
   load_system (fullfile (folder, 'saved_mode.mat'));
@@ -730,6 +730,7 @@ function run_command_cases ()
   assert (bdIsLoaded ('tf'));
   save_system ('tf', file);
   assert (strcmp (get_param ('tf', 'Dirty'), 'off'));
+  saved_stop = get_param ('tf', 'StopTime');
   reference = sim ('tf');                       % simulating does not modify
   assert (strcmp (get_param ('tf', 'Dirty'), 'off'));
   close_system ('tf');
@@ -753,7 +754,7 @@ function run_command_cases ()
   close_system ('tf_model', 0);                 % discard
   assert (! bdIsLoaded ('tf_model'));
   load_system (file);
-  assert (strcmp (get_param ('tf_model', 'StopTime'), '10'));
+  assert (strcmp (get_param ('tf_model', 'StopTime'), saved_stop));
   delete_block ('tf_model/y');
   close_system ('tf_model', 1);                 % save, then close
   load_system (file);
@@ -851,8 +852,32 @@ function run_command_cases ()
   assert (get_param ('mix/Ramp', 'Slope'), '2');
   cases += 4;
 
-  % FixedStep 'auto': the fundamental sample time without continuous
-  % states, (stop - start) / 50 with them.
+  % R2026b Update 1 default parameters and mixed-rate auto grid.
+  new_system ('builtin_probe');
+  for pair = {'ZeroOrderHold', 'SampleTime', '1'; 'FromWorkspace', 'VariableName', 'simulink_input'; ...
+              'Memory', 'InitialCondition', '0'; 'Delay', 'DelayLength', '2'}'
+    path = ['builtin_probe/' pair{1}];
+    add_block (['built-in/' pair{1}], path);
+    assert (get_param (path, pair{2}), pair{3});
+  endfor
+  close_system ('builtin_probe', 0);
+  new_system ('auto_rates');
+  add_block ('simulink/Sources/Constant', 'auto_rates/u');
+  add_block ('simulink/Continuous/Integrator', 'auto_rates/x');
+  add_block ('simulink/Discrete/Unit Delay', 'auto_rates/d');
+  add_block ('simulink/Sinks/Out1', 'auto_rates/y');
+  add_line ('auto_rates','u/1','x/1');
+  add_line ('auto_rates','x/1','d/1');
+  add_line ('auto_rates','d/1','y/1');
+  set_param ('auto_rates','Solver','ode4','FixedStep','auto','StopTime','1');
+  for pair = {'0.25', .25; '[0.3 0.1]', .1}'
+    set_param ('auto_rates/d','SampleTime',pair{1});
+    out = sim ('auto_rates');
+    assert (out.tout', 0:pair{2}:1, 1e-14);
+  endfor
+  close_system ('auto_rates', 0);
+  cases += 2;
+  % FixedStep 'auto' uses the fundamental sample time when available.
   set_param ('mix', 'Solver', 'ode4', 'StopTime', '1');
   out = sim ('mix');
   assert (out.tout', 0:0.2:1, 1e-15);
@@ -1451,6 +1476,83 @@ function run_command_cases ()
   bdclose ('all');
   assert (isempty (ob_simulink ('list')));
   printf ('Simulink-style command API: %d cases passed\n', cases);
+endfunction
+
+function check_setting_roundtrip ()
+  folder = tempname (); mkdir (folder);
+  file = fullfile (folder, 'audit_saved.mat');
+  api = @ob_simulink;
+  unwind_protect
+    api ('new_system','audit_saved');
+    path = api ('add_block','simulink/Sources/Constant','audit_saved/old', ...
+                'Name','u','Position',[100 100 130 130]);
+    assert (path,'audit_saved/u');
+    assert (api ('get_param',path,'Position'),[100 100 130 130]);
+    api ('set_param','audit_saved','StartTime','0','StopTime','2*pi','Solver','ode23', ...
+         'FixedStep','auto','LoadExternalInput','off','ExternalInput','[0 5; 1 8]', ...
+         'SimulationMode','rapid-accelerator','SaveFormat','Dataset', ...
+         'OctaveMultiportDiagnostics','on');
+    api ('save_system','audit_saved',file);
+    assert (isstruct (ob_load_model (file(1:end-4))));
+    api ('close_system','audit_saved',0);
+    api ('load_system',file);
+    for pair = {'StopTime','2*pi'; 'Solver','ode23'; 'FixedStep','auto'; ...
+                'ExternalInput','[0 5; 1 8]'; 'SimulationMode','rapid-accelerator'; 'SaveFormat','Dataset'}'
+      assert (api ('get_param','audit_saved',pair{1}), pair{2});
+    endfor
+    % A native editor save must not undo changed settings on load_system.
+    % Unchanged expressions, automatic choices and aliases stay intact.
+    api ('close_system','audit_saved',0);
+    [native, grid, settings] = ob_load_model (file);
+    grid(1) = 1;
+    settings.reltol = 1e-7;
+    ob_save_model (file, native, grid, settings);
+    saved = load (file, 'model');
+    assert (! isfield (saved.model.simulink_params, 'NativeSnapshot'));
+    api ('load_system',file);
+    assert (api ('get_param','audit_saved','StartTime'), '1');
+    assert (str2double (api ('get_param','audit_saved','RelTol')), 1e-7);
+    assert (api ('get_param','audit_saved','StopTime'), '2*pi');
+    assert (api ('get_param','audit_saved','Solver'), 'ode23');
+    assert (api ('get_param','audit_saved','SimulationMode'), 'rapid-accelerator');
+    assert (api ('get_param','audit_saved','OctaveMultiportDiagnostics'), 'on');
+    assert (api ('get_param','audit_saved','FixedStep'), 'auto');
+    api ('close_system','audit_saved',0);
+    [native, grid, settings] = ob_load_model (file);
+    settings.solver = 'rk4'; settings.accelerate = false;
+    settings.abstol = 1e-8; settings.maxstep = .5; settings.zero_crossings = true;
+    ob_save_model (file, native, [1 1 .25], settings);
+    api ('load_system',file);
+    [unused, grid, restored] = api ('get_model','audit_saved');
+    assert (grid, [1 1 .25]);
+    assert (restored, settings);
+    assert (api ('get_param','audit_saved','SaveFormat'), 'Dataset');
+    assert (api ('get_param','audit_saved','ExternalInput'), '[0 5; 1 8]');
+    api ('set_param','audit_saved','StartTime','1','StopTime','1','FixedStep','auto','SimulationMode','normal');
+    api ('save_system','audit_saved',file);
+    api ('close_system','audit_saved',0);
+    api ('load_system',file);
+    [model, config] = api ('get_model','audit_saved');
+    assert (config(1:2),[1 1]);
+    assert (api ('sim','audit_saved').tout,1);
+    api ('add_block','simulink/Sources/In1','audit_saved/input');
+    api ('add_block','simulink/Sinks/Out1','audit_saved/output');
+    api ('add_line','audit_saved','input/1','output/1');
+    api ('set_param','audit_saved','StartTime','0','StopTime','1','Solver','ode4', ...
+         'FixedStep','.5','LoadExternalInput','on','SaveFormat','Array');
+    assert_error (@() api ('sim', 'audit_saved', 'SrcWorkspace', 'current'), 'only SrcWorkspace base');
+    before = api ('sim','audit_saved','SrcWorkspace','base');
+    api ('save_system','audit_saved',file);
+    api ('close_system','audit_saved',0);
+    api ('load_system',file);
+    assert (before.yout, [5; 6.5; 8]);
+    assert (api ('sim','audit_saved').yout, before.yout);
+  unwind_protect_cleanup
+    api ('close_system','audit_saved',0);
+    if (exist (file,'file')), unlink (file); endif
+    rmdir (folder);
+  end_unwind_protect
+  disp ('Command API settings, single sample and extensionless loading passed');
 endfunction
 
 function build_mix ()

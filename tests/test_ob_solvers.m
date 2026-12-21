@@ -27,6 +27,22 @@ function test_ob_solvers ()
   assert (abs (result.values{2, 3} - exp (-10)) < 1e-8);
   assert (abs (result.values{end, 3}) < 1e-8);
 
+  % A decimal breakpoint and an output tick can differ by one ulp.
+  B = @(type, value) struct ('type', type, 'name', type, 'value', value, 'x', .5, 'y', .5);
+  m.blocks = [B('Step', [.3 0 1]), B('Integrator', 0), B('Scope', [])];
+  m.edges = [1 2; 2 3];
+  t = 0:.1:1;
+  for source = 1:2
+    if (source == 2)
+      m.blocks(1) = B('Inport', 1);
+      m.inputs = {ob_input_signal([0 .3], [0; 1])};
+    endif
+    r = ob_run (m, t, struct ('solver','ode15s'));
+    assert (ob_scope_data (r, 3)', max (0, t-.3), 1e-7);
+  endfor
+  r = ob_run (ob_algebraic_example (), 0:.05:5, struct ('solver','ode15s'));
+  assert (r.t(end), 5);
+
   for solver = {"ode45", "ode15s"}
     options = struct ("solver", solver{1});
     matrix = ob_example ();

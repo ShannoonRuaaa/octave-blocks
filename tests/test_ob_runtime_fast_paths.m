@@ -255,7 +255,8 @@ function [table, environment] = golden_table ()
   % Recorded 2026-11-21 by test_ob_runtime_fast_paths ('record') with the
   % pre-change engine (before the fast paths) first on the path.
   % Columns: case, md5 of the fingerprint, number of fingerprinted values.
-  % ob_control_example has no continuous states, so its two solvers agree.
+  % ob_control_example hashes reflect zero steps for stateless execution.
+  % Replacing only that count with 40 reproduces the original 1.0.0 hashes.
   environment = '11.3.0|x86_64-w64-mingw32|OpenBLAS (config: OpenBLAS 0.3.31 NO_LAPACK NO_LAPACKE DYNAMIC_ARCH NO_AFFINITY Haswell MAX_THREADS=24)';
   table = {
     'oscillator rk4', '1ebdf8854ffba743de0123096a4a292f', 206
@@ -264,7 +265,7 @@ function [table, environment] = golden_table ()
     'delay rk4', 'b9cde4c8435ccdbdb3b4bd303d13fe25', 206
     'limited rk4', '700914dd6640f17b063978c78eb04bca', 206
     'zero-crossing primitive rk4', 'da6b8a7f80ec04e2aa05596194d8e14d', 289
-    'zero crossings rk4', '0b943cb705fbc2824f98a06a22d1e723', 333
+    'zero crossings rk4', '712532af24d73c0fcdb284623d42818c', 333
     'input example rk4', 'fda0514988cd2b6cd1daf41f5640eacc', 165
     'conditional rk4', 'e9e566a6241c24e1caff0e1bcfab79a4', 206
     'oscillator ode45', '217f83e639f9b2114c4850ac91b408a6', 206
@@ -272,7 +273,7 @@ function [table, environment] = golden_table ()
     'delay ode45', 'ccc432aea7d83ed329ba7fb0c108ee3c', 206
     'limited ode45', '09d26617bc177d833a3bc1a273829263', 206
     'zero-crossing primitive ode45', '2285a44f15927ab263c18a42769d1dc6', 289
-    'zero crossings ode45', '0b943cb705fbc2824f98a06a22d1e723', 333
+    'zero crossings ode45', '712532af24d73c0fcdb284623d42818c', 333
     'linear system rk4', '0e1f6e2d1d8b3f7db4c9d67bfc22e373', 575
     'multirate ode45', 'a3e8d469ba1915454ba07bffb260ca65', 206
   };
@@ -322,7 +323,9 @@ function check_goldens ()
     item = cases{index};
     assert (strcmp (table{index, 1}, item.name));
     if (! item.portable && ! same_environment), continue; endif
-    [digest, count] = fingerprint (ob_run (item.model, item.t, item.options));
+    result = ob_run (item.model, item.t, item.options);
+    if (strncmp (item.name, 'zero crossings ', 15)), assert (result.integration_steps, 0); endif
+    [digest, count] = fingerprint (result);
     assert (count == table{index, 3}, '%s: %d fingerprinted values, golden %d', ...
             item.name, count, table{index, 3});
     assert (strcmp (digest, table{index, 2}), '%s: fingerprint differs from the pre-change engine', ...

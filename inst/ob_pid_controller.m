@@ -63,7 +63,9 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %     % discrete PID with output limits and anti-windup
 %     opts = struct ('domain', 'discrete', 'Ts', 0.05, ...
 %                    'limits', [-1 1], 'Kb', 1);
-%     pid = ob_pid_controller (2, 1, 0.1, 50, opts);
+%     % The forward Euler derivative pole is 1-N*Ts.
+%     % For nonzero D choose 0 < N*Ts < 2.
+%     pid = ob_pid_controller (2, 1, 0.1, 20, opts);
 %
 %   References:
 %     https://www.mathworks.com/help/simulink/slref/discretepidcontroller.html

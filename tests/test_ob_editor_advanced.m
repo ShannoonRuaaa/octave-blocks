@@ -35,6 +35,31 @@ function test_ob_editor_advanced ()
   previous = get (0, 'defaultfigurevisible'); set (0, 'defaultfigurevisible', 'off');
   fig = [];
   unwind_protect
+    ob_simulink ('new_system', 'editor_open_test');
+    unwind_protect
+      ob_simulink ('add_block', 'simulink/Sources/Constant', 'editor_open_test/u');
+      ob_simulink ('set_param', 'editor_open_test', 'StopTime', '2*pi', 'FixedStep', '1/7');
+      fig = ob_simulink ('open_system', 'editor_open_test');
+      assert (guidata (fig).config, [0 2*pi 1/7]);
+      state = guidata (fig);
+      assert (state.model.blocks(1).name, 'u');
+      state.config = [0 pi 1/7];
+      state.options.reltol = pi * 1e-6;
+      state.options.abstol = pi * 1e-9;
+      state.options.maxstep = pi / 100;
+      state.options.accelerate = true;
+      guidata (fig, state);
+      OB_TEST_ANSWERS = {{}};
+      press_button (fig, 'Settings');
+      OB_TEST_ANSWERS = {OB_TEST_DEFAULTS};
+      press_button (fig, 'Settings');
+      assert (isempty (OB_TEST_ERRORS));
+      assert (guidata (fig).config, state.config);
+      assert (guidata (fig).options, state.options);
+      delete (fig);
+    unwind_protect_cleanup
+      ob_simulink ('close_system', 'editor_open_test', 0);
+    end_unwind_protect
     B = @(type, value, name) struct ('type', type, 'value', value, 'name', name, 'x', 0.2, 'y', 0.5);
     model.blocks = [B('Constant', 1, 'One') ...
                     B('Limited Integrator', struct ('initial', 0, 'lower', -1, 'upper', 1, 'reset', 'rising'), 'Limited') ...

@@ -27,5 +27,9 @@ function runtime = ob_runtime_init (model, start_time = 0, options = struct ())
   %   y = ob_runtime_outputs (runtime, 4);
   %
   % See also: ob_runtime_step, ob_runtime_outputs, ob_run.
+  options = ob_solver_options (options);
+  if (! isequal (options.accelerate, false))
+    error ('octave_blocks:InvalidOption', 'ob_runtime_init: resumable runs require accelerate=false. Use ob_run for acceleration.');
+  endif
   runtime = ob_runtime_engine ('init', model, start_time, options);
 endfunction

@@ -13,17 +13,31 @@ function sys = ob_linearize_jacobian (ctx, x, u, del, method = 'central')
   A = zeros (n, n); C = zeros (p, n);
   for j = 1:n
     xp = x; xm = x;
+    h = del * (1 + abs (x(j)));
+    if (forward), h = del * (1 + 1e-3 * abs (x(j))); endif
+    limit = ctx.limits{ctx.state_index(j, 1)};
+    if (! isempty (limit))
+      i = ctx.state_index(j, 2);
+      lo = limit.lower(min (end, i)); hi = limit.upper(min (end, i));
+      % Stay strictly on the interior branch of the limited integrator.
+      h = min (h, (hi - x(j)) / 2);
+      if (! forward), h = min (h, (x(j) - lo) / 2); endif
+      if (x(j)+h >= hi || x(j)+h == x(j) ...
+          || (! forward && (x(j)-h <= lo || x(j)-h == x(j))))
+        error ([ctx.caller ':unsupported'], 'No representable interior perturbation for state %d', j);
+      endif
+    endif
     if (forward)
-      h = del * (1 + 1e-3 * abs (x(j)));
       xp(j) += h;
       [dxp, yp] = ob_linearize_eval (ctx, xp, u);
+      if (! isempty (limit)), h = xp(j) - x(j); endif
       A(:, j) = (dxp - dx0) / h;
       C(:, j) = (yp - y0) / h;
     else
-      h = del * (1 + abs (x(j)));
       xp(j) += h; xm(j) -= h;
       [dxp, yp] = ob_linearize_eval (ctx, xp, u);
       [dxm, ym] = ob_linearize_eval (ctx, xm, u);
+      if (! isempty (limit)), h = (xp(j) - xm(j)) / 2; endif
       A(:, j) = (dxp - dxm) / (2 * h);
       C(:, j) = (yp - ym) / (2 * h);
     endif

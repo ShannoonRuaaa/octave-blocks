@@ -94,7 +94,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % used, so that a full memo forgets the build used longest ago.
   persistent memo recent
   if (isempty (memo)), memo = containers.Map (); recent = {}; endif
-  cache = cache_directory ();
+  cache = make_absolute_filename (cache_directory ());
+  ob_require_private (cache, cache, 'folder');
   info = struct ('mex', '', 'source', '', 'cache', cache, 'cache_hit', false, ...
                  'reused_export', false, 'exporter', '', 'external_functions', {{}}, ...
                  'generate_time', 0, 'compile_time', 0, ...
@@ -127,11 +128,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     if (! cache_hit)
       compile (entry.source, entry.binary, entry.text, compile_flags (), entry.link_flags);
     endif
-    on_path = ostrsplit (path (), pathsep ());
-    if (! any (same_folder (on_path, cache)))
-      addpath (cache, '-end');
+    ob_require_private (cache, entry.binary, 'file');
+    % Bind the checked file by absolute path without changing the load path.
+    if (! strcmp (which (entry.name), entry.binary))
+      clear (entry.name);
+      autoload (entry.name, entry.binary);
     endif
-    if (! cache_hit), rehash (); endif
     info.cache_hit = cache_hit;
     info.compile_time += toc (clock);
 
@@ -220,7 +222,7 @@ function statics = statics_of (model, t, options)
   % from an interpreted context that is only initialized, never stepped.
   % Its current values also give the output shapes of user Functions, and
   % its nested clocks (rates and paths only) the inner-clock schedule.
-  runtime = ob_runtime_init (model, t(1), options);
+  runtime = ob_runtime_engine ('init', model, t(1), options);
   statics = struct ('order', runtime.order, 'signal_map', {runtime.signal_map}, ...
                     'block_paths', {runtime.block_paths}, 'model', {runtime.model}, ...
                     'rates', runtime.rates, 'events', {runtime.events}, ...
@@ -269,9 +271,6 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   events = false; guards = [];
   % Adaptive typed exports already count accepted steps in the solver.
   if (strcmp (plan.exporter, 'typed'))
-    if (! (! strcmp (options.solver, 'rk4') && generated.continuous_state_count > 0))
-      source = instrument_steps (source);
-    endif
     [source, events] = instrument_events (source);
     if (events)
       % ob_codegen_conditional built this inventory for the source itself.
@@ -284,7 +283,7 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   endif
   gateway = ob_accelerate_gateway (! isempty (plan.ids), events);
   source = hide_export_symbols (source, generated.link_flags);
-  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() 'ob-accelerate-v3']);
+  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() compiler_identity() 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];
   entry = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                   'binary', fullfile (cache, [name '.' mexext()]), 'text', [source gateway], ...
@@ -321,47 +320,6 @@ function source = hide_export_symbols (source, link_flags)
   endif
   suffix = {'', guard, '#pragma GCC visibility pop', '#endif', ''};
   source = [strjoin(prefix, char (10)) source strjoin(suffix, char (10))];
-endfunction
-
-function source = instrument_steps (source)
-  % Add the step counter for exports without an adaptive integrator.
-  % Adaptive models count distinct accepted times directly. Every place that must be
-  % instrumented is matched exactly; a source of any other shape is
-  % rejected (unsupported) rather than miscounted.
-  %
-  % Steps: ob_run counts one step per RK4 segment that has continuous
-  % states to integrate (none while every enabled body with states is
-  % disabled and the root has none) and, with zero crossings, one per
-  % accepted event flow (each '*m=candidate;' commit in
-  % ob_integrate_events).
-  %
-  if (! isempty (strfind (source, 'integration_steps')) || ! isempty (strfind (source, 'ob_accel_')))
-    unsupported ('the typed export already declares accelerator fields');
-  endif
-  marker = '} ob_model;';
-  if (numel (strfind (source, marker)) != 1)
-    unsupported ('the typed export has no unique root context');
-  endif
-  source = strrep (source, marker, ['  double integration_steps;' char(10) marker]);
-  % Activity of the shared continuous states (ob_shared_rhs guards).
-  active = '1';
-  body = regexp (source, 'static int ob_shared_rhs\(.*?\n  return OB_OK;\}', 'match', 'once');
-  if (! isempty (body))
-    guards = regexp (body, '\n  if\(([^\n]*?)\)memcpy\(dy\+', 'tokens');
-    if (isempty (guards)), active = '0';
-    else active = strjoin (cellfun (@(g) ['(' strrep(g{1}, 'm->', 'work.') ')'], guards, 'uniformoutput', false), '||');
-    endif
-  endif
-  call = 'status=ob_integrate_shared(&work,start,end);';
-  source = strrep (source, call, ['work.integration_steps+=(' active ')?1.0:0.0;' call]);
-  call = 'status=ob_integrate(&work,start,end,work.state);';
-  source = strrep (source, call, ['work.integration_steps+=1.0;' call]);
-  source = strrep (source, '*m=candidate;', '*m=candidate;m->integration_steps+=1.0;');
-  uses = numel (regexp (source, 'ob_integrate(_shared)?\(&work', 'match')) ...
-         + numel (strfind (source, '*m=candidate;'));
-  if (uses != numel (strfind (source, 'integration_steps+=')))
-    unsupported ('the typed export integrates in a way the step counter does not recognize');
-  endif
 endfunction
 
 function [source, events] = instrument_events (source)
@@ -444,7 +402,7 @@ function key = export_fingerprint (model, options, t, cache)
     resolution{k} = {exist(names{k}), function_file(names{k})};
   endfor
   data = struct ('model', model, 'options', options, 't', t, 'cache', cache, ...
-                 'functions', {[names; resolution]}, 'version', 'ob-accelerate-v2');
+                 'functions', {[names; resolution]}, 'version', 'ob-accelerate-v4', 'compiler', compiler_identity ());
   file = [tempname() '.ob-fingerprint'];
   unwind_protect
     save ('-binary', file, 'data');
@@ -482,14 +440,6 @@ function file = function_file (name)
   catch
     file = '';
   end_try_catch
-endfunction
-
-function yes = same_folder (folders, folder)
-  if (ispc ())
-    yes = strcmpi (strrep (folders, '\', '/'), strrep (folder, '\', '/'));
-  else
-    yes = strcmp (folders, folder);
-  endif
 endfunction
 
 function plan = require_subset (model, options)
@@ -644,6 +594,29 @@ function text = status_text (status, entry, options, message, call)
   endswitch
 endfunction
 
+function identity = compiler_identity ()
+  % Use the compiler selected by mkoctfile. Keep a session-local fallback
+  % when the executable cannot be identified (including wrapper commands).
+  persistent key known
+  env = {getenv('CC'), getenv('PATH'), getenv('LDFLAGS'), which('mkoctfile')};
+  if (isequal (env, key)), identity = known; return; endif
+  identity = tempname ();
+  try
+    cc = strtrim (mkoctfile ('-p', 'CC'));
+    program = file_in_path (getenv ('PATH'), cc);
+    if (isempty (program) && ispc ()), program = file_in_path (getenv ('PATH'), [cc '.exe']); endif
+    if (is_absolute_filename (cc)), program = cc; endif
+    if (! isempty (program) && isfile (program))
+      info = stat (program);
+      identity = sprintf ('%s|%s|%d|%.17g|%s', cc, canonicalize_file_name (program), ...
+                          info.size, info.mtime, getenv ('LDFLAGS'));
+    endif
+  catch
+    % The actual compilation reports a missing or broken compiler.
+  end_try_catch
+  key = env; known = identity;
+endfunction
+
 function flags = compile_flags ()
   % No FMA contraction, so arithmetic rounds as in Octave on any target.
   flags = '-O2 -ffp-contract=off';
@@ -707,7 +680,7 @@ function compile (file, binary, text, flags, libraries)
 endfunction
 
 function write_file (file, text)
-  temporary = [file '.tmp' sprintf('%d', getpid ())];
+  temporary = [tempname(fileparts(file)) '.tmp'];
   fid = fopen (temporary, 'wb');
   if (fid < 0), unavailable ('cannot write %s', temporary); endif
   unwind_protect
@@ -750,6 +723,7 @@ function yes = cache_writable (folder)
     end_try_catch
     if (!ok), return; endif
   endif
+  ob_require_private (folder, folder, 'folder');
   probe = [tempname(folder) '.probe'];
   fid = fopen(probe,'wb');
   if (fid < 0), return; endif
