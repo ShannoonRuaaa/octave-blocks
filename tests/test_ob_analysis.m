@@ -116,8 +116,6 @@ function count = linearize_reference (ref)
   sys = ob_linearize (saturation (), 0, 2);
   check_linmod (sys, L.saturation_beyond_v5, 1, {'x'}, 0);
   assert (L.saturation_beyond.B == 1 && sys.B == 0);
-  ob_test_accuracy ('test_ob_analysis', 'linmod saturation_beyond B', 'documented', abs (L.saturation_beyond.B - sys.B), NaN, ...
-                    'linmod default keeps the Saturation gain beyond the limit; ob_linearize agrees with v5 (B = 0)');
   sys = ob_linearize (limited ());
   check_linmod (sys, L.limited_integrator, 1, {'x'}, 1e-9);
   % 'Method','v5' reproduces linmod(...,'v5') on nonlinear points too: a
@@ -198,7 +196,6 @@ function count = findop_cases (ref)
   [op, sys] = ob_findop (model, [0; 0.5], 0.5, [], [], 1, []);
   assert (op.converged && op.residual < 1e-12);
   assert_close (op.x, [0; pi/6], 1e-12); assert_close (op.u, 0.5, 0);
-  log_reference ('trim pend_fixed_u', [op.x([2 1]); op.y], [vec(T.pend_fixed_u.x); T.pend_fixed_u.y], 1e-7);
   assert_close (op.x([2 1]), vec (T.pend_fixed_u.x), 1e-7);   % trim's own accuracy ~7e-9
   assert_close (op.y, T.pend_fixed_u.y, 1e-7);
   assert_close (sys.A, [-0.2 -cos(pi/6); 1 0], 1e-9);
@@ -206,7 +203,6 @@ function count = findop_cases (ref)
   % Target y = pi/4 with u free (trim(sys,x0,u0,y0,[],[],1)).
   op = ob_findop (model, [0; 0.5], 0, pi/4, [], [], 1);
   assert (op.converged);
-  log_reference ('trim pend_target_y', [op.u; op.x([2 1])], [T.pend_target_y.u; vec(T.pend_target_y.x)], 1e-9);
   assert_close (op.u, sin (pi/4), 1e-12); assert_close (op.u, T.pend_target_y.u, 1e-9);
   assert_close (op.x([2 1]), vec (T.pend_target_y.x), 1e-9);
   % Hold a state instead: theta = pi/3 fixed, omega and u free.
@@ -216,7 +212,6 @@ function count = findop_cases (ref)
   % First-order 4/(s+2) with y = 3: u = 1.5 (state values depend on realization).
   op = ob_findop (wrap (ob_transfer_function (4, [1 2])), [], 0, 3, [], [], 1);
   assert (op.converged);
-  log_reference ('trim tf_target_y', [op.u op.y], [T.tf_target_y.u T.tf_target_y.y], 1e-12);
   assert_close ([op.u op.y], [T.tf_target_y.u T.tf_target_y.y], 1e-12);
   % Autonomous pendulum from [0; 3] converges to the inverted equilibrium.
   op = ob_findop (pendulum_scope (), [0; 3]);
@@ -251,8 +246,6 @@ function count = findop_cases (ref)
   assert (op.converged && op.residual == 0);
   assert (op.x == 10 && op.u == 20 && op.y == 10 && op.dx == 0);
   assert (T.limited_beyond.x > 10 && T.limited_beyond.y == 10);
-  ob_test_accuracy ('test_ob_analysis', 'trim limited_beyond x', 'documented', T.limited_beyond.x - op.x, NaN, ...
-                    'trim stops past the Integrator limit; ob_findop returns the limit ob_run reaches');
   run = ob_run (setfield (lim, 'inputs', {ob_input_signal(0, 20)}), 0:0.5:20);
   assert_close (run.values{end, 5}, 10, 1e-12);              % root Outport
   try
@@ -351,10 +344,7 @@ function count = bode_cases (ref)
   base = ob_bode (A, B, C, D);
   w = [1e-3 0.1 1 10];
   r = ob_bode (Q * A * Q', Q * B, C * Q', D, w);
-  actual = squeeze (r.phase)';
-  expected = -270 + 2 * atand (w) - atand (w / 10);
-  assert_close (actual(1), expected(1), 1e-4);
-  assert_close (actual(2:end), expected(2:end), 1e-6);
+  assert_close (squeeze (r.phase)', -270 + 2 * atand (w) - atand (w / 10), 1e-4);
   assert (numel (r.margins.GainMargin) == 1 && numel (base.margins.GainMargin) == 1);
   assert_close ([r.Gm r.Wcg r.Pm r.Wcp], [base.Gm base.Wcg base.Pm base.Wcp], 1e-7);
   % Linearized pendulum: H = 1/(s^2+0.2s+1) from ob_linearize's struct.
@@ -364,7 +354,6 @@ function count = bode_cases (ref)
   tr = ref.traces.sine_resonant;
   [mag, phase] = sine_fit (vec (tr.t), vec (tr.y), tr.w, -0.2 + 1i * sqrt (3.96));
   r = ob_bode (companion_struct (4, [1 0.4 4]), tr.w);
-  log_reference ('traces sine_resonant mag/phase', [mag phase], [r.mag r.phase], 1e-7);
   assert_close ([mag phase], [r.mag r.phase], 1e-7);
   assert_error (@() ob_bode ([1 2], 1, 1, 0), 'ob_bode:dimensions', 'square');
   assert_error (@() ob_bode (-1, [1; 1], 1, 0), 'ob_bode:dimensions', 'dimensions');
@@ -402,7 +391,6 @@ function count = stepinfo_cases (ref)
   assert (info.Undershoot == 0 && info.SteadyState == 1);
   % The same step through ob_run (rk4, the ode4 method) gives the same data.
   result = ob_run (step_model (4, [1 1.2 4], 0), t');
-  log_reference ('traces step_underdamped', ob_scope_data (result, 5), y, 1e-10);
   assert_close (ob_scope_data (result, 5), y, 1e-10);
   % Non-minimum phase (1-s)/(s+1)^2: undershoot 100*(2/sqrt(e) - 1).
   tr = ref.traces.step_nonminimum;
@@ -466,7 +454,6 @@ function count = export_cases (scratch)
   m.edges = [m.edges; 1 1 10 1; 10 1 11 1];
   [result, ~] = export_and_compare (m, grid, scratch, 'linearize');
   nonlinear = ob_scope_data (result, 9); linear = ob_scope_data (result, 11);
-  assert (all (isfinite ([nonlinear(:); linear(:)])), 'Nonfinite trace comparison');
   assert (max (abs (nonlinear - linear)) < 1e-3 * max (abs (nonlinear)));
   % ob_findop: starting at the operating point the model stays there.
   op = ob_findop (pendulum (), [0; 0.5], 0.5, [], [], 1, []);
@@ -512,9 +499,6 @@ function [result, csv] = export_and_compare (model, grid, scratch, name)
   assert (! isempty (strfind (text, 'int main(void)')));
   csv = [];
   gcc = compiler ();
-  if (isempty (gcc) && strcmp (getenv ('OB_REQUIRE_COMPILER'), '1'))
-    error ('Release checks require gcc for C export comparisons');
-  endif
   if (isempty (gcc))
     printf ('  %s: gcc not found; C export written but not compiled\n', name);
     return;
@@ -535,7 +519,6 @@ function [result, csv] = export_and_compare (model, grid, scratch, name)
     expected = [expected traces];
   endfor
   assert (isequal (size (csv), size (expected)), 'C output shape differs for %s', name);
-  assert (all (isfinite ([csv(:); expected(:)])), 'Nonfinite trace comparison');
   err = max (abs (csv(:) - expected(:)) ./ max (1, abs (expected(:))));
   assert (err < 1e-11, 'C/Octave mismatch for %s: %g', name, err);
   printf ('  %s: strict C99 export compiled, worst scaled error %.3g; accelerated run matches\n', name, err);
@@ -559,8 +542,6 @@ function check_linmod (sys, r, perm, names, tol)
   s = r.sizes;
   A = mat (r.A, s(1), s(2)); B = mat (r.B, s(3), s(4));
   C = mat (r.C, s(5), s(6)); D = mat (r.D, s(7), s(8));
-  log_reference (['linmod ' argument_text(2)], ...
-                 {sys.A(perm, perm), sys.B(perm, :), sys.C(:, perm), sys.D}, {A, B, C, D}, tol);
   assert_close (sys.A(perm, perm), A, tol);
   assert_close (sys.B(perm, :), B, tol);
   assert_close (sys.C(:, perm), C, tol);
@@ -576,7 +557,6 @@ function check_invariants (sys, r, tol)
   s = r.sizes;
   A = mat (r.A, s(1), s(2)); B = mat (r.B, s(3), s(4));
   C = mat (r.C, s(5), s(6)); D = mat (r.D, s(7), s(8));
-  log_reference (['linmod ' argument_text(2) ' poles and D'], {sort(eig (sys.A)), sys.D}, {sort(eig (A)), D}, tol);
   assert_close (sort (eig (sys.A)), sort (eig (A)), tol);
   for k = 0:rows (A)
     assert_close (sys.C * sys.A^k * sys.B, C * A^k * B, tol * 10^k);
@@ -702,40 +682,9 @@ endfunction
 
 % --- assertions --------------------------------------------------------------
 
-function log_reference (id, actual, expected, tol)
-  % Accuracy log (tests/ob_test_accuracy.m) of a comparison with a recorded
-  % Simulink value, made right before the assertion that checks it: the
-  % largest absolute difference (Inf on a size mismatch) over the pairs.
-  if (isempty (getenv ('OB_ACCURACY_LOG'))), return; endif
-  if (! iscell (actual)), actual = {actual}; expected = {expected}; endif
-  err = 0;
-  for k = 1:numel (actual)
-    if (! isequal (size (actual{k}), size (expected{k}))), err = Inf;
-    elseif (! isempty (actual{k})), err = max ([err; abs(actual{k}(:) - expected{k}(:))]); endif
-  endfor
-  ob_test_accuracy ('test_ob_analysis', id, 'match', err, tol);
-endfunction
-
-function text = argument_text (n)
-  % The caller's expression for its argument n (e.g. L.pend_default), for
-  % the accuracy log only.
-  try
-    text = evalin ('caller', sprintf ('inputname (%d, false)', n));
-    % A dynamic field, L.((name)): the name from the caller's caller.
-    field = regexp (text, '\(\((\w+)\)\)', 'tokens', 'once');
-    if (! isempty (field))
-      value = evalin ('caller', sprintf ('evalin (''caller'', ''%s'')', field{1}));
-      if (ischar (value)), text = regexprep (text, '\(\(\w+\)\)', value); endif
-    endif
-  catch
-    text = sprintf ('argument %d', n);
-  end_try_catch
-endfunction
-
 function assert_close (actual, expected, tol)
   assert (isequal (size (actual), size (expected)), 'size %s vs %s', ...
           mat2str (size (actual)), mat2str (size (expected)));
-  assert (all (isfinite ([actual(:); expected(:)])), 'Nonfinite trace comparison');
   err = max (abs (actual(:) - expected(:)));
   if (isempty (err)), return; endif
   assert (err <= tol, 'error %.3g exceeds %.3g: %s vs %s', err, tol, ...

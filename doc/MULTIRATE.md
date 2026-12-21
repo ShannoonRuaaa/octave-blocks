@@ -3,8 +3,8 @@
 `model.sample_times` assigns a period and offset to each block in that diagram.
 Each row is `[period offset]`; its position matches the block-array position.
 Omitting the field or using `[0 0]` retains the existing output-schedule behavior.
-Unit Delay, Discrete Integrator, Rate Transition and non-virtual Subsystem
-blocks may have a positive period. Other block rows must be `[0 0]`.
+Only Unit Delay, Discrete Integrator, and Rate Transition blocks may have a
+positive period. Other block rows must be `[0 0]`.
 
 ```octave
 model = ob_example ();
@@ -103,129 +103,13 @@ or non-integer rate ratios raises Simulink's errors; discrete-to-continuous
 and inherited (−1) output rates are rejected. 29 recorded Simulink 26.2 cases
 agree (`tests/test_ob_routing_builders.m`). The native Rate Transition block
 keeps the sample-and-hold behaviour described above. The command API uses
-that native mapping by default (`OctaveInputSampleTime = -1`).
-
-For transfer modes, set a positive `OutPortSampleTime` and supply an input
-rate or choose `'auto'` in the Octave-specific `OctaveInputSampleTime` field.
-For example, with a Unit Delay sampled every 0.75 s driving Transfer, use
-
-```octave
-set_param ('demo/Transfer', 'OctaveInputSampleTime', 'auto', ...
-           'OutPortSampleTime', '0.25', 'InitialCondition', '5');
-```
-
-With both flags on, the first three samples are 5. The next three
-contain the Unit Delay's initial output. Changing the producer period
-recomputes the transfer on the next run.
-
-`'auto'` (1.1.0) infers the input rate from the block that drives the
-Rate Transition, in this order of rules:
-
-- A declared clock is used as it is: a block with an explicit discrete
-  sample time, a preceding Rate Transition or a From Workspace block with
-  an explicit `SampleTime`.
-- The continuous sources are Clock, Integrator and Limited Integrator
-  outputs (the command API realizes an Integrator with `LimitOutput` or
-  `ExternalReset` as a Limited Integrator) and From Workspace blocks with
-  `SampleTime` 0. No other block counts as continuous.
-- Inference follows Gain, Sum and Product in the same diagram, even if you
-  add the downstream blocks first. Constants impose no timing constraint,
-  matching discrete periods and offsets pass through unchanged, and a
-  continuous input makes the arithmetic continuous.
-- Everything else is unresolved: different discrete clocks meeting in one
-  block, constant-only paths, Step, Sine Wave and Ramp sources (realized
-  as subsystems), root Inports, From Workspace blocks with an inherited
-  `SampleTime`, Function blocks, user subsystem boundaries and unresolved
-  feedback. Specify the input rate explicitly for these.
-
-The inferred rate selects the same Integrity/Deterministic mode as an
-explicit rate. `sim` and `get_model` refuse an `'auto'` block with
-`ob_simulink:InvalidParameter`: with a non-positive `OutPortSampleTime`
-("automatic input rate needs a positive OutPortSampleTime"), or when the
-rate is unresolved ("cannot infer the input rate of X from Y; set
-OctaveInputSampleTime explicitly"). An inferred rate that the selected
-mode rejects raises the builder's identifier, for example
-`ob_rate_transition:Deterministic` for a deterministic transfer between
-periods that are not integer multiples. While a model is still being
-wired, `save_system`, `close_system (name, 1)` or
-`close_system (name, file)`, `open_system` and In1/Out1 `Port`
-renumbering infer what they can but do not fail: a block whose rate cannot
-be inferred yet stays the native hold in those operations and keeps its
-`'auto'` setting, so the next run infers it again.
-
-### Unprotected continuous transfers
-
-With continuous input and integrity off (an unprotected transfer,
-`ob_rate_transition (0, T, IC, DET, false)`, or the command API with
-`Integrity` off and `OctaveInputSampleTime` 0 or `'auto'` on a continuous
-source), the builder sets `unprotected_transfer = true` on the subsystem
-model it returns. In the diagram that contains the transfer, the compiler
-then gives these direct consumers one shared private major-step hold:
-
-- the data input (port 1) of an Integrator or Limited Integrator;
-- Gain, Sum and Product blocks whose input clock resolves to continuous
-  by the rules above, because another input traces to one of the
-  continuous sources, for example a Clock or an Integrator.
-
-The hold samples at output times, scheduled clock hits and, for `ode45`
-and `ode15s` with a finite `maxstep`, steps of at most `maxstep`; `rk4`
-refreshes it at output times and sample hits only. A private update does
-not advance an inherited Unit Delay, and solver-internal adaptive steps do
-not independently refresh the hold. `result.compiled_model.major_holds`
-lists the hold blocks of a run. A transfer inside a conditional subsystem
-body refreshes when the body executes; `maxstep` boundaries come only from
-transfers in the root diagram and its virtual subsystems.
-
-Every other consumer sees the output-rate hold, as in 1.0.0: the public
-output with its Scopes, Outports and discrete consumers, a Limited
-Integrator's reset port, arithmetic whose clock is unresolved (for
-example a Step, Sine Wave or Function input next to the transfer), and an
-Integrator or arithmetic block reached through a virtual subsystem Inport
-or Outport ("direct" means in the same diagram). The interpreter, C export
-and the accelerator use the same holds and boundaries. With continuous
-subsystem controls and `zero_crossings`, the interpreter also refreshes the
-hold where a control stops the solver (Step times, input knots, guard
-crossings); C export refuses such a model (`ob_codegen:Unsupported`).
-
-The flag is set when the transfer is built. A model struct built by
-1.0.0, for example a file saved with `ob_save_model`, has no
-`unprotected_transfer` field and keeps the output-rate hold until the
-transfer is rebuilt with `ob_rate_transition`. `sim` realizes command-API
-blocks again on every run, so it always uses the major-step hold. If the
-blocks or wiring inside such a subsystem are edited afterwards, `ob_run`,
-`ob_codegen` and `ob_accelerate` refuse it with
-`octave_blocks:UnprotectedTransfer`.
-
-The immediate consumer determines which value a branch receives. These
-examples use a Clock driving an unprotected 0.25 s transfer, a zero
-initial state, and 0.05 s output spacing. The table gives the Integrator
-output at one second in the recorded Simulink R2026b runs.
-
-| Path from transfer to Integrator | ode4 | ode45 with 0.04 s maximum step |
-| --- | ---: | ---: |
-| Gain of 2 | 0.75 | 0.75 |
-| Add constant 1 | 1.375 | 1.375 |
-| Add Clock | 0.975 | 0.983 |
-| Multiply by Clock | 0.320625 | 0.324785 |
-| Gain of 2, then add Clock | 1.25 | 1.25 |
-
-In the last row, the Gain consumes the sampled output. Adding the Clock
-later leaves that first branch sampled.
-
-With `MaxStep` `auto` (the default) and `ode45`, `ode15s` or a solver
-mapped onto them (`VariableStepAuto`, `ode23`, `ode113`, `ode23s`, `ode23t`,
-`ode23tb`), `sim` bounds the step by the simulation span divided by 50,
-following the [Simulink duration rule](https://www.mathworks.com/help/simulink/gui/maxstepsize.html),
-in a model where an unprotected transfer has at least one of the direct
-consumers above in the root diagram or its virtual subsystems. The bound
-applies to every continuous state of that model. A model whose unprotected
-transfers feed only Scopes, Outports, discrete blocks or other held
-consumers keeps the unbounded automatic step of 1.0.0, and `ode4` never
-gets the bound. `save_system` keeps `MaxStep` `auto`, so after
-`load_system` the bound follows the model's `StopTime`. Periodic-source
-frequency constraints are not inferred. `ob_run`, `ob_codegen` and
-`ob_accelerate` do not add the bound; set `options.maxstep` explicitly to
-reproduce it.
+that native mapping by default. Set `OctaveInputSampleTime` to an explicit
+input rate, `OutPortSampleTime` to an explicit output rate, and `Integrity`
+and `Deterministic` to `on` or `off` to select these builder modes through
+`Signal Attributes/Rate Transition`. `OctaveInputSampleTime` is an Octave
+Blocks extension because automatic upstream rate inference is not available.
+With integrity off, a continuous consumer still sees the output-rate hold;
+Simulink's unprotected signal can change at every major solver step.
 
 ## Continuous integration and input jumps
 
@@ -239,7 +123,7 @@ External ZOH inputs and Step sources use their right-side value when sampled
 at the same time as a hit. An external input knot between rate hits changes
 the source signal but does not update the rate-controlled block.
 
-For Time → native Rate Transition (period 0.25) → continuous Integrator, the state at
+For Time → Rate Transition (period 0.25) → continuous Integrator, the state at
 time 1 is exactly `0.25*(0 + 0.25 + 0.5 + 0.75) = 0.375`, independent of whether
 the requested output grid includes the intermediate hits. This hold behavior
 is shared by `rk4`, `ode45`, and `ode15s`.
@@ -270,23 +154,24 @@ semantics. It does not yet implement asynchronous tasks, thread scheduling,
 real-time deadlines, or Simulink's complete set of Rate
 Transition block data-integrity and transfer-delay modes. Simulink 26.2
 recordings (`simulink-inner-clocks-reference.json`, compared by
-`test_ob_simulink_extended`) cover the following transfer modes:
+`test_ob_simulink_extended`) show the two differences that follow:
 
 - **Deterministic transfer** (Simulink's default: Integrity and
   Deterministic on). A slow-to-fast Rate Transition outputs the *previous*
   slow sample, updated only at slow hits: its initial condition at the
-  first slow hit, then each slow value one slow period late. The
-  `ob_rate_transition` builder matches the enabled-body recording,
-  including the Outport's initial output before the first slow hit.
-  The native hold passes the current sample. Since 1.1.0, `sim`'s
-  `FixedStep` `auto` counts the transfer's output rate in the fundamental
-  sample time of a model without continuous states, as Simulink does,
-  although the builder holds only a slow Unit Delay.
+  first slow hit, then each slow value one slow period late. The Octave
+  Blocks Rate Transition passes the current value. A slow Unit Delay
+  (initial condition = the transition's) followed by a Rate Transition at
+  the slow period reproduces Simulink exactly, including the Outport that
+  shares the transition's buffer showing its initial output before the
+  first slow hit. Fast-to-slow transfers agree.
 - **Integrity and Deterministic off.** The logged Rate Transition output is
-  the same 0.25 s staircase in both products. With a Clock input and
-  outputs every 0.05 s, the direct Integrator reaches 0.475 at t = 1
-  under ode4 and 0.483 under ode45 with a 0.04 s maximum step. Both
-  complete traces match the recorded values within test tolerances.
+  the same 0.25 s staircase in both products, but a continuous Integrator
+  downstream sees the input updated at every major solver step: each ode4
+  step of Simulink's integral adds h·t_n (0.475 at t = 1 with h = 0.05,
+  instead of 0.375). A Rate Transition whose period is the fixed step
+  reproduces that integral. Under ode45 the integral lies between the
+  0.25 s hold and the exact t²/2, as major-step sampling implies.
 
 In enabled bodies with inner clocks, an Outport fed by a Rate Transition
 updates only when the Rate Transition hits. A slow Unit Delay that drives an

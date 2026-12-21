@@ -68,12 +68,10 @@ The piecewise definitions follow the public MathWorks references for
 `u2 >= Threshold` criterion of
 [Switch](https://www.mathworks.com/help/simulink/slref/switch.html). Verification
 uses analytical expected values and comparisons between Octave and generated
-C. Recorded Simulink traces also cover Saturation, Dead Zone and Switch
-in [continuous models](CONTINUOUS_CONTROLS.md). Dynamic limits are
-available through `ob_saturation_dynamic` and `ob_dead_zone_dynamic`.
+C; it does not establish a comparison with a running Simulink model.
 The current subset has scalar limits/thresholds, one output per block, and
 the single Switch criterion above. Additional selection criteria, data-branch
-scalar expansion, saturation status ports, fixed-point and
+scalar expansion, saturation status ports, dynamic limits, fixed-point and
 Boolean-specific behavior, and broader reset/event variants remain compatibility gaps.
 Continuous enable/trigger controls are available through the explicit setting
 described in [CONTINUOUS_CONTROLS.md](CONTINUOUS_CONTROLS.md).

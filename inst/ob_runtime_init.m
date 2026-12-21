@@ -12,9 +12,7 @@ function runtime = ob_runtime_init (model, start_time = 0, options = struct ())
   % Inputs:
   %   model       Octave Blocks model struct.
   %   start_time  Initial time, a finite real scalar (default 0).
-  %   options     Resumable contexts always run interpreted. Acceleration
-  %               applies only to whole runs through ob_run. Solver settings
-  %               use the same fields as ob_run's
+  %   options     Optional solver settings struct, the same as ob_run's
   %               (solver, reltol, abstol, maxstep, zero_crossings).
   %
   % Outputs:
@@ -29,9 +27,5 @@ function runtime = ob_runtime_init (model, start_time = 0, options = struct ())
   %   y = ob_runtime_outputs (runtime, 4);
   %
   % See also: ob_runtime_step, ob_runtime_outputs, ob_run.
-  options = ob_solver_options (options);
-  if (! isequal (options.accelerate, false))
-    error ('octave_blocks:InvalidOption', 'ob_runtime_init: resumable runs require accelerate=false. Use ob_run for acceleration.');
-  endif
   runtime = ob_runtime_engine ('init', model, start_time, options);
 endfunction

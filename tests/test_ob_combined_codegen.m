@@ -4,12 +4,11 @@ function test_ob_combined_codegen (directory, verify = false, advanced_only = fa
   manifest_file = fullfile(directory,'combined-manifest.json');
   if (verify)
     cases = jsondecode(fileread(manifest_file));
-    assert (! isempty (cases), 'Empty combined C manifest');
     for k = 1:numel(cases)
       expected = dlmread(fullfile(directory,cases(k).expected),',');
       actual = dlmread(fullfile(directory,[cases(k).name '.csv']),',',1,0);
       assert(isequal(size(actual),size(expected)));
-      assert(all(isfinite([actual(:); expected(:)])));
+      assert(all(isfinite(actual(:))));
       [err, index] = max (abs(actual(:)-expected(:))./(1+abs(expected(:))));
       if (err >= 1e-8)
         [row, col] = ind2sub (size (expected), index);

@@ -1,31 +1,6 @@
 function test_ob_run ()
   test_path_cleanup = ob_test_setup ();
   private_path = ob_test_private_path ();
-  % The in-memory cache key must include binary bytes after embedded NULs.
-  data = struct ('model', ob_oscillator (), 'bytes', char (0:255));
-  file = tempname ();
-  unwind_protect
-    save ('-binary', file, 'data');
-    fid = fopen (file, 'rb');
-    bytes = fread (fid, Inf, 'uint8=>char')';
-    fclose (fid);
-    assert (strcmp (ob_binary_digest (data), hash ('sha1', bytes)));
-    data.bytes(end) = 0;
-    assert (! strcmp (ob_binary_digest (data), hash ('sha1', bytes)));
-  unwind_protect_cleanup
-    if (exist (file, 'file')), unlink (file); endif
-  end_unwind_protect
-  trace.values = {1; -0.0; Inf; NaN};
-  x = ob_scope_data (trace, 1);
-  assert (isequaln (x, [1; 0; Inf; NaN]) && signbit (x(2)));
-  trace.values = {1.5; uint8(2); single(3)};
-  assert (isequal (ob_scope_data (trace, 1), [1.5; 2; 3]));
-  trace.values = {1; sparse(2)};
-  assert (! issparse (ob_scope_data (trace, 1)));
-  for bad = {1i, [1 2], 'a', false}
-    trace.values = {1; bad{1}};
-    fail ('ob_scope_data (trace, 1)', 'needs real numeric samples');
-  endfor
   % Exercise the shared projection independently of both simulation paths.
   flat = {1, 2, 3; 4, 5, 6};
   map = struct ('path', {1, 2, 3}, 'outputs', {1, 2, 3});

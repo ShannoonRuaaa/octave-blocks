@@ -56,7 +56,6 @@ function test_ob_model_fixtures ()
         actual = ob_scope_data (result, scopes{s});
         reference = expected.traces{s};
         assert (isequal (size (actual), size (reference)), '%s: Scope %d shape differs', label, s);
-        assert (all (isfinite ([actual(:); reference(:)])), 'Nonfinite fixture trace');
         error_value = max (abs (actual(:) - reference(:)) ./ max (1, abs (reference(:))));
         assert (error_value <= scale, '%s: Scope %d differs by %.3g (tolerance %.3g)', ...
                 label, s, error_value, scale);

@@ -287,8 +287,6 @@ function test_ob_continuous_controls ()
     for c = continuous
       options = c.options; options.solver = solver{1};
       result = ob_run (c.model,c.times,options);
-      ob_test_accuracy ('test_ob_continuous_controls', [c.name ' ' solver{1}], 'match', ...
-                        max(abs(ob_scope_data(result,c.scopes) - c.expected)), 1e-9);
       assert (max(abs(ob_scope_data(result,c.scopes) - c.expected)) < 1e-9, c.name);
     endfor
   endfor

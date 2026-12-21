@@ -69,12 +69,6 @@ function scenarios = scenario_table ()
   mps = @(inputs, order, default, diag, offset, data) struct ('Inputs', inputs, 'DataPortOrder', order, ...
       'DataPortForDefault', default, 'DiagnosticForDefault', diag, 'ControlOffset', offset, 'Data', {data});
   one = 'One-based contiguous'; zero = 'Zero-based contiguous';
-  indexed = mps ('3', 'Specify indices', 'Additional data port', 'None', '-4', {'10', '20', '30', '99'});
-  indexed.DataPortIndices = '{[-3 2],0,[-1 4]}';
-  scenarios{end+1} = scenario ('mps_indices', 'mps', indexed, fixed (0.125, 0, 10));
-  indexed.DataPortForDefault = 'Last data port';
-  indexed.Data = {'10', '20', '30'};
-  scenarios{end+1} = scenario ('mps_indices_last', 'mps', indexed, fixed (0.125, 0, 10));
   scenarios{end+1} = scenario ('mps_onebased_none', 'mps', ...
       mps ('3', one, 'Last data port', 'None', '0', {'10', '20', '30'}), fixed (0.125, 0, 4.5));
   scenarios{end+1} = scenario ('mps_onebased_error', 'mps', ...
@@ -291,9 +285,6 @@ function matrices = build (m, kind, p)
       add_block ('simulink/Signal Routing/Multiport Switch', [m '/sw'], 'Inputs', p.Inputs, ...
                  'DataPortOrder', p.DataPortOrder, 'DataPortForDefault', p.DataPortForDefault, ...
                  'DiagnosticForDefault', p.DiagnosticForDefault);
-      if isfield (p, 'DataPortIndices')
-        set_param ([m '/sw'], 'DataPortIndices', p.DataPortIndices);
-      end
       add_line (m, 'ctl/1', 'sw/1');
       for k = 1:numel (data)
         add_block ('simulink/Sources/Constant', sprintf ('%s/d%d', m, k), 'Value', data{k});

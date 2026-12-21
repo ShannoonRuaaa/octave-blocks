@@ -46,24 +46,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 ob_external_call (ob_accelerate's MEX gateway calls the
   %                 Octave function); the output shape is fixed and the
   %                 source does not compile without that host function
-  %   event_inventory true adds info.event_inventory, the typed exporter's
-  %                 event guard inventory (default false)
-  %   function_translations struct array (id, expression, inputs, note) of
-  %                 external_shapes blocks that ob_accelerate translated to a
-  %                 C expression of ob_in[0..inputs-1] (translate_functions;
-  %                 flat exports only, default none); a block whose inputs
-  %                 and output are all 1x1 in the export is computed by that
-  %                 expression, with note as a C comment, and calls
-  %                 ob_external_call only for an evaluation whose C value is
-  %                 NaN or Inf (Octave then decides, e.g. a complex result
-  %                 where C has a domain error); others keep the call.  The
-  %                 expression may use the helpers ob_tr_pow, ob_tr_min,
-  %                 ob_tr_max and ob_tr_hypot (NaN for any NaN operand),
-  %                 which the export then defines.  When it is nonempty,
-  %                 info.translated_functions lists the flat ids
-  %                 translated.  The solver option translate_functions has no
-  %                 effect on ob_codegen itself: a standalone export has no
-  %                 host, so user Functions stay ob_codegen:Unsupported.
   %
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
@@ -84,28 +66,14 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   if (options.zero_crossings || ob_has_continuous_control(model))
     reject_typed (model, options);
-    [info, guards] = ob_codegen_conditional (model, file, config, options, [], build);
-    if (build.event_inventory), info.event_inventory = guards; endif
-    return;
+    info = ob_codegen_conditional (model, file, config, options); return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
-  try
-    [order, edges, stateful] = ob_execution_order (flat);
-  catch err
-    if (strcmp (err.identifier, 'ob_execution_order:AlgebraicLoop'))
-      error ('ob_codegen:Unsupported', '%s', err.message);
-    endif
-    rethrow (err);
-  end_try_catch
+  [order, edges, stateful] = ob_execution_order (flat);
   types = {flat.blocks.type};
   if (any (ismember (types, {'Conditional Subsystem', 'Multiple Function'})))
     reject_typed (model, options);
-    % Reuse this compile; nothing above has changed model or its results.
-    compiled = struct ('flat', {flat}, 'signal_map', {signal_map}, 'paths', {paths}, ...
-                       'order', {order}, 'edges', {edges}, 'stateful', {stateful});
-    [info, guards] = ob_codegen_conditional (model, file, config, options, compiled, build);
-    if (build.event_inventory), info.event_inventory = guards; endif
-    return;
+    info = ob_codegen_conditional (model, file, config, options); return;
   endif
   if (adaptive && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                      && isa (options.maxstep, 'double')))
@@ -130,7 +98,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (n == 0), error ('ob_codegen:EmptyModel', "ob_codegen: add at least one block before export"); endif
   sources_by_block = ob_c_adjacency (n, edges);
   [shapes, expressions] = ob_c_shapes (flat, order, edges, paths, sources_by_block, external);
-  translated = split_translations (build.function_translations, external, shapes, sources_by_block);
   sizes = cellfun (@prod, shapes);
   offsets = cumsum ([0 sizes(1:end-1)]);
   state_offsets = zeros (1, n); state_size = 0;
@@ -158,8 +125,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         build.record_times, rates(explicit, 1), steps, inputs, ...
                         ! isempty (continuous), build.count_steps && ! adaptive, ...
                         build.capacity_scale * (1 + 3 * adaptive));
-    delay.maxstep = Inf;
-    if (! adaptive && ! isempty (continuous)), delay.maxstep = double (options.maxstep); endif
   endif
   lines = {};
   method = 'RK4'; libraries = ob_c_solver_libraries (options.solver, ! isempty (continuous));
@@ -195,7 +160,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (external.ids))
     lines = [lines external_declarations(external, flat, shapes, sources_by_block)];
   endif
-  if (! isempty (translated.ids)), lines = [lines translation_helpers(translated.expressions)]; endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('declarations', delay)]; endif
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
@@ -284,12 +248,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         add (sprintf ('  v[%d] = time;', o));
       case 'Step'
         p = block.value;
-        if (isfield (flat, 'step_endpoint') && flat.step_endpoint)
-          add (sprintf ('  v[%d] = time < %s ? %s : %s;', o, c_number(p(1)), c_number(p(2)), c_number(p(3))));
-        else
-          add (sprintf ('  v[%d] = (time < %s || (left && time == %s)) ? %s : %s;', ...
-                        o, c_number(p(1)), c_number(p(1)), c_number(p(2)), c_number(p(3))));
-        endif
+        add (sprintf ('  v[%d] = (time < %s || (left && time == %s)) ? %s : %s;', ...
+                      o, c_number(p(1)), c_number(p(1)), c_number(p(2)), c_number(p(3))));
       case 'Rate Transition'
         add (sprintf ('  if (hit && hit[%d]) {', id-1), ...
              sprintf ('    memcpy(sampled_state + %d, v + %d, %d*sizeof(double));', state_offsets(id), offsets(sources(1)), count), ...
@@ -335,27 +295,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                       o, a, ashape(1), ashape(2), offsets(bsource), bshape(1), bshape(2)));
       case {'Sum', 'Function'}
         host = find (external.ids == id, 1);
-        slot = find (translated.ids == id, 1);
-        if (! isempty (slot))
-          % A user Function translated to C by ob_accelerate (scalar inputs
-          % and output; see split_translations).  A NaN or Inf value, which
-          % includes every C domain error where Octave's value would be
-          % complex, is left to the Octave function through the host call
-          % below, so such an evaluation behaves exactly as without the
-          % translation.
-          add ('  {', ['    /* ' translated.notes{slot} ' */'], ...
-               sprintf ('    const double ob_in[%d] = {%s};', numel (sources), ...
-                        strjoin (arrayfun (@(s) sprintf ('v[%d]', offsets(s)), sources, 'uniformoutput', false), ', ')));
-          if (isempty (strfind (translated.expressions{slot}, 'ob_in['))), add ('    (void)ob_in;'); endif
-          add (sprintf ('    const double ob_r = %s;', translated.expressions{slot}), ...
-               '    if (isfinite(ob_r)) {', sprintf ('      v[%d] = ob_r;', o), ...
-               '    } else {', ...
-               sprintf ('      const double *arguments[%d] = {%s};', numel (sources), ...
-                        strjoin (arrayfun (@(s) sprintf ('v + %d', offsets(s)), sources, 'uniformoutput', false), ', ')), ...
-               sprintf ('      const int external_status = ob_external_call(%d, arguments, v + %d);', host - 1, o), ...
-               '      if (external_status != OB_OK) return external_status;', '    }', '  }');
-          continue;
-        endif
         if (! isempty (host))
           % No C mapping: the host evaluates the Octave function (accelerated
           % builds only); it checks the result's class and shape.
@@ -386,36 +325,19 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   lines = [lines ob_c_schedule_lines(flat, edges, offsets, state_offsets, sizes, sources_by_block, ...
                                      reset_lines(resettable, parameters, sources_by_block, offsets, state_offsets, sizes, labels, ! adaptive), ...
                                      delay_record_lines(delays))];
-  % Large flat rollback copies and output buffers can each exceed the
-  % host's entire main-thread stack. Allocate per call to keep reentrancy.
-  large = isempty (delays) && sum (sizes) + 2*state_size + 2*n > 32768;
-  if (large)
-    add ('#include <stdlib.h>', 'enum { OB_NO_MEMORY = 8 };');
-    alloc = {'  ob_model *work = malloc(sizeof(*work));', '  if (!work) return OB_NO_MEMORY;'};
-    commit = {'  if (status == OB_OK) *model = *work;', '  free(work);', '  return status;', '}'};
-    buffer = {'  double *values = malloc(sizeof(model->value));', '  if (!values) return OB_NO_MEMORY;'};
-    release = {'  free(values);'};
-  else
-    buffer = {'  double values[OB_VALUE_COUNT];'}; release = {};
-  endif
   add ('int ob_model_outputs(ob_model *model) {', ...
+       '  double values[OB_VALUE_COUNT];', ...
        '  if (!model || !model->initialized || !isfinite(model->time)) return OB_BAD_ARGUMENT;', ...
-       buffer{:}, '  int status = ob_eval(model, model->time, model->state, values, 0, NULL, NULL);', ...
-       '  if (status == OB_OK) memcpy(model->value, values, sizeof(model->value));', ...
-       release{:}, '  return status;', '}');
+       '  int status = ob_eval(model, model->time, model->state, values, 0, NULL, NULL);', ...
+       '  if (status == OB_OK) memcpy(model->value, values, sizeof(values));', ...
+       '  return status;', '}');
   provider_head = {'int ob_model_set_input_provider(ob_model *model, ob_input_provider provider, ob_input_event event, void *user) {', ...
                    '  if (!model || !model->initialized || (!provider && (event || user))) return OB_BAD_ARGUMENT;', ...
                    '  if (OB_INPUT_PORT_COUNT == 0 && provider) return OB_BAD_ARGUMENT;'};
   init_head = {'int ob_model_init_inputs(ob_model *model, double start_time, ob_input_provider provider, ob_input_event event, void *user) {', ...
                '  if (!model || !isfinite(start_time) || (!provider && (event || user))) return OB_BAD_ARGUMENT;', ...
                '  if (OB_INPUT_PORT_COUNT == 0 && provider) return OB_BAD_ARGUMENT;'};
-  if (large)
-    add (provider_head{:}, alloc{:}, '  *work = *model;', ...
-         '  work->input_provider = provider; work->input_event = event; work->input_user = user;', ...
-         '  int status = ob_model_outputs(work);', commit{:}, ...
-         'static int ob_init_work(ob_model *work, double start_time, ob_input_provider provider, ob_input_event event, void *user) {', ...
-         '  memset(work, 0, sizeof(*work));');
-  elseif (isempty (delays))
+  if (isempty (delays))
     add (provider_head{:}, '  ob_model work = *model;', ...
          '  work.input_provider = provider; work.input_event = event; work.input_user = user;', ...
          '  int status = ob_model_outputs(&work);', ...
@@ -444,11 +366,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   for id = find (stateful)
     add (sprintf ('  memcpy(work.state + %d, p%d, %d * sizeof(double));', state_offsets(id), id, sizes(id)));
   endfor
-  if (large)
-    lines(mark+1:end) = in_place (lines(mark+1:end));
-    add ('  return ob_process_hits(work, start_time, 1, 0);', '}', init_head{:}, alloc{:}, ...
-         '  int status = ob_init_work(work, start_time, provider, event, user);', commit{:});
-  elseif (isempty (delays))
+  if (isempty (delays))
     add ('  int status = ob_process_hits(&work, start_time, 1, 0);', '  if (status == OB_OK) *model = work;', ...
          '  return status;', '}');
   else
@@ -495,7 +413,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                '    return OB_BAD_ARGUMENT;', ...
                '  const double dt = next_time - model->time;', ...
                '  if (!isfinite(dt)) return OB_BAD_ARGUMENT;'};
-  if (isempty (delays) && ! large), add (step_head{:}, '  ob_model work = *model;'); endif
+  if (isempty (delays)), add (step_head{:}, '  ob_model work = *model;'); endif
   mark = numel (lines);
   add ('  int status = ob_model_outputs(&work);', '  if (status != OB_OK) return status;');
   for id = inherited
@@ -509,23 +427,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     add (sprintf ('  work.pending_valid[%d] = 1;', id-1));
     add (sprintf ('  for (size_t i = 0; i < %d; ++i) if (!isfinite(work.pending[%d+i])) return OB_NONFINITE;', sizes(id), state_offsets(id)));
   endfor
-  % The major-step bound of an unprotected transfer counts from the last
-  % processed boundary, so Step and input-knot splits do not re-base it.
-  major_lines = ob_c_major_step (flat, options, 'ob_time_close', 'major_start');
-  major_update = {};
-  add ('  double start = work.time;');
-  if (! isempty (major_lines))
-    add ('  double major_start = start;');
-    major_update = {'      major_start = end;'};
-  endif
-  delay_update = strrep (major_update, '      ', '    ');
-  add ('  while (start < next_time) {', '    double end = next_time;');
+  add ('  double start = work.time;', '  while (start < next_time) {', '    double end = next_time;');
   for id = explicit
     add (sprintf ('    const double tick%d = ob_tick_time(&work, %d);', id, id-1), ...
          sprintf ('    if (!isfinite(tick%d) || tick%d <= start) return OB_BAD_ARGUMENT;', id, id), ...
          sprintf ('    if (tick%d < end && !ob_time_close(tick%d, next_time, work.start_time)) end = tick%d;', id, id, id));
   endfor
-  lines = [lines major_lines];
   if (! isempty (delays))
     % ob_runtime_integrate fixes all boundaries of a scheduled interval at its
     % start, from the delay histories recorded so far; ob_delay_interval
@@ -535,7 +442,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '    if (status != OB_OK) return status;', ...
          '    const int output = end == next_time;', ...
          '    status = ob_process_hits(&work, end, output, output);', ...
-         '    if (status != OB_OK) return status;', delay_update{:}, ...
+         '    if (status != OB_OK) return status;', ...
          '    start = end;', '  }');
   else
     add ('    const double scheduled_end = end;');
@@ -547,9 +454,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
       if (! isempty (inputs))
         add ('    status = ob_next_input_boundary(&work, start, &end);', ...
              '    if (status != OB_OK) return status;');
-      endif
-      if (! adaptive && isfinite (options.maxstep))
-        lines = [lines ob_c_rk4_bound(options.maxstep)];
       endif
       if (adaptive)
         add ('    {', '      size_t points;', '      double accepted;', ...
@@ -571,18 +475,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '    const int output = end == next_time;', ...
          '    if (end == scheduled_end) {', ...
          '      status = ob_process_hits(&work, end, output, output);', ...
-         '      if (status != OB_OK) return status;', major_update{:}, '    } else { work.time = end; }', ...
+         '      if (status != OB_OK) return status;', '    } else { work.time = end; }', ...
          '    start = end;', '  }');
   endif
-  runner_model = '  static ob_model model;';
-  if (large)
-    body = in_place (lines(mark+1:end));
-    lines(mark+1:end) = [];
-    add ('static int ob_step_work(ob_model *work, double next_time, double dt) {', '  (void)dt;', ...
-         body{:}, '  return OB_OK;', '}', step_head{:}, alloc{:}, '  *work = *model;', ...
-         '  int status = ob_step_work(work, next_time, dt);', commit{:});
-  elseif (isempty (delays))
+  if (isempty (delays))
     add ('  *model = work;', '  return OB_OK;', '}');
+    runner_model = '  ob_model model;';
   else
     % The step body works on the caller's context in place; ob_delay_finish
     % commits it or restores the state saved by ob_delay_begin.
@@ -593,9 +491,24 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '  ob_delay_undo undo;', '  ob_delay_begin(model, &undo);', ...
          '  const int status = ob_delay_step(model, next_time, dt);', ...
          '  ob_delay_finish(model, &undo, status);', '  return status;', '}');
+    % Histories can be large: keep the runner's context off the stack.
+    runner_model = '  static ob_model model;';
   endif
   if (build.standalone)
-    lines = [lines ob_c_csv_runner(number_list(times), runner_model, true)];
+    add ('#ifdef OB_STANDALONE', ['static const double ob_times[] = {' number_list(times) '};'], ...
+         'int main(void) {', runner_model, ...
+         '  if (ob_model_init(&model, ob_times[0]) != OB_OK) return 1;', ...
+         '  printf("time");', ...
+         '  for (size_t b = 0; b < OB_BLOCK_COUNT; ++b)', ...
+         '    for (size_t e = 0; e < ob_block_rows[b]*ob_block_cols[b]; ++e)', ...
+         '      printf(",b%s_e%zu", ob_block_path[b], e + 1);', ...
+         '  printf("\n");', ...
+         '  for (size_t sample = 0; sample < sizeof(ob_times)/sizeof(ob_times[0]); ++sample) {', ...
+         '    if (sample && ob_model_step(&model, ob_times[sample]) != OB_OK) {', ...
+         '      fprintf(stderr, "Simulation failed at sample %zu\n", sample); return 2;', '    }', ...
+         '    printf("%.17g", model.time);', ...
+         '    for (size_t i = 0; i < OB_VALUE_COUNT; ++i) printf(",%.17g", model.value[i]);', ...
+         '    printf("\n");', '  }', '  return 0;', '}', '#endif');
   endif
   text = [strjoin(lines, char(10)) char(10)];
   temporary = [tempname(folder) '.c']; fid = -1;
@@ -604,7 +517,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (fid < 0), error ('ob_codegen:WriteFailed', 'ob_codegen: cannot write the output directory'); endif
     written = fwrite (fid, text, 'char'); status = fclose (fid); fid = -1;
     if (written != numel (text) || status != 0), error ('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
-    [ok, message] = ob_store_file (temporary, file);
+    [ok, message] = movefile (temporary, file, 'f');
     if (! ok), error ('ob_codegen:WriteFailed', 'ob_codegen: %s', message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose (fid); endif
@@ -622,7 +535,6 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'continuous_state_count', sum(sizes(continuous)), ...
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
-  if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -659,7 +571,7 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', [], 'event_inventory', false, 'function_translations', []);
+                     'external_shapes', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
@@ -717,71 +629,6 @@ function external = build_externals (shapes, flat, types)
     external.ids(end+1) = item.id;
     external.shapes{end+1} = double (item.shape);
   endfor
-endfunction
-
-function translated = split_translations (translations, external, shapes, sources)
-  % Blocks of build.function_translations whose inputs and output are all
-  % 1x1 in this export are computed in C (translated); any other block
-  % keeps calling the host, silently.  Translated blocks stay in the
-  % ob_external_call list (external, whose order is the host's call
-  % order): the host evaluates them when their C value is not finite.
-  translated = struct ('ids', zeros (1, 0), 'expressions', {{}}, 'notes', {{}});
-  if (isempty (translations)), return; endif
-  if (! isstruct (translations) || ! all (isfield (translations, {'id', 'expression', 'inputs', 'note'})))
-    error ('ob_codegen:InvalidOption', 'ob_codegen: function_translations must be a struct array with id, expression, inputs and note');
-  endif
-  for item = reshape (translations, 1, [])
-    host = [];
-    if (isnumeric (item.id) && isscalar (item.id)), host = find (external.ids == item.id, 1); endif
-    if (isempty (host) || any (translated.ids == item.id) ...
-        || ! isnumeric (item.inputs) || ! isscalar (item.inputs) || item.inputs < 1 ...
-        || item.inputs != numel (sources{item.id}) ...
-        || ! ischar (item.expression) || rows (item.expression) != 1 || isempty (item.expression) ...
-        || any (item.expression < 32) ...
-        || ! ischar (item.note) || rows (item.note) != 1 || any (item.note < 32) ...
-        || ! isempty (strfind (item.note, '*/')))
-      error ('ob_codegen:InvalidOption', ['ob_codegen: function_translations entries must name ' ...
-             'external_shapes blocks once, with their input count, a C expression and a comment']);
-    endif
-    if (! isequal (external.shapes{host}, [1 1]) ...
-        || ! all (cellfun (@(shape) isequal (shape, [1 1]), shapes(sources{item.id}))))
-      continue;
-    endif
-    translated.ids(end+1) = item.id;
-    translated.expressions{end+1} = item.expression;
-    translated.notes{end+1} = item.note;
-  endfor
-endfunction
-
-function lines = translation_helpers (expressions)
-  % The helpers that translated expressions use (ob_function_translate):
-  % NaN for any NaN operand, so that the export hands a C domain error
-  % (where Octave's value is complex) to the Octave function instead of
-  % turning it into a finite value.  ob_tr_pow is also NaN for a negative
-  % base with an exponent that Octave's xisint does not accept (not an
-  % integer, or outside the int range), where Octave's power is complex.
-  % For other operands they are pow, Octave's two-argument min and max
-  % (a tie gives the first operand) and hypot.  Only the helpers used are
-  % defined.
-  text = strjoin (expressions, ' ');
-  helpers = { ...
-    'ob_tr_pow', {'static double ob_tr_pow(double a, double b) {', ...
-                  '  if (isnan(a) || isnan(b)) return NAN;', ...
-                  '  if (a < 0.0 && !(b > -2147483648.0 && b < 2147483647.0 && b == floor(b))) return NAN;', ...
-                  '  return pow(a, b);', '}'}; ...
-    'ob_tr_min', {'static double ob_tr_min(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (b < a ? b : a); }'}; ...
-    'ob_tr_max', {'static double ob_tr_max(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : (b > a ? b : a); }'}; ...
-    'ob_tr_hypot', {'static double ob_tr_hypot(double a, double b) { return (isnan(a) || isnan(b)) ? NAN : hypot(a, b); }'}};
-  lines = {};
-  for k = 1:rows (helpers)
-    if (! isempty (strfind (text, [helpers{k, 1} '('])))
-      lines = [lines helpers{k, 2}];
-    endif
-  endfor
-  if (! isempty (lines))
-    lines = [{'/* Helpers of the user Functions translated to C (translate_functions): NaN', ...
-              '   for a NaN operand, so that the Octave function decides such an evaluation. */'} lines];
-  endif
 endfunction
 
 function d = delay_info (delays, parameters, shapes, sources, offsets, flat, ...

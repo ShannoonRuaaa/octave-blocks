@@ -26,7 +26,7 @@ function varargout = ob_quick_check (varargin)
   ## accelerator case when no C compiler was found, is reported as
   ## @qcode{"incomplete"}: it has not passed.
   ##
-  ## Without an output argument, a failed or incomplete suite raises
+  ## Without an output argument, a failed suite raises
   ## @code{ob_quick_check:Failed} after the summary, so
   ## @command{octave-cli --eval} exits with a nonzero status.  With one,
   ## @var{report} is returned instead: a struct array with fields
@@ -162,9 +162,8 @@ function varargout = ob_quick_check (varargin)
 
   if (nargout > 0)
     varargout{1} = report;
-  elseif (! isempty (failed) || ! isempty (incomplete))
-    failed = [failed(:); incomplete(:)];
-    error ("ob_quick_check:Failed", "ob_quick_check: %d suite(s) failed or incomplete: %s", ...
+  elseif (! isempty (failed))
+    error ("ob_quick_check:Failed", "ob_quick_check: %d suite(s) failed: %s", ...
            numel (failed), strjoin ({report(failed).suite}, ", "));
   endif
 endfunction

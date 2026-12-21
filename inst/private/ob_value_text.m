@@ -5,7 +5,7 @@ function text = ob_value_text (value)
     return;
   endif
   if (isnumeric (value) || islogical (value))
-    text = mat2str (value, 17);
+    text = mat2str (value);
   elseif (ischar (value))
     text = value;
   else

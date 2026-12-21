@@ -31,7 +31,9 @@ Developer material (the test suites, the stage runner and audits) is in
 
 ## Install
 
-Octave Blocks needs **GNU Octave** 11.1.0 or newer (see the version and platform records in
+Octave Blocks needs **GNU Octave** 11.1.0 or newer (verified in runs up to
+2026-11-30, before the post-0.9.0 feature commits, with 11.3.0 on Windows
+and Linux and 11.1.0 on Linux; see
 [VALIDATION.md](VALIDATION.md#tested-octave-versions)). The editor needs
 Octave's Qt graphics toolkit; the simulator, C export and command API also
 run without a GUI (`octave-cli`). C export and the accelerator need a C
@@ -243,59 +245,6 @@ and shapes as an interpreted run. In the command API, `SimulationMode`
 diagnostics are described in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
 and below.
 
-A Function block that calls your own `.m` file is evaluated by Octave at
-every call, which dominates the run time of models such as Mackey-Glass.
-The opt-in option `translate_functions` compiles such a function to C when
-its file holds a single scalar assignment (`y = 0.2 * z ./ (1 + z.^10);`)
-using arithmetic, powers and the math builtins that Function blocks support;
-any other function keeps the Octave call. Results may differ from Octave in
-the last bits, as for builtin Functions:
-
-```octave
-[result, info] = ob_accelerate (model, t, struct ('translate_functions', true));
-info.translated_functions   % Functions compiled to C
-```
-
-The rules are in [CODEGEN.md](CODEGEN.md#accelerated-simulation) (translated
-user Functions).
-
-From 1.2.0, `accelerate = 'engine'` (opt-in) runs the model on one
-precompiled engine instead of compiling it: the engine is built once per
-Octave version and compiler, the first time it is needed, and every later
-model and session reuses it, so a new model pays no compile. Its results are
-bit-identical to `accelerate = true` on the same toolchain. It covers flat
-rk4 and ode45 models of Constant, Time, Step, Gain, Sum, Product,
-Saturation, Dead Zone, Switch, builtin Functions, user Functions (your own
-`.m` functions, which Octave evaluates during the run exactly as for
-`accelerate = true`, or, with `translate_functions = true`, computed from
-the same translated C expression as the per-model build), Integrator,
-Limited Integrator, Unit Delay, Discrete Integrator, Rate Transition,
-Transport Delay, Scope, Inport and Outport blocks (virtual subsystems,
-sample times and root input tables included). Any other model is refused
-with `octave_blocks:accelerate_unsupported`, before anything is built (one
-rare case, a constant power that this C library computes differently from
-the compiler, is found when the engine starts); there
-is no automatic fallback, so catch it and run with `'auto'`:
-
-```octave
-try
-  result = ob_run (model, t, struct ('accelerate', 'engine'));
-catch err
-  if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported'))
-    rethrow (err);
-  endif
-  result = ob_run (model, t, struct ('accelerate', 'auto'));
-end_try_catch
-```
-
-The subset, including the rule that refuses some C library functions of
-constant operands, of a state or of a root input alone (`sin (x)` of an
-Integrator output `x`; `sin (x + t)` is accepted) and the rule that
-refuses a translated Function raising to a power whose exponent may be
--1, 0, 1 or 2 at compile time (a translated `u.^2` is refused; without
-`translate_functions` the same Function runs in Octave and is accepted), is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
-(precompiled engine).
-
 ## Upgrade and uninstall
 
 **Upgrade.** Install the new release over the old one; `pkg install`
@@ -335,7 +284,8 @@ removed by `pkg uninstall`.
 **Octave shows "Welcome to GNU Octave" and waits.** A fresh Octave
 installation opens a first-run wizard before running anything. Start the
 Octave GUI once and finish it; it saves `%APPDATA%\octave\octave-gui.ini` on
-Windows. The launcher can wait for the wizard to finish.
+Windows. The launcher and the editor test stage stop with this instruction
+instead of waiting.
 
 **The editor does not open, or reports no Qt.** The editor needs Octave's
 Qt graphics toolkit: start Octave with its GUI (`octave --gui`, or the GNU
@@ -344,12 +294,8 @@ Octave (GUI) Start menu entry), not `octave-cli`, and check that
 command API work without it.
 
 **C export compiles, but the accelerator says no compiler.** The
-accelerator calls `mkoctfile --mex` (after the first build in a cache it
-runs the compiler commands mkoctfile used directly, and falls back to
-mkoctfile when they fail; `OB_ACCELERATOR_DIRECT=0` always uses
-mkoctfile, see [CODEGEN.md](CODEGEN.md#accelerated-simulation)). On
-Windows it uses Octave's bundled `gcc`; on Linux install `mkoctfile`
-(`liboctave-dev`) and `gcc`. With
+accelerator calls `mkoctfile --mex`. On Windows it uses Octave's bundled
+`gcc`; on Linux install `mkoctfile` (`liboctave-dev`) and `gcc`. With
 `accelerate` `'auto'` the run falls back to the interpreter; `sim` in an
 accelerator mode explains the fallback in
 `SimulationMetadata.ExecutionInfo`.
@@ -406,8 +352,8 @@ wire, and a source port can branch to several destinations (including different
 ports on the same block). Disconnect identifies the wire automatically when
 there is only one between the selected blocks, otherwise it asks for ports.
 The editor routes wires automatically as horizontal and vertical segments.
-The router prefers separate lanes for different signals. Wires can still
-overlap, especially when space is tight. Branches of one
+Wires of different signals never share a segment: parallel runs take separate
+lanes, and feedback wires go around blocks through free space. Branches of one
 source port share their common trunk. While a block is dragged its own wires
 follow it; dropping it routes the whole diagram again. Routes are not saved.
 
@@ -448,15 +394,13 @@ export rejects algebraic loops. See [ALGEBRAIC.md](ALGEBRAIC.md) and try
 ### Solvers
 
 Supported solver options are `solver` (`rk4` by default), `reltol` (1e-6),
-`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false), `accelerate`
-(false) and `translate_functions` (false; see [the accelerator](#the-accelerator)). Tolerances must be positive finite scalars; `maxstep` may also be
+`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false) and `accelerate`
+(false). Tolerances must be positive finite scalars; `maxstep` may also be
 Inf. Tolerances apply to adaptive solvers. Maximum step also bounds
 zero-crossing search segments, including event-enabled RK4. RK4 subdivides
 output intervals at scheduled discrete hits and known source transitions.
-A finite maximum step also subdivides ordinary RK4 intervals. With double
-settings, interpreted ode45 uses the bundled Dormand–Prince implementation.
-Interpreted ode15s uses Octave’s solver. The output grid is independent of
-the adaptive solver’s internal steps.
+Variable-step simulation uses Octave's built-in ODE solvers; output sample
+times are independent of the solver's internal steps:
 
 ```octave
 options = struct ('solver', 'ode45', 'reltol', 1e-8, ...

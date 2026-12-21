@@ -140,8 +140,7 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       if (! isnumeric (value) || numel (value) != 3)
         error ("ob_run: Step value must be [time initial final]");
       endif
-      if (time < value(1) || (left_limit && time == value(1) ...
-          && ! (isfield (model, 'step_endpoint') && model.step_endpoint)))
+      if (time < value(1) || (left_limit && time == value(1)))
         current{id} = value(2);
       else
         current{id} = value(3);
@@ -149,37 +148,7 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
     elseif (code == 1)
       % External Input
       if (! isempty (sources)), require_inputs (sources, 0, blocks, id); endif
-      signal = model.inputs{blocks(id).value};
-      if (isfield (signal, 'repeat_step') || isfield (signal, 'zero_after') ...
-          || ! (isa (time, 'double') && isscalar (time) && isreal (time) && isfinite (time)))
-        current{id} = ob_input_value (signal, time, left_limit);
-      else
-        % ob_input_value's general branch for a finite real double scalar
-        % time (its check passes and lookup applies), inlined with the
-        % identical expressions; keep it in step with ob_input_value.m.
-        knots = signal.t;
-        if (time < knots(1))
-          row = signal.values(1, :);
-        elseif (time > knots(end))
-          row = signal.values(end, :);
-        else
-          knot = lookup (knots, time);
-          zoh = strcmp (signal.method, 'zoh');
-          if (knots(knot) == time)
-            if (left_limit && (zoh || isa (time, 'double')))
-              while (knot > 1 && knots(knot-1) == time), knot -= 1; endwhile
-              if (zoh && knot > 1), knot -= 1; endif
-            endif
-            row = signal.values(knot, :);
-          elseif (zoh)
-            row = signal.values(knot, :);
-          else
-            alpha = (time - knots(knot)) / (knots(knot + 1) - knots(knot));
-            row = (1 - alpha) * signal.values(knot, :) + alpha * signal.values(knot + 1, :);
-          endif
-        endif
-        current{id} = reshape (row, signal.shape);
-      endif
+      current{id} = ob_input_value (model.inputs{blocks(id).value}, time, left_limit);
     elseif (code == 19)
       params = ob_runtime_parameters (model, id);
       current{id} = min (max (states{id}, params.lower), params.upper);
@@ -230,10 +199,17 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
         endif
         conditional_ready = true;
       endif
+      child_events = struct ('origin',time,'paths',{{}});
+      if (has_origin), child_events.origin = events.origin; endif
+      if (has_spacing), child_events.spacing = events.spacing; endif
+      if (has_options), child_events.options = events.options; endif
+      if (has_reconcile), child_events.reconcile = events.reconcile; endif
       child_flow = struct ();
       if (has_children && !isempty(flow.children{id}))
         child_flow = flow.children{id};
       endif
+      child_events.flow = child_flow;
+      child_events.accepted = accepted;
       descriptor = [];
       if (!isempty(conditional_map)), descriptor = conditional_map{id}; endif
       if (!(isstruct(descriptor) && isscalar(descriptor) ...
@@ -244,27 +220,15 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
         descriptor = ob_runtime_execution (model,id);
       endif
       execution = descriptor.options;
-      child_paths = {};
+      child_events.execution_descriptor = descriptor;
       if (has_paths)
         for path = events.paths
           if (numel(path{1}) > 1 && path{1}(1) == id)
-            child_paths{end+1} = path{1}(2:end);
+            child_events.paths{end+1} = path{1}(2:end);
           endif
         endfor
       endif
-      % Only the branches below read child_events: build it, with the same
-      % fields in the same order, when one of them can run.
-      if (sample(id) || !isempty(child_paths) || accepted)
-        child_events = struct ('origin',time,'paths',{child_paths});
-        if (has_origin), child_events.origin = events.origin; endif
-        if (has_spacing), child_events.spacing = events.spacing; endif
-        if (has_options), child_events.options = events.options; endif
-        if (has_reconcile), child_events.reconcile = events.reconcile; endif
-        child_events.flow = child_flow;
-        child_events.accepted = accepted;
-        child_events.execution_descriptor = descriptor;
-      endif
-      if (sample(id) || !isempty(child_paths))
+      if (sample(id) || !isempty(child_events.paths))
         interval = inherited_interval;
         if (sample(id) && model.sample_times(id,1) > 0)
           interval = model.sample_times(id,1);

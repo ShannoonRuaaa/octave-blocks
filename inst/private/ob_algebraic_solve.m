@@ -32,15 +32,12 @@ function [current, states] = ob_algebraic_solve (model, edges, ids, current, sta
       [error_value, unused] = residual (solution);
       maximum = max (abs (error_value));
       if (status <= 0 || !isfinite(maximum) || maximum > 1e-9)
-        error ('ob_run:AlgebraicConvergence', 'failed to converge (status %d, maximum residual %.6g)',status,maximum);
+        error ('failed to converge (status %d, maximum residual %.6g)',status,maximum);
       endif
       break;
     catch err
-      if (attempt == numel (attempts) || ! any (strcmp (err.identifier, ...
-          {'ob_run:AlgebraicConvergence', 'ob_run:AlgebraicJacobian'})))
-        identifier = err.identifier;
-        if (isempty (identifier)), identifier = 'ob_run:AlgebraicEvaluation'; endif
-        error (identifier, 'ob_run: algebraic loop [%s] at time %.17g: %s', ...
+      if (attempt == numel(attempts))
+        error ('ob_run: algebraic loop [%s] at time %.17g: %s', ...
                loop_description(model,ids), time, err.message);
       endif
     end_try_catch
@@ -61,7 +58,7 @@ function [current, states] = ob_algebraic_solve (model, edges, ids, current, sta
       jacobian(:, column) = (evaluate (perturbed) - constraint) / increment;
     endfor
     if (any (! isfinite (jacobian(:))) || rcond (jacobian) <= eps)
-      error ('ob_run:AlgebraicJacobian', 'singular algebraic Jacobian; rescale the equations or supply another algebraic_initial');
+      error ('singular algebraic Jacobian; rescale the equations or supply another algebraic_initial');
     endif
   endfunction
 

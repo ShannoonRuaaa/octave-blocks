@@ -15,10 +15,7 @@ Earlier MIT-only release tags retain their original terms.
 
 `inst/private/ob_dormand_prince.m` reproduces the supported Octave 11.3.0
 ode45 path with prevalidated settings and a project monitor interface.
-`inst/private/ob_c_ode45_lines.m` ports that path into generated C and
-emits the adaptive solver included in the native C++ module at build time.
-The precompiled engine in `inst/private/ob_engine_source.m` also ports this solver to C for runtime model descriptions.
-The native module supplies runtime state buffers and the derivative callback.
+`inst/private/ob_c_ode45_lines.m` ports that path into generated C.
 `inst/private/ob_c_ode_adapter.m` supplies shared adaptive solver support for
 project state packing, delay-history recording and limited-state handling.
 These files are GPL-3.0-or-later and retain upstream attribution to The

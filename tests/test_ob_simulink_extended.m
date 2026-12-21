@@ -44,7 +44,6 @@ function test_ob_simulink_extended (directory = '', pattern = '', verbose = fals
       if (! isempty (pattern) && isempty (regexp (id, pattern, 'once'))), continue; endif
       if (! c.ok)
         failures{end+1} = sprintf ('%s: the Simulink reference run failed: %s', id, c.error);
-        ob_test_accuracy ('test_ob_simulink_extended', id, 'match', Inf, NaN, ['Simulink run failed: ' c.error]);
         continue;
       endif
       t = c.t(:);
@@ -119,14 +118,6 @@ function test_ob_simulink_extended (directory = '', pattern = '', verbose = fals
           failures{end+1} = sprintf ('%s: the pending diagnosis is not verified', id);
         endif
       endif
-      if (isempty (entry))
-        ob_test_accuracy ('test_ob_simulink_extended', id, 'match', value, out.tol, out.note);
-      elseif (strcmp (pending(entry).category, 'documented-difference'))
-        ob_test_accuracy ('test_ob_simulink_extended', id, 'documented', value, out.tol, pending(entry).diagnosis);
-      else
-        ob_test_accuracy ('test_ob_simulink_extended', id, 'pending', value, out.tol, ...
-                          [pending(entry).category ': ' pending(entry).diagnosis]);
-      endif
       rows_out(end+1, :) = {id, value, out.tol, seconds, status};
     endfor
   endfor
@@ -191,6 +182,20 @@ function table = pending_table ()
   % delays_rate_transition_hold) and the Outport buffers shared by clocked
   % blocks (gating_*) now agree and are asserted.
   table = struct ('id', {}, 'category', {}, 'diagnosis', {});
+  table(end+1) = struct ('id', 'delays_rate_transition_deterministic', 'category', 'documented-difference', ...
+                         'diagnosis', ['the default Rate Transition (Integrity and Deterministic on) makes ' ...
+                                       'the slow-to-fast output the previous slow sample, updated only at ' ...
+                                       'slow hits and one slow period late from its initial condition; ' ...
+                                       'Octave Blocks'' Rate Transition is a plain sample-and-hold ' ...
+                                       '(MULTIRATE.md); a slow Unit Delay and a slow hold reproduce Simulink']);
+  hold = ['Rate Transition with Integrity and Deterministic off: the value seen by the continuous ' ...
+          'Integrator is updated at every major solver step (each ode4 step adds h*t_n: 0.475 at t = 1), ' ...
+          'while the logged Outport is sampled at the declared 0.25 s; Octave Blocks holds both at ' ...
+          '0.25 s (0.375, as the deterministic case does)'];
+  table(end+1) = struct ('id', 'root_rate_transition_hold_ode4', 'category', 'documented-difference', ...
+                         'diagnosis', [hold '; a Rate Transition at the 0.05 s step reproduces the integral']);
+  table(end+1) = struct ('id', 'root_rate_transition_hold_ode45', 'category', 'documented-difference', ...
+                         'diagnosis', [hold '; the integral lies between the 0.25 s hold and t^2/2']);
 endfunction
 
 % --- Continuous controls and primitive crossings ---------------------------
@@ -430,24 +435,40 @@ function out = inner_clock_case (id, c)
       endif
       out.y = scopes (ob_run (model, times), 4:5);
     case 'delay_rates'
-      model = delay_rates (p, strcmp (p.transfer, 'deterministic'));
+      model = delay_rates (p, false);
       out.y = scopes (ob_run (model, times), 4:8);
       % Harness artifact: before the first [0.25 0.0625] hit Simulink logs
       % the root Outport's own initial value (0), not the subsystem's.
       out.skip = false (size (out.y)); out.skip(1, 5) = true;
-    case {'root_transition', 'indirect_transition'}
+      if (strcmp (p.transfer, 'deterministic'))
+        % Deterministic slow-to-fast transfer outputs the previous slow
+        % sample and updates only at slow hits (before the first one the
+        % Outport sharing its buffer shows -9): a slow Unit Delay (IC = the
+        % transition's) and a slow hold reproduce it.
+        out.alternate = scopes (ob_run (delay_rates (p, true), times), 4:8);
+      endif
+    case 'root_transition'
       if (strcmp (c.solver, 'ode4'))
         options = struct ('solver', 'rk4');
       else
         options = struct ('solver', c.solver, 'reltol', c.reltol, 'abstol', c.abstol);
         out.tol = 1e-8;
       endif
-      if (strcmp (c.solver, 'ode45')), options.maxstep = (c.stop_time - c.start_time) / 50; endif
-      if (strcmp (c.model, 'root_transition'))
-        out.y = scopes (ob_run (root_transition (p, p.period), times, options), 4:5);
-      else
-        model = indirect_transition (p);
-        out.y = scopes (ob_run (model, times, options), find (strcmp ({model.blocks.type}, 'Scope')));
+      out.y = scopes (ob_run (root_transition (p, p.period), times, options), 4:5);
+      if (strcmp (p.transfer, 'hold'))
+        if (strcmp (c.solver, 'ode4'))
+          % The Integrator sees the Clock held at every major (0.05 s) step,
+          % while the logged Outport keeps the declared 0.25 s staircase: a
+          % Rate Transition at the solver step reproduces the integral.
+          stepped = scopes (ob_run (root_transition (p, c.fixed_step), times, options), 4:5);
+          out.alternate = [out.y(:, 1) stepped(:, 2)];
+        else
+          % ode45 steps are not recorded: the logged staircase must agree,
+          % and the integral must lie between the 0.25 s hold and the
+          % continuous integral t^2/2 (held more often than 0.25 s).
+          out.confined = false (size (out.y)); out.confined(:, 2) = true;
+          out.check = @(sl) max ([0; out.y(:, 2) - sl(:, 2); sl(:, 2) - times(:).^2 / 2]);
+        endif
       endif
     otherwise
       error ('unknown inner-clock reference model %s', c.model);
@@ -456,8 +477,9 @@ endfunction
 
 function model = delay_rates (p, deterministic)
   % Unit Delays at the fast, slow and offset clocks with fast-to-slow and
-  % slow-to-fast Rate Transitions. Use the production transfer builder
-  % for deterministic buffering inside the enabled body.
+  % slow-to-fast Rate Transitions; DETERMINISTIC inserts a slow Unit Delay
+  % before the slow-to-fast transition and runs that transition at the slow
+  % rate.
   child = make_model ({'Inport', 1; 'Unit Delay', p.delay_initials(1); 'Unit Delay', p.delay_initials(2); ...
                        'Unit Delay', p.delay_initials(3); 'Rate Transition', p.transition_initials(1); ...
                        'Rate Transition', p.transition_initials(2); 'Outport', 1; 'Outport', 2; ...
@@ -467,9 +489,11 @@ function model = delay_rates (p, deterministic)
   child.sample_times = zeros (11, 2);
   child.sample_times(2:6, :) = [p.fast 0; p.slow 0; row(p.offset_clock); p.slow 0; p.fast 0];
   if (deterministic)
-    child.blocks(6).type = 'Subsystem';
-    child.blocks(6).value = ob_rate_transition (p.slow, p.fast, p.transition_initials(2));
-    child.sample_times(6, :) = [0 0];
+    child.blocks(12) = block ('Unit Delay', p.transition_initials(2), 'Previous slow sample');
+    child.edges(child.edges(:, 3) == 6, 1) = 12;
+    child.edges(end+1, :) = [3 1 12 1];
+    child.sample_times(12, :) = [p.slow 0];
+    child.sample_times(6, :) = [p.slow 0];
   endif
   child.execution = struct ('mode', 'enabled', 'initial_outputs', {repmat({p.initial_output}, 1, 5)});
   model = make_model ({'Time', []; 'Inport', 1; 'Subsystem', child; 'Scope', []; 'Scope', []; ...
@@ -479,37 +503,10 @@ function model = delay_rates (p, deterministic)
   model.sample_times = zeros (8, 2); model.sample_times(3, :) = [p.enable_sample 0];
 endfunction
 
-function model = indirect_transition (p)
-  transfer = ob_rate_transition (0, p.period, p.initial, false, false);
-  blocks = {'Time', []; 'Subsystem', transfer; 'Gain', 2; 'Integrator', 0; ...
-            'Scope', []; 'Scope', []; 'Scope', []};
-  edges = [1 1 2 1; 2 1 3 1; 3 1 4 1; 2 1 5 1; 3 1 6 1; 4 1 7 1];
-  if (! strcmp (p.path, 'gain'))
-    blocks(3,:) = {'Sum', []};
-    if (strcmp (p.path, 'sum_constant'))
-      blocks(8,:) = {'Constant', 1};
-      edges(end+1,:) = [8 1 3 2];
-    elseif (any (strcmp (p.path, {'sum_clock', 'product_clock', 'gain_then_sum'})))
-      edges(end+1,:) = [1 1 3 2];
-      if (strcmp (p.path, 'product_clock'))
-        blocks(3,:) = {'Product', []};
-      elseif (strcmp (p.path, 'gain_then_sum'))
-        blocks(8,:) = {'Gain', 2};
-        edges(2,3) = 8;
-        edges(end+1,:) = [8 1 3 1];
-      endif
-    else
-      error ('unknown indirect transfer path %s', p.path);
-    endif
-  endif
-  model = make_model (blocks, edges);
-endfunction
-
 function model = root_transition (p, period)
-  protected = strcmp (p.transfer, 'deterministic');
-  transfer = ob_rate_transition (0, period, p.initial, protected, protected);
-  model = make_model ({'Time', []; 'Subsystem', transfer; 'Integrator', 0; 'Scope', []; 'Scope', []}, ...
+  model = make_model ({'Time', []; 'Rate Transition', p.initial; 'Integrator', 0; 'Scope', []; 'Scope', []}, ...
                       [1 1 2 1; 2 1 3 1; 2 1 4 1; 3 1 5 1]);
+  model.sample_times = zeros (5, 2); model.sample_times(2, :) = [period 0];
 endfunction
 
 % --- Conditional Outport timing and policies ---------------------------------

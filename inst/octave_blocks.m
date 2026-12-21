@@ -145,7 +145,6 @@ function ob_action (src, action, data)
     case "new"
       if (! ob_discard (state)), return; endif
       state.path = [];
-      state.config = [0 10 0.1]; state.options = ob_solver_options ();
       empty_blocks = struct ("type", {}, "value", {}, "name", {}, "x", {}, "y", {});
       state.model = struct ("blocks", empty_blocks, "edges", zeros (0, 2));
       state.selected = 0; state.mode = "select"; state.source = 0;
@@ -289,9 +288,15 @@ function ob_action (src, action, data)
         try
           [candidate, accepted] = ob_edit_subsystem (block);
           if (! accepted), return; endif
-          diagram.edges = ob_remap_controls (ob_edges (diagram), id, block, candidate);
-          if (strcmp (ob_subsystem_mode (candidate), 'virtual') && isfield (diagram, "sample_times"))
-            diagram.sample_times(id, :) = [0 0];
+          if (ob_block_ports(candidate) < ob_block_ports(block))
+            % Remove wires only for ports removed by the new execution mode.
+            control_port = 1 + ob_block_ports(candidate);
+            wires = ob_edges (diagram);
+            wires(wires(:, 3) == id & wires(:, 4) >= control_port, :) = [];
+            diagram.edges = wires;
+            if (strcmp(ob_subsystem_mode(candidate),'virtual') && isfield (diagram, "sample_times"))
+              diagram.sample_times(id, :) = [0 0];
+            endif
           endif
           execution = ob_execution_options (candidate.value,false);
           if (strcmp(execution.control,'continuous') && isfield(diagram,'sample_times'))
@@ -362,23 +367,19 @@ function ob_action (src, action, data)
     case "settings"
       answer = inputdlg ({"Start time", "Stop time", "Output interval / RK4 step", ...
                          "Solver: rk4, ode45, or ode15s", "Relative tolerance", ...
-                         "Absolute tolerance", "Maximum internal step (Inf = no extra limit)", ...
+                         "Absolute tolerance", "Adaptive/event maximum step (Inf = no extra limit)", ...
                          "Locate zero crossings (0 or 1)"}, ...
                          "Simulation Settings", 1, ...
-                         {num2str(state.config(1), 17), num2str(state.config(2), 17), ...
-                          num2str(state.config(3), 17), state.options.solver, ...
-                          num2str(state.options.reltol, 17), num2str(state.options.abstol, 17), ...
-                          num2str(state.options.maxstep, 17), num2str(state.options.zero_crossings, 17)});
+                         {num2str(state.config(1)), num2str(state.config(2)), ...
+                          num2str(state.config(3)), state.options.solver, ...
+                          num2str(state.options.reltol), num2str(state.options.abstol), ...
+                          num2str(state.options.maxstep), num2str(state.options.zero_crossings)});
       if (isempty (answer)), return; endif
       try
         config = ob_validate_config (cellfun (@str2double, answer(1:3)));
-        options = state.options;
-        options.solver = strtrim (answer{4});
-        options.reltol = str2double (answer{5});
-        options.abstol = str2double (answer{6});
-        options.maxstep = str2double (answer{7});
-        options.zero_crossings = str2double (answer{8});
-        options = ob_solver_options (options);
+        options = ob_solver_options (struct ("solver", strtrim(answer{4}), ...
+                   "reltol", str2double(answer{5}), "abstol", str2double(answer{6}), ...
+                   "maxstep", str2double(answer{7}), 'zero_crossings', str2double(answer{8})));
       catch err
         errordlg (err.message, "Invalid Simulation Settings"); return;
       end_try_catch
@@ -407,12 +408,10 @@ function ob_action (src, action, data)
       state.model.inputs = signals;
     case {"example", "example_nested", "example_inputs", "example_multirate", "example_control"}
       if (! ob_discard (state)), return; endif
-      state.config = [0 10 0.1]; state.options = ob_solver_options ();
       if (strcmp (action, "example_nested"))
         state.model = ob_subsystem_example ();
       elseif (strcmp (action, "example_inputs"))
         state.model = ob_input_example ();
-        state.config = [0 1 0.1];
       elseif (strcmp (action, "example_multirate"))
         state.model = ob_multirate_example ();
         state.config = [0 1 0.1];
@@ -452,14 +451,14 @@ function ob_action (src, action, data)
       state.selected = 0;
     case "run"
       try
-        scopes = ob_scope_paths (state.model);
-        if (isempty (scopes))
-          errordlg ("Add and connect a Scope block first."); return;
-        endif
         t = ob_time_grid (state.config(1), state.config(2), state.config(3));
         % Scalar Outport initial outputs take their port's width from the
         % start (Simulink), so every Scope trace has one sample shape.
         result = ob_run (ob_expand_initial_outputs (state.model), t, state.options);
+        scopes = ob_scope_paths (state.model);
+        if (isempty (scopes))
+          errordlg ("Add and connect a Scope block first."); return;
+        endif
         scope_traces = cell (1, numel (scopes));
         for k = 1:numel (scopes)
           try
@@ -536,14 +535,6 @@ function ob_action (src, action, data)
       endif
   endswitch
   if (! selection_only && any (strcmp (action, {"add", "library", "select", "edit", "delete", "sample_time"})))
-    if (! isempty (state.path) && any (strcmp (action, {'add', 'library'})) ...
-        && strcmp (diagram.blocks(end).type, 'Inport'))
-      parent = ob_model_at (state.model, state.path(1:end-1));
-      id = state.path(end);
-      old = parent.blocks(id); candidate = old; candidate.value = diagram;
-      parent.edges = ob_remap_controls (ob_edges (parent), id, old, candidate);
-      state.model = ob_set_model_at (state.model, state.path(1:end-1), parent);
-    endif
     state.model = ob_set_model_at (state.model, state.path, diagram);
   endif
   if (! selection_only && ! any (strcmp (action, {"undo", "redo"})) ...
@@ -632,18 +623,12 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
   set (fig, "name", title_text);
-  % Rates belong to a single diagram. Reuse only on verified selections.
-  rates = [];
-  if (cached_selection && isfield (state.graphics, 'rates') && isequal (state.graphics.path, state.path))
-    rates = state.graphics.rates;
-  endif
   % Position is absent from the status text. Avoid revalidating the
   % diagram's sample times on every motion of a sampled block.
   if (! (geometry_only && trusted_state && ! isempty (motion) ...
          && isfield (state, 'graphics') && isfield (state.graphics, 'selected') ...
          && state.graphics.selected == state.selected))
-    [status_text, rates] = ob_status_text (state, diagram, rates);
-    set (state.status, "string", status_text);
+    set (state.status, "string", ob_status_text (state, diagram));
   endif
   if (isfield(state,'graphics'))
     cache = state.graphics;
@@ -712,7 +697,6 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
       endif
       cache.diagram = diagram; cache.selected = state.selected;
       cache.draw_key = key; cache.dirty = dirty;
-      cache.rates = rates;
       state.graphics = cache; ob_store_state(fig,state);
       ob_scene_verified(fig,revision);
       ob_flush_canvas (fig);
@@ -797,14 +781,13 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
     endfor
   endfor
   hold (ax, "off");
-  cache.rates = rates;
   cache.handles = [cache.wires(:)' cache.blocks{:}];
   state.graphics = cache; ob_store_state(fig,state);
   ob_scene_verified(fig,revision);
   ob_flush_canvas (fig);
 endfunction
 
-function [status_text, rates] = ob_status_text (state, diagram, rates)
+function status_text = ob_status_text (state, diagram)
   status_text = sprintf ("%d blocks / %d connections / %s / %s", ...
                          numel (diagram.blocks), rows (diagram.edges), ...
                          state.mode, state.options.solver);
@@ -831,7 +814,7 @@ function [status_text, rates] = ob_status_text (state, diagram, rates)
       endif
     endif
     if (ob_has_sample_time (block))
-      if (isempty (rates)), rates = ob_sample_times (diagram); endif
+      rates = ob_sample_times (diagram);
       status_text = [status_text sprintf(" / Ts=%.6g offset=%.6g", rates(state.selected, :))];
     endif
   endif
@@ -1197,16 +1180,14 @@ function text = ob_advanced_summary (block)
 endfunction
 
 function ob_validate_control_parameter (type, value)
+  if (! any (strcmp (type, {"Saturation", "Dead Zone", "Switch"}))), return; endif
   if (! isnumeric (value) || ! isreal (value) || isempty (value) ...
       || any (! isfinite (value(:))))
     error ("%s needs a finite real numeric parameter.", type);
   endif
-  if (strcmp (type, "Step"))
-    if (! isvector (value) || numel (value) != 3), error ("Step needs [time initial final]."); endif
-  elseif (strcmp (type, "Switch"))
+  if (strcmp (type, "Switch"))
     if (! isscalar (value)), error ("Switch threshold must be a finite real scalar."); endif
-  elseif (any (strcmp (type, {"Saturation", "Dead Zone"})) ...
-          && (! isvector (value) || numel (value) != 2 || value(1) > value(2)))
+  elseif (! isvector (value) || numel (value) != 2 || value(1) > value(2))
     error ("%s limits must be [lower upper] with lower <= upper.", type);
   endif
 endfunction
