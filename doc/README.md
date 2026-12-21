@@ -19,6 +19,16 @@
 - [Simulink cross-reference](SIMULINK_REFERENCE.md): Simulink concepts and
   their Octave Blocks status.
 
+## Planned features
+
+| Version | Features and documentation |
+| --- | --- |
+| 1.1.0 | [Multiport Switch](API.md#additions-in-110) gains grouped indices and optional diagnostics. The command API can infer [Rate Transition](MULTIRATE.md) input rates. |
+| 1.2.0 | [Log selected signals](RUNTIME.md) with `ob_run_logged` and [export CSV](API.md) with `ob_scope_csv`. Choose a generated Octave loop or a [reusable compiled engine](CODEGEN.md#accelerated-simulation) for supported models. Simple Function blocks can optionally translate to C. |
+| 1.3.0 | TBD |
+
+The [roadmap](ROADMAP.md) tracks development and the [release notes](../NEWS) describe compatibility changes.
+
 ## Developing and reviewing
 
 - [Licensing and solver provenance](LICENSING.md): GPL distribution and retained MIT notices.
