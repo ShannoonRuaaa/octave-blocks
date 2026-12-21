@@ -1720,7 +1720,7 @@ function model = infer_transfer_rates (model, strict = true)
     if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
     source = edges(edges(:, 3) == id, 1);
     if (isempty (source)), continue; endif
-    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges); endif
+    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges, true); endif
     input = clocks(source, :);
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');

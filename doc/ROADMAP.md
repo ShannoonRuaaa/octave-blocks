@@ -543,7 +543,7 @@ and a gate recorded in `tests/validation/v1.1.0/`. It adds, within the
   to Multiport Switches saved by 1.0.0), matched against Simulink R2026b
   ([SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink));
 - `OctaveInputSampleTime` `auto` for the command API's Rate Transition,
-  inferred from direct clocks and through Gain, Sum and Product, with
+  inferred from direct clocks and through [stateless math and routing blocks](MULTIRATE.md#rate-transition), with
   identified failures ([MULTIRATE.md](MULTIRATE.md#rate-transition));
 - the opt-in model parameter `OctaveMultiportDiagnostics`, which makes
   `sim` apply Multiport Switch `DiagnosticForDefault` and raise or warn with
@@ -600,7 +600,7 @@ unless noted.
   redesign; discrete source sample times are rejected today
   ([SIMULINK_API.md](SIMULINK_API.md#differences-from-simulink)).
 - [Rate Transition](MULTIRATE.md) supports opt-in clock inference through
-  Gain, Sum and Product. Extend propagation across subsystem ports and
+  arithmetic, limiters, MinMax and switches. Extend propagation across subsystem ports and
   additional blocks. Investigate inherited output rates, discrete-to-continuous
   transfers and accepted adaptive steps within scheduled intervals.
   Unprotected transfers refresh only direct consumers in the same diagram,

@@ -109,6 +109,8 @@ function run_command_cases ()
   set_param ('rtmode/Producer', 'OutPortSampleTime', '0.5');
   assert_error (@() sim ('rtmode'), 'cannot infer the input rate');
   close_system ('rtmode', 0);
+  test_ob_routing_clocks ();
+  cases += 1;
   cases += 12;
 
   % A single continuous source drives both the logged staircase and the
