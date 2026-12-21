@@ -12,10 +12,8 @@ function test_ob_delay_matlab ()
   t = reference.linear_t(:)';
   expected = reference.linear_y(:);
   result = ob_run (model, t);
-  ob_test_accuracy ('test_ob_delay_matlab', 'linear rk4', 'match', abs (cell2mat (result.values(:, 4)) - expected), 5e-5);
   assert (cell2mat (result.values(:, 4)), expected, 5e-5);
   result = ob_run (model, t, struct ('solver', 'ode45', 'reltol', 1e-10, 'abstol', 1e-12));
-  ob_test_accuracy ('test_ob_delay_matlab', 'linear ode45', 'match', abs (cell2mat (result.values(:, 4)) - expected), 1e-6);
   assert (cell2mat (result.values(:, 4)), expected, 1e-6);
 
   % Mackey-Glass with a 17 s delay over 300 s.
@@ -31,7 +29,6 @@ function test_ob_delay_matlab ()
   t = 0:0.5:300;
   result = ob_run (model, t);
   y = cell2mat (result.values(:, 6));
-  ob_test_accuracy ('test_ob_delay_matlab', 'mackey rk4', 'match', abs (y(1:2:end) - reference.mackey_y(:)), 5e-5);
   assert (y(1:2:end), reference.mackey_y(:), 5e-5);
   printf ('Transport Delay matches MATLAB dde23 (%s)\n', reference.matlab_version);
 endfunction

@@ -106,6 +106,12 @@ function fig = octave_blocks (initial_model = ob_example ())
                   "dragging", false, "config", [0 10 0.1], "status", status);
   state.undo = {}; state.redo = {};
   state.options = ob_solver_options ();
+  if (isfield (initial_model, 'simulink_params') && isstruct (initial_model.simulink_params) ...
+      && isscalar (initial_model.simulink_params) && isfield (initial_model.simulink_params, 'NativeSnapshot'))
+    original = initial_model.simulink_params.NativeSnapshot;
+    state.config = ob_validate_config (original.config);
+    state.options = ob_solver_options (original.options);
+  endif
   state.path = [];
   state.saved = ob_snapshot (state);
   % guidata writes this property in Octave. Track writes outside the editor
@@ -632,18 +638,12 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
   set (fig, "name", title_text);
-  % Rates belong to a single diagram. Reuse only on verified selections.
-  rates = [];
-  if (cached_selection && isfield (state.graphics, 'rates') && isequal (state.graphics.path, state.path))
-    rates = state.graphics.rates;
-  endif
   % Position is absent from the status text. Avoid revalidating the
   % diagram's sample times on every motion of a sampled block.
   if (! (geometry_only && trusted_state && ! isempty (motion) ...
          && isfield (state, 'graphics') && isfield (state.graphics, 'selected') ...
          && state.graphics.selected == state.selected))
-    [status_text, rates] = ob_status_text (state, diagram, rates);
-    set (state.status, "string", status_text);
+    set (state.status, "string", ob_status_text (state, diagram));
   endif
   if (isfield(state,'graphics'))
     cache = state.graphics;
@@ -712,7 +712,6 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
       endif
       cache.diagram = diagram; cache.selected = state.selected;
       cache.draw_key = key; cache.dirty = dirty;
-      cache.rates = rates;
       state.graphics = cache; ob_store_state(fig,state);
       ob_scene_verified(fig,revision);
       ob_flush_canvas (fig);
@@ -797,14 +796,13 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
     endfor
   endfor
   hold (ax, "off");
-  cache.rates = rates;
   cache.handles = [cache.wires(:)' cache.blocks{:}];
   state.graphics = cache; ob_store_state(fig,state);
   ob_scene_verified(fig,revision);
   ob_flush_canvas (fig);
 endfunction
 
-function [status_text, rates] = ob_status_text (state, diagram, rates)
+function status_text = ob_status_text (state, diagram)
   status_text = sprintf ("%d blocks / %d connections / %s / %s", ...
                          numel (diagram.blocks), rows (diagram.edges), ...
                          state.mode, state.options.solver);
@@ -831,7 +829,7 @@ function [status_text, rates] = ob_status_text (state, diagram, rates)
       endif
     endif
     if (ob_has_sample_time (block))
-      if (isempty (rates)), rates = ob_sample_times (diagram); endif
+      rates = ob_sample_times (diagram);
       status_text = [status_text sprintf(" / Ts=%.6g offset=%.6g", rates(state.selected, :))];
     endif
   endif

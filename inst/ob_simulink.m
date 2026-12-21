@@ -58,10 +58,7 @@ function varargout = ob_simulink (command, varargin)
   %
   %   Systems live in a session registry keyed by name.  See SIMULINK_API.md
   %   for the supported library blocks, parameters and differences.
-  % The root object lives for the Octave session, even when the path is
-  % rescanned during an accelerator build. No figure is created.
-  registry = '__octave_blocks_open_systems__';
-  systems = getappdata (0, registry);
+  persistent systems;
   if (isempty (systems))
     systems = struct ('name', {}, 'model', {}, 'params', {}, 'file', {}, 'dirty', {});
   endif
@@ -86,24 +83,36 @@ function varargout = ob_simulink (command, varargin)
       if (isempty (index))
         if (! exist (file, 'file')) && exist ([name '.mat'], 'file'), file = [name '.mat']; endif
         [model, config, options] = ob_load_model (file);
-        params = params_from_settings (default_params (), config, options);
-        [model, params] = stored_params (model, params);
         model = restore_ports (model);
         % Saved From Workspace blocks are root Inports; store the placeholder.
         for id = from_workspace_ids (model), model.blocks(id).type = 'Constant'; model.blocks(id).value = 0; endfor
+        params = params_from_settings (default_params (), config, options);
+        if (isfield (model, 'simulink_params'))
+          stored = model.simulink_params;
+          model = rmfield (model, 'simulink_params');
+          if (isstruct (stored) && isscalar (stored))
+            for key = fieldnames (params)'
+              field = key{1};
+              if (isfield (stored, field) && ischar (stored.(field)) && rows (stored.(field)) <= 1)
+                params.(field) = stored.(field);
+              endif
+            endfor
+          endif
+        endif
         systems(end+1) = new_entry (name, model, params, file);
       endif
       if (nargout > 0), varargout{1} = name; endif
     case 'open_system'
       index = require_entry (systems, varargin{1});
-      % A model still being wired opens; sim reports what is missing.
       model = realize_model (systems(index).model, false);
+      [config, options] = run_settings (systems(index).params, model);
       try
-        % Workspace data for From Workspace and ExternalInput, when defined.
-        [config, options] = run_settings (systems(index).params, model);
         model = external_inputs (model, systems(index).params, config, varargin{1});
       catch
+        % Allow editing a model before its workspace inputs are defined.
       end_try_catch
+      model.simulink_params = systems(index).params;
+      model.simulink_params.NativeSnapshot = struct ('config', config, 'options', options);
       varargout{1} = octave_blocks (model);
       if (nargout == 0), varargout = {}; endif
     case 'close_system'
@@ -193,17 +202,6 @@ function varargout = ob_simulink (command, varargin)
     otherwise
       error ('ob_simulink:Usage', 'ob_simulink: unknown command ''%s''', command);
   endswitch
-  % Commit successful edits only. A simulation or query may have invoked
-  % another command, so never overwrite its live edits with our snapshot.
-  if (any (strcmp (command, {'new_system', 'load_system', 'close_system', ...
-      'bdclose', 'save_system', 'add_block', 'delete_block', 'add_line', ...
-      'delete_line', 'set_param'})))
-    if (! isempty (systems))
-      setappdata (0, registry, systems);
-    elseif (isappdata (0, registry))
-      rmappdata (0, registry);
-    endif
-  endif
 endfunction
 
 %% ---------------------------------------------------------------- registry
@@ -232,47 +230,11 @@ function params = default_params ()
   % SaveFormat defaults to 'Array', as in Octave Blocks 0.2, although
   % Simulink defaults to 'Dataset'; 'Dataset' gives Dataset-like structs
   % (dataset_struct) because Simulink.SimulationData objects do not exist.
-  % OctaveMultiportDiagnostics (Octave Blocks only) opts in to Multiport
-  % Switch DiagnosticForDefault checks; 1.x routes silently by default.
   params = struct ('StartTime', '0.0', 'StopTime', '10.0', 'Solver', 'VariableStepAuto', ...
                    'FixedStep', 'auto', 'RelTol', '1e-3', 'AbsTol', 'auto', ...
                    'MaxStep', 'auto', 'ZeroCrossControl', 'UseLocalSettings', ...
                    'SaveFormat', 'Array', 'ReturnWorkspaceOutputs', 'on', 'SimulationMode', 'normal', ...
-                   'LoadExternalInput', 'off', 'ExternalInput', '[t, u]', ...
-                   'OctaveMultiportDiagnostics', 'off');
-endfunction
-
-function params = normalize_param (params, field)
-  % Enumerated model parameters stored in one spelling.
-  switch (field)
-    case 'SimulationMode', params.SimulationMode = simulation_mode (params.SimulationMode);
-    case 'OctaveMultiportDiagnostics'
-      params.OctaveMultiportDiagnostics = lower (strtrim (params.OctaveMultiportDiagnostics));
-  endswitch
-endfunction
-
-function [model, params] = stored_params (model, params)
-  % Model parameters that the solver settings cannot hold are saved in the
-  % model struct's simulink_params field (save_entry).  Files without it,
-  % including every file saved by 1.0, keep the defaults.
-  if (! isfield (model, 'simulink_params')), return; endif
-  stored = model.simulink_params;
-  model = rmfield (model, 'simulink_params');
-  if (! isstruct (stored) || ! isscalar (stored)), return; endif
-  % Restore the expressions without evaluating workspace code on load.
-  for key = fieldnames (params)'
-    name = key{1};
-    if (! strcmp (name, 'OctaveMultiportDiagnostics') && isfield (stored, name) ...
-        && ischar (stored.(name)) && rows (stored.(name)) <= 1)
-      params.(name) = stored.(name);
-    endif
-  endfor
-  if (isfield (stored, 'OctaveMultiportDiagnostics') ...
-      && ischar (stored.OctaveMultiportDiagnostics) ...
-      && any (strcmpi (strtrim (stored.OctaveMultiportDiagnostics), {'on', 'off'})))
-    params.OctaveMultiportDiagnostics = stored.OctaveMultiportDiagnostics;
-    params = normalize_param (params, 'OctaveMultiportDiagnostics');
-  endif
+                   'LoadExternalInput', 'off', 'ExternalInput', '[t, u]');
 endfunction
 
 function params = params_from_settings (params, config, options)
@@ -285,13 +247,8 @@ function params = params_from_settings (params, config, options)
   if (options.zero_crossings), params.ZeroCrossControl = 'EnableAll';
   else params.ZeroCrossControl = 'DisableAll'; endif
   % Saved accelerate settings come back as Accelerator mode (Rapid
-  % Accelerator runs the same accelerator, so it is not kept apart).  The
-  % generated Octave loop (accelerate 'octave', 1.2.0) has no
-  % SimulationMode: its results are the interpreter's, so it comes back as
-  % Normal mode.  The precompiled engine ('engine', 1.2.0) comes back as
-  % Accelerator mode, which runs the per-model accelerator ('auto').
-  if (isfield (options, 'accelerate') && ! isequal (options.accelerate, false) ...
-      && ! isequal (options.accelerate, 'octave'))
+  % Accelerator runs the same accelerator, so it is not kept apart).
+  if (isfield (options, 'accelerate') && ! isequal (options.accelerate, false))
     params.SimulationMode = 'accelerator';
   endif
 endfunction
@@ -327,15 +284,9 @@ function entry = save_entry (entry, file)
     error ('ob_simulink:UnsupportedFile', 'save_system: only Octave Blocks .mat files can be written');
   endif
   % An InitialOutput naming a variable that is not defined yet does not
-  % prevent saving (Simulink evaluates it only when compiling), nor does an
-  % automatic Rate Transition input rate that cannot be inferred yet.
+  % prevent saving (Simulink evaluates it only when compiling).
   model = realize_model (entry.model, false);
   [config, options] = run_settings (entry.params, model);
-  % MaxStep 'auto' stays 'auto': the bound for unprotected transfers
-  % follows StopTime and is recomputed whenever the model runs.
-  if (strcmpi (entry.params.MaxStep, 'auto')), options.maxstep = Inf; endif
-  % Native settings are a numeric snapshot. Preserve command API names,
-  % workspace expressions and automatic settings separately.
   model.simulink_params = entry.params;
   ob_save_model (file, model, config, options);
   entry.file = file;
@@ -455,12 +406,8 @@ function meta = library_block (source)
       kind = 'ZeroOrderHold'; params = P('SampleTime', '-1');
     case {'simulink/Discrete/Memory', 'built-in/Memory'}
       kind = 'Memory'; params = P('InitialCondition', '0');
-    case {'simulink/Discrete/Delay', 'built-in/Delay'}
+    case {'simulink/Discrete/Delay', 'simulink/Commonly Used Blocks/Delay', 'built-in/Delay'}
       kind = 'Delay'; params = P('DelayLength', '2', 'InitialCondition', '0.0', 'SampleTime', '-1');
-    case 'simulink/Commonly Used Blocks/Delay'
-      % Simulink R2026b's Commonly Used copy defaults to a one-step delay
-      % (simulink-edge-cases-reference.json, library CommonDelay).
-      kind = 'Delay'; params = P('DelayLength', '1', 'InitialCondition', '0', 'SampleTime', '-1');
     case {'simulink/Discrete/Discrete-Time Integrator', ...
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
@@ -600,7 +547,7 @@ function meta = library_block (source)
       kind = 'Logic'; params = P('Operator', 'AND', 'Inputs', '2', 'SampleTime', '-1');
     case {'simulink/Signal Routing/Multiport Switch', 'built-in/MultiPortSwitch'}
       kind = 'MultiPortSwitch';
-      params = P('DataPortOrder', 'One-based contiguous', 'Inputs', '3', 'DataPortIndices', '{1,2,3}', 'DataPortForDefault', 'Last data port', ...
+      params = P('DataPortOrder', 'One-based contiguous', 'Inputs', '3', 'DataPortForDefault', 'Last data port', ...
                  'DiagnosticForDefault', 'Error', 'SampleTime', '-1');
     case {'simulink/Sources/Pulse Generator', 'built-in/DiscretePulseGenerator'}
       % SampleTime applies to 'Sample based' pulses only, as in Simulink.
@@ -640,7 +587,7 @@ function params = builtin_defaults (path, params)
   % table, and only the 1-D configuration is supported, so it keeps the
   % 1-D Lookup Table defaults (documented in SIMULINK_API.md).
   switch (path)
-    case {'built-in/UnitDelay', 'built-in/DiscreteIntegrator', 'built-in/DiscreteStateSpace'}
+    case {'built-in/ZeroOrderHold', 'built-in/UnitDelay', 'built-in/DiscreteIntegrator', 'built-in/DiscreteStateSpace'}
       params.SampleTime = '1';
     case 'built-in/Step'
       params.SampleTime = '-1';
@@ -650,6 +597,8 @@ function params = builtin_defaults (path, params)
       params.InitialCondition = '0.0';
     case 'built-in/ZeroPole'
       params.Poles = '[0 1]';
+    case 'built-in/FromWorkspace'
+      params.VariableName = 'simulink_input';
     case 'built-in/ToWorkspace'
       params.VariableName = 'simulink_output'; params.SaveFormat = 'Array';
     case 'built-in/Lookup'
@@ -949,17 +898,6 @@ function [type, value, extra] = realize (meta, name)
     case {'Sqrt', 'Math', 'Trigonometry'}
       operator = p.Operator;
       if (! isvarname (operator)), error ('ob_simulink:InvalidParameter', 'ob_simulink: unsupported %s operator ''%s''', bt, operator); endif
-      if (strcmp (bt, 'Math') && strcmp (operator, 'square'))
-        % Simulink's square is u.^2; an Octave function named square (the
-        % signal package's square wave) computes something else.
-        error ('ob_simulink:InvalidParameter', ['ob_simulink: Math operator ''square'' (u.^2) is not supported; ' ...
-               'use a Product block with the signal on both inputs']);
-      endif
-      if (strcmp (bt, 'Sqrt') && strcmp (operator, 'sqrt'))
-        operator = 'ob_simulink_sqrt';
-      elseif (strcmp (bt, 'Trigonometry') && strcmp (operator, 'atan2'))
-        operator = 'ob_simulink_atan2';
-      endif
       type = 'Function'; value = []; extra.name = operator;
     case 'MATLABFcn', type = 'Function'; value = []; extra.name = function_name (p.MATLABFcn, bt);
     case 'Fcn', type = 'Function'; value = []; extra.name = function_name (p.Expr, bt);
@@ -1014,24 +952,17 @@ function [type, value, extra] = realize (meta, name)
       if (! any (strcmp (p.Integrity, {'on', 'off'})) || ! any (strcmp (p.Deterministic, {'on', 'off'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Rate Transition Integrity and Deterministic must be on or off');
       endif
-      infer = ischar (p.OctaveInputSampleTime) && strcmpi (strtrim (p.OctaveInputSampleTime), 'auto');
-      input_rate = -1;
-      if (! infer), input_rate = E('OctaveInputSampleTime'); endif
+      input_rate = E('OctaveInputSampleTime');
       if (isequal (input_rate, -1))
-        % Resolve direct input clocks once all producers have been realized.
+        % The legacy inherited-rate block remains a plain sampled hold.
         type = 'Rate Transition'; value = E('InitialCondition');
         extra.rate = sample_rate (E('OutPortSampleTime'));
-        extra.transfer_rate = extra.rate;
-        if (infer && extra.rate(1) <= 0)
-          error ('ob_simulink:InvalidParameter', 'ob_simulink: automatic input rate needs a positive OutPortSampleTime');
-        elseif (! infer && (! strcmp (p.Integrity, 'on') || ! strcmp (p.Deterministic, 'on')))
+        if (! strcmp (p.Integrity, 'on') || ! strcmp (p.Deterministic, 'on'))
           error ('ob_simulink:InvalidParameter', 'ob_simulink: Rate Transition modes need OctaveInputSampleTime');
         endif
       else
         type = 'Subsystem';
-        output_rate = E('OutPortSampleTime');
-        extra.transfer_rate = sample_rate (output_rate);
-        value = ob_rate_transition (input_rate, output_rate, E('InitialCondition'), ...
+        value = ob_rate_transition (input_rate, E('OutPortSampleTime'), E('InitialCondition'), ...
                                     strcmp (p.Deterministic, 'on'), strcmp (p.Integrity, 'on'));
       endif
     case {'Scope', 'Display', 'Terminator'}, type = 'Scope'; value = [];
@@ -1190,13 +1121,7 @@ function [type, value, extra] = realize (meta, name)
       if (! any (strcmpi (p.DiagnosticForDefault, {'None', 'Warning', 'Error'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Multiport Switch DiagnosticForDefault must be None, Warning or Error');
       endif
-      type = 'Subsystem';
-      if (strcmpi (p.DataPortOrder, 'Specify indices'))
-        indices = E('DataPortIndices');
-        [value, extra.switch_keys] = ob_multiport_switch (numel (indices), p.DataPortOrder, p.DataPortForDefault, indices);
-      else
-        [value, extra.switch_keys] = ob_multiport_switch (E('Inputs'), p.DataPortOrder, p.DataPortForDefault);
-      endif
+      type = 'Subsystem'; value = ob_multiport_switch (E('Inputs'), p.DataPortOrder, p.DataPortForDefault);
     case 'DiscretePulseGenerator'
       if (! strcmpi (p.TimeSource, 'Use simulation time'))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Pulse Generator TimeSource must be ''Use simulation time''');
@@ -1640,22 +1565,6 @@ function meta = block_meta (block)
   meta = [];
   if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink))
     meta = upgrade_meta (block.simulink);
-    meta = add_new_params (meta);
-  endif
-endfunction
-
-function meta = add_new_params (meta)
-  % Parameters added after 1.0.0 get their library defaults on metadata
-  % that already has a Kind, which upgrade_meta leaves unchanged.
-  if (strcmp (meta_kind (meta), 'MultiPortSwitch') && isstruct (meta.Params) ...
-      && ! isfield (meta.Params, 'DataPortIndices'))
-    names = fieldnames (meta.Params);
-    meta.Params.DataPortIndices = '{1,2,3}';
-    % Keep the library's parameter order (DataPortIndices after Inputs).
-    at = find (strcmp (names, 'Inputs'), 1);
-    if (! isempty (at))
-      meta.Params = orderfields (meta.Params, [names(1:at); {'DataPortIndices'}; names(at+1:end)]);
-    endif
   endif
 endfunction
 
@@ -1692,8 +1601,6 @@ function diagram = realize_block (diagram, id)
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
   if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
-  if (isfield (extra, 'transfer_rate')), block.simulink.TransferRate = extra.transfer_rate; endif
-  if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   old_inputs = []; old_outputs = [];
   try
     [old_inputs, old_outputs] = ob_block_ports (block);
@@ -1729,12 +1636,12 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_model (model, strict = true, root = true, resolve_clocks = true)
+function model = realize_model (model, strict = true, root = true)
   % Re-evaluate every Simulink parameter (workspace variables may change).
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
-      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false, resolve_clocks);
+      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false);
     elseif (! isempty (meta))
       model = realize_block (model, id);
     endif
@@ -1748,49 +1655,7 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
-  if (resolve_clocks), model = infer_transfer_rates (model, strict); endif
   model = conditional_outputs (model, strict);
-endfunction
-
-function model = infer_transfer_rates (model, strict = true)
-  % STRICT (sim, get_model) rejects an automatic input rate that cannot be
-  % inferred.  Otherwise (save_system, open_system, port renumbering on a
-  % model still being wired) such a block stays the native hold.
-  targets = find (strcmp ({model.blocks.type}, 'Rate Transition'));
-  if (isempty (targets)), return; endif
-  edges = ob_edges (model);
-  clocks = [];
-  % Snapshot before replacing any blocks. Chained transfers consume the
-  % producer's declared output clock, independent of block creation order.
-  rates = zeros (numel (model.blocks), 2);
-  if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rates = model.sample_times; endif
-  for id = targets
-    meta = block_meta (model.blocks(id));
-    if (isempty (meta) || ! strcmp (meta_kind (meta), 'RateTransition')), continue; endif
-    setting = meta.Params.OctaveInputSampleTime;
-    if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
-    source = edges(edges(:, 3) == id, 1);
-    if (isempty (source)), continue; endif
-    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges); endif
-    input = clocks(source, :);
-    integrity = strcmp (meta.Params.Integrity, 'on');
-    deterministic = strcmp (meta.Params.Deterministic, 'on');
-    if (! isfinite (input(1)))
-      if (! strict), continue; endif
-      error ('ob_simulink:InvalidParameter', ...
-             'ob_simulink: cannot infer the input rate of %s from %s; set OctaveInputSampleTime explicitly', ...
-             model.blocks(id).name, model.blocks(source).name);
-    endif
-    try
-      transfer = ob_rate_transition (input, rates(id, :), model.blocks(id).value, deterministic, integrity);
-    catch err
-      if (strict), rethrow (err); endif
-      continue;
-    end_try_catch
-    model.blocks(id).type = 'Subsystem';
-    model.blocks(id).value = transfer;
-    model.sample_times(id, :) = [0 0];
-  endfor
 endfunction
 
 function ids = from_workspace_ids (model)
@@ -2453,8 +2318,7 @@ function systems = edit_line (systems, adding, varargin)
   [source, source_port] = endpoint (diagram, varargin{2}, 'output');
   [target, target_port] = endpoint (diagram, varargin{3}, 'input');
   if (adding)
-    % Clock inference needs a complete graph. Wiring can start at a sink.
-    diagram = ob_connect (realize_model (diagram, true, true, false), source, target, source_port, target_port);
+    diagram = ob_connect (realize_model (diagram), source, target, source_port, target_port);
     edges = diagram.edges;
     diagram = ob_model_at (model, levels); diagram.edges = edges;
   else
@@ -2587,10 +2451,10 @@ function systems = set_param (systems, path, varargin)
         error ('ob_simulink:UnknownParameter', 'set_param: unsupported model parameter ''%s'' (supported: %s)', varargin{k}, strjoin (fields', ', '));
       endif
       params.(fields{match}) = as_text (varargin{k+1});
-      params = normalize_param (params, fields{match});
+      if (strcmp (fields{match}, 'SimulationMode')), params.SimulationMode = simulation_mode (params.SimulationMode); endif
       changed = true;
     endfor
-    run_settings (params, []); % sim also accepts a single initial sample
+    run_settings (params);           % validate before committing
     systems(index).params = params;
     systems(index).dirty = dirty || changed;
     return;
@@ -2821,7 +2685,7 @@ function substitution_warning (solver, substitute, model)
   endif
 endfunction
 
-function [config, options] = run_settings (params, model = [])
+function [config, options] = run_settings (params, model)
   % MODEL (realized) resolves FixedStep 'auto'; without it only the
   % parameters are validated.
   E = @(name) numeric_param (params.(name), name);
@@ -2841,11 +2705,11 @@ function [config, options] = run_settings (params, model = [])
   maxstep = Inf;
   if (! strcmpi (params.MaxStep, 'auto')), maxstep = E('MaxStep'); options.maxstep = maxstep; endif
   if (strcmpi (params.FixedStep, 'auto'))
-    % Simulink uses the fundamental sample time (GCD of the discrete periods
-    % and offsets) for a model without continuous states, and otherwise
-    % (stop - start) / 50 bounded by MaxStep.
+    % Fixed-step models respect periodic hits even with continuous states.
     step = [];
-    if (! isempty (model) && ! ob_has_continuous (model)), step = fundamental_step (model); endif
+    if (nargin > 1 && (strcmp (options.solver, 'rk4') || ! ob_has_continuous (model)))
+      step = fundamental_step (model);
+    endif
     if (isempty (step) && span == 0), step = min (1, maxstep); endif
     if (isempty (step)), step = min (span / 50, maxstep); endif
   else
@@ -2867,47 +2731,8 @@ function [config, options] = run_settings (params, model = [])
   if (! any (strcmpi (params.LoadExternalInput, {'on', 'off'})))
     error ('ob_simulink:InvalidParameter', 'ob_simulink: LoadExternalInput must be on or off');
   endif
-  if (! ischar (params.OctaveMultiportDiagnostics) ...
-      || ! any (strcmpi (params.OctaveMultiportDiagnostics, {'on', 'off'})))
-    error ('ob_simulink:InvalidParameter', 'ob_simulink: OctaveMultiportDiagnostics must be on or off');
-  endif
   config = ob_validate_config ([start stop step]);
-  if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
-      && span > 0 && has_major_hold (model))
-    % Specified output times can be farther apart than the automatic
-    % major-step bound reported by SolverInfo.
-    options.maxstep = span / 50;
-  endif
   options = ob_solver_options (options);
-endfunction
-
-function yes = has_major_hold (model)
-  % True when compilation gives an unprotected continuous transfer a
-  % major-step hold in the root's virtual hierarchy, i.e. the transfer
-  % feeds an Integrator or continuous arithmetic.  ob_compile_model
-  % decides, so the test is the one the run uses.  Only holds in the
-  % root's virtual hierarchy count: a hold inside a conditional body
-  % refreshes when the body executes, which the root step bound does not
-  % change.
-  yes = false;
-  if (! has_unprotected_transfer (model)), return; endif
-  try
-    flat = ob_compile_model (model, true);
-  catch
-    return;          % the run reports the compilation error itself
-  end_try_catch
-  yes = ! isempty (flat.major_holds);
-endfunction
-
-function yes = has_unprotected_transfer (model)
-  yes = false;
-  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
-    child = model.blocks(id).value;
-    if (isfield (child, 'unprotected_transfer') || has_unprotected_transfer (child))
-      yes = true;
-      return;
-    endif
-  endfor
 endfunction
 
 function step = fundamental_step (model)
@@ -2939,10 +2764,6 @@ function values = discrete_times (model)
     % Octave-only OctaveSampleTime is not a model rate.
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && strcmp (meta_kind (meta), 'RateLimiter')), continue; endif
-    if (isfield (meta, 'TransferRate'))
-      % A deterministic slow-to-fast builder contains only a slow delay.
-      values = [values meta.TransferRate(meta.TransferRate > 0)];
-    endif
     values = [values discrete_times(model.blocks(id).value)];
   endfor
 endfunction
@@ -2997,7 +2818,7 @@ function varargout = simulate (systems, count, name, varargin)
       error ('ob_simulink:UnknownParameter', 'sim: unsupported parameter ''%s''', rest{k});
     endif
     params.(fields{match}) = as_text (rest{k+1});
-    params = normalize_param (params, fields{match});
+    if (strcmp (fields{match}, 'SimulationMode')), params.SimulationMode = simulation_mode (params.SimulationMode); endif
   endfor
   % Like Simulink, [t, x, y] = sim (...) needs ReturnWorkspaceOutputs 'off'
   % and the sim(model[, timespan[, options]]) form.
@@ -3016,20 +2837,15 @@ function varargout = simulate (systems, count, name, varargin)
   if (! isempty (times)), input_config(1:2) = [times(1) times(end)]; endif
   model = external_inputs (model, params, input_config, name);
   substitution_warning (params.Solver, options.solver, model);
-  if (isempty (times) && config(1) == config(2)), times = config(1); endif
   if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
   execution = tic ();
-  % Multiport Switch DiagnosticForDefault is checked only on request in 1.x.
-  checks = strcmpi (params.OctaveMultiportDiagnostics, 'on');
-  [routing, switches] = routing_blocks (model, [], name, checks);
+  routing = routing_blocks (model, [], name);
   try
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode);
   catch err
     routing_failure (err, routing);
   end_try_catch
-  matches = routing_matches (routing, switches, result);
-  routing_shape_check (routing, result, matches(1:numel (routing)));
-  diagnostics = switch_diagnostics (switches, result, matches(numel (routing)+1:end));
+  routing_shape_check (routing, result);
   execution_time = toc (execution);
   out = struct ('tout', result.t(:));
   variables = {'tout'};
@@ -3087,7 +2903,8 @@ function varargout = simulate (systems, count, name, varargin)
   out.SimulationMetadata = metadata (name, params, model, config, options, result, started, ...
                                      execution_time, toc (total));
   out.SimulationMetadata.Accelerated = accelerated;
-  if (! isempty (note)), diagnostics(end+1).Diagnostic = struct ('message', note); endif
+  diagnostics = struct ('Diagnostic', {});
+  if (! isempty (note)), diagnostics(1).Diagnostic = struct ('message', note); endif
   out.SimulationMetadata.ExecutionInfo = struct ('WarningDiagnostics', diagnostics);
   out.result = result;
   if (! legacy)
@@ -3099,16 +2916,13 @@ function varargout = simulate (systems, count, name, varargin)
   endif
 endfunction
 
-function [found, switches] = routing_blocks (diagram, prefix, label, checks)
+function found = routing_blocks (diagram, prefix, label)
   % API Mux and Demux blocks in the virtual hierarchy (their flattened
   % signals are in ob_run's signal_map), with the output shapes their
   % declared Inputs/Outputs imply.  Simulink infers Mux and Demux widths;
   % the builders fix them, so a scalar or row vector where a column of
   % another width is expected must be reported instead of broadcast.
-  % SWITCHES lists Multiport Switches to check against DiagnosticForDefault,
-  % only when CHECKS (OctaveMultiportDiagnostics 'on') is true.
   found = struct ('path', {}, 'label', {}, 'kind', {}, 'expected', {});
-  switches = struct ('path', {}, 'label', {}, 'keys', {}, 'policy', {});
   names = display_names (diagram);
   for id = 1:numel (diagram.blocks)
     block = diagram.blocks(id);
@@ -3126,66 +2940,19 @@ function [found, switches] = routing_blocks (diagram, prefix, label, checks)
         expected = arrayfun (@(g) [rows(inner(g).value) 1], gains, 'UniformOutput', false);
       endif
       found(end+1) = struct ('path', [prefix id], 'label', here, 'kind', kind, 'expected', {expected});
-    elseif (strcmp (kind, 'MultiPortSwitch'))
-      if (checks && ! strcmpi (meta.Params.DiagnosticForDefault, 'None'))
-        % The builder's first block is the control Inport.
-        switches(end+1) = struct ('path', [prefix id 1], 'label', here, ...
-                                 'keys', meta.SwitchKeys, 'policy', meta.Params.DiagnosticForDefault);
-      endif
     elseif ((isempty (meta) || strcmp (kind, 'SubSystem')) && strcmp (ob_execution_mode (block.value), 'virtual'))
-      [nested, controls] = routing_blocks (block.value, [prefix id], here, checks);
-      % Concatenating two empty structs in Octave loses their fields.
-      if (! isempty (nested)), found = [found nested]; endif
-      if (! isempty (controls)), switches = [switches controls]; endif
+      found = [found routing_blocks(block.value, [prefix id], here)];
     endif
   endfor
 endfunction
 
-function matches = routing_matches (routing, switches, result)
-  % Match all hierarchical block paths in one batch. A separator keeps
-  % paths such as [1 23] and [12 3] distinct.
-  wanted = [{routing.path} {switches.path}];
-  matches = zeros (size (wanted));
-  if (isempty (wanted) || ! isfield (result, 'signal_map') || isempty (result.flat_values)), return; endif
-  key = @(path) sprintf ('/%d', path);
-  [unused, matches] = ismember (cellfun (key, wanted, 'UniformOutput', false), ...
-                                cellfun (key, {result.signal_map.path}, 'UniformOutput', false));
-endfunction
-
-function diagnostics = switch_diagnostics (switches, result, matches)
-  % Both backends expose the same accepted output samples. Check the
-  % control itself since a valid last port may also be the fallback.
-  diagnostics = struct ('Diagnostic', {});
-  if (isempty (switches)), return; endif
-  hits = struct ('sample', {}, 'message', {}, 'policy', {});
-  for id = 1:numel (switches)
-    item = switches(id);
-    match = matches(id);
-    if (! match), continue; endif
-    samples = result.flat_values(:, result.signal_map(match).outputs(1));
-    controls = reshape ([samples{:}], [], numel (samples));
-    [channel, sample] = find (! ismember (fix (controls), item.keys), 1);
-    if (isempty (sample)), continue; endif
-    message = sprintf ('Multiport Switch ''%s'' selected its default port at time %.17g (control %.17g, element %d)', ...
-                       item.label, result.t(sample), controls(channel, sample), channel);
-    hits(end+1) = struct ('sample', sample, 'message', message, 'policy', item.policy);
-  endfor
-  [unused, order] = sort ([hits.sample]);
-  for k = order
-    if (strcmpi (hits(k).policy, 'Error'))
-      error ('ob_simulink:MultiportDefault', '%s', hits(k).message);
-    endif
-    warning ('ob_simulink:MultiportDefault', '%s', hits(k).message);
-    diagnostics(end+1).Diagnostic = struct ('message', hits(k).message);
-  endfor
-endfunction
-
-function routing_shape_check (found, result, matches)
-  for id = 1:numel (found)
-    item = found(id);
-    match = matches(id);
-    if (! match), continue; endif
-    outputs = result.signal_map(match).outputs;
+function routing_shape_check (found, result)
+  if (isempty (found) || ! isfield (result, 'signal_map') || isempty (result.flat_values)), return; endif
+  map = result.signal_map;
+  for item = found
+    match = find (cellfun (@(p) isequal (p, item.path), {map.path}), 1);
+    if (isempty (match)), continue; endif
+    outputs = map(match).outputs;
     for k = 1:min (numel (outputs), numel (item.expected))
       value = result.flat_values(1, outputs(k));
       if (iscell (value)), value = value{1}; endif
@@ -3227,8 +2994,6 @@ function text = size_text (value)
 endfunction
 
 function [result, accelerated, note] = run_model (model, times, options, mode)
-  % Simulink ode4 evaluates Step at its new value in the endpoint stage.
-  model.step_endpoint = strcmp (options.solver, 'rk4');
   % Normal mode interprets.  Accelerator modes run ob_run with
   % accelerate = true first, so that a fallback can be reported, and then,
   % exactly like accelerate = 'auto', interpret a model the accelerator
@@ -3237,22 +3002,6 @@ function [result, accelerated, note] = run_model (model, times, options, mode)
   note = ''; accelerated = false;
   % Scalar Outport InitialOutputs take their port's width from the start,
   % as in Simulink, also before a delayed first execution.
-  % Inherited arithmetic on a shifted clock has no output until its first
-  % hit. Use the same executable-only hold as sampled workspace data, so
-  % every consumer (including feedback) observes the same initial zeros.
-  if (isfield (model, 'sample_times') && ! isempty (model.sample_times) ...
-      && any (model.sample_times(:, 2) > 0))
-    [clocks, arithmetic] = ob_signal_clocks (model, ob_edges (model));
-    selected = find (arithmetic & clocks(:, 2)' > 0);
-    if (! isempty (selected))
-      [model, unused, sizes] = ob_expand_initial_outputs (model);
-      for id = reshape (selected, 1, [])
-        if (! isempty (sizes{id}))
-          model = workspace_sampler (model, id, struct ('shape', sizes{id}), clocks(id, :));
-        endif
-      endfor
-    endif
-  endif
   model = ob_expand_initial_outputs (model);
   if (isequal (options.accelerate, false))
     result = ob_run (model, times, options);
@@ -3412,9 +3161,9 @@ endfunction
 
 function data = stack (values)
   % Stack per-time samples; scalars and row vectors become rows.
-  if (all (cellfun (@isscalar, values)))
+  if (all (cellfun (@(v) isscalar (v), values)))
     data = cell2mat (values(:));
-  elseif (all (cellfun (@isvector, values)))
+  elseif (all (cellfun (@(v) isvector (v), values)))
     data = cell2mat (cellfun (@(v) v(:)', values(:), 'UniformOutput', false));
   else
     data = cat (3, values{:});
@@ -3430,17 +3179,16 @@ function [block, label, variable, format, shown] = block_at (model, path)
   for k = 1:numel (path)
     if (path(k) > numel (diagram.blocks)), block = []; return; endif
     current = diagram.blocks(path(k));
-    if (k == numel (path) && ! strcmp (current.type, 'Scope')), return; endif
-    shown = current.name;
-    meta = block_meta (current);
-    if (! isempty (meta) && isfield (meta, 'DisplayName')), shown = meta.DisplayName; endif
+    shown = display_names (diagram){path(k)};
     names{end+1} = shown;
     if (k < numel (path))
       if (! strcmp (current.type, 'Subsystem')), return; endif
       diagram = current.value;
     endif
   endfor
+  if (! strcmp (current.type, 'Scope')), return; endif
   label = strjoin (names, '/');
+  meta = block_meta (current);
   if (isempty (meta))
     block = current;                        % a native Scope
   elseif (strcmp (meta_kind (meta), 'ToWorkspace'))

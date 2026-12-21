@@ -33,6 +33,10 @@ jobs:
       - name: Check the stage names and record ode15s support
         run: |
           set -euo pipefail
+          # The runner-mounted HOME may be owned by a different UID.
+          # Give compiled modules a private cache inside this job container.
+          cache=$(mktemp -d /tmp/ob-accelerator.XXXXXXXX)
+          echo "OB_ACCELERATOR_CACHE=$cache" >> "$GITHUB_ENV"
           allowed='^[a-z0-9 -]*$'
           if [[ ! "$STAGES" =~ $allowed ]]; then
             echo "::error::Stage names contain only lowercase letters, digits and hyphens."

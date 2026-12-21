@@ -14,6 +14,23 @@ function verify_ob_codegen (directory)
     actual = dlmread (fullfile(directory, [item.name '.csv']), ',', 1, 0);
     assert (isequal (size(actual), size(expected)), ['CSV shape mismatch: ' item.name]);
     assert (all (isfinite([actual(:); expected(:)])), ['Nonfinite C output: ' item.name]);
+    % These fixtures use exactly representable values. Check each column
+    % independently of the scaled tolerance, including the subnormal source.
+    switch (item.name)
+      case {'subnormal_constant_negative', 'subnormal_constant_positive'}
+        polarity = 2 * strcmp (item.name, 'subnormal_constant_positive') - 1;
+        levels = polarity * [realmin() * eps(1), 2^-51, 1, 1];
+        exact = [[0; 1], repmat(levels, 2, 1)];
+        assert (expected, exact);
+        assert (actual, exact);
+      case 'delay_pair_distinct'
+        t = (0:1/8:1)';
+        first = 3 - (t >= 1/2);
+        second = -5 + 8 * (t >= 1/4) - (t >= 3/4);
+        exact = [t, 2 * ones(size(t)), first, second, second];
+        assert (expected, exact);
+        assert (actual, exact);
+    endswitch
     error = max (abs(actual(:)-expected(:)) ./ max(1,abs(expected(:))));
     assert (error < tolerance, sprintf('C/Octave mismatch for %s: %.17g (tolerance %g)', item.name, error, tolerance));
     worst = max (worst, error); compared += 1;

@@ -91,40 +91,25 @@ function ob_validate_model (model, complete = false, depth = 0)
       error ("ob_validate_model: %s numbers must be unique and contiguous from 1", type{1});
     endif
   endfor
-  % Find the first connection, in row order, to a missing port. Indexing the
-  % row vectors by a column gives a row, so (:) keeps the comparison per row.
-  out_bad = edges(:, 2) > output_counts(edges(:, 1))(:);
-  in_bad = edges(:, 4) > input_counts(edges(:, 3))(:);
-  k = find (out_bad | in_bad, 1);
-  if (! isempty (k))
-    if (out_bad(k))
+  for k = 1:rows (edges)
+    if (edges(k, 2) > output_counts(edges(k, 1)))
       error ("ob_validate_model: %s output port %d does not exist", ob_block_label (model.blocks, edges(k, 1)), edges(k, 2));
-    else
+    endif
+    if (edges(k, 4) > input_counts(edges(k, 3)))
       error ("ob_validate_model: %s input port %d does not exist", ob_block_label (model.blocks, edges(k, 3)), edges(k, 4));
     endif
-  endif
-  if (n > 0 && complete)
-    % Input ports are positive integers and unique per block, so a block's
-    % ports are exactly 1:count when it has no wires or its largest port is
-    % count. Screen all blocks at once, then report the first failing block.
-    wired = top_port = zeros (1, n);
-    if (! isempty (edges))
-      in_targets = double (edges(:, 3));
-      wired = accumarray (in_targets, 1, [n 1])';
-      top_port = accumarray (in_targets, double (edges(:, 4)), [n 1], @max)';
-    endif
-    bad = find (wired < minimums | (wired > 0 & top_port != wired), 1);
-    if (! isempty (bad))
-      id = bad;
-      ports = sort (edges(edges(:, 3) == id, 4))';
-      count = numel (ports);
+  endfor
+  for id = 1:n
+    ports = sort (edges(edges(:, 3) == id, 4))';
+    count = numel (ports);
+    if (complete && (count < minimums(id) || ! isequal (ports, 1:count)))
       % Name the first input port without a wire.
       missing = find (! ismember (1:max ([minimums(id) ports]), ports), 1);
       error (["ob_validate_model: %s has %d inputs; expected %g to %g with contiguous ports " ...
               "(input port %d is not connected)"], ob_block_label (model.blocks, id), count, ...
              minimums(id), input_counts(id), missing);
     endif
-  endif
+  endfor
   ob_sample_times (model);
   if (isfield (model, 'port_shapes'))
     shapes = model.port_shapes;

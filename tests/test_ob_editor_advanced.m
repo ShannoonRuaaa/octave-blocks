@@ -38,7 +38,9 @@ function test_ob_editor_advanced ()
     ob_simulink ('new_system', 'editor_open_test');
     unwind_protect
       ob_simulink ('add_block', 'simulink/Sources/Constant', 'editor_open_test/u');
+      ob_simulink ('set_param', 'editor_open_test', 'StopTime', '2*pi', 'FixedStep', '1/7');
       fig = ob_simulink ('open_system', 'editor_open_test');
+      assert (guidata (fig).config, [0 2*pi 1/7]);
       state = guidata (fig);
       assert (state.model.blocks(1).name, 'u');
       state.config = [0 pi 1/7];
@@ -46,7 +48,6 @@ function test_ob_editor_advanced ()
       state.options.abstol = pi * 1e-9;
       state.options.maxstep = pi / 100;
       state.options.accelerate = true;
-      state.options.translate_functions = true;
       guidata (fig, state);
       OB_TEST_ANSWERS = {{}};
       press_button (fig, 'Settings');

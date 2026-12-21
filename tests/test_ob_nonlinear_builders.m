@@ -275,7 +275,6 @@ function check_reference (ref)
     assert (isequal (size (y), size (sl)), sprintf ('%s: output shape', id));
     assert (all (isfinite ([y(:); sl(:)])), 'Nonfinite trace comparison');
     err = max (abs (y(:) - sl(:)) ./ max (1, abs (sl(:))));
-    ob_test_accuracy ('test_ob_nonlinear_builders', id, 'match', err, tolerance, 'scaled error');
     assert (err <= tolerance, sprintf ('%s: max scaled error %.3g against Simulink', id, err));
     worst = max (worst, err * (tolerance == 1e-12)); compared += 1;
   endfor

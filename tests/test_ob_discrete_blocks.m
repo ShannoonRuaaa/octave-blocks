@@ -38,17 +38,6 @@ function test_ob_discrete_blocks ()
       expected = [-ones(n, 1); u(1:end-n)];
       checked += compare ('del', t, expected, folder, accelerate);
     endfor
-    % Library defaults (Simulink R2026b, simulink-edge-cases-reference.json):
-    % Discrete/Delay is a two-step delay from 0.0, the Commonly Used copy a
-    % one-step delay from 0 (1.2.0 bug fix; it was two steps before).
-    build ('cdel', {'simulink/Commonly Used Blocks/Delay', 'SampleTime', '0.5'}, '0.5');
-    assert ({get_param('cdel/B', 'DelayLength'), get_param('cdel/B', 'InitialCondition'), ...
-             get_param('cdel/B', 'SampleTime')}, {'1', '0', '0.5'});
-    t = (0:0.5:3)';
-    checked += compare ('cdel', t, [0; t(1:end-1)], folder, accelerate);
-    build ('ddel', {'simulink/Discrete/Delay', 'SampleTime', '0.5'}, '0.5');
-    assert ({get_param('ddel/B', 'DelayLength'), get_param('ddel/B', 'InitialCondition')}, {'2', '0.0'});
-    checked += compare ('ddel', t, [0; 0; t(1:end-2)], folder, accelerate);
     assert (strcmp (get_param ('del/B', 'BlockType'), 'Delay'));
     assert (strcmp (get_param ('mem/B', 'BlockType'), 'Memory'));
     assert (strcmp (get_param ('zoh/B', 'BlockType'), 'ZeroOrderHold'));

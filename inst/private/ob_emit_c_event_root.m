@@ -126,7 +126,6 @@ function lines = ob_emit_c_event_root (root)
         terms=arrayfun(@(c)sprintf('due[%d]',c-1),child.all_clocks,'uniformoutput',false);
         condition=['output||' strjoin(terms,'||')];
       endif
-      if (any (root.flat.major_holds == id)), condition = '1'; endif
       add(sprintf('  hit[%d]=%s;',id-1,condition));
     endfor
     add('  int status=ob_eval(m,time,m->state,m->value,0,NULL,hit,m,0.0,OB_INTERVAL_ELAPSED,frame);if(status!=OB_OK)return status;', ...
@@ -309,26 +308,20 @@ function lines = ob_emit_c_event_root (root)
       else add(sprintf('  for(size_t i=0;i<%d;++i)work.pending[%d+i]=work.state[%d+i]+dt*work.value[%d+i];',n,o,o,root.offsets(source)));endif
       add(sprintf('  work.pending_valid[%d]=1;',id-1),sprintf('  for(size_t i=0;i<%d;++i)if(!isfinite(work.pending[%d+i]))return OB_NONFINITE;',n,o));
     endfor
-    major='';if(adaptive),major=ob_c_major_step(root.flat,root.adaptive_options,'ob_clock_close','major_start');endif
-    add('  size_t instants=0;');
-    % Without continuous controls (ob_codegen_conditional refuses a major
-    % hold with them) the interpreter integrates through crossings and Step
-    % times, so the major-step bound moves only at scheduled boundaries.
-    mupd='';if(!isempty(major)),add('  double major_start=work.time;');mupd='major_start=end;';endif
-    add('  while(work.time<next_time){const double start=work.time;double end=next_time;');
+    add('  size_t instants=0;', ...
+        '  while(work.time<next_time){const double start=work.time;double end=next_time;');
     if(clocks>0)
       add('    for(size_t i=0;i<OB_CLOCK_COUNT;++i){double tick=ob_clock_time(&work,i);', ...
           '      if(!isfinite(tick)||tick<=start)return OB_BAD_ARGUMENT;', ...
           '      if(tick<end&&!ob_clock_close(tick,next_time,work.start_time))end=tick;}');
     endif
-    lines = [lines major];
     add('    const double scheduled_end=end;');
     emit_boundaries(root,'work.','1');
     if(root.input_count>0),add('    status=ob_next_input_boundary(&work,start,&end);if(status!=OB_OK)return status;');endif
     add('    if(!isfinite(end)||end<=start)return OB_BAD_ARGUMENT;', ...
         '    status=ob_integrate_events(&work,end,&instants);if(status!=OB_OK)return status;', ...
         '    if(work.time<end)continue;', ...
-        ['    if(end==scheduled_end){const int output=end==next_time;status=ob_process_hits(&work,end,output,output);' mupd '}'], ...
+        '    if(end==scheduled_end){const int output=end==next_time;status=ob_process_hits(&work,end,output,output);}', ...
         '    else status=ob_event_reconcile(&work,end,NULL);', ...
         '    if(status!=OB_OK)return status;', ...
         '  }*model=work;return OB_OK;}');

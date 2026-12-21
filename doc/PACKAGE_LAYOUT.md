@@ -18,9 +18,8 @@ The layout follows GNU Octave's [package structure](https://docs.octave.org/late
 
 Installed `.m` code belongs in `inst/`; `pkg install` copies it into the
 package's installation directory. Octave reserves `src/` for native code
-that is compiled at install time. This package builds no extension at install time.
-The optional native logging backend builds the installed source
-`inst/private/native/__ob_rk4_native__.cc` on demand. `ob_accelerate` compiles generated C at run
+that is compiled at install time. This project has no `src/` directory and
+installs no compiled extension: `ob_accelerate` compiles generated C at run
 time into a per-user cache, and C from `ob_codegen` is written only to the
 requested output location.
 

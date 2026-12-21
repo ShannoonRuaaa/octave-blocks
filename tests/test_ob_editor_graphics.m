@@ -140,24 +140,11 @@ function test_ob_editor_graphics ()
     % invalidate the shortcut even if the same block is still selected.
     timed = ob_example ();
     timed.blocks(2).type = 'Unit Delay'; timed.blocks(2).value = 0;
-    timed.blocks(4) = timed.blocks(2);
-    timed.blocks(4).name = 'Other'; timed.blocks(4).y = .8;
-    timed.sample_times = [0 0; .25 0; 0 0; .75 .125];
+    timed.sample_times = [0 0; .25 0; 0 0];
     clock_fig = octave_blocks (timed); figures(end+1) = clock_fig;
     click_block (clock_fig, 2); timed_state = guidata (clock_fig);
     label = get (timed_state.status, 'string');
     assert (! isempty (strfind (label, 'Ts=0.25')));
-    profile clear; profile on;
-    unwind_protect
-      click_block (clock_fig, 4);
-      other = get (timed_state.status, 'string');
-      click_block (clock_fig, 2);
-    unwind_protect_cleanup
-      profile off;
-    end_unwind_protect
-    info = profile ('info');
-    assert (! any (strcmp ({info.FunctionTable.FunctionName}, 'ob_sample_times')));
-    assert (! isempty (strfind (other, 'Ts=0.75 offset=0.125')));
     [~, ~, rates] = profile_motion (clock_fig, [.02 .01]);
     assert (rates == 0 && strcmp (get (timed_state.status, 'string'), label));
     timed_state = guidata (clock_fig);

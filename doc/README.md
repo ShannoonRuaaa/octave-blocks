@@ -21,13 +21,13 @@
 
 ## Planned features
 
+The links below point to development versions. See [NEWS](../NEWS) for changes in the 1.0.1 maintenance update.
+
 | Version | Features and documentation |
 | --- | --- |
-| 1.1.0 | [Multiport Switch](API.md#additions-in-110) gains grouped indices and optional diagnostics. The command API can infer [Rate Transition](MULTIRATE.md) input rates. |
-| 1.2.0 | [Log selected signals](RUNTIME.md) with `ob_run_logged` and [export CSV](API.md) with `ob_scope_csv`. Choose a generated Octave loop or a [reusable compiled engine](CODEGEN.md#accelerated-simulation) for supported models. Simple Function blocks can optionally translate to C. |
+| 1.1.0 | The [command API](https://github.com/ShannoonRuaaa/octave-blocks/blob/development/1.1.0/doc/API.md#additions-in-110) adds grouped Multiport Switch indices, optional diagnostics and automatic Rate Transition input rates. |
+| 1.2.0 | [Log selected signals](https://github.com/ShannoonRuaaa/octave-blocks/blob/1.2.0/doc/RUNTIME.md) with `ob_run_logged` and [export CSV](https://github.com/ShannoonRuaaa/octave-blocks/blob/1.2.0/doc/API.md) with `ob_scope_csv`. Run supported models with generated Octave code or a [reusable compiled engine](https://github.com/ShannoonRuaaa/octave-blocks/blob/1.2.0/doc/CODEGEN.md#accelerated-simulation). Simple Function blocks can optionally translate to C. |
 | 1.3.0 | TBD |
-
-The [roadmap](ROADMAP.md) tracks development and the [release notes](../NEWS) describe compatibility changes.
 
 ## Developing and reviewing
 
@@ -41,7 +41,7 @@ The [roadmap](ROADMAP.md) tracks development and the [release notes](../NEWS) de
   [release packaging](RELEASING.md).
 - [Maintaining](MAINTAINING.md): triage, labels, review order and merging
   for contributor pull requests.
-- [Roadmap](ROADMAP.md): release criteria, releases and scope.
+- [Road to 1.0](ROADMAP.md): release criteria, intermediate releases and scope.
 - [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan][advanced-plan].
 - [C event runtime architecture](EVENT_CODEGEN_DEVELOPMENT.md): the typed
   event runtime behind `ob_codegen` and its regression guide.

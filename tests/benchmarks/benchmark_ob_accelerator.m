@@ -6,9 +6,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
   %
   % Run from the repository root.  For each case of ob_benchmark_models the
   % first accelerated call compiles into a fresh temporary cache, and its
-  % export and compile times are reported separately, with how it was built
-  % (build: 'mkoctfile' for the first case, which records the toolchain,
-  % then 'direct' where the recorded commands are used).  Interpreted (A) and
+  % export and mkoctfile times are reported separately.  Interpreted (A) and
   % accelerated (B) runs are then interleaved A B B A, so both see the same
   % machine load, and 'repeats' further accelerated calls give the median
   % warm time.  Cases outside the C subset are listed with the reason.
@@ -35,7 +33,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
   if (exist (reference, 'file'))
     simulink = jsondecode (fileread (reference));
   endif
-  [cache, cache_cleanup] = ob_test_cache ();
+  cache = tempname ();
   previous = getenv ('OB_ACCELERATOR_CACHE');
   setenv ('OB_ACCELERATOR_CACHE', cache);
   rows = struct ('name', {}, 'supported', {}, 'reason', {}, 'samples', {}, ...
@@ -43,7 +41,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
                  'accelerated_seconds', {}, 'simulation_seconds', {}, 'speedup', {}, ...
                  'max_scaled_error', {}, 'simulink_seconds', {}, 'simulink_fast_restart_seconds', {}, ...
                  'simulink_max_error', {}, 'exporter', {}, 'interpreted_samples', {}, ...
-                 'accelerated_samples', {}, 'compiler', {});
+                 'accelerated_samples', {});
   unwind_protect
     for item = cases
       row = struct ('name', item.name, 'supported', false, 'reason', '', 'samples', numel (item.t), ...
@@ -51,7 +49,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
                     'accelerated_seconds', NaN, 'simulation_seconds', NaN, 'speedup', NaN, ...
                     'max_scaled_error', NaN, 'simulink_seconds', NaN, 'simulink_fast_restart_seconds', NaN, ...
                     'simulink_max_error', NaN, 'exporter', '', 'interpreted_samples', [], ...
-                    'accelerated_samples', [], 'compiler', '');
+                    'accelerated_samples', []);
       if (isfield (simulink, 'cases') && isfield (simulink.cases, item.name))
         recorded = simulink.cases.(item.name);
         if (isfield (recorded, 'median_seconds')), row.simulink_seconds = recorded.median_seconds; endif
@@ -74,7 +72,6 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
       row.supported = true;
       row.export_seconds = first.generate_time;
       row.compile_seconds = first.compile_time;
-      row.compiler = first.compiler;
       interpreted = zeros (1, 2); accelerated = zeros (1, 2 + repeats); simulation = accelerated;
       [interpreted(1), a] = timed_interpreted (item);
       [accelerated(1), b, simulation(1)] = timed_accelerated (item);
@@ -112,17 +109,17 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
                    'date', datestr (now (), 'yyyy-mm-dd HH:MM'), 'repeats', repeats, ...
                    'simulink_reference', exist (reference, 'file') == 2, 'cases', rows);
   printf ('\nAccelerated (compiled C) vs interpreted ob_run, Octave %s (%s)\n', OCTAVE_VERSION, computer ());
-  printf ('%-17s %7s %8s %9s %11s %10s %9s %8s %9s %10s %10s %10s  %s\n', 'case', 'samples', 'export', 'compile', ...
-          'interpreted', 'accel.', 'C only', 'speedup', 'error', 'Simulink', 'fast rest.', 'vs SL', 'build');
+  printf ('%-17s %7s %8s %9s %11s %10s %9s %8s %9s %10s %10s %10s\n', 'case', 'samples', 'export', 'compile', ...
+          'interpreted', 'accel.', 'C only', 'speedup', 'error', 'Simulink', 'fast rest.', 'vs SL');
   for row = rows
     if (! row.supported)
       printf ('%-17s %7d  not accelerated: %s\n', row.name, row.samples, row.reason);
       continue;
     endif
-    printf ('%-17s %7d %7.3fs %8.3fs %10.3fs %9.4fs %8.4fs %7.0fx %9.2g %10s %10s %10.2g  %s\n', row.name, row.samples, ...
+    printf ('%-17s %7d %7.3fs %8.3fs %10.3fs %9.4fs %8.4fs %7.0fx %9.2g %10s %10s %10.2g\n', row.name, row.samples, ...
             row.export_seconds, row.compile_seconds, row.interpreted_seconds, row.accelerated_seconds, ...
             row.simulation_seconds, row.speedup, row.max_scaled_error, seconds_text (row.simulink_seconds), ...
-            seconds_text (row.simulink_fast_restart_seconds), row.simulink_max_error, row.compiler);
+            seconds_text (row.simulink_fast_restart_seconds), row.simulink_max_error);
   endfor
   if (report.simulink_reference)
     printf (['Simulink: recorded median warm sim() in Normal mode and with Fast Restart; vs SL: largest\n' ...
@@ -134,8 +131,7 @@ function report = benchmark_ob_accelerator (repeats = 5, output = '')
              'Simulink) records warm Simulink sim() times of 0.19-0.23 s for x'' = -x(t-1) and\n' ...
              '0.22-0.37 s for Mackey-Glass (Fast Restart 0.07-0.40 s).\n']);
   endif
-  printf (['export: ob_codegen + hashing on the first call; compile: the first build (build: mkoctfile\n' ...
-           '--mex, or direct: its recorded compile and link commands); accel.: median\n' ...
+  printf (['export: ob_codegen + hashing on the first call; compile: mkoctfile --mex; accel.: median\n' ...
            'warm ob_accelerate call (export reused, result assembled); C only: the compiled simulation.\n']);
   if (! isempty (output))
     fid = fopen (output, 'w');

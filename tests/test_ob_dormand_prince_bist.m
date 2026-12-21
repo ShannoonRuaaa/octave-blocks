@@ -20,16 +20,16 @@ endfunction
 %!   global ob_bist_rhs_calls;
 %!   f = @traced_rhs;
 %!   unwind_protect
-%!   for config = {{1e-6, 1e-9, 0.7}, {1e-10, 1e-12, 0.05}, {1e-3, 1e-6, 2}}
-%!     [r, a, m] = config{1}{:};
-%!     ob_bist_rhs_calls = [];
-%!     [t1, y1] = ode45 (f, [0.3 4.1], [1; 0], odeset ('RelTol', r, 'AbsTol', a, 'MaxStep', m, 'Refine', 1));
-%!     expected = ob_bist_rhs_calls;
-%!     ob_bist_rhs_calls = [];
-%!     [t2, y2] = ob_dormand_prince (f, 0.3, 4.1, [1; 0], r, a, m);
-%!     assert (isequal (t1, t2) && isequal (y1, y2));
-%!     assert (! isempty (expected) && isequal (expected, ob_bist_rhs_calls));
-%!   endfor
+%!     for config = {{1e-6, 1e-9, 0.7}, {1e-10, 1e-12, 0.05}, {1e-3, 1e-6, 2}}
+%!       [r, a, m] = config{1}{:};
+%!       ob_bist_rhs_calls = [];
+%!       [t1, y1] = ode45 (f, [0.3 4.1], [1; 0], odeset ('RelTol', r, 'AbsTol', a, 'MaxStep', m, 'Refine', 1));
+%!       expected = ob_bist_rhs_calls;
+%!       ob_bist_rhs_calls = [];
+%!       [t2, y2] = ob_dormand_prince (f, 0.3, 4.1, [1; 0], r, a, m);
+%!       assert (isequal (t1, t2) && isequal (y1, y2));
+%!       assert (! isempty (expected) && isequal (expected, ob_bist_rhs_calls));
+%!     endfor
 %!   unwind_protect_cleanup
 %!     clear global ob_bist_rhs_calls;
 %!   end_unwind_protect

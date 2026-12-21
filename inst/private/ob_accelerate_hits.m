@@ -35,6 +35,7 @@ function hits = ob_accelerate_hits (runtime, t, ticks, rates)
   if (isfield (runtime, 'nested_clocks') && ! isempty (runtime.nested_clocks))
     nested = runtime.nested_clocks;
   endif
+  if (isempty (explicit) && isempty (nested)), return; endif
   roots = arrayfun (@(c) c.path(1), nested);
   unions = [];
   for id = unique (roots)

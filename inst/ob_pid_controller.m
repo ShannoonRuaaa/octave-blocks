@@ -60,11 +60,11 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %     result = ob_run (m, 0:0.1:10);
 %     y = ob_scope_data (result, 6);   % settles at 1
 %
-%     % Forward Euler gives the derivative filter pole 1-N*Ts.
-%     % For D != 0 use 0 < N*Ts < 2 (including inherited intervals).
 %     % discrete PID with output limits and anti-windup
 %     opts = struct ('domain', 'discrete', 'Ts', 0.05, ...
 %                    'limits', [-1 1], 'Kb', 1);
+%     % The forward Euler derivative pole is 1-N*Ts.
+%     % For nonzero D choose 0 < N*Ts < 2.
 %     pid = ob_pid_controller (2, 1, 0.1, 20, opts);
 %
 %   References:

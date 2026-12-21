@@ -6,7 +6,6 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   [flat, signal_map, block_paths] = compile_level (model, []);
   if (topology_only), return; endif
   flat.inputs = ob_model_inputs (model, true);
-  if (isfield (model, 'step_endpoint')), flat.step_endpoint = model.step_endpoint; endif
   % A constant feeding an enabled body does not give a clocked expression
   % an extra hit when the body activates between two clock ticks.
   types = {flat.blocks.type};
@@ -19,10 +18,10 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   endif
   % Propagate only through inherited, stateless operations. A clock,
   % Function or feedback loop must never become constant by assumption.
-  inherited = ismember (types, {'Inport','Outport','Gain','Sum','Product', ...
-                                'Switch','Saturation','Dead Zone'}) ...
-              & (flat.sample_times(:, 1)' == 0);
   if (any (strcmp (types, 'Conditional Subsystem')))
+    inherited = ismember (types, {'Inport','Outport','Gain','Sum','Product', ...
+                                  'Switch','Saturation','Dead Zone'}) ...
+                & (flat.sample_times(:, 1)' == 0);
     pending = find (inherited);
     while (! isempty (pending))
       before = nnz (fixed);
@@ -46,12 +45,11 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
   flat.blocks = struct ("type", {}, "value", {}, "name", {}, "x", {}, "y", {});
   flat.edges = zeros (0, 4);
   flat.sample_times = zeros (0, 2);
-  flat.major_holds = [];
   rates = ob_sample_times (model);
   signal_map = struct ("path", {}, "outputs", {});
   block_paths = {};
   inputs = outputs = cell (1, numel (model.blocks));
-  conditional = unprotected = false (1, numel (model.blocks));
+  conditional = false (1, numel (model.blocks));
   interface_in = interface_out = [];
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
@@ -84,14 +82,11 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
         child_map(k).outputs += offset;
       endfor
       child.edges(:, [1 3]) += offset;
-      flat.major_holds = [flat.major_holds child.major_holds + offset];
       flat.blocks = [flat.blocks child.blocks];
       flat.edges = [flat.edges; child.edges];
       flat.sample_times = [flat.sample_times; child.sample_times];
       signal_map = [signal_map child_map];
       block_paths = [block_paths child_paths];
-      unprotected(id) = isfield (block.value, 'unprotected_transfer') ...
-                        && isequal (block.value.unprotected_transfer, true);
       inputs{id} = child_inports + offset;
       outputs{id} = child_outports + offset;
     elseif (strcmp (block.type, 'Function') && ob_function_output_count(block) > 1)
@@ -132,44 +127,9 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
     signal_map(end + 1) = struct ("path", path, "outputs", outputs{id});
   endfor
   edges = ob_edges (model);
-  if (any (unprotected))
-    % Direct consumers: the data input (port 1) of an Integrator or Limited
-    % Integrator, and arithmetic whose clock resolves to continuous. An
-    % arithmetic block with an unresolved (NaN) input clock, for example a
-    % Step, Sine Wave or Function input, keeps the 1.0 output-rate hold
-    % (see ob_signal_clocks). A Limited Integrator reset port keeps it too.
-    [clocks, arithmetic] = ob_signal_clocks (model, edges);
-    integrators = ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'});
-    major_consumer = integrators | (arithmetic & clocks(:,1)' == 0);
-    buffers = zeros (1, numel (model.blocks));
-  endif
   for k = 1:rows (edges)
     edge = edges(k, :);
     source = outputs{edge(1)}(edge(2));
-    % Unprotected continuous-to-discrete transfers expose the sampled
-    % output to sinks and inherited discrete math. Continuous consumers
-    % share one major-step input, including sums with a continuous input.
-    id = edge(1);
-    if (unprotected(id) && major_consumer(edge(3)) && (! integrators(edge(3)) || edge(4) == 1))
-      if (! buffers(id))
-        child = model.blocks(id).value;
-        if (! isequal ({child.blocks.type}, {'Inport', 'Rate Transition', 'Outport'}) ...
-            || ! isequal (ob_edges (child), [1 1 2 1; 2 1 3 1]) ...
-            || flat.sample_times(inputs{id}(1) + 1, 1) <= 0)
-          error ('octave_blocks:UnprotectedTransfer', ['ob_compile_model: unprotected Rate Transition ' ...
-                 'requires the original builder wiring and a positive output clock']);
-        endif
-        hold_id = numel (flat.blocks) + 1;
-        flat.blocks(hold_id) = flat.blocks(inputs{id}(1) + 1);
-        flat.blocks(hold_id).name = 'Major step hold';
-        flat.sample_times(hold_id, :) = [0 0];
-        flat.edges(end+1, :) = [inputs{id}(1) 1 hold_id 1];
-        flat.major_holds(end+1) = hold_id;
-        block_paths{hold_id} = [prefix id 0];
-        buffers(id) = hold_id;
-      endif
-      source = buffers(id);
-    endif
     if (conditional(edge(3)))
       target = inputs{edge(3)}; target_port = edge(4);
     elseif (strcmp (model.blocks(edge(3)).type, "Subsystem"))

@@ -1,6 +1,6 @@
 # Octave Blocks
 
-**Use trusted models only.** Opening, saving or simulating a model can evaluate workspace expressions and call Octave functions named in the file. Treat shared MAT models like scripts.
+**Use trusted models only.** Opening, saving or simulating a model can evaluate workspace expressions and call functions named in the file. Treat shared MAT files like scripts.
 
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
@@ -103,21 +103,19 @@ deliberately take precedence over same-named functions on the path.
 
 ## Planned features
 
-[1.0.0](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0) is the current stable download.
+The [1.0.1 maintenance update](NEWS) is in preparation. The latest published download is [1.0.0](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0).
 
-| Version | Status | Feature highlights |
+| Version | Status | Planned features |
 | --- | --- | --- |
-| 1.1.0 | [Validated on Windows and Linux](tests/validation/v1.1.0/) | Group Multiport Switch indices, enable diagnostics for default port selection, and infer Rate Transition input rates in the command API. |
-| 1.2.0 | In development | Log selected signals, export Scope data to CSV, and speed up supported models with generated Octave code or a reusable compiled engine. |
+| 1.1.0 | [Validated on Windows and Linux](https://github.com/ShannoonRuaaa/octave-blocks/blob/development/1.1.0/tests/validation/v1.1.0/README.md) | Group Multiport Switch indices, report when the switch uses its default port, and infer Rate Transition input rates in the command API. |
+| 1.2.0 | In development | Log selected signals, export Scope data to CSV, and accelerate supported models with generated Octave code or a reusable compiled engine. |
 | 1.3.0 | TBD | TBD |
 
-See the [feature guide](doc/README.md#planned-features) for the relevant APIs and [NEWS](NEWS) for changes that can affect simulation results.
+See the [development documentation](doc/README.md#planned-features) for examples and supported models.
 
 ## What you can build
 
-This table describes the development branch. See [NEWS](NEWS) for changes since the stable download.
-
-| Capability | Available on this branch |
+| Capability | Available in 1.0.0 |
 | --- | --- |
 | Visual modeling | Selection and dragging, numbered ports, nested diagrams, undo/redo and persistence |
 | Simulation | RK4, Octave `ode45` and `ode15s`, explicit periods and offsets |
@@ -189,7 +187,7 @@ verification, not for ordinary interpreted simulation.
 | [Validation](doc/VALIDATION.md) | Dated test evidence, reproduction and limits |
 | [Contributing](CONTRIBUTING.md) · [Review guide](doc/REVIEW_GUIDE.md) | Development and code review |
 
-`tests/Run-Tests.ps1` is the local gate. It runs 24 stages including 15 Octave test
+`tests/Run-Tests.ps1` is the local gate. It runs 23 stages: 14 Octave test
 stages (including the release-contract checks, the embedded BIST checks and
 the recorded Simulink reference suites), six strict C99 export stages, the
 package check, the launcher check and the Qt editor checks. Each run writes

@@ -52,7 +52,7 @@ to them.
 | `ob_relational_operator(op)` | Relational Operator | `==`, `~=` (`!=`), `<`, `<=` (default), `>=`, `>`; double 0/1 output; no `isInf`/`isNaN`/`isFinite`; a difference that overflows stops the run. |
 | `ob_logical_operator(op, n)` | Logical Operator | `AND`, `OR`, `NAND`, `NOR`, `XOR`, `NXOR` over `n` inputs and `NOT`; nonzero is true; double 0/1 output; no zero-crossing guards, like Simulink's Logic block; one vector reduces to a scalar except for elementwise `NOT`. Matrix reduction is an Octave Blocks extension. |
 | `ob_mux(n, widths)`, `ob_demux(n, width)` | Mux, Demux | Column vectors from `n` inputs of declared widths (a chain of two-input Sums), and Simulink's uneven split back; widths are not propagated, so non-scalar parts must be declared. |
-| `ob_multiport_switch(n, order, default, indices)` | Multiport Switch | One- or zero-based data ports or `Specify indices` with one disjoint group of integers per port, control truncated toward zero, last or additional default port; direct builder routes silently, and [sim](SIMULINK_API.md) checks `DiagnosticForDefault` on recorded samples only when the model parameter `OctaveMultiportDiagnostics` is `on` (default `off`); NaN controls are rejected. |
+| `ob_multiport_switch(n, order, default)` | Multiport Switch | One- or zero-based data ports, control truncated toward zero, last or additional default port; `DiagnosticForDefault` `Error` is not modelled (always `None`); NaN controls are rejected. |
 | `ob_pulse_generator(amp, period, width, delay)` | Pulse Generator | Time-based pulse on simulation time with few-ulp edge tolerance; use `zero_crossings = true` for exact edges in downstream integrators. Sample-based pulses are mapped by the command API. |
 | `ob_chirp(f1, T, f2)` | Chirp Signal | Linear swept sine `sin(2*pi*(f1*t + (f2-f1)/(2*T)*t^2))`, vector parameters with scalar expansion. |
 | `ob_second_order_integrator(x0, dxdt0)` | Integrator, Second-Order | Two Integrators; outputs x and dx/dt; only the default options (no limits, wrapping, reset or external initial conditions). |
@@ -340,6 +340,23 @@ The intentional differences:
 | Edge resets (`rising`, `falling`, `either`) between output samples, ode45 with zero crossings | Located at the edge | Sampled at the next accepted hit | The error is the input times (next hit − edge time), up to one output interval: 0.05 for edges 0.05 before a sample. A reset pulse entirely between samples is missed: 1.02. |
 | `level` gate closing between samples, ode45 without zero crossings | Releases the hold within its step tolerance after the gate closes | Releases exactly at the Step time | 3.6e-6 at RelTol 1e-8. |
 
+Timings from the delay comparison run, with the engine as it was before the
+2026-11-21 speed work, on a heavily loaded machine (about 80% CPU, another
+MATLAB session running part of the time):
+
+- Simulink `sim()` after a warm-up call took 0.19–0.23 s for
+  `x' = −x(t−1)` and 0.22–0.37 s for Mackey–Glass. Fast restart took
+  0.07–0.40 s (0.40 s on the first warm call of `x' = −x(t−1)` with ode4
+  h = 0.1). The first simulation of the session took 15.4 s.
+- MATLAB `dde23` (1e-10 / 1e-12) took 0.16 s for `x' = −x(t−1)` (4764 steps)
+  and 0.65 s for Mackey–Glass (26668 steps).
+- Octave Blocks `ob_run` took, for `x' = −x(t−1)`: 0.74 s with RK4 h = 0.1
+  (60 steps), 5.2 s with h = 0.01, and 6.6 s with ode45 at 1e-10 (464
+  steps). For Mackey–Glass: 6.0 s with RK4 h = 0.5, 36–42 s with h = 0.1,
+  53 s with ode45 at 1e-6 (3368 steps), and 219 s at 1e-10 (5331 steps).
+- Octave Blocks is therefore about 4 times (DDE, RK4 h = 0.1) to 600 times
+  (Mackey–Glass, ode45 1e-10) slower than Simulink's warm `sim()`. It is
+  1.5 to 4 orders of magnitude more accurate against `dde23`.
 
 #### Shared benchmark cases
 
@@ -347,7 +364,15 @@ The intentional differences:
 ([benchmarks/ob_benchmark_models.m](../tests/benchmarks/ob_benchmark_models.m)) as
 equivalent Simulink models. Medians of 7 warm `sim()` runs take 0.10–0.14 s,
 and 0.026–0.046 s with Fast Restart (`simulink-benchmark-reference.json`).
-For historical accelerator measurements and their scope, see [CODEGEN.md](CODEGEN.md#accelerated-simulation).
+After the speed work the interpreter is roughly 25–165 times slower than warm
+`sim()` (25–142 in [RUNTIME_PERFORMANCE.md](https://github.com/ShannoonRuaaa/octave-blocks/blob/v1.0.0/doc/archive/RUNTIME_PERFORMANCE.md) run D,
+32–165 in the final gate of [VALIDATION.md](VALIDATION.md)). Warm accelerated
+calls (`ob_accelerate`) take 0.14–0.30 times Simulink's warm `sim()` time;
+the Mackey-Glass cases, whose production term is an `.m` Function called back
+into Octave, take about 2.2 times. The recorded run predates compiled
+support for `control_zc_ode45`.
+The first accelerated call adds 0.15–0.3 s of export and 2–5 s of
+compilation. See [CODEGEN.md](CODEGEN.md#accelerated-simulation).
 
 `test_ob_simulink_benchmarks` checks that the outputs are equivalent work:
 identical RK4 steps agree to rounding (3e-15). Five cases differ for

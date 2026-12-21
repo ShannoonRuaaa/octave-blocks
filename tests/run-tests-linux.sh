@@ -23,9 +23,9 @@ fi
 [[ "$J" =~ ^[1-9][0-9]*$ ]] || { echo "JOBS must be positive" >&2; exit 2; }
 mkdir -p -- "$G" || exit 2
 G=$(cd -- "$G" && pwd -P) || exit 2
-[[ -z "$(ls -A -- "$G")" ]] || { echo "OUTDIR must be empty" >&2; exit 2; }
+contents=$(ls -A -- "$G") || exit 2
+[[ -z "$contents" ]] || { echo "OUTDIR must be empty" >&2; exit 2; }
 export OB_REQUIRE_COMPILER=1
-export OB_ENGINE_FUZZ_COUNT=300
 command -v gcc >/dev/null || exit 2
 if S=$(git -C "$R" status --porcelain); then UNCOMMITTED=$(printf '%s' "$S" | grep -c .); else UNCOMMITTED=unknown; fi
 OCT="octave-cli --quiet --no-window-system"
@@ -34,9 +34,8 @@ CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
 { echo "revision $(git -C "$R" rev-parse HEAD)"; echo "uncommitted paths $UNCOMMITTED"
   octave-cli --version | head -1; gcc --version | head -1
   head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
-  echo "OB_ENGINE_FUZZ_COUNT $OB_ENGINE_FUZZ_COUNT"
   echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
-  echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"; echo "OB_ACCURACY_LOG ${OB_ACCURACY_LOG:-unset}"
+  echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"
   echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
 
 cg_stage() {  # DIR MANIFEST PREP VERIFY  (@OUT@ = DIR)
@@ -76,7 +75,11 @@ pkg_stage() {  # tests/Test-Package.ps1, with -nodeps when Octave is older than 
   expr=${expr//\$folder/$d}; expr=${expr//\$releaseVersion/$v}
   expr=$(sed "s/pkg('install',/pkg('install',pkg_install_args{:},/" <<<"$expr")
   expr="if compare_versions(OCTAVE_VERSION,'$dep','<'), printf('Octave %s is below Depends $dep: installing with -nodeps\n',OCTAVE_VERSION); pkg_install_args={'-nodeps'}; else pkg_install_args={}; end; $expr"
-  $OCT --eval "$expr"
+  [[ "$expr" == *package-adaptive.c* ]] || return 1
+  $OCT --eval "$expr" || return 1
+  gcc "${CFLAGS[@]}" -DOB_STANDALONE "$d/package-adaptive.c" -lm -o "$d/package-adaptive" || return 1
+  "$d/package-adaptive" > "$d/package-adaptive.csv" || return 1
+  [[ -s "$d/package-adaptive.csv" ]]
 }
 
 run_stage() {  # NAME KIND ARGS...
@@ -84,11 +87,6 @@ run_stage() {  # NAME KIND ARGS...
   [ "$ONLY" != "  " ] && [[ "$ONLY" != *" $n "* ]] && return 0
   local d="$G/$n" s; mkdir -p "$d/scratch"; s=$(date +%s)
   ( export TMPDIR="$d/scratch" TMP="$d/scratch" TEMP="$d/scratch"; cd "$R" || exit 1
-    # Keep native binaries private even when HOME and OUTDIR are mounted
-    # from the host. Parallel stages must not share generated modules.
-    stage_cache=$(mktemp -d /tmp/ob-stage-XXXXXXXXXX) || exit 1
-    trap 'rm -rf -- "$stage_cache"' EXIT
-    export OB_ACCELERATOR_CACHE="$stage_cache"
     case $kind in
       oct) $OCT --eval "$SETUP $1" ;;
       cg) cg_stage "$d" "$@" ;;
@@ -100,7 +98,7 @@ run_stage() {  # NAME KIND ARGS...
 }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 1; done; }
 
-STAGES_FILE=$(mktemp)
+STAGES_FILE="$G/stages.tsv"
 sed -n "/^\\\$definitions = @(/,/^)/p" "$R/tests/Run-Tests.ps1" | grep -o "Name='[^']*'; Code='[^']*'" | while read -r line; do
   name=$(sed "s/^Name='\([^']*\)'.*/\1/" <<<"$line"); code=$(sed "s/.*Code='\(.*\)'$/\1/" <<<"$line")
   printf '%s\t%s\n' "$name" "$code"
@@ -121,7 +119,9 @@ throttle; run_stage c-edges cg event-edge-manifest.json "test_ob_event_codegen_e
 throttle; run_stage c-hierarchy cg event-hierarchy-manifest.json "test_ob_event_codegen_hierarchy('@OUT@',false,false);" "test_ob_event_codegen_hierarchy('@OUT@',true);" &
 throttle; run_stage package pkg &
 wait
-rm -f "$STAGES_FILE"
+expected=$(($(wc -l < "$STAGES_FILE")+7))
+if [ "$#" -gt 0 ]; then expected=$#; fi
+[[ $(wc -l < "$G/summary.txt") -eq $expected ]] || { echo "Missing stage results" >&2; exit 1; }
 echo "finished $(date -u +%FT%TZ)" >> "$G/environment.txt"
 sort "$G/summary.txt"
 pass=$(grep -c ' exit=0 ' "$G/summary.txt"); total=$(wc -l < "$G/summary.txt")
