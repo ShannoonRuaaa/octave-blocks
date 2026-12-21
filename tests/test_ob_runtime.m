@@ -57,6 +57,40 @@ function test_ob_runtime ()
     if (exist (file, 'file')), unlink (file); endif
   end_unwind_protect
 
+  % A checkpoint just before a sampled reset must retain the previous input
+  % sign (+1), not replace it with zero. A steady input must not refire.
+  reset = ob_oscillator ();
+  reset.blocks(1).type = 'Constant'; reset.blocks(1).value = 2;
+  reset.blocks(2).type = 'Limited Integrator';
+  reset.blocks(2).value = struct ('initial', 0.25, 'lower', 0, 'upper', 4, 'reset', 'either');
+  reset.blocks(3).type = 'Inport'; reset.blocks(3).value = 1;
+  reset.edges = [1 1 2 1; 3 1 2 2; 2 1 4 1];
+  reset.inputs = {ob_input_signal([0 0.5 1 1.5], [1; 0; -1; 0], [1 1], 'zoh')};
+  runtime = ob_runtime_init (reset, 0, struct ('solver', 'rk4'));
+  assert (ob_runtime_outputs (runtime, 4), 0.25, 1e-12);
+  checkpoint = ob_runtime_step (runtime, 0.375);
+  assert (ob_runtime_outputs (checkpoint, 4), 1, 1e-12);
+  file = [tempname() '.mat'];
+  unwind_protect
+    save ('-mat7-binary', file, 'checkpoint');
+    restored = load (file);
+    direct = checkpoint;
+    resumed = restored.checkpoint;
+    % Between the sign transitions at 0.5, 1 and 1.5, x' = 2.
+    times = [0.5 0.75 1 1.25 1.5 1.75];
+    expected = [0.25 0.75 0.25 0.75 0.25 0.75];
+    for k = 1:numel (times)
+      direct = ob_runtime_step (direct, times(k));
+      resumed = ob_runtime_step (resumed, times(k));
+      assert (ob_runtime_outputs (direct, 4), expected(k), 1e-12);
+      assert (ob_runtime_outputs (resumed, 4), expected(k), 1e-12);
+    endfor
+    assert (checkpoint.time, 0.375);
+    assert (ob_runtime_outputs (checkpoint, 4), 1, 1e-12);
+  unwind_protect_cleanup
+    if (exist (file, 'file')), unlink (file); endif
+  end_unwind_protect
+
   % Read numbered subsystem outputs and nested signals without executing again.
   child = ob_subsystem_template ();
   child.blocks(2).type = 'Inport'; child.blocks(2).value = 2;
