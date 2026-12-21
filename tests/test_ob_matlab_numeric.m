@@ -24,8 +24,6 @@ function test_ob_matlab_numeric ()
     result = ob_run (model,0);
     actual = result.values{1,4};
     assert (isequal(size(actual),size(expected)));
-    ob_test_accuracy ('test_ob_matlab_numeric', record.name, 'match', ...
-                      max(abs(actual(:)-expected(:))./max(1,abs(expected(:)))), 1e-13, 'scaled error');
     assert (max(abs(actual(:)-expected(:))./max(1,abs(expected(:)))) < 1e-13);
   endfor
   assert (atan2(-0.0,-1.0) == reference.atan2_negative_zero);
@@ -47,11 +45,6 @@ function test_ob_matlab_numeric ()
     model.edges = [1 1 2 1;2 1 3 1;2 2 4 1];
     result = ob_run (model,0);
     first = result.values{1,3}; second = result.values{1,4};
-    ob_test_accuracy ('test_ob_matlab_numeric', [record.name ' ' mat2str(record.input_shape')], 'match', ...
-                      double (! (isequal(first,reshape(record.first_values,record.first_shape')) ...
-                                 && isequal(second,reshape(record.second_values,record.second_shape'))) ...
-                              || ! isequal((first == 0 & (1./first) < 0)(:),logical(record.first_negative_zero(:)))), ...
-                      0, 'exact, with signed zeros');
     assert (isequal(first,reshape(record.first_values,record.first_shape')));
     assert (isequal(second,reshape(record.second_values,record.second_shape')));
     negative_zero = first == 0 & (1./first) < 0;

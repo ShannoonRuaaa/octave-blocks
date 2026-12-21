@@ -31,7 +31,7 @@
   [release packaging](RELEASING.md).
 - [Maintaining](MAINTAINING.md): triage, labels, review order and merging
   for contributor pull requests.
-- [Roadmap](ROADMAP.md): release criteria, releases and scope.
+- [Road to 1.0](ROADMAP.md): release criteria, intermediate releases and scope.
 - [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan][advanced-plan].
 - [C event runtime architecture](EVENT_CODEGEN_DEVELOPMENT.md): the typed
   event runtime behind `ob_codegen` and its regression guide.

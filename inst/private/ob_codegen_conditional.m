@@ -1,13 +1,10 @@
-function [info, guards] = ob_codegen_conditional (model, file, config, options = struct (), compiled = [], build = struct ('count_steps', false, 'standalone', true))
+function info = ob_codegen_conditional (model, file, config, options = struct ())
   % Atomic bodies are typed recursive units, never flattened into double state.
-  % compiled optionally carries the root model's ob_compile_model and
-  % ob_execution_order results; guards is the event inventory (or []).
-  guards = [];
   options = ob_solver_options (options);
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
-  unit = ob_c_conditional_unit (model, {}, 'ob_', true, compiled);
+  unit = ob_c_conditional_unit (model);
   % The recursive count includes states hidden inside conditional children.
   % Without states or events the clock scheduler has no ODE steps to take.
   if (! strcmp (options.solver, 'rk4') && unit.continuous_count > 0)
@@ -19,16 +16,6 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit.link_flags = ob_c_solver_libraries (options.solver, unit.continuous_count > 0);
   [unit, clocks] = ob_c_clock_inventory (unit);
   unit.clock_inventory = clocks;
-  unit.maxstep = options.maxstep;
-  unit.count_steps = build.count_steps;
-  unit.standalone = build.standalone;
-  if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
-    % The interpreter refreshes such a hold at every stop of a continuous
-    % control (Step times, input knots, guard crossings); the C event loop
-    % reconciles there without a refresh.
-    error ('ob_codegen:Unsupported', ['ob_codegen: an unprotected Rate Transition hold refreshed at major steps ' ...
-           'is not exported with continuous subsystem controls; run the model interpreted']);
-  endif
   if (options.zero_crossings)
     [unit, guards] = ob_c_event_inventory (unit);
     unit = event_flow_units (unit);
@@ -44,7 +31,7 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
     if (fid < 0), error('ob_codegen:WriteFailed', 'ob_codegen: cannot write output directory'); endif
     written = fwrite(fid,text,'char'); status = fclose(fid); fid = -1;
     if (written != numel(text) || status != 0), error('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
-    [ok,message] = ob_store_file(temporary,file);
+    [ok,message] = movefile(temporary,file,'f');
     if (! ok), error('ob_codegen:WriteFailed', 'ob_codegen: %s',message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose(fid); endif

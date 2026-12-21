@@ -43,9 +43,6 @@ function [model, config, options, format_version] = ob_load_model (file)
   if (! ischar (file) || rows (file) != 1 || isempty (file))
     error ('ob_load_model:InvalidPath', 'ob_load_model: file path must be a nonempty character row');
   endif
-  if (exist (file, 'file') != 2 && exist ([file '.mat'], 'file') == 2)
-    file = [file '.mat'];
-  endif
   if (exist (file, 'file') != 2)
     error ('ob_load_model:FileNotFound', 'ob_load_model: file not found: %s', file);
   endif

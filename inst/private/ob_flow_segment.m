@@ -12,7 +12,6 @@ function [next, count, times, samples] = ob_flow_segment (model, edges, order, i
   count = 1; next = states;
   times = [begin; finish]; samples = {states; states};
   if (isempty (ids))
-    count = 0;
     if (! isempty (monitor)), checked_monitor (finish, states); endif
     return;
   endif

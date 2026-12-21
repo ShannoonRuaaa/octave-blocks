@@ -1,31 +1,10 @@
-function [value, fresh, memo] = ob_runtime_engine (action, varargin)
-  % FRESH and MEMO are set only by 'owned-step' (ob_run's own loop); see
-  % advance.
-  fresh = false;
-  memo = [];
+function value = ob_runtime_engine (action, varargin)
   switch (action)
     case 'step'
       validate_context (varargin{1});
       value = advance (varargin{:});
-    case 'owned-step'
-      % A memo comes only from advance, together with the context it
-      % returned, which validate_context accepts (see advance).
-      if (numel (varargin) < 4 || isempty (varargin{4}))
-        validate_context (varargin{1});
-      endif
-      [value, fresh, memo] = advance (varargin{:});
     case 'init'
       value = initialize (varargin{:});
-    case 'init-static'
-      % 'init' (model, start_time, options) in two parts, for
-      % ob_octave_codegen: 'init-static' is everything before the first
-      % hit (compile, order, plan, states, clocks), which depends only on
-      % its three arguments and calls no Function block, and 'init-hit'
-      % (context) is that first hit, exactly as initialize ends a root
-      % context.  'init-hit' ('init-static' (m, t, o)) equals 'init' (m, t, o).
-      value = initialize (varargin{1:3}, [], false, true, struct (), [], false);
-    case 'init-hit'
-      value = process_hits (varargin{1}, varargin{1}.time, true, [], struct ());
     case 'outputs'
       validate_context (varargin{1});
       value = outputs (varargin{:});
@@ -50,8 +29,7 @@ function [value, fresh, memo] = ob_runtime_engine (action, varargin)
   endswitch
 endfunction
 
-function runtime = initialize (model, start_time, options, origin = [], embedded = false, major = true, events = struct (), reset_source = [], first_hit = true)
-  % FIRST_HIT false ('init-static') returns before the first hit.
+function runtime = initialize (model, start_time, options, origin = [], embedded = false, major = true, events = struct (), reset_source = [])
   if (! valid_time (start_time))
     error ('ob_runtime_init: start_time must be a finite real numeric scalar');
   endif
@@ -150,61 +128,11 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
   if (!isempty(reset_source))
     runtime = ob_restore_reset_children (runtime, reset_source, ob_is_resettable_mode (ob_execution_mode (model)));
   endif
-  if (! first_hit), return; endif
   runtime = process_hits (runtime, runtime.time, major, [], events);
   if (embedded), runtime.major_current = runtime.current; endif
 endfunction
 
-function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = false, memo = [])
-  % INITIAL_OK (ob_run's loop only) states that runtime.current is unchanged
-  % from a previous call that returned FRESH = true: the program evaluation
-  % at runtime.time with runtime.states, also unchanged, and no record after
-  % it.  The public 'step' never passes it.
-  % MEMO (ob_run's loop only) is [] or the memo a previous call returned
-  % together with this very runtime: the step invariants of the single-hit
-  % (lite) branch below.  That branch writes only runtime.states,
-  % integration_steps, current, the delay histories and time; runtime.model,
-  % edges, order, options, next_hits, embedded and nested_clocks are left
-  % untouched, so the plan, the lite_step decision and the integration
-  % invariants (ob_runtime_integrate's PREP) still hold.  A delay history's
-  % shape, once set, is never cleared (ob_transport_delay's shape_input sets
-  % it only when it is empty), so lite_step stays true; validate_context
-  % cannot fail on a runtime this function has just returned, and the
-  % event_memory and events fields below already exist.
-  fresh = false;
-  if (! isempty (memo))
-    valid = isnumeric (next_time) && isreal (next_time) && isscalar (next_time) && isfinite (next_time);
-    if (valid), next_time = double (next_time); endif
-    if (! valid || next_time <= runtime.time ...
-        || ! isfinite (next_time - runtime.time))
-      error ('ob_runtime_step: next_time must be finite and greater than the current time');
-    endif
-    plan = memo.plan;
-    % The lite branch below, with the memoised plan, reuse guard and
-    % integration invariants.
-    initial = [];
-    if (initial_ok && memo.reuse), initial = runtime.current; endif
-    [runtime.states, accepted] = ob_runtime_integrate (runtime.model, runtime.edges, ...
-        runtime.order, memo.prep.ids, runtime.states, runtime.time, next_time, ...
-        runtime.options, runtime.event_memory, plan, initial, memo.prep);
-    runtime.integration_steps += accepted;
-    if (isfield (plan, 'program'))
-      % ob_runtime_eval's own program path, without its call overhead.
-      runtime.current = ob_program_eval (plan.program, plan.parameters, runtime.model, ...
-                                         next_time, runtime.states, false, []);
-      fresh = isempty (plan.delay_blocks);
-    else
-      [runtime.current, runtime.states] = ob_runtime_eval (runtime.model, runtime.edges, ...
-          runtime.order, next_time, runtime.states);
-    endif
-    for id = plan.delay_blocks
-      source = plan.sources{id};
-      runtime.states{id} = ob_transport_delay ('record', plan.parameters{id}, runtime.states{id}, ...
-                                               next_time, runtime.current{source}, 'right', id);
-    endfor
-    runtime.time = next_time;
-    return;
-  endif
+function runtime = advance (runtime, next_time)
   if (! isfield (runtime, 'event_memory')), runtime.event_memory = struct (); endif
   if (! isfield (runtime, 'events'))
     runtime.events = struct ('time', {}, 'path', {}, 'type', {}, 'channel', {}, ...
@@ -231,37 +159,14 @@ function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = fals
     % unlearned delay shapes, the general loop below makes exactly one
     % integration to next_time and a hit whose only effects are the output
     % evaluation, the delays' right-limit records and the time update.
-    % A fresh runtime.current is the first RK4 stage's evaluation: the same
-    % program, parameters, model, time (the first segment starts exactly at
-    % runtime.time), states, left_limit and flow.  Reuse it only without
-    % External Inputs (whose integration copy of the model can differ),
-    % delays, Function blocks (user call counts) and delay outputs.
-    % ismember is an m-file (with validsetargs.m) and this guard runs on
-    % every step; on ops, a real double row of integer codes, the builtin
-    % comparisons give the same mask.
-    % (isfield keeps the public step, which used to skip the guard, from
-    % reading a field that a hand-edited context could lack.)
-    reuse = isfield (runtime.model, 'inputs') && isempty (runtime.model.inputs) ...
-            && isempty (plan.delay_blocks) ...
-            && isfield (plan, 'program') ...
-            && ! any (plan.program.ops == 1 | plan.program.ops == 11 ...
-                      | plan.program.ops == 13 | plan.program.ops == 20);
-    initial = [];
-    if (initial_ok && reuse)
-      initial = runtime.current;
-    endif
-    [runtime.states, accepted, ~, ~, ~, ~, prep] = ob_runtime_integrate (runtime.model, runtime.edges, ...
+    [runtime.states, accepted] = ob_runtime_integrate (runtime.model, runtime.edges, ...
         runtime.order, num2cell (plan.integrator_blocks), runtime.states, runtime.time, ...
-        next_time, runtime.options, runtime.event_memory, plan, initial);
-    if (! isempty (prep))
-      memo = struct ('plan', {plan}, 'reuse', reuse, 'prep', {prep});
-    endif
+        next_time, runtime.options, runtime.event_memory, plan);
     runtime.integration_steps += accepted;
     if (isfield (plan, 'program'))
       % ob_runtime_eval's own program path, without its call overhead.
       runtime.current = ob_program_eval (plan.program, plan.parameters, runtime.model, ...
                                          next_time, runtime.states, false, []);
-      fresh = isempty (plan.delay_blocks);
     else
       [runtime.current, runtime.states] = ob_runtime_eval (runtime.model, runtime.edges, ...
           runtime.order, next_time, runtime.states);
@@ -291,11 +196,6 @@ function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = fals
       nested = [runtime.nested_clocks.next];
     endif
     event = min ([runtime.next_hits nested Inf]);
-    % An unprotected derivative needs a fresh input at each major boundary.
-    % Subdivide without advancing ordinary output-inherited discrete states.
-    if (! isempty (runtime.model.major_holds) && ! strcmp (runtime.options.solver, 'rk4'))
-      event = min (event, runtime.time + runtime.options.maxstep);
-    endif
     at_output = ! (event < next_time && ! time_equal (event, next_time, runtime.start_time, spacing));
     if (at_output), event = next_time; endif
     if (event <= runtime.time)
@@ -438,7 +338,6 @@ function runtime = process_hits (runtime, time, at_output, inherited_interval = 
   if (isempty (plan)), sampled = runtime.transitions | strcmp (runtime.types, 'Conditional Subsystem');
   else sampled = runtime.transitions | plan.conditional_mask; endif
   sample = sampled & (due | (at_output & runtime.inherited));
-  if (! reconcile && ! isempty (runtime.model.major_holds)), sample(runtime.model.major_holds) = true; endif
   % Enabled bodies with inherited control sample at the union of inner clocks.
   for path = events.paths
     id = path{1}(1);
@@ -477,8 +376,6 @@ function runtime = process_hits (runtime, time, at_output, inherited_interval = 
                                              time, runtime.current{source}, 'right', id);
   endfor
   hit = due | (at_output & runtime.inherited) | sample;
-  % The private derivative buffer has no public clock of its own.
-  if (! at_output && ! isempty (runtime.model.major_holds)), hit(runtime.model.major_holds) = false; endif
   if (any (hit))
     for id = reshape (find (hit), 1, [])
       runtime.sample_hits{id}(end + 1) = time;

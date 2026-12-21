@@ -32,7 +32,9 @@ Octave syntax or compatibility rules.
   locals by their role, such as `child_inports` or `next_hits`. Standard
   signal names such as `u`, `x` and `y` remain useful in numerical formulas.
   Do not rename public functions, model fields or C symbols for style.
-- Follow the surrounding comment style. Use `%` in MATLAB-compatible files. Keep existing Texinfo help and `%!` test directives.
+- Use `##` for standalone comments and `#` for inline comments in
+  Octave-only code. Use `%` in MATLAB-compatible files. Do not mix comment
+  delimiters within a file; retain Texinfo help and `%!` test directives.
 
 ## Structure and generated C
 

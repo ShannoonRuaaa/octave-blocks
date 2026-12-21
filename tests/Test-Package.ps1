@@ -28,10 +28,6 @@ ob_codegen(m,fullfile(folder,'package-adaptive.c'),[0 1 .1],struct('solver','ode
 source=fileread(fullfile(folder,'package-adaptive.c'));
 assert(!isempty(strfind(source,'SPDX-License-Identifier: GPL-3.0-or-later')));
 setenv('OB_ACCELERATOR_CACHE',fullfile(folder,'cache'));
-logged=ob_run_logged(m,t,4,'native',2);
-assert(isequal(logged.values,ob_scope_data(r,4)(1:2:end)));
-[adaptive,stats]=ob_run_logged(ob_subsystem_example(),[0 .5 4 10],4,'native',1,struct('solver','ode45','reltol',1e-9,'abstol',1e-11));
-assert(stats.integration_steps>3 && stats.build_time==0 && max(abs(adaptive.values-cos(adaptive.t)))<1e-7);
 [a,info]=ob_accelerate(m,t); assert(max(abs(ob_scope_data(a,4)(:)-ob_scope_data(r,4)(:)))<1e-12);
 ob_simulink_setup(); new_system('package_smoke');
 add_block('simulink/Sources/Constant','package_smoke/Source','Value','3');

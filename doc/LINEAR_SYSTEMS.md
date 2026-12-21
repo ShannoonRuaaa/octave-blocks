@@ -62,9 +62,8 @@ numerator to `[b0 b1 ... bn]` gives D=b0 and
 Optional x0 refers to this realization's state, rather than output derivatives.
 It is a builder extension: the native Simulink Transfer Fcn block uses zero
 initial states. Internal state ordering is not promised to match `tf2ss`.
-For SIMO zero-pole models use `ob_zero_pole`. Discrete realizations use
-`ob_discrete_transfer_function` or `ob_discrete_state_space`. Descriptor
-systems remain outside this subset.
+SIMO transfer functions and discrete/descriptor realizations remain extensions
+to implement.
 
 ## Verification
 

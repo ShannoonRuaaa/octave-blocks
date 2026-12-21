@@ -1,21 +1,5 @@
 function [expression, arity] = ob_c_function (name, count = 1)
-  % Map only the packaged adapters. A shadowing user function must run
-  % through the host, just like a shadowed builtin below.
-  if (any (strcmp (name, {'ob_simulink_sqrt', 'ob_simulink_atan2'})))
-    root = fileparts (fileparts (mfilename ('fullpath')));
-    if (! strcmp (canonicalize_file_name (which (name)), ...
-                  canonicalize_file_name (fullfile (root, [name '.m']))))
-      error ('ob_codegen:Unsupported', "ob_codegen: shadowed Function '%s'", name);
-    endif
-    if (strcmp (name, 'ob_simulink_sqrt'))
-      arity = 1;
-      expression = "(INPUT_A == 0.0 ? 0.0 : sqrt(INPUT_A))";
-    else
-      arity = 2;
-      expression = "(INPUT_A == 0.0 && INPUT_B == 0.0 ? 0.0 : atan2(INPUT_A, INPUT_B))";
-    endif
-    return;
-  endif
+  % Only actual builtin implementations may be mapped to C math/operators.
   unary = {"sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", ...
            "tanh", "exp", "log", "log10", "sqrt", "abs", "floor", "ceil", "round", ...
            "sign", "uminus"};

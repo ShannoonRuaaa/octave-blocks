@@ -135,7 +135,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
   if (! state.initialized && isfield (state, 'shapes_probed') && ! state.shapes_probed)
     % Port shapes before the first execution (also when it is now: the
     % shared Outport buffers of ob_conditional_buffers need them).
-    state = ob_conditional_output_shapes (model, state, inputs, descriptor);
+    state = ob_conditional_output_shapes (model, state, inputs, time, events, descriptor, active);
   endif
   if (! active), return; endif
   signals = ob_conditional_inputs (inputs, time, ports);
@@ -151,7 +151,7 @@ function state = ob_conditional_eval (model, state, inputs, time, inherited_inte
     elseif (continuous_enabled || resettable || descriptor.continuous_controls || !isempty(reset_source))
       state.child = ob_runtime_engine ('init-child',child,time,events.options,events.origin,true,major,events,reset_source);
     else
-      state.child = ob_runtime_engine ('init', child, time, events.options);
+      state.child = ob_runtime_init (child, time, events.options);
     endif
     if (uses_interval && descriptor.needs_flow)
       state.child.major_current = state.child.current;
