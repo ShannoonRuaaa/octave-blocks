@@ -17,10 +17,10 @@ function test_simulink_stage4_octave ()
   % M01: Simulink.Mask create, addParameter, get, removeParameter
   m = Simulink.Mask.create ('m_s4/G');
   m.Type = 'CustomGain';
-  m.addParameter ('Name', 'K', 'Prompt', 'Gain K:', 'Value', '5');
+  m.addParameter ('Name', 'MyGainK', 'Prompt', 'Gain K:', 'Value', '5');
   m2 = Simulink.Mask.get ('m_s4/G');
   fprintf ('OCTAVE_S4  M01_MaskAPI        type=%s n_params=%d K=%s\n', ...
-           m2.Type, numel (m2.Parameters), m2.getParameter ('K').Value);
+           m2.Type, numel (m2.Parameters), m2.getParameter ('MyGainK').Value);
   m2.delete ();
 
   % M02: Steppable Simulation controller
