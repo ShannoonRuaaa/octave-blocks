@@ -920,9 +920,10 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   n = numel (blocks);
   is_core = strcmp ({blocks.type}, 'Conditional Subsystem') ...
             | strcmp ({blocks.type}, 'Multiple Function');
-  scopes_only = isfield (options, 'log_signals') && strcmp (options.log_signals, 'scopes') ...
-                && isempty (records) && ! any (is_core);
-  if (scopes_only)
+  raw_log = isfield (options, 'log_signals') ...
+            && any (strcmp (options.log_signals, {'scopes', 'compact-scopes'})) ...
+            && isempty (records) && ! any (is_core);
+  if (raw_log)
     flat_values = cell (0, n);
   else
     % The gateway stores each sample in a column, with each matrix in
@@ -979,28 +980,37 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   result.sample_times = runtime.rates;
   result.events = runtime.events;
   if (! isempty (records)), result.events = [result.events records]; endif
-  if (scopes_only)
+  if (raw_log)
     result.values = cell (0, numel (model.blocks));
-    % Keep flat IDs stable for nested paths. Only the stored rows move.
-    keep = find (strcmp ({blocks.type}, 'Scope'));
-    offsets = -ones (size (generated.offsets));
-    widths = cellfun (@prod, generated.shapes);
-    rows_kept = zeros (1, sum (widths(keep)));
-    cursor = 0;
-    for id = keep(:)'
-      offsets(id) = cursor;
-      rows_kept(cursor + (1:widths(id))) = generated.offsets(id) + (1:widths(id));
-      cursor += widths(id);
-    endfor
-    result.raw_values = values(rows_kept, :);
-    result.raw_offsets = offsets;
     result.raw_shapes = generated.shapes;
+    if (strcmp (options.log_signals, 'scopes'))
+      % Skip cell expansion while keeping every signal available on demand.
+      result.raw_values = values;
+      result.raw_offsets = generated.offsets;
+    else
+      [result.raw_values, result.raw_offsets] = compact_scopes (blocks, generated, values);
+    endif
   else
     result.values = ob_root_values (flat_values, runtime.signal_map, numel (model.blocks));
   endif
   % The same fields as an ob_run result (see ob_run).
   result.accelerated = true;
   result.accelerate_fallback = [];
+endfunction
+
+function [traces, offsets] = compact_scopes (blocks, generated, values)
+  % Keep flat IDs stable for nested paths. Only the stored rows move.
+  keep = find (strcmp ({blocks.type}, 'Scope'));
+  offsets = -ones (size (generated.offsets));
+  widths = cellfun (@prod, generated.shapes);
+  rows_kept = zeros (1, sum (widths(keep)));
+  cursor = 0;
+  for id = keep(:)'
+    offsets(id) = cursor;
+    rows_kept(cursor + (1:widths(id))) = generated.offsets(id) + (1:widths(id));
+    cursor += widths(id);
+  endfor
+  traces = values(rows_kept, :);
 endfunction
 
 function capacity = delay_capacity (source)
