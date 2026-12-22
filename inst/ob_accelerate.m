@@ -918,51 +918,55 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   count = numel (t);
   blocks = runtime.model.blocks;
   n = numel (blocks);
-  % The gateway stores each sample in a column, with each matrix in
-  % column-major order. Reshape the block slice directly.
-  cores = false (1, n);
-  if (isempty (records) && ! any (strcmp ({blocks.type}, 'Conditional Subsystem') ...
-                                   | strcmp ({blocks.type}, 'Multiple Function')) ...
-      && all (cellfun (@prod, generated.shapes) == 1))
-    flat_values = num2cell (values(generated.offsets + 1, :).');
-    remaining = [];
+  is_core = strcmp ({blocks.type}, 'Conditional Subsystem') ...
+            | strcmp ({blocks.type}, 'Multiple Function');
+  scopes_only = isfield (options, 'log_signals') && strcmp (options.log_signals, 'scopes') ...
+                && isempty (records) && ! any (is_core);
+  if (scopes_only)
+    flat_values = cell (0, n);
   else
-    flat_values = cell (count, n);
-    remaining = 1:n;
-  endif
-  for id = remaining
-    shape = generated.shapes{id};
-    width = prod (shape);
-    columns = generated.offsets(id) + (1:width);
-    if (any (strcmp (blocks(id).type, {'Conditional Subsystem', 'Multiple Function'})))
-      cores(id) = true;
-    elseif (width == 1)
-      flat_values(:, id) = num2cell (values(columns, :).');
+    % The gateway stores each sample in a column, with each matrix in
+    % column-major order. Batch all scalar blocks into a single num2cell call.
+    widths = cellfun (@prod, generated.shapes);
+    if (isempty (records) && ! any (is_core) && all (widths == 1))
+      flat_values = num2cell (values(generated.offsets + 1, :).');
+      remaining = [];
     else
+      flat_values = cell (count, n);
+      scalar_ids = find (! is_core & widths == 1);
+      if (! isempty (scalar_ids))
+        flat_values(:, scalar_ids) = num2cell (values(generated.offsets(scalar_ids) + 1, :).');
+      endif
+      remaining = find (! is_core & widths > 1);
+    endif
+    for id = remaining
+      shape = generated.shapes{id};
+      width = widths(id);
+      columns = generated.offsets(id) + (1:width);
       stacked = reshape (values(columns, :), [shape count]);
       flat_values(:, id) = reshape (num2cell (stacked, [1 2]), count, 1);
-    endif
-  endfor
-  % Typed cores have no numeric channel.  A Multiple Function core is the
-  % cell of its outputs, which are exactly its Function Output proxies.  A
-  % Conditional Subsystem core is an interpreted child context in ob_run;
-  % the compiled child context stays in C, and the accelerated core holds
-  % only its held outputs (field 'outputs', equal to the interpreted
-  % context's), which are exactly its Conditional Output proxies.
-  edges = runtime.model.edges;
-  for id = find (cores)
-    proxies = edges(edges(:, 1) == id, 3)';
-    ports = arrayfun (@(p) blocks(p).value, proxies);
-    [unused, order] = sort (ports);
-    % One cell row of outputs per sample, built without a per-sample loop
-    % (it dominated warm calls of long conditional runs).
-    per_sample = num2cell (flat_values(:, proxies(order)), 2);
-    if (strcmp (blocks(id).type, 'Multiple Function'))
-      flat_values(:, id) = per_sample;
-    else
-      flat_values(:, id) = num2cell (cell2struct (per_sample', {'outputs'}, 1));
-    endif
-  endfor
+    endfor
+    % Typed cores have no numeric channel.  A Multiple Function core is the
+    % cell of its outputs, which are exactly its Function Output proxies.  A
+    % Conditional Subsystem core is an interpreted child context in ob_run;
+    % the compiled child context stays in C, and the accelerated core holds
+    % only its held outputs (field 'outputs', equal to the interpreted
+    % context's), which are exactly its Conditional Output proxies.
+    edges = runtime.model.edges;
+    for id = find (is_core)
+      proxies = edges(edges(:, 1) == id, 3)';
+      ports = arrayfun (@(p) blocks(p).value, proxies);
+      [unused, order] = sort (ports);
+      % One cell row of outputs per sample, built without a per-sample loop
+      % (it dominated warm calls of long conditional runs).
+      per_sample = num2cell (flat_values(:, proxies(order)), 2);
+      if (strcmp (blocks(id).type, 'Multiple Function'))
+        flat_values(:, id) = per_sample;
+      else
+        flat_values(:, id) = num2cell (cell2struct (per_sample', {'outputs'}, 1));
+      endif
+    endfor
+  endif
   result = struct ('t', t(:), 'values', {flat_values}, 'order', runtime.order, ...
                    'solver', options.solver, 'solver_options', options, ...
                    'integration_steps', steps);
@@ -975,7 +979,14 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   result.sample_times = runtime.rates;
   result.events = runtime.events;
   if (! isempty (records)), result.events = [result.events records]; endif
-  result.values = ob_root_values (flat_values, runtime.signal_map, numel (model.blocks));
+  if (scopes_only)
+    result.values = cell (0, numel (model.blocks));
+    result.raw_values = values;
+    result.raw_offsets = generated.offsets;
+    result.raw_shapes = generated.shapes;
+  else
+    result.values = ob_root_values (flat_values, runtime.signal_map, numel (model.blocks));
+  endif
   % The same fields as an ob_run result (see ob_run).
   result.accelerated = true;
   result.accelerate_fallback = [];

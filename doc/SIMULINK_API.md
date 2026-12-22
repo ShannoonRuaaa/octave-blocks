@@ -33,6 +33,10 @@ can be called directly instead without enabling them.
 
 ## Optional R2026b compatibility
 
+The Discrete Filter, Transfer Fcn First Order and Second-Order Limited
+Integrator library paths require this profile. The corresponding Octave
+builders are available regardless of the selected profile.
+
 The default is `native`. The following sections describe that mode unless
 specified otherwise. To compare models with Simulink R2026b, select the
 profile before opening a system or building routing subsystems.
@@ -456,6 +460,10 @@ model compiler identify every error they raise (1.1.0). Errors from
 | `ob_rate_transition:InvalidSize` | `signal_size` is not a width or `[rows cols]`, or does not match a nonscalar `initial_condition` |
 | `ob_rate_transition:InvalidFlag` | `deterministic` or `integrity` is not a logical scalar |
 | `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen`, `ob_accelerate` or `sim` compile an unprotected Rate Transition subsystem (`ob_rate_transition (0, T, ...)` with integrity off) that feeds an Integrator or continuous arithmetic, but whose blocks or wiring were edited after it was built, or whose output clock is not positive |
+| `octave_blocks:InvalidGotoTag` | a `Goto` or `From` block has an empty or non-string tag |
+| `octave_blocks:DuplicateGotoTag` | two local `Goto` blocks in the same diagram share a tag |
+| `octave_blocks:MissingGotoTag` | a `From` block references a tag with no local `Goto` writer in the same diagram |
+| `octave_blocks:AlgebraicLoop` | local `Goto`/`From` tags form a direct cycle without state |
 
 ## Differences from Simulink
 

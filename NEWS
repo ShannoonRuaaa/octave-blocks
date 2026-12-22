@@ -1,5 +1,9 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** Expand the block library with selectors, local Goto and From tags,
+    filters, vector operations, counters and signal generators. Add a
+    two-channel controller example and a Qt library verification sweep.
+
  ** Set OB_SOLVER_COMPATIBILITY=1.0.1 before starting Octave to reproduce
     the earlier stateless event step counts and command-model RK4 Step
     endpoint convention. Leave it unset for 1.2.0 behavior.

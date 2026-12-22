@@ -8,7 +8,7 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   % does. Root Inports, nested graphs and output proxies require remapping.
   blocks = model.blocks;
   kinds = {blocks.type};
-  if (! isempty (blocks) && ! any (strcmp (kinds, 'Subsystem') | strcmp (kinds, 'Inport')) ...
+  if (! isempty (blocks) && ! any (strcmp (kinds, 'Subsystem') | strcmp (kinds, 'Inport') | strcmp (kinds, 'Goto') | strcmp (kinds, 'From')) ...
       && ! isfield (blocks, 'outputs') && ! any (cellfun ('isclass', {blocks.value}, 'cell')))
     flat.blocks = struct ('type', {blocks(:).type}, 'value', {blocks(:).value}, ...
                           'name', {blocks(:).name}, 'x', {blocks(:).x}, 'y', {blocks(:).y});
@@ -149,6 +149,10 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
         flat.edges(end + 1, :) = [offset+1 1 outputs{id}(port) 1];
         block_paths{end + 1} = [path 0 port];
       endfor
+    elseif (any (strcmp (block.type, {'Goto', 'From'})))
+      % Local Goto/From tags resolve to direct edges below without adding runtime blocks.
+      inputs{id} = [];
+      outputs{id} = [];
     else
       leaf = struct ("type", block.type, "value", block.value, "name", block.name, ...
                      "x", block.x, "y", block.y);
@@ -169,6 +173,69 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
     signal_map(end + 1) = struct ("path", path, "outputs", outputs{id});
   endfor
   edges = ob_edges (model);
+  % Resolve local Goto -> From references directly to the originating writer.
+  block_types = {model.blocks.type};
+  goto_ids = find (strcmp (block_types, 'Goto'));
+  from_ids = find (strcmp (block_types, 'From'));
+  if (! isempty (goto_ids) || ! isempty (from_ids))
+    goto_tags = {model.blocks(goto_ids).value};
+    resolved_src = zeros (1, numel (model.blocks));
+    resolved_port = ones (1, numel (model.blocks));
+    for k = 1:numel (from_ids)
+      fid = from_ids(k);
+      visited = false (1, numel (model.blocks));
+      cur = fid;
+      while (strcmp (block_types{cur}, 'From'))
+        if (visited(cur))
+          error ('octave_blocks:AlgebraicLoop', ...
+                 'ob_compile_model: algebraic loop through local Goto/From tag ''%s''', model.blocks(cur).value);
+        endif
+        visited(cur) = true;
+        gidx = find (strcmp (goto_tags, model.blocks(cur).value), 1);
+        gid = goto_ids(gidx);
+        in_row = find (edges(:, 3) == gid, 1);
+        if (isempty (in_row))
+          resolved_src(fid) = 0;
+          break;
+        endif
+        cur = edges(in_row, 1);
+        cur_port = edges(in_row, 2);
+        if (! strcmp (block_types{cur}, 'From'))
+          resolved_src(fid) = cur;
+          resolved_port(fid) = cur_port;
+        endif
+      endwhile
+    endfor
+    % Rewrite edges: drop edges feeding Goto and re-source edges from From.
+    keep = true (rows (edges), 1);
+    for k = 1:rows (edges)
+      if (strcmp (block_types{edges(k, 3)}, 'Goto'))
+        keep(k) = false;
+      elseif (strcmp (block_types{edges(k, 1)}, 'From'))
+        fid = edges(k, 1);
+        if (resolved_src(fid) > 0)
+          edges(k, 1) = resolved_src(fid);
+          edges(k, 2) = resolved_port(fid);
+        else
+          keep(k) = false;
+        endif
+      endif
+    endfor
+    edges = edges(keep, :);
+    % Map From/Goto signal_map entries to the resolved flat output when available.
+    for k = 1:numel (from_ids)
+      fid = from_ids(k);
+      if (resolved_src(fid) > 0)
+        outputs{fid} = outputs{resolved_src(fid)}(resolved_port(fid));
+        for sm = 1:numel (signal_map)
+          if (isequal (signal_map(sm).path, [prefix fid]))
+            signal_map(sm).outputs = outputs{fid};
+            break;
+          endif
+        endfor
+      endif
+    endfor
+  endif
   if (any (unprotected))
     % Direct consumers: the data input (port 1) of an Integrator or Limited
     % Integrator, and arithmetic whose clock resolves to continuous. An

@@ -41,6 +41,16 @@ test filename. The development suite runs independently with its defaults.
 
 ## Developing and reviewing
 
+Run `pwsh -File tests/Run-UI.ps1` from a signed-in Windows desktop with
+Octave installed. Use `-LibraryOnly` to run just the toolbar and library
+sweep or `-Benchmark` to include editor timing. The complete run exercises
+real Qt callbacks, drag and wire routing, subsystem navigation, settings,
+file round trips, undo and redo, execution and compiled C exports.
+The library sweep checks both profiles, including selection through every
+drawn block part. Dialog answers are scripted. These checks do not cover
+physical mouse events, display scaling or visual clipping. The Qt editor
+workflow runs the same suites on a Linux virtual display.
+
 - [Licensing and solver provenance](LICENSING.md): GPL distribution and retained MIT notices.
 - [Package layout](PACKAGE_LAYOUT.md): where code belongs and why.
 - [Code style](CODE_STYLE.md): Octave formatting, generated C, UI and help conventions.
