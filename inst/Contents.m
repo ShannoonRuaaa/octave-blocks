@@ -218,5 +218,14 @@
 ##   start_simulink               - Start the Simulink compatibility session.
 ##   trim                         - Find a steady-state operating point (x, u, y, dx) of a loaded model.
 ##
+## Design data and analysis (opt-in)
+##   find_mdlrefs                - List the top model for a standalone diagram
+##   fixdt                       - Describe numeric types and fixed-point scaling
+##   libinfo                     - Query standalone diagrams without library links
+##   linearize                   - Return continuous state-space matrices
+##   modeladvisor                - Check algebraic loops and empty diagrams
+##   sldiscmdl                   - Compute zero-order hold state-space matrices
+##   slexpr                      - Wrap expression text for model parameters
+##
 ## Source checkout: ob_setup ().  Installed package: pkg load octave-blocks.
 ## See INDEX for categories and doc/README.md for the documentation index.

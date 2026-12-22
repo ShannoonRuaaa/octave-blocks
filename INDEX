@@ -96,3 +96,5 @@ Additional compatibility commands (opt-in)
  start_simulink
  trim
  Simulation
+Design data and analysis (opt-in)
+ find_mdlrefs fixdt libinfo linearize modeladvisor sldiscmdl slexpr
