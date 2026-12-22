@@ -65,10 +65,7 @@ function varargout = ob_simulink (command, varargin)
   % The root object lives for the Octave session, even when the path is
   % rescanned during an accelerator build. No figure is created.
   registry = '__octave_blocks_open_systems__';
-  systems = getappdata (0, registry);
-  if (isempty (systems))
-    systems = struct ('name', {}, 'model', {}, 'params', {}, 'file', {}, 'dirty', {});
-  endif
+  systems = upgrade_systems (getappdata (0, registry));
   if (! ischar (command)), error ('ob_simulink:Usage', 'ob_simulink: command must be a name'); endif
   varargout = {};
   switch (command)
@@ -86,12 +83,38 @@ function varargout = ob_simulink (command, varargin)
       endif
       if (ob_r2026b ()), varargout = {'R2026b'};
       else varargout = {'native'}; endif
+    case 'start_simulink'
+      setappdata (0, '__octave_blocks_simulink_started__', true);
+    case 'isSimulinkStarted'
+      started = getappdata (0, '__octave_blocks_simulink_started__');
+      varargout{1} = (! isempty (started) && logical (started)) || ! isempty (systems);
+    case 'slCharacterEncoding'
+      enc = getappdata (0, '__octave_blocks_encoding__');
+      if (isempty (enc)), enc = 'UTF-8'; endif
+      if (! isempty (varargin))
+        if (! ischar (varargin{1}) || isempty (varargin{1}))
+          error ('ob_simulink:InvalidParameter', 'slCharacterEncoding: encoding must be a nonempty string');
+        endif
+        enc = varargin{1};
+        setappdata (0, '__octave_blocks_encoding__', enc);
+      endif
+      varargout{1} = enc;
     case 'new_system'
       name = system_name (varargin{1});
       if (! isempty (find_entry (systems, name)))
         error ('ob_simulink:NameInUse', 'new_system: a system named ''%s'' is already loaded', name);
       endif
-      systems(end+1) = new_entry (name, empty_model (), default_params (), '');
+      bd_type = 'model';
+      if (numel (varargin) >= 2 && ischar (varargin{2}))
+        if (any (strcmpi (varargin{2}, {'model', 'library', 'subsystem'})))
+          bd_type = lower (varargin{2});
+        else
+          error ('ob_simulink:InvalidParameter', 'new_system: type must be ''Model'', ''Library'', or ''Subsystem''');
+        endif
+      endif
+      systems(end+1) = new_entry (name, empty_model (), default_params (), '', bd_type);
+      setappdata (0, '__octave_blocks_simulink_started__', true);
+      set_current_system (name);
       if (nargout > 0), varargout{1} = name; endif
     case 'load_system'
       file = varargin{1};
@@ -109,8 +132,10 @@ function varargout = ob_simulink (command, varargin)
         model = restore_ports (model);
         % Saved From Workspace blocks are root Inports; store the placeholder.
         for id = from_workspace_ids (model), model.blocks(id).type = 'Constant'; model.blocks(id).value = 0; endfor
-        systems(end+1) = new_entry (name, model, params, file);
+        systems(end+1) = new_entry (name, model, params, file, 'model');
       endif
+      setappdata (0, '__octave_blocks_simulink_started__', true);
+      set_current_system (name);
       if (nargout > 0), varargout{1} = name; endif
     case 'open_system'
       index = require_entry (systems, varargin{1});
@@ -161,13 +186,59 @@ function varargout = ob_simulink (command, varargin)
       if (nargout > 0), varargout{1} = file; endif
     case 'bdIsLoaded'
       varargout{1} = ! isempty (find_entry (systems, system_name (varargin{1})));
+    case 'bdIsDirty'
+      idx = require_entry (systems, varargin{1});
+      varargout{1} = logical (systems(idx).dirty);
+    case 'bdIsLibrary'
+      idx = require_entry (systems, varargin{1});
+      varargout{1} = strcmp (systems(idx).bd_type, 'library');
+    case 'bdIsSubsystem'
+      idx = require_entry (systems, varargin{1});
+      varargout{1} = strcmp (systems(idx).bd_type, 'subsystem');
+    case 'bdroot'
+      if (isempty (varargin))
+        cur = get_current_system (systems);
+        if (isempty (cur)), varargout{1} = ''; else varargout{1} = root_name (cur); endif
+      else
+        p = path_from_arg (systems, varargin{1});
+        if (iscell (p))
+          varargout{1} = cellfun (@root_name, p, 'UniformOutput', false);
+        else
+          varargout{1} = root_name (p);
+        endif
+      endif
+    case 'gcs'
+      varargout{1} = get_current_system (systems);
+    case 'gcb'
+      varargout{1} = get_current_block (systems);
+    case 'gcbh'
+      cur = get_current_block (systems);
+      if (isempty (cur)), varargout{1} = -1;
+      else varargout{1} = get_block_handle (systems, cur); endif
+    case 'getSimulinkBlockHandle'
+      varargout{1} = get_block_handle (systems, varargin{1});
+    case 'getfullname'
+      varargout{1} = path_from_arg (systems, varargin{1});
+    case 'allBlockDiagrams'
+      varargout{1} = all_block_diagrams (systems, varargin{:});
+    case 'slIsFileChangedOnDisk'
+      idx = require_entry (systems, varargin{1});
+      f = systems(idx).file;
+      if (isempty (f) || ! exist (f, 'file'))
+        varargout{1} = false;
+      else
+        [info, err] = stat (f);
+        varargout{1} = (err == 0) && (info.mtime > systems(idx).file_mtime + 1e-6);
+      endif
     case 'add_block'
       [systems, path] = add_block (systems, varargin{:});
       systems = mark_dirty (systems, path);
+      set_current_block (path);
       if (nargout > 0), varargout{1} = path; endif
     case 'delete_block'
-      systems = delete_block (systems, varargin{1});
-      systems = mark_dirty (systems, varargin{1});
+      p = path_from_arg (systems, varargin{1});
+      systems = delete_block (systems, p);
+      systems = mark_dirty (systems, p);
     case 'add_line'
       systems = edit_line (systems, true, varargin{:});
       systems = mark_dirty (systems, varargin{1});
@@ -176,11 +247,58 @@ function varargout = ob_simulink (command, varargin)
       systems = edit_line (systems, false, varargin{:});
       systems = mark_dirty (systems, varargin{1});
     case 'set_param'
-      systems = set_param (systems, varargin{:});
+      p = path_from_arg (systems, varargin{1});
+      systems = set_param (systems, p, varargin{2:end});
     case 'get_param'
-      varargout{1} = get_param (systems, varargin{:});
+      p = path_from_arg (systems, varargin{1});
+      varargout{1} = get_param (systems, p, varargin{2});
+    case 'add_param'
+      p = path_from_arg (systems, varargin{1});
+      systems = add_user_param (systems, p, varargin{2:end});
+    case 'delete_param'
+      p = path_from_arg (systems, varargin{1});
+      systems = delete_user_param (systems, p, varargin{2:end});
+    case 'replace_block'
+      [systems, replaced] = replace_blocks (systems, varargin{:});
+      if (nargout > 0), varargout{1} = replaced; endif
+    case 'addterms'
+      systems = add_terms (systems, path_from_arg (systems, varargin{1}));
+    case 'connectBlocks'
+      systems = connect_blocks (systems, varargin{:});
+    case 'deleteContents'
+      systems = delete_contents (systems, path_from_arg (systems, varargin{1}));
+    case 'createSubsystem'
+      [systems, sub_path] = create_subsystem (systems, varargin{:});
+      if (nargout > 0), varargout{1} = sub_path; endif
+    case 'expandSubsystem'
+      systems = expand_subsystem (systems, path_from_arg (systems, varargin{1}));
     case 'find_system'
       varargout{1} = find_system (systems, varargin{:});
+    case 'findBlocks'
+      varargout{1} = find_blocks (systems, varargin{:});
+    case 'findBlocksOfType'
+      varargout{1} = find_blocks_of_type (systems, varargin{:});
+    case 'arrangeSystem'
+      systems = arrange_system (systems, path_from_arg (systems, varargin{1}));
+    case 'getExecutionOrder'
+      varargout{1} = get_execution_order (systems, path_from_arg (systems, varargin{1}));
+    case 'getSampleTimes'
+      varargout{1} = get_sample_times (systems, path_from_arg (systems, varargin{1}));
+    case 'MDLInfo'
+      varargout{1} = mdl_info (varargin{1});
+    case 'attachConfigSet'
+      systems = attach_config_set (systems, varargin{:});
+    case 'detachConfigSet'
+      [systems, cs] = detach_config_set (systems, varargin{:});
+      if (nargout > 0), varargout{1} = cs; endif
+    case 'getActiveConfigSet'
+      varargout{1} = get_active_config_set (systems, varargin{1});
+    case 'setActiveConfigSet'
+      systems = set_active_config_set (systems, varargin{1}, varargin{2});
+    case 'getConfigSet'
+      varargout{1} = get_config_set (systems, varargin{1}, varargin{2});
+    case 'getConfigSets'
+      varargout{1} = get_config_sets (systems, varargin{1});
     case 'sim'
       [varargout{1:max(1, nargout)}] = simulate (systems, nargout, varargin{:});
     case 'linmod'
@@ -195,6 +313,10 @@ function varargout = ob_simulink (command, varargin)
       args(end+1:2) = {[]};
       sys = ob_linearize (graph, args{:}, 'Method', method);
       varargout = {sys.A, sys.B, sys.C, sys.D};
+    case 'dlinmod'
+      [varargout{1:max(1, nargout)}] = dlinmod_system (systems, varargin{:});
+    case {'trim', 'findop'}
+      [varargout{1:max(1, nargout)}] = findop_system (systems, command, varargin{:});
     case 'library_paths'
       varargout{1} = library_paths ();
     case 'library_block'
@@ -227,7 +349,10 @@ function varargout = ob_simulink (command, varargin)
   % another command, so never overwrite its live edits with our snapshot.
   if (any (strcmp (command, {'new_system', 'load_system', 'close_system', ...
       'bdclose', 'save_system', 'add_block', 'delete_block', 'add_line', ...
-      'delete_line', 'set_param'})))
+      'delete_line', 'set_param', 'add_param', 'delete_param', 'replace_block', ...
+      'addterms', 'connectBlocks', 'deleteContents', 'createSubsystem', ...
+      'expandSubsystem', 'arrangeSystem', 'attachConfigSet', 'detachConfigSet', ...
+      'setActiveConfigSet'})))
     if (! isempty (systems))
       setappdata (0, registry, systems);
     elseif (isappdata (0, registry))
@@ -238,8 +363,36 @@ endfunction
 
 %% ---------------------------------------------------------------- registry
 
-function entry = new_entry (name, model, params, file)
-  entry = struct ('name', name, 'model', model, 'params', params, 'file', file, 'dirty', false);
+function systems = upgrade_systems (systems)
+  if (isempty (systems))
+    systems = struct ('name', {}, 'model', {}, 'params', {}, 'file', {}, 'dirty', {}, ...
+                      'bd_type', {}, 'file_mtime', {}, 'user_params', {}, ...
+                      'config_sets', {}, 'active_config', {});
+    return;
+  endif
+  for k = 1:numel (systems)
+    if (! isfield (systems, 'bd_type') || isempty (systems(k).bd_type)), systems(k).bd_type = 'model'; endif
+    if (! isfield (systems, 'file_mtime') || isempty (systems(k).file_mtime)), systems(k).file_mtime = 0; endif
+    if (! isfield (systems, 'user_params') || ! isstruct (systems(k).user_params)), systems(k).user_params = struct (); endif
+    if (! isfield (systems, 'config_sets') || isempty (systems(k).config_sets))
+      systems(k).config_sets = {make_config_set('Configuration', systems(k).params)};
+    endif
+    if (! isfield (systems, 'active_config') || isempty (systems(k).active_config))
+      systems(k).active_config = 'Configuration';
+    endif
+  endfor
+endfunction
+
+function entry = new_entry (name, model, params, file, bd_type = 'model')
+  mtime = 0;
+  if (! isempty (file) && exist (file, 'file'))
+    [st, err] = stat (file);
+    if (err == 0), mtime = st.mtime; endif
+  endif
+  entry = struct ('name', name, 'model', model, 'params', params, 'file', file, ...
+                  'dirty', false, 'bd_type', bd_type, 'file_mtime', mtime, ...
+                  'user_params', struct (), 'config_sets', {{make_config_set('Configuration', params)}}, ...
+                  'active_config', 'Configuration');
 endfunction
 
 function systems = mark_dirty (systems, path)
@@ -371,6 +524,8 @@ function entry = save_entry (entry, file)
   ob_save_model (file, model, config, options);
   entry.file = file;
   entry.dirty = false;
+  [st, err] = stat (file);
+  if (err == 0), entry.file_mtime = st.mtime; endif
 endfunction
 
 %% ---------------------------------------------------------------- paths
@@ -3293,14 +3448,19 @@ function systems = set_param (systems, path, varargin)
       endif
       fields = fieldnames (params);
       match = find (strcmpi (fields, varargin{k}), 1);
-      if (isempty (match))
+      if (! isempty (match))
+        params.(fields{match}) = as_text (varargin{k+1});
+        params = normalize_param (params, fields{match});
+        changed = true;
+      elseif (isfield (systems(index).user_params, varargin{k}))
+        systems(index).user_params.(varargin{k}) = varargin{k+1};
+        changed = true;
+      else
         error ('ob_simulink:UnknownParameter', 'set_param: unsupported model parameter ''%s'' (supported: %s)', varargin{k}, strjoin (fields', ', '));
       endif
-      params.(fields{match}) = as_text (varargin{k+1});
-      params = normalize_param (params, fields{match});
-      changed = true;
     endfor
     run_settings (params, []); % sim also accepts a single initial sample
+    systems(index) = sync_active_config_from_params (systems(index), params);
     systems(index).params = params;
     systems(index).dirty = dirty || changed;
     return;
@@ -3365,12 +3525,19 @@ function value = get_param (systems, path, name)
       case 'FileName', value = systems(index).file;
       case 'ObjectParameters', value = params;
       case 'Type', value = 'block_diagram';
+      case 'BlockDiagramType', value = systems(index).bd_type;
+      case 'Handle', value = get_block_handle (systems, parts{1});
       case 'Dirty', value = on_off (systems(index).dirty);
       otherwise
         fields = fieldnames (params);
         match = find (strcmpi (fields, name), 1);
-        if (isempty (match)), error ('ob_simulink:UnknownParameter', 'get_param: unknown model parameter ''%s''', name); endif
-        value = params.(fields{match});
+        if (! isempty (match))
+          value = params.(fields{match});
+        elseif (isfield (systems(index).user_params, name))
+          value = systems(index).user_params.(name);
+        else
+          error ('ob_simulink:UnknownParameter', 'get_param: unknown model parameter ''%s''', name);
+        endif
     endswitch
     return;
   endif
@@ -3395,6 +3562,7 @@ function value = get_param (systems, path, name)
     case 'Name', value = display;
     case 'Parent', value = parent;
     case 'Type', value = 'block';
+    case 'Handle', value = get_block_handle (systems, path);
     case 'Position', value = xy_to_position (x, y);
     case {'DialogParameters', 'ObjectParameters'}, value = meta.Params;
     case 'Ports'
@@ -3402,10 +3570,13 @@ function value = get_param (systems, path, name)
       if (! ischar (id)), value = port_counts (diagram, id); endif
     otherwise
       field = param_field (meta, name);
-      if (isempty (field))
+      if (! isempty (field))
+        value = meta.Params.(field);
+      elseif (! ischar (id) && isfield (block, 'user_params') && isfield (block.user_params, name))
+        value = block.user_params.(name);
+      else
         error ('ob_simulink:UnknownParameter', 'get_param: %s block does not have a parameter named ''%s''', meta.BlockType, name);
       endif
-      value = meta.Params.(field);
   endswitch
 endfunction
 
@@ -4297,4 +4468,726 @@ endfunction
 function yes = is_true (value)
   if (ischar (value)), yes = any (strcmpi (value, {'on', 'true', '1', 'yes'}));
   else yes = logical (value); endif
+endfunction
+
+%% ------------------------------------------------ Phase 1-5 high-priority API
+
+function set_current_system (sys_path)
+  setappdata (0, '__octave_blocks_gcs__', sys_path);
+endfunction
+
+function set_current_block (blk_path)
+  setappdata (0, '__octave_blocks_gcb__', blk_path);
+  parts = split_path (blk_path);
+  if (numel (parts) >= 2)
+    setappdata (0, '__octave_blocks_gcs__', strjoin (parts(1:end-1), '/'));
+  else
+    setappdata (0, '__octave_blocks_gcs__', blk_path);
+  endif
+endfunction
+
+function cur = get_current_system (systems)
+  cur = getappdata (0, '__octave_blocks_gcs__');
+  if (isempty (cur) || ! ischar (cur) || isempty (find_entry (systems, root_name (cur))))
+    if (isempty (systems)), cur = '';
+    else cur = systems(end).name; endif
+  endif
+endfunction
+
+function cur = get_current_block (systems)
+  cur = getappdata (0, '__octave_blocks_gcb__');
+  if (isempty (cur) || ! ischar (cur) || ! path_exists (systems, cur))
+    cur = '';
+  endif
+endfunction
+
+function ok = path_exists (systems, p)
+  ok = false;
+  if (! ischar (p) || isempty (p)), return; endif
+  parts = split_path (p);
+  if (isempty (find_entry (systems, parts{1}))), return; endif
+  if (numel (parts) == 1), ok = true; return; endif
+  try
+    resolve_port_or_block (systems, p);
+    ok = true;
+  catch
+    ok = false;
+  end_try_catch
+endfunction
+
+function h = get_block_handle (systems, arg)
+  if (iscell (arg))
+    h = cellfun (@(p) get_block_handle (systems, p), arg);
+    return;
+  endif
+  if (isnumeric (arg) && isscalar (arg))
+    p = handle_to_path (arg);
+    if (isempty (p) || ! path_exists (systems, p)), h = -1; else h = double (arg); endif
+    return;
+  endif
+  if (! ischar (arg) || ! path_exists (systems, arg))
+    h = -1; return;
+  endif
+  reg = getappdata (0, '__octave_blocks_handles__');
+  if (isempty (reg) || ! isstruct (reg))
+    reg = struct ('next', 1001, 'paths', {{}}, 'ids', {[]});
+  endif
+  idx = find (strcmp (reg.paths, arg), 1);
+  if (! isempty (idx))
+    h = reg.ids(idx);
+  else
+    h = double (reg.next);
+    reg.next += 1;
+    reg.paths{end+1} = arg;
+    reg.ids(end+1) = h;
+    setappdata (0, '__octave_blocks_handles__', reg);
+  endif
+endfunction
+
+function p = handle_to_path (h)
+  p = '';
+  reg = getappdata (0, '__octave_blocks_handles__');
+  if (isempty (reg) || ! isstruct (reg)), return; endif
+  idx = find (reg.ids == h, 1);
+  if (! isempty (idx)), p = reg.paths{idx}; endif
+endfunction
+
+function p = path_from_arg (systems, arg)
+  if (iscell (arg))
+    p = cellfun (@(x) path_from_arg (systems, x), arg, 'UniformOutput', false);
+    return;
+  endif
+  if (ischar (arg))
+    p = arg; return;
+  endif
+  if (isnumeric (arg))
+    if (isscalar (arg))
+      p = handle_to_path (arg);
+      if (isempty (p) || ! path_exists (systems, p))
+        error ('ob_simulink:NotFound', 'ob_simulink: invalid Simulink handle');
+      endif
+    else
+      p = cell (size (arg));
+      for k = 1:numel (arg)
+        pk = handle_to_path (arg(k));
+        if (isempty (pk) || ! path_exists (systems, pk))
+          error ('ob_simulink:NotFound', 'ob_simulink: invalid Simulink handle');
+        endif
+        p{k} = pk;
+      endfor
+    endif
+    return;
+  endif
+  error ('ob_simulink:Usage', 'ob_simulink: expected a block path or handle');
+endfunction
+
+function names = all_block_diagrams (systems, filter = '')
+  if (isempty (systems)), names = {}; return; endif
+  if (isempty (filter))
+    names = {systems.name}';
+  else
+    if (! ischar (filter) || ! any (strcmpi (filter, {'model', 'library', 'subsystem'})))
+      error ('ob_simulink:InvalidParameter', 'allBlockDiagrams: type must be ''model'', ''library'', or ''subsystem''');
+    endif
+    keep = strcmpi ({systems.bd_type}, filter);
+    names = {systems(keep).name}';
+  endif
+endfunction
+
+function systems = add_user_param (systems, path, varargin)
+  if (mod (numel (varargin), 2) || isempty (varargin))
+    error ('ob_simulink:Usage', 'add_param: use add_param(object, ''Param'', value, ...)');
+  endif
+  parts = split_path (path);
+  index = require_entry (systems, parts{1});
+  if (numel (parts) == 1)
+    for k = 1:2:numel (varargin)
+      if (! ischar (varargin{k}) || ! isvarname (varargin{k}))
+        error ('ob_simulink:InvalidName', 'add_param: parameter name must be a valid identifier');
+      endif
+      systems(index).user_params.(varargin{k}) = varargin{k+1};
+    endfor
+    systems(index).dirty = true;
+    return;
+  endif
+  [index, levels, id] = resolve (systems, path);
+  diagram = ob_model_at (systems(index).model, levels);
+  block = diagram.blocks(id);
+  if (! isfield (block, 'user_params') || ! isstruct (block.user_params))
+    block.user_params = struct ();
+  endif
+  for k = 1:2:numel (varargin)
+    if (! ischar (varargin{k}) || ! isvarname (varargin{k}))
+      error ('ob_simulink:InvalidName', 'add_param: parameter name must be a valid identifier');
+    endif
+    block.user_params.(varargin{k}) = varargin{k+1};
+  endfor
+  diagram.blocks = ob_store_meta_block (diagram.blocks, id, block);
+  systems(index).model = ob_set_model_at (systems(index).model, levels, diagram);
+  systems(index).dirty = true;
+endfunction
+
+function systems = delete_user_param (systems, path, varargin)
+  if (isempty (varargin))
+    error ('ob_simulink:Usage', 'delete_param: supply at least one parameter name');
+  endif
+  parts = split_path (path);
+  index = require_entry (systems, parts{1});
+  if (numel (parts) == 1)
+    for k = 1:numel (varargin)
+      if (isfield (systems(index).user_params, varargin{k}))
+        systems(index).user_params = rmfield (systems(index).user_params, varargin{k});
+      endif
+    endfor
+    systems(index).dirty = true;
+    return;
+  endif
+  [index, levels, id] = resolve (systems, path);
+  diagram = ob_model_at (systems(index).model, levels);
+  block = diagram.blocks(id);
+  if (isfield (block, 'user_params') && isstruct (block.user_params))
+    for k = 1:numel (varargin)
+      if (isfield (block.user_params, varargin{k}))
+        block.user_params = rmfield (block.user_params, varargin{k});
+      endif
+    endfor
+    diagram.blocks = ob_store_meta_block (diagram.blocks, id, block);
+    systems(index).model = ob_set_model_at (systems(index).model, levels, diagram);
+    systems(index).dirty = true;
+  endif
+endfunction
+
+function [systems, replaced] = replace_blocks (systems, sys_arg, varargin)
+  % replace_block(sys, 'BlockType', 'Gain', 'simulink/Math Operations/Slider Gain', 'noprompt')
+  args = varargin;
+  if (! isempty (args) && ischar (args{end}) && strcmpi (args{end}, 'noprompt'))
+    args(end) = [];
+  endif
+  if (numel (args) < 2)
+    error ('ob_simulink:Usage', 'replace_block: expected system, search criteria, and replacement library path');
+  endif
+  replacement = args{end};
+  filters = args(1:end-1);
+  if (numel (filters) == 1)
+    filters = {'BlockType', filters{1}};
+  endif
+  root = path_from_arg (systems, sys_arg);
+  matches = find_system (systems, root, filters{:});
+  % Exclude the root diagram itself.
+  matches = matches(! strcmp (matches, root));
+  replaced = {};
+  for k = 1:numel (matches)
+    old_path = matches{k};
+    [index, levels, id] = resolve (systems, old_path);
+    diagram = ob_model_at (systems(index).model, levels);
+    old_blk = diagram.blocks(id);
+    old_x = old_blk.x; old_y = old_blk.y;
+    old_name = display_names (diagram){id};
+    edges = ob_edges (diagram);
+    in_edges = edges(edges(:, 3) == id, :);
+    out_edges = edges(edges(:, 1) == id, :);
+    names_before = display_names (diagram);
+    parent = strjoin (split_path (old_path)(1:end-1), '/');
+    in_src = cell (rows (in_edges), 2);
+    for e = 1:rows (in_edges)
+      in_src{e, 1} = sprintf ('%s/%d', names_before{in_edges(e, 1)}, in_edges(e, 2));
+      in_src{e, 2} = sprintf ('%s/%d', old_name, in_edges(e, 4));
+    endfor
+    out_dst = cell (rows (out_edges), 2);
+    for e = 1:rows (out_edges)
+      out_dst{e, 1} = sprintf ('%s/%d', old_name, out_edges(e, 2));
+      out_dst{e, 2} = sprintf ('%s/%d', names_before{out_edges(e, 3)}, out_edges(e, 4));
+    endfor
+    systems = delete_block (systems, old_path);
+    [systems, new_path] = add_block (systems, replacement, old_path);
+    [index2, levels2, id2] = resolve (systems, new_path);
+    d2 = ob_model_at (systems(index2).model, levels2);
+    d2.blocks(id2).x = old_x; d2.blocks(id2).y = old_y;
+    systems(index2).model = ob_set_model_at (systems(index2).model, levels2, d2);
+    for e = 1:rows (in_edges)
+      try, systems = edit_line (systems, true, parent, in_src{e, 1}, in_src{e, 2}); catch, end_try_catch
+    endfor
+    for e = 1:rows (out_edges)
+      try, systems = edit_line (systems, true, parent, out_dst{e, 1}, out_dst{e, 2}); catch, end_try_catch
+    endfor
+    replaced{end+1, 1} = new_path;
+  endfor
+  if (! isempty (replaced)), systems = mark_dirty (systems, root); endif
+endfunction
+
+function systems = add_terms (systems, sys_path)
+  [index, levels] = resolve_diagram (systems, sys_path);
+  diagram = ob_model_at (systems(index).model, levels);
+  names = display_names (diagram);
+  edges = ob_edges (diagram);
+  g_idx = 0; t_idx = 0;
+  for id = 1:numel (diagram.blocks)
+    pc = port_counts (diagram, id);
+    nin = pc(1); nout = pc(2);
+    for p = 1:nin
+      if (! any (edges(:, 3) == id & edges(:, 4) == p))
+        g_idx += 1;
+        gname = unique_block_name (systems, sys_path, sprintf ('Ground%d', g_idx));
+        [systems, ~] = add_block (systems, 'simulink/Sources/Ground', [sys_path '/' gname]);
+        systems = edit_line (systems, true, sys_path, [gname '/1'], sprintf ('%s/%d', names{id}, p));
+      endif
+    endfor
+    for p = 1:nout
+      if (! any (edges(:, 1) == id & edges(:, 2) == p))
+        t_idx += 1;
+        tname = unique_block_name (systems, sys_path, sprintf ('Terminator%d', t_idx));
+        [systems, ~] = add_block (systems, 'simulink/Sinks/Terminator', [sys_path '/' tname]);
+        systems = edit_line (systems, true, sys_path, sprintf ('%s/%d', names{id}, p), [tname '/1']);
+      endif
+    endfor
+  endfor
+  systems = mark_dirty (systems, sys_path);
+endfunction
+
+function name = unique_block_name (systems, sys_path, base)
+  [index, levels] = resolve_diagram (systems, sys_path);
+  used = display_names (ob_model_at (systems(index).model, levels));
+  name = base; k = 1;
+  while (any (strcmp (used, name)))
+    k += 1; name = sprintf ('%s_%d', base, k);
+  endwhile
+endfunction
+
+function systems = connect_blocks (systems, sys_arg, src_arg, dst_arg, varargin)
+  sys_path = path_from_arg (systems, sys_arg);
+  src_path = path_from_arg (systems, src_arg);
+  dst_path = path_from_arg (systems, dst_arg);
+  src_parts = split_path (src_path);
+  dst_parts = split_path (dst_path);
+  src_name = src_parts{end};
+  dst_name = dst_parts{end};
+  sport = 1; dport = 1;
+  if (numel (varargin) >= 1 && isnumeric (varargin{1})), sport = varargin{1}; endif
+  if (numel (varargin) >= 2 && isnumeric (varargin{2})), dport = varargin{2}; endif
+  systems = edit_line (systems, true, sys_path, ...
+                       sprintf ('%s/%d', src_name, sport), sprintf ('%s/%d', dst_name, dport));
+  systems = mark_dirty (systems, sys_path);
+endfunction
+
+function systems = delete_contents (systems, sys_path)
+  [index, levels] = resolve_diagram (systems, sys_path);
+  systems(index).model = ob_set_model_at (systems(index).model, levels, empty_model ());
+  systems(index).dirty = true;
+endfunction
+
+function [systems, sub_path] = create_subsystem (systems, block_args, varargin)
+  paths = path_from_arg (systems, block_args);
+  if (ischar (paths)), paths = {paths}; endif
+  if (isempty (paths)), error ('ob_simulink:Usage', 'createSubsystem: supply at least one block'); endif
+  first_parts = split_path (paths{1});
+  parent = strjoin (first_parts(1:end-1), '/');
+  [index, levels] = resolve_diagram (systems, parent);
+  diagram = ob_model_at (systems(index).model, levels);
+  sel_ids = zeros (1, numel (paths));
+  for k = 1:numel (paths)
+    [~, lv, id] = resolve (systems, paths{k});
+    if (! isequal (lv, levels))
+      error ('ob_simulink:Usage', 'createSubsystem: all selected blocks must share the same parent diagram');
+    endif
+    sel_ids(k) = id;
+  endfor
+  sel_ids = unique (sel_ids);
+  sub_name = unique_block_name (systems, parent, 'Subsystem');
+  if (! isempty (varargin) && ischar (varargin{1}) && strcmpi (varargin{1}, 'Name') && numel (varargin) >= 2)
+    sub_name = varargin{2};
+  endif
+  sub_path = [parent '/' sub_name];
+  edges = ob_edges (diagram);
+  names = display_names (diagram);
+  in_ext = edges(! ismember (edges(:, 1), sel_ids) & ismember (edges(:, 3), sel_ids), :);
+  out_ext = edges(ismember (edges(:, 1), sel_ids) & ! ismember (edges(:, 3), sel_ids), :);
+  int_edges = edges(ismember (edges(:, 1), sel_ids) & ismember (edges(:, 3), sel_ids), :);
+  % Build child diagram with Inports, selected blocks, and Outports.
+  child = empty_model ();
+  id_map = zeros (1, numel (diagram.blocks));
+  for k = 1:numel (sel_ids)
+    child.blocks(k) = diagram.blocks(sel_ids(k));
+    id_map(sel_ids(k)) = k;
+  endfor
+  child.edges = zeros (0, 4);
+  for e = 1:rows (int_edges)
+    child.edges(end+1, :) = [id_map(int_edges(e, 1)), int_edges(e, 2), id_map(int_edges(e, 3)), int_edges(e, 4)];
+  endfor
+  % Create one Inport per unique external source (src_id, src_port).
+  in_keys = zeros (0, 2);
+  in_port_map = zeros (rows (in_ext), 1);
+  for e = 1:rows (in_ext)
+    key = in_ext(e, 1:2);
+    found = find (in_keys(:, 1) == key(1) & in_keys(:, 2) == key(2), 1);
+    if (isempty (found))
+      in_keys(end+1, :) = key;
+      pnum = rows (in_keys);
+      in_blk = struct ('type', 'Inport', 'value', pnum, 'name', sprintf ('In%d', pnum), 'x', 0.08, 'y', 0.5);
+      child.blocks = ob_store_meta_block (child.blocks, numel (child.blocks) + 1, in_blk);
+      in_id = numel (child.blocks);
+      in_port_map(e) = pnum;
+      child.edges(end+1, :) = [in_id, 1, id_map(in_ext(e, 3)), in_ext(e, 4)];
+    else
+      in_port_map(e) = found;
+      in_id = numel (sel_ids) + found;
+      child.edges(end+1, :) = [in_id, 1, id_map(in_ext(e, 3)), in_ext(e, 4)];
+    endif
+  endfor
+  % Create one Outport per unique internal source (src_id, src_port) leaving the group.
+  out_keys = zeros (0, 2);
+  out_port_map = zeros (rows (out_ext), 1);
+  for e = 1:rows (out_ext)
+    key = out_ext(e, 1:2);
+    found = find (out_keys(:, 1) == key(1) & out_keys(:, 2) == key(2), 1);
+    if (isempty (found))
+      out_keys(end+1, :) = key;
+      pnum = rows (out_keys);
+      out_blk = struct ('type', 'Outport', 'value', pnum, 'name', sprintf ('Out%d', pnum), 'x', 0.92, 'y', 0.5);
+      child.blocks = ob_store_meta_block (child.blocks, numel (child.blocks) + 1, out_blk);
+      out_id = numel (child.blocks);
+      out_port_map(e) = pnum;
+      child.edges(end+1, :) = [id_map(key(1)), key(2), out_id, 1];
+    else
+      out_port_map(e) = found;
+    endif
+  endfor
+  % Rebuild parent diagram: keep unselected blocks, add new Subsystem, rewire edges.
+  keep_ids = setdiff (1:numel (diagram.blocks), sel_ids);
+  new_parent = empty_model ();
+  p_map = zeros (1, numel (diagram.blocks));
+  for k = 1:numel (keep_ids)
+    new_parent.blocks = ob_store_meta_block (new_parent.blocks, k, diagram.blocks(keep_ids(k)));
+    p_map(keep_ids(k)) = k;
+  endfor
+  cx = mean ([diagram.blocks(sel_ids).x]); cy = mean ([diagram.blocks(sel_ids).y]);
+  sub_blk = struct ('type', 'Subsystem', 'value', child, 'name', sub_name, 'x', cx, 'y', cy);
+  sub_blk.simulink = struct ('BlockType', 'SubSystem', 'MaskType', '', 'Kind', 'SubSystem', 'Params', struct ());
+  sub_id = numel (keep_ids) + 1;
+  new_parent.blocks = ob_store_meta_block (new_parent.blocks, sub_id, sub_blk);
+  new_parent.edges = zeros (0, 4);
+  for e = 1:rows (edges)
+    s = edges(e, 1); d = edges(e, 3);
+    if (! ismember (s, sel_ids) && ! ismember (d, sel_ids))
+      new_parent.edges(end+1, :) = [p_map(s), edges(e, 2), p_map(d), edges(e, 4)];
+    endif
+  endfor
+  for pnum = 1:rows (in_keys)
+    new_parent.edges(end+1, :) = [p_map(in_keys(pnum, 1)), in_keys(pnum, 2), sub_id, pnum];
+  endfor
+  for e = 1:rows (out_ext)
+    new_parent.edges(end+1, :) = [sub_id, out_port_map(e), p_map(out_ext(e, 3)), out_ext(e, 4)];
+  endfor
+  systems(index).model = ob_set_model_at (systems(index).model, levels, new_parent);
+  systems(index).dirty = true;
+  set_current_block (sub_path);
+endfunction
+
+function systems = expand_subsystem (systems, sub_path)
+  [index, levels, sub_id] = resolve (systems, sub_path);
+  parent = ob_model_at (systems(index).model, levels);
+  sub_blk = parent.blocks(sub_id);
+  if (! strcmp (sub_blk.type, 'Subsystem'))
+    error ('ob_simulink:Usage', 'expandSubsystem: ''%s'' is not a Subsystem', sub_path);
+  endif
+  child = sub_blk.value;
+  p_edges = ob_edges (parent);
+  c_edges = ob_edges (child);
+  % Find Inport and Outport blocks inside child.
+  in_ids = find (strcmp ({child.blocks.type}, 'Inport'));
+  out_ids = find (strcmp ({child.blocks.type}, 'Outport'));
+  body_ids = setdiff (1:numel (child.blocks), [in_ids, out_ids]);
+  keep_parent = setdiff (1:numel (parent.blocks), sub_id);
+  merged = empty_model ();
+  p_map = zeros (1, numel (parent.blocks));
+  used_names = {};
+  for k = 1:numel (keep_parent)
+    b = parent.blocks(keep_parent(k));
+    merged.blocks = ob_store_meta_block (merged.blocks, k, b);
+    p_map(keep_parent(k)) = k;
+    used_names{end+1} = b.name;
+  endfor
+  c_map = zeros (1, numel (child.blocks));
+  for k = 1:numel (body_ids)
+    b = child.blocks(body_ids(k));
+    base = b.name; nm = base; n = 1;
+    while (any (strcmp (used_names, nm))), n += 1; nm = sprintf ('%s_%d', base, n); endwhile
+    b.name = nm; used_names{end+1} = nm;
+    nid = numel (merged.blocks) + 1;
+    merged.blocks = ob_store_meta_block (merged.blocks, nid, b);
+    c_map(body_ids(k)) = nid;
+  endfor
+  merged.edges = zeros (0, 4);
+  for e = 1:rows (p_edges)
+    if (p_edges(e, 1) != sub_id && p_edges(e, 3) != sub_id)
+      merged.edges(end+1, :) = [p_map(p_edges(e, 1)), p_edges(e, 2), p_map(p_edges(e, 3)), p_edges(e, 4)];
+    endif
+  endfor
+  for e = 1:rows (c_edges)
+    s = c_edges(e, 1); d = c_edges(e, 3);
+    if (c_map(s) > 0 && c_map(d) > 0)
+      merged.edges(end+1, :) = [c_map(s), c_edges(e, 2), c_map(d), c_edges(e, 4)];
+    endif
+  endfor
+  % Rewire incoming parent edges through child Inports.
+  for e = 1:rows (p_edges)
+    if (p_edges(e, 3) == sub_id)
+      pnum = p_edges(e, 4);
+      in_blk_id = in_ids(arrayfun (@(k) child.blocks(k).value == pnum, in_ids));
+      if (! isempty (in_blk_id))
+        ce = c_edges(c_edges(:, 1) == in_blk_id(1), :);
+        for j = 1:rows (ce)
+          if (c_map(ce(j, 3)) > 0)
+            merged.edges(end+1, :) = [p_map(p_edges(e, 1)), p_edges(e, 2), c_map(ce(j, 3)), ce(j, 4)];
+          endif
+        endfor
+      endif
+    endif
+  endfor
+  % Rewire outgoing parent edges through child Outports.
+  for e = 1:rows (p_edges)
+    if (p_edges(e, 1) == sub_id)
+      pnum = p_edges(e, 2);
+      out_blk_id = out_ids(arrayfun (@(k) child.blocks(k).value == pnum, out_ids));
+      if (! isempty (out_blk_id))
+        ce = c_edges(c_edges(:, 3) == out_blk_id(1), :);
+        for j = 1:rows (ce)
+          if (c_map(ce(j, 1)) > 0)
+            merged.edges(end+1, :) = [c_map(ce(j, 1)), ce(j, 2), p_map(p_edges(e, 3)), p_edges(e, 4)];
+          endif
+        endfor
+      endif
+    endif
+  endfor
+  systems(index).model = ob_set_model_at (systems(index).model, levels, merged);
+  systems(index).dirty = true;
+endfunction
+
+function handles = find_blocks (systems, root_arg, varargin)
+  root = path_from_arg (systems, root_arg);
+  args = varargin;
+  opts = struct ('SearchDepth', -1, 'RegExp', false, 'CaseSensitive', true);
+  if (! isempty (args) && isstruct (args{end}))
+    user_opts = args{end}; args(end) = [];
+    if (isfield (user_opts, 'SearchDepth')), opts.SearchDepth = user_opts.SearchDepth; endif
+    if (isfield (user_opts, 'RegExp')), opts.RegExp = logical (user_opts.RegExp); endif
+    if (isfield (user_opts, 'CaseSensitive')), opts.CaseSensitive = logical (user_opts.CaseSensitive); endif
+  endif
+  depth = Inf;
+  if (opts.SearchDepth >= 0), depth = opts.SearchDepth; endif
+  [index, levels] = resolve_diagram (systems, root);
+  candidates = collect (systems(index).model, levels, root, depth);
+  handles = [];
+  for k = 1:numel (candidates)
+    ok = true;
+    for j = 1:2:numel (args)
+      try
+        val = get_param (systems, candidates{k}, args{j});
+        pat = args{j+1};
+        if (! ischar (val)), ok = isequal (val, pat);
+        elseif (opts.RegExp)
+          if (opts.CaseSensitive), ok = ! isempty (regexp (val, pat, 'once'));
+          else ok = ! isempty (regexpi (val, pat, 'once')); endif
+        else
+          if (opts.CaseSensitive), ok = strcmp (val, pat);
+          else ok = strcmpi (val, pat); endif
+        endif
+      catch
+        ok = false;
+      end_try_catch
+      if (! ok), break; endif
+    endfor
+    if (ok), handles(end+1, 1) = get_block_handle (systems, candidates{k}); endif
+  endfor
+endfunction
+
+function handles = find_blocks_of_type (systems, root_arg, btype, varargin)
+  handles = find_blocks (systems, root_arg, 'BlockType', btype, varargin{:});
+endfunction
+
+function systems = arrange_system (systems, sys_path)
+  [index, levels] = resolve_diagram (systems, sys_path);
+  diagram = ob_model_at (systems(index).model, levels);
+  n = numel (diagram.blocks);
+  if (n == 0), return; endif
+  edges = ob_edges (diagram);
+  level = zeros (1, n);
+  for iter = 1:n
+    changed = false;
+    for e = 1:rows (edges)
+      u = edges(e, 1); v = edges(e, 3);
+      if (u != v && level(v) < level(u) + 1)
+        level(v) = level(u) + 1; changed = true;
+      endif
+    endfor
+    if (! changed), break; endif
+  endfor
+  max_lvl = max (level);
+  for l = 0:max_lvl
+    ids = find (level == l);
+    x = 0.08 + 0.84 * (l / max (1, max_lvl));
+    m = numel (ids);
+    for j = 1:m
+      y = 0.85 - 0.70 * ((j - 0.5) / m);
+      diagram.blocks(ids(j)).x = x;
+      diagram.blocks(ids(j)).y = y;
+    endfor
+  endfor
+  systems(index).model = ob_set_model_at (systems(index).model, levels, diagram);
+  systems(index).dirty = true;
+endfunction
+
+function order_paths = get_execution_order (systems, sys_path)
+  index = require_entry (systems, sys_path);
+  model = realize_model (systems(index).model);
+  flat = ob_compile_model (model, true);
+  order = ob_execution_order (flat, true);
+  n = numel (order);
+  order_paths = cell (n, 1);
+  for k = 1:n
+    id = order(k);
+    order_paths{k} = [systems(index).name '/' flat.blocks(id).name];
+  endfor
+endfunction
+
+function st = get_sample_times (systems, sys_path)
+  index = require_entry (systems, sys_path);
+  model = realize_model (systems(index).model);
+  flat = ob_compile_model (model, true);
+  rates = flat.sample_times;
+  if (isempty (rates)), rates = [0 0]; endif
+  urates = unique (rates, 'rows');
+  st = struct ('Value', {}, 'Description', {});
+  for k = 1:rows (urates)
+    val = urates(k, :);
+    if (isinf (val(1))), desc = 'Constant';
+    elseif (val(1) == 0), desc = 'Continuous';
+    else desc = sprintf ('Discrete (Ts = %g)', val(1)); endif
+    st(k) = struct ('Value', val, 'Description', desc);
+  endfor
+endfunction
+
+function info = mdl_info (file)
+  if (! ischar (file) || isempty (file))
+    error ('ob_simulink:Usage', 'Simulink.MDLInfo: expected a model file path');
+  endif
+  [folder, name, ext] = fileparts (file);
+  if (isempty (ext)), file = [file '.mat']; endif
+  if (! exist (file, 'file'))
+    error ('ob_simulink:NotFound', 'Simulink.MDLInfo: file ''%s'' not found', file);
+  endif
+  [model, config, options] = ob_load_model (file);
+  desc = '';
+  if (isfield (model, 'description')), desc = model.description; endif
+  meta = struct ('BlockCount', numel (model.blocks), 'EdgeCount', rows (ob_edges (model)), ...
+                 'Solver', options.solver, 'Config', config);
+  info = struct ('BlockDiagramName', name, 'FileName', file, 'Description', desc, ...
+                 'Metadata', meta, 'ReleaseName', 'Octave-Blocks 1.2.5');
+endfunction
+
+function cs = make_config_set (name, params)
+  cs = struct ('Name', name, 'Type', 'ConfigSet', 'Params', params);
+endfunction
+
+function entry = sync_active_config_from_params (entry, params)
+  for k = 1:numel (entry.config_sets)
+    if (strcmp (entry.config_sets{k}.Name, entry.active_config))
+      entry.config_sets{k}.Params = params;
+      return;
+    endif
+  endfor
+endfunction
+
+function systems = attach_config_set (systems, sys_name, cs, allow_rename = false)
+  idx = require_entry (systems, sys_name);
+  if (! isstruct (cs) || ! isfield (cs, 'Name') || ! isfield (cs, 'Params'))
+    error ('ob_simulink:InvalidParameter', 'attachConfigSet: expected a Simulink.ConfigSet struct');
+  endif
+  merged = default_params ();
+  fnames = fieldnames (cs.Params);
+  for k = 1:numel (fnames)
+    merged.(fnames{k}) = cs.Params.(fnames{k});
+  endfor
+  cs.Params = merged;
+  existing = cellfun (@(c) c.Name, systems(idx).config_sets, 'UniformOutput', false);
+  if (any (strcmp (existing, cs.Name)))
+    if (! allow_rename)
+      error ('ob_simulink:NameInUse', 'attachConfigSet: ConfigSet ''%s'' is already attached', cs.Name);
+    endif
+    base = cs.Name; n = 1;
+    while (any (strcmp (existing, sprintf ('%s%d', base, n)))), n += 1; endwhile
+    cs.Name = sprintf ('%s%d', base, n);
+  endif
+  systems(idx).config_sets{end+1} = cs;
+  systems(idx).dirty = true;
+endfunction
+
+function [systems, cs] = detach_config_set (systems, sys_name, cs_name)
+  idx = require_entry (systems, sys_name);
+  if (strcmp (systems(idx).active_config, cs_name))
+    error ('ob_simulink:Usage', 'detachConfigSet: cannot detach the active ConfigSet ''%s''', cs_name);
+  endif
+  names = cellfun (@(c) c.Name, systems(idx).config_sets, 'UniformOutput', false);
+  pos = find (strcmp (names, cs_name), 1);
+  if (isempty (pos))
+    error ('ob_simulink:NotFound', 'detachConfigSet: ConfigSet ''%s'' not found', cs_name);
+  endif
+  cs = systems(idx).config_sets{pos};
+  systems(idx).config_sets(pos) = [];
+  systems(idx).dirty = true;
+endfunction
+
+function cs = get_active_config_set (systems, sys_name)
+  idx = require_entry (systems, sys_name);
+  cs = get_config_set (systems, sys_name, systems(idx).active_config);
+endfunction
+
+function systems = set_active_config_set (systems, sys_name, cs_name)
+  idx = require_entry (systems, sys_name);
+  cs = get_config_set (systems, sys_name, cs_name);
+  systems(idx).active_config = cs.Name;
+  merged = default_params ();
+  fnames = fieldnames (cs.Params);
+  for k = 1:numel (fnames)
+    merged.(fnames{k}) = cs.Params.(fnames{k});
+  endfor
+  systems(idx).params = merged;
+  systems(idx).dirty = true;
+endfunction
+
+function cs = get_config_set (systems, sys_name, cs_name)
+  idx = require_entry (systems, sys_name);
+  names = cellfun (@(c) c.Name, systems(idx).config_sets, 'UniformOutput', false);
+  pos = find (strcmp (names, cs_name), 1);
+  if (isempty (pos))
+    error ('ob_simulink:NotFound', 'getConfigSet: ConfigSet ''%s'' not found', cs_name);
+  endif
+  cs = systems(idx).config_sets{pos};
+endfunction
+
+function names = get_config_sets (systems, sys_name)
+  idx = require_entry (systems, sys_name);
+  names = cellfun (@(c) c.Name, systems(idx).config_sets, 'UniformOutput', false);
+endfunction
+
+function varargout = dlinmod_system (systems, sys_name, ts = 0, x = [], u = [])
+  idx = require_entry (systems, sys_name);
+  graph = linearization_model (realize_model (systems(idx).model));
+  sys = ob_linearize (graph, x, u);
+  if (ts > 0 && ! isempty (sys.A))
+    [Ad, Bd, Cd, Dd] = ob_c2d_state_space (sys.A, sys.B, sys.C, sys.D, ts);
+    varargout = {Ad, Bd, Cd, Dd};
+  else
+    varargout = {sys.A, sys.B, sys.C, sys.D};
+  endif
+endfunction
+
+function varargout = findop_system (systems, command, sys_name, varargin)
+  idx = require_entry (systems, sys_name);
+  graph = linearization_model (realize_model (systems(idx).model));
+  op = ob_findop (graph, varargin{:});
+  if (strcmp (command, 'trim'))
+    varargout = {op.x, op.u, op.y, op.dx};
+  else
+    varargout = {op};
+  endif
 endfunction
