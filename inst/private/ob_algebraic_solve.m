@@ -90,10 +90,23 @@ function [current, states] = ob_algebraic_solve (model, edges, ids, current, sta
       endif
       % Fresh independent acceptance checks also run after library-managed
       % finite differences and approximate Broyden updates.
-      [error_value, unused] = residual (solution);
+      [error_value, jacobian] = residual (solution);
       maximum = max (abs (error_value));
       if (status <= 0 || !isfinite(maximum) || maximum > 1e-9)
         error ('ob_run:AlgebraicConvergence', 'failed to converge (status %d, maximum residual %.6g)',status,maximum);
+      endif
+      % Refine linear vector loops once with the checked Jacobian. Keep
+      % the original solution unless the simultaneous residual decreases.
+      if (maximum > 0 && isfield (model, 'simulink_controls') && any (counts > 1))
+        types = {model.blocks(ids).type};
+        functions = ids(strcmp (types, 'Function'));
+        if (all (ismember (types, {'Inport', 'Outport', 'Gain', 'Sum', 'Function'})) ...
+            && all (strcmp ({model.blocks(functions).name}, 'vec')))
+          refined = solution - jacobian \ error_value;
+          if (all (isfinite (refined)) && norm (evaluate (refined), Inf) < maximum)
+            solution = refined;
+          endif
+        endif
       endif
       break;
     catch err

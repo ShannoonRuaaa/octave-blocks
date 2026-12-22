@@ -47,7 +47,14 @@ jobs:
       - name: Run tests/run-tests-linux.sh
         # STAGES is split into stage names on purpose; the runner exits
         # non-zero when a selected stage fails.
-        run: bash tests/run-tests-linux.sh "$GITHUB_WORKSPACE" "$GATE" "$(nproc)" $STAGES
+        run: |
+          # The default-cache fallback uses tests/.artifacts/scratch. The
+          # runner mount can belong to another UID, so run the exact commit
+          # in a private worktree without relaxing the cache ownership check.
+          source_dir=$(mktemp -d /tmp/ob-source.XXXXXXXX)
+          git worktree add --detach "$source_dir" "$GITHUB_SHA"
+          cd "$source_dir"
+          bash tests/run-tests-linux.sh "$source_dir" "$GATE" "$(nproc)" $STAGES
       - name: Show the end of each failed stage log
         if: failure()
         run: |

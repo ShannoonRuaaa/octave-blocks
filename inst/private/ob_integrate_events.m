@@ -7,6 +7,8 @@ function [states, accepted, records, memory, reached, dispatch_flow] = ob_integr
   reached = boundaries(end);
   dispatch_flow = struct ();
   dynamic_controls = isfield(model,'continuous_controls') && model.continuous_controls;
+  % Empty active paths can also mean that every integrator is disabled.
+  guard_only = isempty (ids) && ! ob_has_continuous (model);
   % The trusted plan's evaluation program, looked up once for every
   % evaluation below (see evaluate).
   fast = [];
@@ -64,7 +66,7 @@ function [states, accepted, records, memory, reached, dispatch_flow] = ob_integr
       % An active guard search advances one interval even without ODE
       % states. Count it once, never the trial evaluations used to locate
       % the root. Unguarded stateless segments above still count zero.
-      if (isempty (ids)), accepted += 1; endif
+      if (guard_only), accepted += 1; endif
       [candidate, count, bracket] = search_segment (model, edges, order, ids, fast, ...
           states, cursor, finish, options, flow, start, simple);
       if (isempty (bracket))

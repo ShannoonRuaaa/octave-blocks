@@ -40,7 +40,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 steps taken, as ob_run reports it (default false)
   %   capacity_scale  power-of-two factor applied to every Transport Delay
   %                 history capacity (default 1; ob_accelerate doubles it
-  %                 after OB_DELAY_OVERFLOW)
+  %                 after OB_DELAY_OVERFLOW). Conditional and event
+  %                 exports have no delay history and require 1.
   %   external_shapes struct array (id, shape) of flat Function blocks with
   %                 no C mapping, evaluated by the host through
   %                 ob_external_call (ob_accelerate's MEX gateway calls the

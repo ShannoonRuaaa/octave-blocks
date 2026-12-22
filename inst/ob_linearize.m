@@ -35,7 +35,9 @@ function sys = ob_linearize (model, varargin)
 %   Limited Integrator states are linearized inside their limits; X0 must lie
 %   strictly between them and the block must not have a reset port.  Unit
 %   Delay, Discrete Integrator, Transport Delay, Rate Transition and
-%   conditional subsystem states raise ob_linearize:unsupported.
+%   conditional subsystem states raise ob_linearize:unsupported. For command
+%   models in R2026b mode, Transport Delay passes through and Unit Delay
+%   holds its initial output during continuous linearization.
 %
 %   The model is compiled once; each perturbation is one evaluation of the
 %   compiled graph at time t0.  Both methods perturb the whole model, like
@@ -83,6 +85,10 @@ function sys = ob_linearize (model, varargin)
     error ('ob_linearize: supply a model[, x0, u0, name, value...]');
   endif
   [x0, u0, opts] = parse_arguments (varargin);
+  if (ob_r2026b () && isscalar (model) && isfield (model, 'blocks') ...
+      && isfield (model.blocks, 'simulink') && isfield (model, 'edges'))
+    model = ob_linmod_model (model);
+  endif
   ctx = ob_linearize_context ('ob_linearize', model, x0, u0, opts.Time);
   ob_linearize_limits (ctx, ctx.x0, 'strict');
   sys = ob_linearize_jacobian (ctx, ctx.x0, ctx.u0, opts.Perturbation, opts.Method);

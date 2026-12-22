@@ -185,7 +185,7 @@ function varargout = ob_simulink (command, varargin)
       [varargout{1:max(1, nargout)}] = simulate (systems, nargout, varargin{:});
     case 'linmod'
       index = require_entry (systems, varargin{1});
-      graph = linearization_model (realize_model (systems(index).model));
+      graph = ob_linmod_model (realize_model (systems(index).model));
       args = varargin(2:end);
       method = 'linmod';
       if (! isempty (args) && ischar (args{end}) && strcmpi (args{end}, 'v5'))
@@ -425,26 +425,6 @@ function yes = is_masked (block)
 endfunction
 
 %% ---------------------------------------------------------------- library
-
-function model = linearization_model (model)
-  % linmod's order-zero Pade approximation is a wire. Discrete states
-  % stay at their nominal values and have zero incremental response.
-  for id = 1:numel (model.blocks)
-    switch (model.blocks(id).type)
-      case 'Transport Delay'
-        model.blocks(id).type = 'Gain';
-        model.blocks(id).value = 1;
-      case 'Unit Delay'
-        model.blocks(id).type = 'Constant';
-        model.edges(model.edges(:,3) == id,:) = [];
-        if (isfield (model,'sample_times') && ! isempty (model.sample_times))
-          model.sample_times(id,:) = 0;
-        endif
-      case 'Subsystem'
-        model.blocks(id).value = linearization_model (model.blocks(id).value);
-    endswitch
-  endfor
-endfunction
 
 function meta = library_block (source)
   % Map a Simulink library path to block metadata: the BlockType and
@@ -3185,7 +3165,7 @@ endfunction
 
 function yes = has_unprotected_transfer (model)
   yes = false;
-  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+  for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
     child = model.blocks(id).value;
     if (isfield (child, 'unprotected_transfer') || has_unprotected_transfer (child))
       yes = true;
@@ -3212,7 +3192,7 @@ function values = discrete_times (model)
     rates = model.sample_times;
     values = [values rates(rates(:, 1) > 0, 1)' rates(rates(:, 2) > 0, 2)'];
   endif
-  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+  for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
     % A Rate Limiter is inherited or continuous in Simulink, so its
     % Octave-only OctaveSampleTime is not a model rate.
     meta = block_meta (model.blocks(id));

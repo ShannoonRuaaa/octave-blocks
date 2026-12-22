@@ -4,6 +4,10 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   % ob_execution_order results; guards is the event inventory (or []).
   guards = [];
   options = ob_solver_options (options);
+  % This exporter has no Transport Delay history to resize.
+  if (isfield (build, 'capacity_scale') && build.capacity_scale != 1)
+    error ('ob_codegen:InvalidOption', 'ob_codegen: capacity_scale requires a Transport Delay history in the flat exporter');
+  endif
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
