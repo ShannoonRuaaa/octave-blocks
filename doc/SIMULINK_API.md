@@ -34,6 +34,37 @@ masks, templates, dependency inspection and simulation control.
 
 See the [audit instructions](../tests/audit/README.md) for numerical checks.
 
+### Design data and analysis
+
+With the command wrappers enabled, create a type descriptor and evaluate
+an expression in an independent workspace.
+
+```octave
+format_spec = fixdt (1, 16, 12);
+assert (format_spec.Slope == 2^-12);
+ws = Simulink.ModelWorkspace ();
+ws.assignin ('kp', 2.5);
+assert (ws.evalin ('kp * 2') == 5);
+```
+
+Numeric types, aliases, value types, breakpoints, lookup tables, sample times,
+variant controls, configuration references and coder settings describe data.
+They do not enable fixed-point execution or change the simulation engine.
+`Simulink.defineIntEnumType` places metadata in an `OB_ENUM_<name>` base
+workspace variable. `Simulink.findVars` scans common numeric block
+parameters for base workspace names. Use trusted expressions only.
+
+For a loaded model, `linearize (name)` returns a struct with A, B, C and D.
+`sldiscmdl (name, 0.1, 'zoh')` computes zero-order hold matrices with a
+0.1 second period. `modeladvisor (name).run ()` checks for algebraic loops
+and empty diagrams. `find_mdlrefs` and `libinfo` cover standalone diagrams
+only. External model references and linked libraries remain unsupported.
+
+To verify these extensions from a checkout in a fresh Octave session, run
+`ob_setup ('tests'); ob_simulink_setup (); addpath ('tests/audit'); audit_design_data ()`.
+Run `pwsh -File tests/audit/Compare-DesignData.ps1` with MATLAB and Octave on
+the path to compare ten additional design data records at printed precision.
+
 **Trust model files as you would scripts.** Loading a MAT file restores parameter text. Opening, saving or simulating a model may evaluate it in the base workspace. Only `SrcWorkspace='base'` is supported. Saving preserves command parameters including solver names, automatic steps and external input expressions. Workspace variables themselves are not bundled. Equal start and stop times give one initial sample.
 
 Octave Blocks can be built and run from scripts with Simulink's programmatic

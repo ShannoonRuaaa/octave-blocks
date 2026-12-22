@@ -331,6 +331,13 @@ release.
 | `start_simulink` | experimental | `inst/simulink/` |
 | `trim` | experimental | `inst/simulink/` |
 | `Simulation` | experimental | `inst/simulink/` |
+| `find_mdlrefs` | experimental | `inst/simulink/` |
+| `fixdt` | experimental | `inst/simulink/` |
+| `libinfo` | experimental | `inst/simulink/` |
+| `linearize` | experimental | `inst/simulink/` |
+| `modeladvisor` | experimental | `inst/simulink/` |
+| `sldiscmdl` | experimental | `inst/simulink/` |
+| `slexpr` | experimental | `inst/simulink/` |
 | `new_system` | stable | `inst/simulink/` |
 | `open_system` | stable | `inst/simulink/` |
 | `save_system` | stable | `inst/simulink/` |
