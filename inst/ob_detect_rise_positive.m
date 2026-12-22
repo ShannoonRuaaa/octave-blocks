@@ -1,0 +1,50 @@
+function model = ob_detect_rise_positive (x0 = 0, sample_time = 1)
+% OB_DETECT_RISE_POSITIVE  Build a Simulink-style Detect Rise Positive subsystem.
+%   model = ob_detect_rise_positive ()
+%   model = ob_detect_rise_positive (x0)
+%   model = ob_detect_rise_positive (x0, sample_time)
+%
+%   Outputs 1 when u[k] > 0 and u[k-1] <= 0 (with previous sample initialized
+%   to X0), and 0 otherwise.  Built from native Unit Delay and relational
+%   comparisons for full C99 ob_codegen and ob_accelerate parity.
+%
+%   Inputs (optional):
+%     x0           finite real initial previous value (default 0)
+%     sample_time  positive discrete period Ts or [Ts offset] (default 1)
+%
+%   Outputs:
+%     model  virtual subsystem model (Inport 1 is u, Outport 1 is 0/1 result).
+%
+%   Reference:
+%     https://www.mathworks.com/help/simulink/slref/detectrisepositive.html
+
+  if (nargin > 2)
+    error ('ob_detect_rise_positive:Usage', 'ob_detect_rise_positive: supply at most two arguments (x0, sample_time)');
+  endif
+  if (! isnumeric (x0) || ! isreal (x0) || issparse (x0) || isempty (x0) || ! all (isfinite (x0(:))))
+    error ('ob_detect_rise_positive:InvalidInitialCondition', 'ob_detect_rise_positive: x0 must be a nonempty finite real array');
+  endif
+  ts = ob_validate_ts_ (sample_time, 'ob_detect_rise_positive');
+
+  model = ob_builder_block ();
+  [model, u] = ob_builder_block (model, 'Inport', 1, 'u', 0.08, 0.50);
+  [model, pos] = ob_builder_block (model, 'Subsystem', ob_compare_to_zero ('>'), 'IsPos', 0.30, 0.50, u);
+  [model, ud] = ob_builder_block (model, 'Unit Delay', double (x0 > 0), 'PrevPos', 0.52, 0.25, pos);
+  [model, rise] = ob_builder_block (model, 'Subsystem', ob_relational_operator ('>'), 'Rise', 0.74, 0.50, [pos ud]);
+  model = ob_builder_block (model, 'Outport', 1, 'y', 0.92, 0.50, rise);
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(ud, :) = ts;
+endfunction
+
+function ts = ob_validate_ts_ (sample_time, caller)
+  if (! isnumeric (sample_time) || ! isreal (sample_time) || issparse (sample_time) ...
+      || ! any (numel (sample_time) == [1 2]) || ! all (isfinite (sample_time)))
+    error ([caller ':InvalidSampleTime'], '%s: sample_time must be a positive period Ts or [Ts offset]', caller);
+  endif
+  v = double (sample_time(:)');
+  if (numel (v) == 1), v = [v 0]; endif
+  if (v(1) <= 0 || v(2) < 0 || v(2) >= v(1))
+    error ([caller ':InvalidSampleTime'], '%s: require Ts > 0 and 0 <= offset < Ts', caller);
+  endif
+  ts = v;
+endfunction

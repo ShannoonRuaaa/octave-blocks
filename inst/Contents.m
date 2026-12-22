@@ -86,16 +86,66 @@
 ##   ob_relational_operator      - Build a relational comparison subsystem
 ##   ob_logical_operator         - Build a logical operation subsystem
 ##   ob_bias                     - Add a scalar bias offset preserving signal shape
+##   ob_unary_minus              - Negate a signal element-by-element
+##   ob_slider_gain              - Apply a bounded scalar slider gain
+##   ob_polynomial               - Evaluate a polynomial via Horner's scheme
+##   ob_dot_product              - Compute the real inner product of two vectors
+##   ob_reciprocal_sqrt          - Compute 1 ./ sqrt(u)
+##   ob_signed_sqrt              - Compute sign(u) .* sqrt(abs(u))
+##   ob_sum_of_elements          - Sum all elements of a signal into a scalar
+##   ob_product_of_elements      - Multiply all elements of a fixed-width vector
+##   ob_minmax_running_resettable - Track resettable running minimum or maximum
+##   ob_sine_wave_function       - Evaluate amplitude*sin(frequency*u + phase) + bias
+##   ob_compare_to_constant      - Compare a signal against a constant
+##   ob_compare_to_zero          - Compare a signal against zero
+##   ob_interval_test            - Test whether a signal lies within a static interval
+##   ob_interval_test_dynamic    - Test whether a signal lies within dynamic bounds
+##   ob_detect_change            - Detect discrete sample changes
+##   ob_detect_increase          - Detect discrete sample increases
+##   ob_detect_decrease          - Detect discrete sample decreases
+##   ob_detect_rise_positive     - Detect rising crossings into strictly positive values
+##   ob_detect_rise_nonnegative  - Detect rising crossings into nonnegative values
+##   ob_detect_fall_negative     - Detect falling crossings into strictly negative values
+##   ob_detect_fall_nonpositive  - Detect falling crossings into nonpositive values
+##   ob_combinatorial_logic      - Evaluate a truth table on binary vector inputs
+##   ob_shift_arithmetic         - Apply a power-of-two arithmetic shift
+##   ob_wrap_to_zero             - Wrap signal values above a threshold to zero
+##   ob_pwm                      - Generate sawtooth- or triangle-carrier PWM
+##   ob_discrete_zero_pole       - Build a discrete zero-pole transfer function
+##   ob_transfer_fcn_first_order - Build a unity-DC discrete first-order lag
+##   ob_transfer_fcn_lead_or_lag - Build a unity-DC discrete lead/lag compensator
+##   ob_transfer_fcn_real_zero   - Build a discrete real-zero filter
+##   ob_difference               - Compute discrete backward difference u[k] - u[k-1]
+##   ob_discrete_derivative      - Compute scaled discrete backward derivative
+##   ob_tapped_delay             - Output a vector of N consecutive unit delays
+##   ob_first_order_hold         - Reconstruct a signal via first-order hold
+##   ob_unit_delay_enabled       - Build an enabled unit delay
+##   ob_unit_delay_resettable    - Build a resettable unit delay
+##   ob_derivative               - Build a filtered continuous derivative
+##   ob_second_order_integrator_limited - Build a limited second-order integrator
+##   ob_prelookup                - Compute 1-D breakpoint index and fraction
+##   ob_interpolation_prelookup  - Interpolate a 1-D table from index and fraction
 ## Signal routing and source builders
 ##   ob_mux                      - Combine signals into a column vector
 ##   ob_demux                    - Split a column vector into signals
 ##   ob_selector                 - Select, reorder, or repeat fixed vector channels
+##   ob_vector_concatenate       - Concatenate vector or scalar signals
+##   ob_assignment               - Replace fixed indices of a vector signal
 ##   ob_multiport_switch         - Select a signal by an index
+##   ob_manual_switch            - Select between two signals by parameter
+##   ob_index_vector             - Select a data port by 1-based index
 ##   ob_pulse_generator          - Build a pulse source
 ##   ob_chirp                    - Build a linear swept sine source
 ##   ob_repeating_sequence       - Build a periodic piecewise-linear waveform source
+##   ob_repeating_sequence_stair - Build a discrete repeating stair sequence source
+##   ob_repeating_sequence_interpolated - Build a sampled repeating interpolated source
 ##   ob_digital_clock            - Build a sampled simulation-time clock source
 ##   ob_signal_generator         - Build a sine, square, or sawtooth waveform source
+##   ob_counter_free_running     - Build a free-running N-bit discrete counter source
+##   ob_counter_limited          - Build a wrap-around limited discrete counter source
+##   ob_uniform_random_number    - Build a deterministic uniform random source
+##   ob_random_number            - Build a deterministic Gaussian random source
+##   ob_band_limited_white_noise - Build a band-limited white noise source
 ## Analysis
 ##   ob_linearize                - Linearize a continuous model
 ##   ob_findop                   - Find a steady-state operating point

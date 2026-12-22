@@ -1485,8 +1485,8 @@ function run_command_cases ()
   assert (out.yout(end, :), [1 3 4 3 4]);
   close_system ('mw', 0);
   new_system ('un');
-  for path = {'simulink/Continuous/Integrator, Second-Order Limited', 'simulink/Signal Routing/Bus Creator', ...
-              'simulink/Discrete/Discrete Zero-Pole', 'simulink/Discrete/Transfer Fcn First Order'}
+  for path = {'simulink/Sinks/To File', 'simulink/Signal Routing/Bus Creator', ...
+              'simulink/Sinks/XY Graph', 'simulink/Sinks/Stop Simulation'}
     assert_error (@() add_block (path{1}, 'un/B'), 'not supported by Octave Blocks');
   endfor
   close_system ('un', 0);

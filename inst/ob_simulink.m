@@ -715,6 +715,141 @@ function meta = library_block (source)
       kind = 'HitCross';
       params = P('HitCrossingOffset', '0', 'HitCrossingDirection', 'rising', ...
                  'ShowOutputPort', 'on', 'SampleTime', '-1');
+    % ---- 50 Simulink expansion blocks.
+    case {'simulink/Math Operations/Unary Minus', 'built-in/UnaryMinus'}
+      kind = 'UnaryMinus'; params = P();
+    case 'simulink/Math Operations/Slider Gain'
+      kind = 'SliderGain'; block_type = 'SubSystem'; mask_type = 'Slider Gain';
+      params = P('low', '0', 'gain', '1', 'high', '2');
+    case {'simulink/Math Operations/Polynomial', 'built-in/Polyval'}
+      kind = 'Polyval'; params = P('coefs', '[1 0]');
+    case {'simulink/Math Operations/Dot Product', 'built-in/DotProduct'}
+      kind = 'DotProduct'; params = P();
+    case 'simulink/Math Operations/Reciprocal Sqrt'
+      kind = 'ReciprocalSqrt'; block_type = 'Sqrt'; params = P();
+    case 'simulink/Math Operations/Signed Sqrt'
+      kind = 'SignedSqrt'; block_type = 'Sqrt'; params = P();
+    case 'simulink/Math Operations/Sum of Elements'
+      kind = 'SumOfElements'; block_type = 'Sum'; params = P();
+    case 'simulink/Math Operations/Product of Elements'
+      kind = 'ProductOfElements'; block_type = 'Product'; params = P('Width', '2');
+    case 'simulink/Math Operations/MinMax Running Resettable'
+      kind = 'MinMaxRunningResettable'; block_type = 'SubSystem'; mask_type = 'MinMax Running Resettable';
+      params = P('Function', 'min', 'vinit', '0', 'SampleTime', '1');
+    case 'simulink/Math Operations/Sine Wave Function'
+      kind = 'SineWaveFunction'; block_type = 'Sin';
+      params = P('Amplitude', '1', 'Bias', '0', 'Frequency', '1', 'Phase', '0');
+    case 'simulink/Logic and Bit Operations/Compare To Constant'
+      kind = 'CompareToConstant'; block_type = 'SubSystem'; mask_type = 'Compare To Constant';
+      params = P('relop', '<=', 'const', '3');
+    case 'simulink/Logic and Bit Operations/Compare To Zero'
+      kind = 'CompareToZero'; block_type = 'SubSystem'; mask_type = 'Compare To Zero';
+      params = P('relop', '<=');
+    case 'simulink/Logic and Bit Operations/Interval Test'
+      kind = 'IntervalTest'; block_type = 'SubSystem'; mask_type = 'Interval Test';
+      params = P('uplimit', '0.5', 'lowlimit', '0', 'IntervalClosedRight', 'on', 'IntervalClosedLeft', 'on');
+    case 'simulink/Logic and Bit Operations/Interval Test Dynamic'
+      kind = 'IntervalTestDynamic'; block_type = 'SubSystem'; mask_type = 'Interval Test Dynamic';
+      params = P('IntervalClosedRight', 'on', 'IntervalClosedLeft', 'on');
+    case 'simulink/Logic and Bit Operations/Detect Change'
+      kind = 'DetectChange'; block_type = 'SubSystem'; mask_type = 'Detect Change';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case 'simulink/Logic and Bit Operations/Detect Increase'
+      kind = 'DetectIncrease'; block_type = 'SubSystem'; mask_type = 'Detect Increase';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case 'simulink/Logic and Bit Operations/Detect Decrease'
+      kind = 'DetectDecrease'; block_type = 'SubSystem'; mask_type = 'Detect Decrease';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case 'simulink/Logic and Bit Operations/Detect Rise Positive'
+      kind = 'DetectRisePositive'; block_type = 'SubSystem'; mask_type = 'Detect Rise Positive';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case 'simulink/Logic and Bit Operations/Detect Rise Nonnegative'
+      kind = 'DetectRiseNonnegative'; block_type = 'SubSystem'; mask_type = 'Detect Rise Nonnegative';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case 'simulink/Logic and Bit Operations/Detect Fall Negative'
+      kind = 'DetectFallNegative'; block_type = 'SubSystem'; mask_type = 'Detect Fall Negative';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case 'simulink/Logic and Bit Operations/Detect Fall Nonpositive'
+      kind = 'DetectFallNonpositive'; block_type = 'SubSystem'; mask_type = 'Detect Fall Nonpositive';
+      params = P('vinit', '0', 'SampleTime', '1');
+    case {'simulink/Logic and Bit Operations/Combinatorial Logic', 'built-in/CombinatorialLogic'}
+      kind = 'CombinatorialLogic'; params = P('TruthTable', '[0;0;0;1;0;1;1;0]');
+    case {'simulink/Logic and Bit Operations/Shift Arithmetic', 'built-in/ArithShift'}
+      kind = 'ArithShift'; params = P('BitShiftNumber', '0', 'BitShiftDirection', 'Left', 'BinPtShiftNumber', '0');
+    case 'simulink/Sources/Counter Free-Running'
+      kind = 'CounterFreeRunning'; block_type = 'SubSystem'; mask_type = 'Counter Free-Running';
+      params = P('NumBits', '16', 'tsamp', '1');
+    case 'simulink/Sources/Counter Limited'
+      kind = 'CounterLimited'; block_type = 'SubSystem'; mask_type = 'Counter Limited';
+      params = P('uplimit', '7', 'tsamp', '1');
+    case 'simulink/Discontinuities/Wrap To Zero'
+      kind = 'WrapToZero'; block_type = 'SubSystem'; mask_type = 'Wrap To Zero';
+      params = P('Threshold', '1');
+    case {'simulink/Discrete/Discrete Zero-Pole', 'built-in/DiscreteZeroPole'}
+      kind = 'DiscreteZeroPole';
+      params = P('Zeros', '[1]', 'Poles', '[0 0.5]', 'Gain', '1', 'SampleTime', '1');
+    case 'simulink/Discrete/Transfer Fcn First Order'
+      kind = 'TransferFcnFirstOrder'; block_type = 'SubSystem'; mask_type = 'First Order Transfer Fcn';
+      params = P('PoleZ', '0.95', 'ICPrevOutput', '0', 'SampleTime', '1');
+    case 'simulink/Discrete/Transfer Fcn Lead or Lag'
+      kind = 'TransferFcnLeadOrLag'; block_type = 'SubSystem'; mask_type = 'Lead or Lag Compensator';
+      params = P('PoleZ', '0.95', 'ZeroZ', '0.75', 'ICPrevOutput', '0', 'SampleTime', '1');
+    case 'simulink/Discrete/Transfer Fcn Real Zero'
+      kind = 'TransferFcnRealZero'; block_type = 'SubSystem'; mask_type = 'Transfer Fcn Real Zero';
+      params = P('ZeroZ', '0.75', 'ICPrevInput', '0', 'SampleTime', '1');
+    case 'simulink/Discrete/Difference'
+      kind = 'Difference'; block_type = 'SubSystem'; mask_type = 'Difference';
+      params = P('ICPrevInput', '0', 'SampleTime', '1');
+    case 'simulink/Discrete/Discrete Derivative'
+      kind = 'DiscreteDerivative'; block_type = 'SubSystem'; mask_type = 'Discrete Derivative';
+      params = P('gainval', '1', 'ICPrevScaledInput', '0', 'SampleTime', '1');
+    case 'simulink/Discrete/Tapped Delay'
+      kind = 'TappedDelay'; block_type = 'SubSystem'; mask_type = 'Tapped Delay Line';
+      params = P('NumDelays', '4', 'vinit', '0', 'samptime', '1', 'DelayOrder', 'Oldest');
+    case {'simulink/Discrete/First-Order Hold', 'built-in/FirstOrderHold'}
+      kind = 'FirstOrderHold'; params = P('SampleTime', '1', 'InitialCondition', '0');
+    case 'simulink/Discrete/Unit Delay Enabled'
+      kind = 'UnitDelayEnabled'; block_type = 'SubSystem'; mask_type = 'Unit Delay Enabled';
+      params = P('vinit', '0', 'tsamp', '1');
+    case 'simulink/Discrete/Unit Delay Resettable'
+      kind = 'UnitDelayResettable'; block_type = 'SubSystem'; mask_type = 'Unit Delay Resettable';
+      params = P('vinit', '0', 'tsamp', '1');
+    case 'simulink/Sources/Repeating Sequence Stair'
+      kind = 'RepeatingSequenceStair'; block_type = 'SubSystem'; mask_type = 'Repeating Sequence Stair';
+      params = P('OutValues', '[3 1 4 2 1]', 'tsamp', '1');
+    case 'simulink/Sources/Repeating Sequence Interpolated'
+      kind = 'RepeatingSequenceInterpolated'; block_type = 'SubSystem'; mask_type = 'Repeating Sequence Interpolated';
+      params = P('OutValues', '[0 2 1 0]', 'TimeValues', '[0 1 2 3]', 'tsamp', '0.5');
+    case {'simulink/Sources/Uniform Random Number', 'built-in/UniformRandomNumber'}
+      kind = 'UniformRandomNumber';
+      params = P('Minimum', '-1', 'Maximum', '1', 'Seed', '0', 'SampleTime', '0.1');
+    case {'simulink/Sources/Random Number', 'built-in/RandomNumber'}
+      kind = 'RandomNumber';
+      params = P('Mean', '0', 'Variance', '1', 'Seed', '0', 'SampleTime', '0.1');
+    case 'simulink/Sources/Band-Limited White Noise'
+      kind = 'BandLimitedWhiteNoise'; block_type = 'SubSystem'; mask_type = 'Band-Limited White Noise.';
+      params = P('Cov', '0.1', 'Ts', '0.1', 'seed', '23341');
+    case {'simulink/Continuous/Derivative', 'built-in/Derivative'}
+      kind = 'Derivative'; params = P('CoefficientInTFapproximation', '1e-3', 'InitialCondition', '0');
+    case 'simulink/Continuous/Integrator, Second-Order Limited'
+      kind = 'SecondOrderIntegratorLimited'; block_type = 'SecondOrderIntegrator';
+      params = P('ICX', '0', 'ICDXDT', '0', 'LowerLimitX', '-inf', 'UpperLimitX', 'inf', ...
+                 'LowerLimitDXDT', '-inf', 'UpperLimitDXDT', 'inf');
+    case 'simulink/Discontinuities/PWM'
+      kind = 'PWM'; block_type = 'SubSystem'; mask_type = 'PWM';
+      params = P('Period', '1', 'Amplitude', '1', 'Carrier', 'sawtooth');
+    case {'simulink/Signal Routing/Vector Concatenate', 'built-in/Concatenate'}
+      kind = 'VectorConcatenate'; block_type = 'Concatenate'; params = P('Widths', '[1 1]');
+    case {'simulink/Math Operations/Assignment', 'built-in/Assignment'}
+      kind = 'Assignment'; params = P('Indices', '1', 'OutputLength', '2');
+    case {'simulink/Signal Routing/Manual Switch', 'built-in/ManualSwitch'}
+      kind = 'ManualSwitch'; params = P('sw', '1');
+    case 'simulink/Signal Routing/Index Vector'
+      kind = 'IndexVector'; block_type = 'MultiPortSwitch'; params = P('Inputs', '2');
+    case {'simulink/Lookup Tables/Prelookup', 'built-in/PreLookup'}
+      kind = 'PreLookup'; params = P('BreakpointsData', '[0 1 2 3]');
+    case {'simulink/Lookup Tables/Interpolation Using Prelookup', 'built-in/Interpolation_n-D'}
+      kind = 'InterpolationPrelookup'; block_type = 'Interpolation_n-D'; params = P('Table', '[0 1 4 9]');
     otherwise
       if (any (strcmp (path, unsupported_library_paths ())))
         error ('ob_simulink:UnsupportedBlock', 'add_block: library block ''%s'' is not supported by Octave Blocks', source);
@@ -892,7 +1027,57 @@ function paths = library_paths ()
     'simulink/Lookup Tables/2-D Lookup Table', ...
     'simulink/Discrete/Discrete Filter', ...
     'simulink/Continuous/PID Controller (2DOF)', ...
-    'simulink/Discontinuities/Hit Crossing'};
+    'simulink/Discontinuities/Hit Crossing', ...
+    'simulink/Math Operations/Unary Minus', ...
+    'simulink/Math Operations/Slider Gain', ...
+    'simulink/Math Operations/Polynomial', ...
+    'simulink/Math Operations/Dot Product', ...
+    'simulink/Math Operations/Reciprocal Sqrt', ...
+    'simulink/Math Operations/Signed Sqrt', ...
+    'simulink/Math Operations/Sum of Elements', ...
+    'simulink/Math Operations/Product of Elements', ...
+    'simulink/Math Operations/MinMax Running Resettable', ...
+    'simulink/Math Operations/Sine Wave Function', ...
+    'simulink/Logic and Bit Operations/Compare To Constant', ...
+    'simulink/Logic and Bit Operations/Compare To Zero', ...
+    'simulink/Logic and Bit Operations/Interval Test', ...
+    'simulink/Logic and Bit Operations/Interval Test Dynamic', ...
+    'simulink/Logic and Bit Operations/Detect Change', ...
+    'simulink/Logic and Bit Operations/Detect Increase', ...
+    'simulink/Logic and Bit Operations/Detect Decrease', ...
+    'simulink/Logic and Bit Operations/Detect Rise Positive', ...
+    'simulink/Logic and Bit Operations/Detect Rise Nonnegative', ...
+    'simulink/Logic and Bit Operations/Detect Fall Negative', ...
+    'simulink/Logic and Bit Operations/Detect Fall Nonpositive', ...
+    'simulink/Logic and Bit Operations/Combinatorial Logic', ...
+    'simulink/Logic and Bit Operations/Shift Arithmetic', ...
+    'simulink/Sources/Counter Free-Running', ...
+    'simulink/Sources/Counter Limited', ...
+    'simulink/Discontinuities/Wrap To Zero', ...
+    'simulink/Discrete/Discrete Zero-Pole', ...
+    'simulink/Discrete/Transfer Fcn First Order', ...
+    'simulink/Discrete/Transfer Fcn Lead or Lag', ...
+    'simulink/Discrete/Transfer Fcn Real Zero', ...
+    'simulink/Discrete/Difference', ...
+    'simulink/Discrete/Discrete Derivative', ...
+    'simulink/Discrete/Tapped Delay', ...
+    'simulink/Discrete/First-Order Hold', ...
+    'simulink/Discrete/Unit Delay Enabled', ...
+    'simulink/Discrete/Unit Delay Resettable', ...
+    'simulink/Sources/Repeating Sequence Stair', ...
+    'simulink/Sources/Repeating Sequence Interpolated', ...
+    'simulink/Sources/Uniform Random Number', ...
+    'simulink/Sources/Random Number', ...
+    'simulink/Sources/Band-Limited White Noise', ...
+    'simulink/Continuous/Derivative', ...
+    'simulink/Continuous/Integrator, Second-Order Limited', ...
+    'simulink/Discontinuities/PWM', ...
+    'simulink/Signal Routing/Vector Concatenate', ...
+    'simulink/Math Operations/Assignment', ...
+    'simulink/Signal Routing/Manual Switch', ...
+    'simulink/Signal Routing/Index Vector', ...
+    'simulink/Lookup Tables/Prelookup', ...
+    'simulink/Lookup Tables/Interpolation Using Prelookup'};
   if (ob_r2026b ()), paths = [paths profile_paths()]; endif
 endfunction
 
@@ -927,20 +1112,13 @@ endfunction
 function paths = unsupported_library_paths ()
   % Simulink R2026b library blocks that Octave Blocks cannot realize.
   paths = {'simulink/Sources/Signal Builder', 'simulink/Sources/Signal Editor', ...
-           'simulink/Sources/Random Number', ...
            'simulink/Sinks/To File', 'simulink/Sinks/Stop Simulation', ...
            'simulink/Sinks/Floating Scope', 'simulink/Sinks/XY Graph', ...
            'simulink/Signal Routing/Bus Creator', 'simulink/Signal Routing/Bus Selector', ...
            'simulink/Signal Routing/Merge', ...
            'simulink/Commonly Used Blocks/Bus Creator', 'simulink/Commonly Used Blocks/Bus Selector', ...
            'simulink/Commonly Used Blocks/Data Type Conversion', ...
-           'simulink/Discrete/Discrete Zero-Pole', ...
-           'simulink/Discrete/Transfer Fcn First Order', 'simulink/Discrete/Transfer Fcn Lead or Lag', ...
-           'simulink/Discrete/Transfer Fcn Real Zero', ...
-           'simulink/Continuous/Derivative', 'simulink/Continuous/Variable Transport Delay', ...
-           'simulink/Continuous/Integrator, Second-Order Limited', ...
-           'simulink/Math Operations/Unary Minus', ...
-           'simulink/Math Operations/Polynomial', ...
+           'simulink/Continuous/Variable Transport Delay', ...
            'simulink/Lookup Tables/n-D Lookup Table', ...
            'simulink/Ports & Subsystems/Atomic Subsystem', ...
            'simulink/Ports & Subsystems/If', 'simulink/Ports & Subsystems/If Action Subsystem', ...
@@ -1554,6 +1732,106 @@ function [type, value, extra] = realize (meta, name)
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Hit Crossing direction must be ''rising'', ''falling'', or ''either''');
       endif
       type = 'Subsystem'; value = ob_hit_crossing (E('HitCrossingOffset'), dir, period, offset);
+    case 'UnaryMinus'
+      type = 'Subsystem'; value = ob_unary_minus ();
+    case 'SliderGain'
+      type = 'Subsystem'; value = ob_slider_gain (E('gain'), E('low'), E('high'));
+    case 'Polyval'
+      type = 'Subsystem'; value = ob_polynomial (E('coefs'));
+    case 'DotProduct'
+      type = 'Subsystem'; value = ob_dot_product ();
+    case 'ReciprocalSqrt'
+      type = 'Subsystem'; value = ob_reciprocal_sqrt ();
+    case 'SignedSqrt'
+      type = 'Subsystem'; value = ob_signed_sqrt ();
+    case 'SumOfElements'
+      type = 'Subsystem'; value = ob_sum_of_elements ();
+    case 'ProductOfElements'
+      type = 'Subsystem'; value = ob_product_of_elements (E('Width'));
+    case 'MinMaxRunningResettable'
+      type = 'Subsystem'; value = ob_minmax_running_resettable (p.Function, E('vinit'), E('SampleTime'));
+    case 'SineWaveFunction'
+      type = 'Subsystem'; value = ob_sine_wave_function (E('Amplitude'), E('Bias'), E('Frequency'), E('Phase'));
+    case 'CompareToConstant'
+      type = 'Subsystem'; value = ob_compare_to_constant (p.relop, E('const'));
+    case 'CompareToZero'
+      type = 'Subsystem'; value = ob_compare_to_zero (p.relop);
+    case 'IntervalTest'
+      type = 'Subsystem'; value = ob_interval_test (E('lowlimit'), E('uplimit'), is_true (p.IntervalClosedLeft), is_true (p.IntervalClosedRight));
+    case 'IntervalTestDynamic'
+      type = 'Subsystem'; value = ob_interval_test_dynamic (is_true (p.IntervalClosedLeft), is_true (p.IntervalClosedRight));
+    case 'DetectChange'
+      type = 'Subsystem'; value = ob_detect_change (E('vinit'), E('SampleTime'));
+    case 'DetectIncrease'
+      type = 'Subsystem'; value = ob_detect_increase (E('vinit'), E('SampleTime'));
+    case 'DetectDecrease'
+      type = 'Subsystem'; value = ob_detect_decrease (E('vinit'), E('SampleTime'));
+    case 'DetectRisePositive'
+      type = 'Subsystem'; value = ob_detect_rise_positive (E('vinit'), E('SampleTime'));
+    case 'DetectRiseNonnegative'
+      type = 'Subsystem'; value = ob_detect_rise_nonnegative (E('vinit'), E('SampleTime'));
+    case 'DetectFallNegative'
+      type = 'Subsystem'; value = ob_detect_fall_negative (E('vinit'), E('SampleTime'));
+    case 'DetectFallNonpositive'
+      type = 'Subsystem'; value = ob_detect_fall_nonpositive (E('vinit'), E('SampleTime'));
+    case 'CombinatorialLogic'
+      type = 'Subsystem'; value = ob_combinatorial_logic (E('TruthTable'));
+    case 'ArithShift'
+      type = 'Subsystem'; value = ob_shift_arithmetic (E('BitShiftNumber'), lower (p.BitShiftDirection), E('BinPtShiftNumber'));
+    case 'CounterFreeRunning'
+      type = 'Subsystem'; value = ob_counter_free_running (E('NumBits'), E('tsamp'));
+    case 'CounterLimited'
+      type = 'Subsystem'; value = ob_counter_limited (E('uplimit'), E('tsamp'));
+    case 'WrapToZero'
+      type = 'Subsystem'; value = ob_wrap_to_zero (E('Threshold'));
+    case 'DiscreteZeroPole'
+      type = 'Subsystem'; value = ob_discrete_zero_pole (E('Zeros'), E('Poles'), E('Gain'), E('SampleTime'));
+    case 'TransferFcnFirstOrder'
+      type = 'Subsystem'; value = ob_transfer_fcn_first_order (E('PoleZ'), E('ICPrevOutput'), E('SampleTime'));
+    case 'TransferFcnLeadOrLag'
+      type = 'Subsystem'; value = ob_transfer_fcn_lead_or_lag (E('PoleZ'), E('ZeroZ'), E('ICPrevOutput'), E('SampleTime'));
+    case 'TransferFcnRealZero'
+      type = 'Subsystem'; value = ob_transfer_fcn_real_zero (E('ZeroZ'), E('ICPrevInput'), E('SampleTime'));
+    case 'Difference'
+      type = 'Subsystem'; value = ob_difference (E('ICPrevInput'), E('SampleTime'));
+    case 'DiscreteDerivative'
+      type = 'Subsystem'; value = ob_discrete_derivative (E('gainval'), E('ICPrevScaledInput'), E('SampleTime'));
+    case 'TappedDelay'
+      type = 'Subsystem'; value = ob_tapped_delay (E('NumDelays'), E('vinit'), E('samptime'), lower (p.DelayOrder));
+    case 'FirstOrderHold'
+      type = 'Subsystem'; value = ob_first_order_hold (E('SampleTime'), E('InitialCondition'));
+    case 'UnitDelayEnabled'
+      type = 'Subsystem'; value = ob_unit_delay_enabled (E('vinit'), E('tsamp'));
+    case 'UnitDelayResettable'
+      type = 'Subsystem'; value = ob_unit_delay_resettable (E('vinit'), E('tsamp'));
+    case 'RepeatingSequenceStair'
+      type = 'Subsystem'; value = ob_repeating_sequence_stair (E('OutValues'), E('tsamp'));
+    case 'RepeatingSequenceInterpolated'
+      type = 'Subsystem'; value = ob_repeating_sequence_interpolated (E('OutValues'), E('TimeValues'), E('tsamp'));
+    case 'UniformRandomNumber'
+      type = 'Subsystem'; value = ob_uniform_random_number (E('Minimum'), E('Maximum'), E('Seed'), E('SampleTime'));
+    case 'RandomNumber'
+      type = 'Subsystem'; value = ob_random_number (E('Mean'), E('Variance'), E('Seed'), E('SampleTime'));
+    case 'BandLimitedWhiteNoise'
+      type = 'Subsystem'; value = ob_band_limited_white_noise (E('Cov'), E('Ts'), E('seed'));
+    case 'Derivative'
+      type = 'Subsystem'; value = ob_derivative (E('CoefficientInTFapproximation'), E('InitialCondition'));
+    case 'SecondOrderIntegratorLimited'
+      type = 'Subsystem'; value = ob_second_order_integrator_limited (E('ICX'), E('ICDXDT'), E('LowerLimitX'), E('UpperLimitX'), E('LowerLimitDXDT'), E('UpperLimitDXDT'));
+    case 'PWM'
+      type = 'Subsystem'; value = ob_pwm (E('Period'), E('Amplitude'), p.Carrier);
+    case 'VectorConcatenate'
+      type = 'Subsystem'; value = ob_vector_concatenate (E('Widths'));
+    case 'Assignment'
+      type = 'Subsystem'; value = ob_assignment (E('Indices'), E('OutputLength'));
+    case 'ManualSwitch'
+      type = 'Subsystem'; value = ob_manual_switch (E('sw'));
+    case 'IndexVector'
+      type = 'Subsystem'; value = ob_index_vector (E('Inputs'));
+    case 'PreLookup'
+      type = 'Subsystem'; value = ob_prelookup (E('BreakpointsData'));
+    case 'InterpolationPrelookup'
+      type = 'Subsystem'; value = ob_interpolation_prelookup (E('Table'));
     otherwise
       error ('ob_simulink:UnsupportedBlock', 'ob_simulink: block %s has unsupported BlockType %s', name, meta.BlockType);
   endswitch

@@ -1,0 +1,30 @@
+function model = ob_vector_concatenate (widths = [1 1])
+% OB_VECTOR_CONCATENATE  Build a Simulink-style Vector Concatenate subsystem.
+%   model = ob_vector_concatenate ()
+%   model = ob_vector_concatenate (widths)
+%
+%   Concatenates N = numel(WIDTHS) scalar or column-vector inputs into a
+%   single column vector of length sum(WIDTHS).  Delegates to ob_mux for
+%   native Gain/Sum lowering and full solver, C99, and ob_accelerate parity.
+%
+%   Inputs (optional):
+%     widths  nonempty vector of positive integer input widths (default [1 1])
+%
+%   Outputs:
+%     model  virtual subsystem model (Inports 1..N are inputs, Outport 1 is y).
+%
+%   Reference:
+%     https://www.mathworks.com/help/simulink/slref/vectorconcatenate.html
+
+  if (nargin > 1)
+    error ('ob_vector_concatenate:Usage', ...
+           'ob_vector_concatenate: supply at most one argument (widths)');
+  endif
+  if (! isnumeric (widths) || ! isreal (widths) || issparse (widths) ...
+      || ! isvector (widths) || isempty (widths) || ! all (isfinite (widths)) ...
+      || any (widths < 1) || any (fix (widths) != widths))
+    error ('ob_vector_concatenate:InvalidWidths', ...
+           'ob_vector_concatenate: widths must be a nonempty vector of positive integers');
+  endif
+  model = ob_mux (double (widths(:)'));
+endfunction
