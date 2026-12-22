@@ -85,9 +85,11 @@ On models without discrete clocks, it also skips output-only branches at
 unlogged steps. It evaluates the full graph for retained samples and
 scheduled clock updates. The time grid and solver steps stay unchanged.
 
-For accelerated `ob_run` calls with `log_signals` set to `'scopes'`, read
-Scope traces with `ob_scope_data`. The compact result discards other signal
-rows after the gateway returns. Peak gateway memory still includes them.
+For accelerated `ob_run` calls, `log_signals = 'scopes'` skips conversion
+to per-sample cells. All signals remain readable through `ob_scope_data`
+and `ob_signal_values`. Use `log_signals = 'compact-scopes'` to retain only
+Scope rows after the gateway returns. Reading a discarded signal raises
+an error. Peak gateway memory still includes all rows.
 Event records, conditional subsystems and multiple-function cores can
 require full logging.
 
