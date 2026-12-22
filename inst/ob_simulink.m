@@ -676,6 +676,45 @@ function meta = library_block (source)
       params = P('ICSourceX', 'internal', 'ICX', '0.0', 'LimitX', 'off', 'WrapX', 'off', ...
                  'ICSourceDXDT', 'internal', 'ICDXDT', '0.0', 'LimitDXDT', 'off', ...
                  'ExternalReset', 'none', 'ShowOutput', 'both');
+    % ---- 1.2.5 blocks.
+    case {'simulink/Signal Routing/Selector', 'built-in/Selector'}
+      kind = 'Selector';
+      params = P('NumberOfDimensions', '1', 'IndexMode', 'One-based', ...
+                 'IndexOptionArray', '{''Index vector (dialog)''}', ...
+                 'IndexParamArray', '{''1''}', 'InputPortWidth', '-1', 'Indices', '1');
+    case {'simulink/Signal Routing/Goto', 'built-in/Goto'}
+      kind = 'Goto'; params = P('GotoTag', 'A', 'TagVisibility', 'local');
+    case {'simulink/Signal Routing/From', 'built-in/From'}
+      kind = 'From'; params = P('GotoTag', 'A');
+    case 'simulink/Sources/Repeating Sequence'
+      kind = 'RepeatingSequence'; block_type = 'SubSystem'; mask_type = 'Repeating table';
+      params = P('rep_seq_t', '[0 2]', 'rep_seq_y', '[0 2]');
+    case {'simulink/Sources/Digital Clock', 'built-in/DigitalClock'}
+      kind = 'DigitalClock'; params = P('SampleTime', '1');
+    case {'simulink/Math Operations/Bias', 'built-in/Bias'}
+      kind = 'Bias'; params = P('Bias', '0');
+    case {'simulink/Sources/Signal Generator', 'built-in/SignalGenerator'}
+      kind = 'SignalGenerator';
+      params = P('WaveForm', 'sine', 'Amplitude', '1', 'Frequency', '1', ...
+                 'Units', 'rad/sec', 'TimeSource', 'Use simulation time');
+    case 'simulink/Lookup Tables/2-D Lookup Table'
+      kind = 'Lookup2D'; block_type = 'Lookup_n-D';
+      params = P('NumberOfTableDimensions', '2', ...
+                 'BreakpointsForDimension1', '[1 2 3]', 'BreakpointsForDimension2', '[1 2 3]', ...
+                 'Table', '[4 5 6; 16 19 20; 10 18 23]', ...
+                 'InterpMethod', 'Linear point-slope', 'ExtrapMethod', 'Clip');
+    case {'simulink/Discrete/Discrete Filter', 'built-in/DiscreteFilter'}
+      kind = 'DiscreteFilter';
+      params = P('Numerator', '[1]', 'Denominator', '[1 0.5]', 'InitialStates', '0', 'SampleTime', '-1');
+    case 'simulink/Continuous/PID Controller (2DOF)'
+      kind = 'PIDController2DOF'; block_type = 'SubSystem'; mask_type = 'PID 2dof';
+      params = P('P', '1', 'I', '1', 'D', '0', 'N', '100', 'b', '1', 'c', '1', ...
+                 'Form', 'Parallel', 'TimeDomain', 'Continuous-time', 'SampleTime', '-1', ...
+                 'LimitOutput', 'off', 'UpperSaturationLimit', 'inf', 'LowerSaturationLimit', '-inf');
+    case {'simulink/Discontinuities/Hit Crossing', 'built-in/HitCross'}
+      kind = 'HitCross';
+      params = P('HitCrossingOffset', '0', 'HitCrossingDirection', 'rising', ...
+                 'ShowOutputPort', 'on', 'SampleTime', '-1');
     otherwise
       if (any (strcmp (path, unsupported_library_paths ())))
         error ('ob_simulink:UnsupportedBlock', 'add_block: library block ''%s'' is not supported by Octave Blocks', source);
@@ -842,7 +881,18 @@ function paths = library_paths ()
     'simulink/Commonly Used Blocks/Mux', ...
     'simulink/Signal Routing/Demux', ...
     'simulink/Commonly Used Blocks/Demux', ...
-    'simulink/Continuous/Integrator, Second-Order'};
+    'simulink/Continuous/Integrator, Second-Order', ...
+    'simulink/Signal Routing/Selector', ...
+    'simulink/Signal Routing/Goto', ...
+    'simulink/Signal Routing/From', ...
+    'simulink/Sources/Repeating Sequence', ...
+    'simulink/Sources/Digital Clock', ...
+    'simulink/Math Operations/Bias', ...
+    'simulink/Sources/Signal Generator', ...
+    'simulink/Lookup Tables/2-D Lookup Table', ...
+    'simulink/Discrete/Discrete Filter', ...
+    'simulink/Continuous/PID Controller (2DOF)', ...
+    'simulink/Discontinuities/Hit Crossing'};
   if (ob_r2026b ()), paths = [paths profile_paths()]; endif
 endfunction
 
@@ -877,24 +927,21 @@ endfunction
 function paths = unsupported_library_paths ()
   % Simulink R2026b library blocks that Octave Blocks cannot realize.
   paths = {'simulink/Sources/Signal Builder', 'simulink/Sources/Signal Editor', ...
-           'simulink/Sources/Repeating Sequence', 'simulink/Sources/Signal Generator', ...
            'simulink/Sources/Random Number', ...
-           'simulink/Sources/Digital Clock', 'simulink/Sinks/To File', 'simulink/Sinks/Stop Simulation', ...
+           'simulink/Sinks/To File', 'simulink/Sinks/Stop Simulation', ...
            'simulink/Sinks/Floating Scope', 'simulink/Sinks/XY Graph', ...
            'simulink/Signal Routing/Bus Creator', 'simulink/Signal Routing/Bus Selector', ...
            'simulink/Signal Routing/Merge', ...
-           'simulink/Signal Routing/Selector', 'simulink/Signal Routing/Goto', 'simulink/Signal Routing/From', ...
            'simulink/Commonly Used Blocks/Bus Creator', 'simulink/Commonly Used Blocks/Bus Selector', ...
            'simulink/Commonly Used Blocks/Data Type Conversion', ...
-           'simulink/Discrete/Discrete Filter', 'simulink/Discrete/Discrete Zero-Pole', ...
+           'simulink/Discrete/Discrete Zero-Pole', ...
            'simulink/Discrete/Transfer Fcn First Order', 'simulink/Discrete/Transfer Fcn Lead or Lag', ...
            'simulink/Discrete/Transfer Fcn Real Zero', ...
            'simulink/Continuous/Derivative', 'simulink/Continuous/Variable Transport Delay', ...
-           'simulink/Continuous/PID Controller (2DOF)', 'simulink/Continuous/Integrator, Second-Order Limited', ...
-           'simulink/Discontinuities/Hit Crossing', ...
-           'simulink/Math Operations/Bias', 'simulink/Math Operations/Unary Minus', ...
+           'simulink/Continuous/Integrator, Second-Order Limited', ...
+           'simulink/Math Operations/Unary Minus', ...
            'simulink/Math Operations/Polynomial', ...
-           'simulink/Lookup Tables/2-D Lookup Table', 'simulink/Lookup Tables/n-D Lookup Table', ...
+           'simulink/Lookup Tables/n-D Lookup Table', ...
            'simulink/Ports & Subsystems/Atomic Subsystem', ...
            'simulink/Ports & Subsystems/If', 'simulink/Ports & Subsystems/If Action Subsystem', ...
            'simulink/Ports & Subsystems/Switch Case', 'simulink/Ports & Subsystems/For Each Subsystem', ...
@@ -1379,6 +1426,134 @@ function [type, value, extra] = realize (meta, name)
         endif
       endfor
       type = 'Subsystem'; value = ob_second_order_integrator (E('ICX'), E('ICDXDT'));
+    case 'Selector'
+      if (! strcmpi (p.IndexMode, 'One-based'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector supports only IndexMode = ''One-based''');
+      endif
+      nd = E('NumberOfDimensions');
+      if (! isnumeric (nd) || ! isscalar (nd) || ! any (nd == [1 2]))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector NumberOfDimensions must be 1 or 2');
+      endif
+      opts_arr = p.IndexOptionArray;
+      if (ischar (opts_arr)), opts_arr = evaluate (opts_arr, 'Selector', 'IndexOptionArray'); endif
+      if (! iscell (opts_arr) || numel (opts_arr) != nd)
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector IndexOptionArray must match NumberOfDimensions');
+      endif
+      if (any (cellfun (@(s) ischar (s) && ! isempty (strfind (lower (s), '(port)')), opts_arr)))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Selector dynamic index ports are not supported');
+      endif
+      params_arr = p.IndexParamArray;
+      if (ischar (params_arr)), params_arr = evaluate (params_arr, 'Selector', 'IndexParamArray'); endif
+      orient = 'column';
+      if (nd == 1)
+        if (! strcmpi (opts_arr{1}, 'Index vector (dialog)'))
+          error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Selector 1-D supports only ''Index vector (dialog)''');
+        endif
+        if (iscell (params_arr) && ! isempty (params_arr) && ! strcmp (strtrim (p.IndexParamArray), '{''1''}'))
+          idx_raw = params_arr{1};
+          if (ischar (idx_raw)), idx = evaluate (idx_raw, 'Selector', 'IndexParamArray'); else idx = idx_raw; endif
+        else
+          idx = E('Indices');
+        endif
+      else
+        if (strcmpi (opts_arr{1}, 'Select all') && strcmpi (opts_arr{2}, 'Index vector (dialog)'))
+          orient = 'row';
+          idx_raw = params_arr{2};
+          if (ischar (idx_raw)), idx = evaluate (idx_raw, 'Selector', 'IndexParamArray'); else idx = idx_raw; endif
+        elseif (strcmpi (opts_arr{1}, 'Index vector (dialog)') && strcmpi (opts_arr{2}, 'Select all'))
+          orient = 'column';
+          idx_raw = params_arr{1};
+          if (ischar (idx_raw)), idx = evaluate (idx_raw, 'Selector', 'IndexParamArray'); else idx = idx_raw; endif
+        else
+          error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Selector 2-D supports selecting one vector axis with ''Select all'' on the other');
+        endif
+      endif
+      w = E('InputPortWidth');
+      if (isequal (w, -1)), w = []; endif
+      type = 'Subsystem'; value = ob_selector (idx, w, orient);
+    case 'Goto'
+      if (! strcmpi (p.TagVisibility, 'local'))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Goto supports only TagVisibility = ''local''');
+      endif
+      tag = p.GotoTag;
+      if (! ischar (tag) || rows (tag) != 1 || isempty (strtrim (tag)))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Goto GotoTag must be a nonempty string');
+      endif
+      type = 'Goto'; value = tag;
+    case 'From'
+      tag = p.GotoTag;
+      if (! ischar (tag) || rows (tag) != 1 || isempty (strtrim (tag)))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: From GotoTag must be a nonempty string');
+      endif
+      type = 'From'; value = tag;
+    case 'RepeatingSequence'
+      type = 'Subsystem'; value = ob_repeating_sequence (E('rep_seq_t'), E('rep_seq_y'));
+    case 'DigitalClock'
+      ts = E('SampleTime');
+      if (! isnumeric (ts) || isempty (ts) || numel (ts) > 2 || ! isreal (ts) || ts(1) <= 0)
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Digital Clock SampleTime must be a positive period T or [T offset]');
+      endif
+      period = ts(1); offset = 0;
+      if (numel (ts) == 2), offset = ts(2); endif
+      type = 'Subsystem'; value = ob_digital_clock (period, offset);
+    case 'Bias'
+      type = 'Subsystem'; value = ob_bias (E('Bias'));
+    case 'SignalGenerator'
+      if (! strcmpi (p.TimeSource, 'Use simulation time'))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Signal Generator supports only TimeSource = ''Use simulation time''');
+      endif
+      wf = lower (strtrim (p.WaveForm));
+      if (! any (strcmp (wf, {'sine', 'square', 'sawtooth'})))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Signal Generator WaveForm ''%s'' is not supported', p.WaveForm);
+      endif
+      units = strtrim (p.Units);
+      if (strcmpi (units, 'hertz')), units = 'Hertz';
+      elseif (strcmpi (units, 'rad/sec')), units = 'rad/sec';
+      else error ('ob_simulink:InvalidParameter', 'ob_simulink: Signal Generator Units must be ''rad/sec'' or ''Hertz'''); endif
+      type = 'Subsystem'; value = ob_signal_generator (wf, E('Amplitude'), E('Frequency'), units);
+    case 'Lookup2D'
+      if (! isequal (E('NumberOfTableDimensions'), 2))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: 2-D Lookup Table requires NumberOfTableDimensions = 2');
+      endif
+      if (! any (strcmpi (p.InterpMethod, {'Linear point-slope', 'Linear'})))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: 2-D Lookup Table supports only linear interpolation');
+      endif
+      if (! strcmpi (p.ExtrapMethod, 'Clip'))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: 2-D Lookup Table supports only ExtrapMethod = ''Clip''');
+      endif
+      type = 'Subsystem';
+      value = ob_lookup_table_2d (E('BreakpointsForDimension1'), E('BreakpointsForDimension2'), E('Table'));
+    case 'DiscreteFilter'
+      [period, offset] = discrete_rate (E('SampleTime'));
+      type = 'Subsystem';
+      value = ob_discrete_filter (E('Numerator'), E('Denominator'), period, E('InitialStates'), offset);
+    case 'PIDController2DOF'
+      opts = struct ('two_dof', true, 'b', E('b'), 'c', E('c'));
+      if (strcmpi (p.Form, 'Ideal')), opts.form = 'ideal';
+      elseif (! strcmpi (p.Form, 'Parallel'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: PID Controller (2DOF) Form must be ''Parallel'' or ''Ideal''');
+      endif
+      if (strcmpi (p.TimeDomain, 'Discrete-time'))
+        opts.domain = 'discrete';
+        [period, offset] = discrete_rate (E('SampleTime'));
+        if (period > 0), opts.Ts = period; opts.offset = offset; else opts.Ts = -1; opts.offset = 0; endif
+      elseif (! strcmpi (p.TimeDomain, 'Continuous-time'))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: PID Controller (2DOF) TimeDomain must be ''Continuous-time'' or ''Discrete-time''');
+      endif
+      if (is_true (p.LimitOutput))
+        opts.limits = [E('LowerSaturationLimit'), E('UpperSaturationLimit')];
+      endif
+      type = 'Subsystem'; value = ob_pid_controller (E('P'), E('I'), E('D'), E('N'), opts);
+    case 'HitCross'
+      if (! is_true (p.ShowOutputPort))
+        error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Hit Crossing requires ShowOutputPort = ''on''');
+      endif
+      [period, offset] = discrete_rate (E('SampleTime'));
+      dir = lower (strtrim (p.HitCrossingDirection));
+      if (! any (strcmp (dir, {'rising', 'falling', 'either'})))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Hit Crossing direction must be ''rising'', ''falling'', or ''either''');
+      endif
+      type = 'Subsystem'; value = ob_hit_crossing (E('HitCrossingOffset'), dir, period, offset);
     otherwise
       error ('ob_simulink:UnsupportedBlock', 'ob_simulink: block %s has unsupported BlockType %s', name, meta.BlockType);
   endswitch

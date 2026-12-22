@@ -58,13 +58,17 @@
 ##   ob_state_space              - Build a continuous state-space system
 ##   ob_transfer_function        - Build a continuous transfer function
 ##   ob_pid_controller           - Build a PID controller
+##   ob_pid_controller_2dof      - Build a two-degree-of-freedom PID controller
 ##   ob_zero_pole                - Build a zero-pole-gain system
 ##   ob_discrete_state_space     - Build a discrete state-space system
 ##   ob_discrete_transfer_function - Build a discrete transfer function
+##   ob_discrete_filter          - Build a discrete filter in powers of z^-1
 ##   ob_c2d_state_space          - Discretize state-space matrices
 ##   ob_lookup_table_1d          - Build a one-dimensional lookup table
+##   ob_lookup_table_2d          - Build a two-dimensional lookup table
 ##   ob_rate_limiter             - Build a sampled slew limiter
 ##   ob_relay                    - Build a sampled hysteresis relay
+##   ob_hit_crossing             - Build a threshold hit-crossing detector
 ##   ob_atomic_feedthrough       - Experimental structural feedthrough diagnostic
 ##   ob_first_order_filter       - Build a continuous or discrete filter
 ##   ob_discrete_fir             - Experimental FIR filter with fixed or varying weights
@@ -81,12 +85,17 @@
 ##   ob_coulomb_viscous_friction  - Build a Coulomb and viscous friction subsystem
 ##   ob_relational_operator      - Build a relational comparison subsystem
 ##   ob_logical_operator         - Build a logical operation subsystem
+##   ob_bias                     - Add a scalar bias offset preserving signal shape
 ## Signal routing and source builders
 ##   ob_mux                      - Combine signals into a column vector
 ##   ob_demux                    - Split a column vector into signals
+##   ob_selector                 - Select, reorder, or repeat fixed vector channels
 ##   ob_multiport_switch         - Select a signal by an index
 ##   ob_pulse_generator          - Build a pulse source
 ##   ob_chirp                    - Build a linear swept sine source
+##   ob_repeating_sequence       - Build a periodic piecewise-linear waveform source
+##   ob_digital_clock            - Build a sampled simulation-time clock source
+##   ob_signal_generator         - Build a sine, square, or sawtooth waveform source
 ## Analysis
 ##   ob_linearize                - Linearize a continuous model
 ##   ob_findop                   - Find a steady-state operating point
@@ -116,6 +125,7 @@
 ##   ob_scalar_initial_example   - Scalar InitialOutput expansion
 ##   ob_staggered_enables_example - Independent enable events
 ##   ob_algebraic_example        - Feedback with an algebraic variable
+##   ob_two_channel_controller_example - Two-channel controller demo with 1.2.5 blocks
 ## Example signal functions
 ##   ob_demo_function            - Damped sine Function block implementation
 ##   ob_demo_multi_function      - Function with independently shaped outputs

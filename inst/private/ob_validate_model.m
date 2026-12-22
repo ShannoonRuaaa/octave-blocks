@@ -92,12 +92,40 @@ function [edges, rates, inputs] = ob_validate_model (model, complete = false, de
         error ("ob_validate_model: %s port number must be a positive integer", ob_block_label (model.blocks, id));
       endif
     endif
+    if (any (strcmp (block.type, {"Goto", "From"})))
+      tag = block.value;
+      if (! ischar (tag) || rows (tag) != 1 || isempty (strtrim (tag)))
+        error ("octave_blocks:InvalidGotoTag", ...
+               "ob_validate_model: %s needs a nonempty tag string", ob_block_label (model.blocks, id));
+      endif
+    endif
   endfor
   for type = {"Inport", "Outport"}
     ids = find (strcmp ({model.blocks.type}, type{1}));
     numbers = sort ([model.blocks(ids).value]);
     if (! isequal (numbers(:)', 1:numel (ids)))
       error ("ob_validate_model: %s numbers must be unique and contiguous from 1", type{1});
+    endif
+  endfor
+  % Local Goto/From tags are scoped strictly to the current diagram level.
+  goto_ids = find (strcmp ({model.blocks.type}, "Goto"));
+  goto_tags = cell (1, numel (goto_ids));
+  for k = 1:numel (goto_ids)
+    tag = model.blocks(goto_ids(k)).value;
+    if (any (strcmp (goto_tags(1:k-1), tag)))
+      error ("octave_blocks:DuplicateGotoTag", ...
+             "ob_validate_model: duplicate local Goto tag '%s' on %s", ...
+             tag, ob_block_label (model.blocks, goto_ids(k)));
+    endif
+    goto_tags{k} = tag;
+  endfor
+  from_ids = find (strcmp ({model.blocks.type}, "From"));
+  for k = 1:numel (from_ids)
+    tag = model.blocks(from_ids(k)).value;
+    if (! any (strcmp (goto_tags, tag)))
+      error ("octave_blocks:MissingGotoTag", ...
+             "ob_validate_model: %s references missing local Goto tag '%s'", ...
+             ob_block_label (model.blocks, from_ids(k)), tag);
     endif
   endfor
   % Find the first connection, in row order, to a missing port. Indexing the

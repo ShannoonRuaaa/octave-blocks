@@ -201,6 +201,12 @@ function ob_action (src, action, data)
         catch err
           errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
+      elseif (any (strcmp (data, {"Goto", "From"})))
+        answer = inputdlg ({"Local tag name:"}, sprintf ("%s Tag", data), 1, {"A"});
+        if (isempty (answer)), return; endif
+        tag = strtrim (answer{1});
+        if (isempty (tag)), errordlg ("Enter a nonempty tag name."); return; endif
+        block.value = tag;
       elseif (strcmp (data, "Function"))
         answer = inputdlg ({"Octave function name on the path:", "Number of outputs (positive integer):"}, ...
                            "Function Block", 1, {"sin", "1"});
@@ -358,6 +364,14 @@ function ob_action (src, action, data)
         catch err
           errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
+      elseif (any (strcmp (block.type, {"Goto", "From"})))
+        cur = block.value;
+        if (! ischar (cur)), cur = "A"; endif
+        answer = inputdlg ({"Local tag name:"}, sprintf ("Edit %s Tag", block.type), 1, {cur});
+        if (isempty (answer)), return; endif
+        tag = strtrim (answer{1});
+        if (isempty (tag)), errordlg ("Enter a nonempty tag name."); return; endif
+        diagram.blocks(id).value = tag;
       endif
     case "settings"
       answer = inputdlg ({"Start time", "Stop time", "Output interval / RK4 step", ...
@@ -775,6 +789,10 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
     endif
     if (any (strcmp (block.type, {"Inport", "Outport"})))
       label = sprintf ("%s %d", block.type, block.value);
+    elseif (any (strcmp (block.type, {"Goto", "From"})))
+      tag_text = block.value;
+      if (! ischar (tag_text)), tag_text = "?"; endif
+      label = sprintf ("%s\n[%s]", block.type, tag_text);
     endif
     cache.bodies(id) = body; objects = body;
     inputs = cache.inputs(id); outputs = cache.outputs(id);
@@ -796,9 +814,28 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
                    'hittest', 'on', 'pickableparts', 'all');
     endfor
   endfor
+  % Show connected local Goto -> From endpoints with dashed tag links.
+  tag_links = [];
+  if (! isempty (diagram.blocks))
+    btypes = {diagram.blocks.type};
+    g_ids = find (strcmp (btypes, "Goto"));
+    f_ids = find (strcmp (btypes, "From"));
+    for gi = g_ids
+      gtag = diagram.blocks(gi).value;
+      if (! ischar (gtag)), continue; endif
+      for fi = f_ids
+        if (ischar (diagram.blocks(fi).value) && strcmp (diagram.blocks(fi).value, gtag))
+          gb = diagram.blocks(gi); fb = diagram.blocks(fi);
+          tag_links(end + 1) = line ([gb.x fb.x], [gb.y fb.y], "parent", ax, ...
+                                     "linestyle", "--", "color", [0.45 0.55 0.72], ...
+                                     "linewidth", 1.0, "hittest", "off");
+        endif
+      endfor
+    endfor
+  endif
   hold (ax, "off");
   cache.rates = rates;
-  cache.handles = [cache.wires(:)' cache.blocks{:}];
+  cache.handles = [cache.wires(:)' tag_links cache.blocks{:}];
   state.graphics = cache; ob_store_state(fig,state);
   ob_scene_verified(fig,revision);
   ob_flush_canvas (fig);
