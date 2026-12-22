@@ -13,8 +13,9 @@ function test_simulink_stage5_octave ()
 
   % P02: AliasType & CoderInfo
   at = Simulink.AliasType ('single');
-  ci = Simulink.CoderInfo ();
-  ci.StorageClass = 'ExportedGlobal';
+  p_ci = Simulink.Parameter;
+  p_ci.CoderInfo.StorageClass = 'ExportedGlobal';
+  ci = p_ci.CoderInfo;
   fprintf ('OCTAVE_S5  P02_TypesCoder     base=%s sc=%s\n', at.BaseType, ci.StorageClass);
 
   % P03: slexpr & VariantControl
