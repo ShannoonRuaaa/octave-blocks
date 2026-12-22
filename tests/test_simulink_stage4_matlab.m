@@ -30,10 +30,12 @@ function test_simulink_stage4_matlab()
 
   % M03: Template export & createFromTemplate
   tmp_dir = tempname(); mkdir(tmp_dir);
+  addpath(tmp_dir);
   tpl_file = fullfile(tmp_dir, 'plant_tpl.sltx');
   Simulink.exportToTemplate('m_s4', tpl_file, 'Title', 'PlantTpl');
   Simulink.createFromTemplate(tpl_file, 'Name', 'm_tpl_copy');
   out_tpl = sim('m_tpl_copy');
+  rmpath(tmp_dir);
   delete(tpl_file); rmdir(tmp_dir);
   fprintf('MATLAB_S4  M03_Template       loaded=%d y_end=%.6f\n', ...
           bdIsLoaded('m_tpl_copy'), out_tpl.yout(end));
