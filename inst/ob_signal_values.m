@@ -47,7 +47,8 @@ function samples = ob_signal_values (result, path, port = 1)
       ids = result.signal_map(k).outputs;
       if (port > numel (ids)), error ("ob_signal_values: output port does not exist"); endif
       fid = ids(port);
-      if (isfield (result, "raw_values") && ! isempty (result.raw_values))
+      if (isfield (result, "raw_values"))
+        if (result.raw_offsets(fid) < 0), error ("ob_signal_values: signal was not logged"); endif
         shape = result.raw_shapes{fid};
         width = prod (shape);
         cols = result.raw_offsets(fid) + (1:width);

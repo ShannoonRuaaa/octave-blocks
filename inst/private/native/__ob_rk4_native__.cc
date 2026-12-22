@@ -235,10 +235,25 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
     error_with_id ("ob_native:InvalidPlan", "Log dimensions exceed the index limit");
   Matrix output (rows, selected.numel ());
 
-  // Signals for accepted times are reused for the first RK4 stage.
-  auto evaluate = [&] (double now, bool sample = false)
+  // At trial times only the derivatives are observed. Walk the sorted
+  // program backwards once, stopping at held signals and state boundaries.
+  std::vector<bool> needed (n, false);
+  for (const auto& state : states) needed[state.a] = true;
+  std::vector<Instruction> derivatives;
+  for (auto it = program.rbegin (); it != program.rend (); ++it)
     {
-      for (const auto& i : program)
+      if (! needed[it->id] || it->code == op_transition || it->code == op_major_hold)
+        continue;
+      derivatives.push_back (*it);
+      if (it->a >= 0) needed[it->a] = true;
+      if (it->b >= 0) needed[it->b] = true;
+    }
+  std::reverse (derivatives.begin (), derivatives.end ());
+
+  // Signals for accepted times are reused for the first RK4 stage.
+  auto evaluate = [&] (double now, bool sample = false, bool trial = false)
+    {
+      for (const auto& i : (trial ? derivatives : program))
         {
           switch (i.code)
             {
@@ -296,14 +311,14 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
     {
       for (std::size_t j = 0; j < ns; ++j)
         signals[states[j].id] = base[j] + scale * previous[j];
-      evaluate (now);
+      evaluate (now, false, true);
       slopes (next.data ());
     };
   auto rhs = [&] (double time, const double *state, double *derivative)
     {
       for (std::size_t j = 0; j < ns; ++j)
         signals[states[j].id] = state[j];
-      evaluate (time);
+      evaluate (time, false, true);
       slopes (derivative);
     };
   auto segment = [&] (double begin, double end)

@@ -62,6 +62,44 @@ function varargout = ob_simulink (command, varargin)
   %   Use 'native' to restore defaults or omit the value to query it.
   %   Systems live in a session registry keyed by name.  See SIMULINK_API.md
   %   for the supported library blocks, parameters and differences.
+  % Catalog operations never need to load the open model registry.
+  persistent catalog profile presets
+  if (! ischar (command)), error ('ob_simulink:Usage', 'ob_simulink: command must be a name'); endif
+  if (any (strcmp (command, {'library_paths', 'library_block', 'register_preset', 'clear_presets'})))
+    if (isempty (presets)), presets = struct ('path', {}, 'source', {}, 'args', {}); endif
+    switch (command)
+      case 'clear_presets'
+        presets = [];
+      case 'register_preset'
+        if (numel (varargin) < 2 || mod (numel (varargin), 2) ...
+            || ! ischar (varargin{1}) || isempty (regexp (varargin{1}, '^User/[^/]+/[^/]+$', 'once')) ...
+            || any (strcmp (varargin{1}, {presets.path})) ...
+            || ! ischar (varargin{2}) || ! any (strcmp (varargin{2}, library_paths ())))
+          error ('ob_simulink:Usage', 'Expected a unique User/Category/Name, source path and parameter pairs');
+        endif
+        library_insert (varargin{2}, 'Preview', varargin{3:end});
+        presets(end+1) = struct ('path', varargin{1}, 'source', varargin{2}, 'args', {varargin(3:end)});
+      case 'library_paths'
+        mode = ob_r2026b ();
+        if (isempty (catalog) || profile != mode)
+          catalog = library_paths ();
+          profile = mode;
+        endif
+        varargout{1} = [catalog {presets.path}];
+      case 'library_block'
+        if (! isempty (presets) && ! isempty (varargin) && ischar (varargin{1}))
+          id = find (strcmp (varargin{1}, {presets.path}), 1);
+          if (! isempty (id))
+            if (numel (varargin) < 2 || isempty (varargin{2}))
+              varargin{2} = regexprep (varargin{1}, '^.*/', '');
+            endif
+            varargin = [{presets(id).source, varargin{2}} presets(id).args varargin(3:end)];
+          endif
+        endif
+        [varargout{1:max(1, nargout)}] = library_insert (varargin{:});
+    endswitch
+    return;
+  endif
   % The root object lives for the Octave session, even when the path is
   % rescanned during an accelerator build. No figure is created.
   registry = '__octave_blocks_open_systems__';
@@ -69,7 +107,6 @@ function varargout = ob_simulink (command, varargin)
   if (isempty (systems))
     systems = struct ('name', {}, 'model', {}, 'params', {}, 'file', {}, 'dirty', {});
   endif
-  if (! ischar (command)), error ('ob_simulink:Usage', 'ob_simulink: command must be a name'); endif
   varargout = {};
   switch (command)
     case 'compatibility'
@@ -198,10 +235,6 @@ function varargout = ob_simulink (command, varargin)
       args(end+1:2) = {[]};
       sys = ob_linearize (graph, args{:}, 'Method', method);
       varargout = {sys.A, sys.B, sys.C, sys.D};
-    case 'library_paths'
-      varargout{1} = library_paths ();
-    case 'library_block'
-      [varargout{1:max(1, nargout)}] = library_insert (varargin{:});
     case 'get_model'
       % Octave Blocks model and run settings behind a loaded system.
       index = require_entry (systems, varargin{1});
@@ -1081,6 +1114,20 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   if (! ischar (source) || ! ischar (name))
     error ('ob_simulink:Usage', 'library_block: supply a library path and an optional block name');
   endif
+  % Only reuse literal built-in defaults. Expressions and user overrides
+  % must be evaluated afresh in the caller's current workspace.
+  persistent templates
+  defaults = {'simulink/Math Operations/Gain', 'simulink/Sources/Constant', ...
+              'simulink/Continuous/Integrator', 'simulink/Sinks/Scope'};
+  slot = [];
+  if (isempty (varargin) && isrow (name) && ! isempty (regexp (name, '^[A-Za-z]\w*$', 'once')))
+    slot = find (strcmp (source, defaults), 1) + numel (defaults) * ob_r2026b ();
+    if (! isempty (slot) && numel (templates) >= slot && ! isempty (templates{slot}))
+      [block, params, rate] = templates{slot}{:};
+      block.name = name;
+      return;
+    endif
+  endif
   meta = library_block (source);
   if (strcmp (meta_kind (meta), 'SubSystem') && isfield (meta.Params, 'Mode') ...
       && strcmp (meta.Params.Mode, 'function-call'))
@@ -1099,6 +1146,7 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   params = block.simulink.Params;
   rate = [0 0];
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rate = model.sample_times(1, :); endif
+  if (! isempty (slot)), templates{slot} = {block, params, rate}; endif
 endfunction
 
 function paths = unsupported_library_paths ()

@@ -72,6 +72,42 @@ Octave version and generated adaptive solver code. Only the last validated model
 `info.plan_reused` indicates a match and `info.build_time` reports seconds
 spent building the module, zero for a cached build.
 
+Use `'auto'` as the fourth argument to `ob_run_logged` to try native
+execution first. Unsupported models and native build failures fall back
+to the interpreter. Check `info.engine` for the engine used. Solver failures
+and invalid signal selections still raise errors.
+
+For parameter sweeps on flat models, `info.structure_reused` also covers
+changes to finite real double scalar Constant, Gain and Integrator values.
+The plan keeps its validated order and updates the numerical arguments.
+The C++ solver evaluates only derivative dependencies at trial stages and
+evaluates the complete graph at accepted output times.
+
+For accelerated `ob_run` calls with `log_signals` set to `'scopes'`, read
+Scope traces with `ob_scope_data`. The compact result discards other signal
+rows after the gateway returns. Peak gateway memory still includes them.
+Event records, conditional subsystems and multiple-function cores can
+require full logging.
+
+## Editor navigation and library presets
+
+Scroll over the canvas to zoom around the pointer. Use the arrow keys
+to pan and Home to restore the full diagram. During continuous dragging,
+wires follow the ports with temporary bends. Release to route around
+obstacles. Press Ctrl+L for categories or use Library for the full list.
+
+```octave
+ob_simulink ('register_preset', 'User/Control/Double', ...
+             'simulink/Math Operations/Gain', 'Gain', '2');
+b = ob_simulink ('library_block', 'User/Control/Double', 'Controller');
+assert (b.value == 2);
+ob_simulink ('clear_presets');
+```
+
+Presets are session-local shortcuts for the editor and `library_block`.
+They use existing block dialogs and save as the underlying built-in block.
+Use unique `User/Category/Name` paths. Clearing functions also clears presets.
+
 ## Resuming a simulation
 
 The Octave engine exposes an independent execution context. `ob_run` uses this
