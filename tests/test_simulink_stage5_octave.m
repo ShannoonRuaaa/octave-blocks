@@ -24,9 +24,12 @@ function test_simulink_stage5_octave ()
   fprintf ('OCTAVE_S5  P03_ExprVariant    expr=%s val=%d\n', ex.ExpressionString, vc.Value);
 
   % P04: LookupTable & Breakpoint
-  bp = Simulink.Breakpoint ('Value', [0 1 2 3]);
-  lt = Simulink.LookupTable ('Breakpoints', {bp});
+  bp = Simulink.Breakpoint;
+  bp.Breakpoints.Value = [0 1 2 3];
+  lt = Simulink.LookupTable;
   lt.Table.Value = [0 2 4 6];
+  lt.BreakpointsSpecification = 'Reference';
+  lt.Breakpoints = {'bp'};
   fprintf ('OCTAVE_S5  P04_LookupTable    n_bp=%d tbl_len=%d\n', ...
            numel (lt.Breakpoints), numel (lt.Table.Value));
 

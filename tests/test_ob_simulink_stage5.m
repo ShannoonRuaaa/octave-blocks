@@ -63,9 +63,13 @@ function test_ob_simulink_stage5 ()
   evalin ('base', 'clear OB_STAGE5_MODE');
 
   % 7. Simulink.LookupTable & Simulink.Breakpoint
-  bp = Simulink.Breakpoint ('Value', [0 1 2 3], 'FieldName', 'X');
-  lt = Simulink.LookupTable ('Breakpoints', {bp});
+  bp = Simulink.Breakpoint;
+  bp.Breakpoints.Value = [0 1 2 3];
+  bp.Breakpoints.FieldName = 'X';
+  lt = Simulink.LookupTable;
   lt.Table.Value = [0 2 4 6];
+  lt.BreakpointsSpecification = 'Reference';
+  lt.Breakpoints = {'bp'};
   assert (abs (lt.evaluate (1.5) - 3.0) < 1e-12);
 
   % 8. Model setup for findVars, linearize, sldiscmdl, ModelAdvisor
