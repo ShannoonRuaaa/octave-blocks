@@ -234,6 +234,12 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
   if (selected.numel () > std::numeric_limits<index_type>::max () / rows)
     error_with_id ("ob_native:InvalidPlan", "Log dimensions exceed the index limit");
   Matrix output (rows, selected.numel ());
+  // Each selected signal owns a contiguous column. Resolve its write
+  // cursor once, including repeated selections of the same signal.
+  std::vector<double *> cursors;
+  double *data = output.fortran_vec ();
+  for (index_type j = 0; j < selected.numel (); ++j)
+    cursors.push_back (data + j * rows);
 
   // At trial times only the derivatives are observed. Walk the sorted
   // program backwards once, stopping at held signals and state boundaries.
@@ -398,6 +404,7 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
             clock.advance (now);
           }
     };
+  index_type until_log = 0;
   for (index_type i = 0; i < nt; ++i)
     {
       if (i % 256 == 0) OCTAVE_QUIT;
@@ -406,8 +413,14 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
         error_with_id ("ob_native:InvalidTime", "Time gaps must be finite and positive");
       if (clocks.empty ())
         {
-          if (i) integrate (begin, end);
-          evaluate (end);
+          if (i)
+            {
+              if (end - begin <= maxstep) segment (begin, end);
+              else integrate (begin, end);
+            }
+          // Between retained samples only the next step's slopes are
+          // needed. Scheduled graphs still evaluate every clock boundary.
+          evaluate (end, false, until_log != 0);
         }
       else if (! i)
         hit (origin, true);
@@ -434,9 +447,13 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
               now = event;
             }
         }
-      if (i % stride == 0)
-        for (index_type j = 0; j < selected.numel (); ++j)
-          output(i / stride, j) = signals[channels[j]];
+      if (! until_log)
+        {
+          for (std::size_t j = 0; j < channels.size (); ++j)
+            *cursors[j]++ = signals[channels[j]];
+          until_log = stride;
+        }
+      --until_log;
     }
   return ovl (output, steps);
 }

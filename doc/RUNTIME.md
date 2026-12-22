@@ -80,8 +80,10 @@ and invalid signal selections still raise errors.
 For parameter sweeps on flat models, `info.structure_reused` also covers
 changes to finite real double scalar Constant, Gain and Integrator values.
 The plan keeps its validated order and updates the numerical arguments.
-The C++ solver evaluates only derivative dependencies at trial stages and
-evaluates the complete graph at accepted output times.
+The C++ solver evaluates only derivative dependencies at trial stages.
+On models without discrete clocks, it also skips output-only branches at
+unlogged steps. It evaluates the full graph for retained samples and
+scheduled clock updates. The time grid and solver steps stay unchanged.
 
 For accelerated `ob_run` calls with `log_signals` set to `'scopes'`, read
 Scope traces with `ob_scope_data`. The compact result discards other signal
@@ -93,8 +95,9 @@ require full logging.
 
 Scroll over the canvas to zoom around the pointer. Use the arrow keys
 to pan and Home to restore the full diagram. During continuous dragging,
-wires follow the ports with temporary bends. Release to route around
-obstacles. Press Ctrl+L for categories or use Library for the full list.
+wires follow the ports with temporary bends. The block title and port
+markers move with the block. Release to restore port numbers and route
+around obstacles. Press Ctrl+L for categories or use Library for the full list.
 
 ```octave
 ob_simulink ('register_preset', 'User/Control/Double', ...

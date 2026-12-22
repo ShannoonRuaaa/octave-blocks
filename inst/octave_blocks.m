@@ -613,7 +613,7 @@ function ob_view (fig, evt)
 endfunction
 
 function ob_drag (fig)
-  state = guidata (fig);
+  state = get (fig, '__guidata__');
   if (! state.dragging), return; endif
   % A programmatic selection/navigation change must not reuse an old anchor.
   diagram = ob_model_at (state.model, state.path);
@@ -635,13 +635,13 @@ function ob_drag (fig)
   position = state.drag_position + shift;
   position = [max(0.11,min(0.89,position(1))) max(0.06,min(0.94,position(2)))];
   previous_position = [diagram.blocks(state.selected).x diagram.blocks(state.selected).y];
-  if (isequal(position,previous_position)), return; endif
+  if (all (position == previous_position)), return; endif
   diagram.blocks(state.selected).x = position(1);
   diagram.blocks(state.selected).y = position(2);
   state.drag_moved = true;
   state.model = ob_set_model_at (state.model, state.path, diagram);
-  ob_store_state (fig, state);
-  ob_draw (fig, true, false, struct('id',state.selected,'position',previous_position));
+  % Publish the model and its updated scene together, once per motion.
+  ob_draw (fig, true, false, struct('id',state.selected,'position',previous_position), state);
 endfunction
 
 function ob_stop_drag (fig)
@@ -658,8 +658,8 @@ function ob_stop_drag (fig)
   if (moved), ob_draw (fig); endif
 endfunction
 
-function ob_draw (fig, geometry_only = false, selection_only = false, motion = [])
-  state = guidata (fig);
+function ob_draw (fig, geometry_only = false, selection_only = false, motion = [], state = [])
+  if (isempty (state)), state = guidata (fig); endif
   provenance = get(fig,'__appdata__');
   revision = provenance.ob_external_revision;
   trusted_state = provenance.ob_state_listener && ! provenance.ob_external_state;
@@ -689,7 +689,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   endif
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
-  set (fig, "name", title_text);
+  if (! strcmp (get (fig, 'name'), title_text)), set (fig, "name", title_text); endif
   % Rates belong to a single diagram. Reuse only on verified selections.
   rates = [];
   if (cached_selection && isfield (state.graphics, 'rates') && isequal (state.graphics.path, state.path))
@@ -706,7 +706,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   if (isfield(state,'graphics'))
     cache = state.graphics;
     valid = all(isfield(cache,{'incident','path','blocks','handles','diagram','selected', ...
-                              'bodies','edges','wires','inputs','outputs','routes','settled'})) ...
+                              'bodies','edges','wires','inputs','outputs','routes','settled','deferred'})) ...
             && numel(cache.incident)==numel(diagram.blocks) ...
             && isequal(cache.path,state.path) && numel(cache.blocks)==numel(diagram.blocks) ...
             && all(isgraphics(cache.handles));
@@ -739,28 +739,53 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
           delta = [diagram.blocks(id).x-cache.diagram.blocks(id).x ...
                    diagram.blocks(id).y-cache.diagram.blocks(id).y];
           if (any(delta != 0))
-            for object = cache.blocks{id}
-              if (strcmp(get(object,'type'),'text'))
-                point = get(object,'position'); point(1:2) += delta;
-                set(object,'position',point);
-              else
-                set(object,'xdata',get(object,'xdata')+delta(1), ...
-                           'ydata',get(object,'ydata')+delta(2));
-              endif
+            % Port marker/label pairs sit between the body and its label.
+            objects = cache.blocks{id};
+            shapes = objects([1 2:2:end-1]);
+            % Text layout dominates motion on Qt. Keep the title live and
+            % lay out the small port numbers once when the drag settles.
+            if (! cache.deferred(id) && numel (objects) > 2)
+              set (objects(3:2:end-1), 'visible', 'off');
+              cache.deferred(id) = true;
+            endif
+            set (objects(end), 'position', [diagram.blocks(id).x diagram.blocks(id).y 0]);
+            props = {'xdata', 'ydata'};
+            for axis_id = find (delta != 0)
+              prop = props(axis_id);
+              coords = get (shapes(:), prop);
+              for k = 1:numel (shapes)
+                coords{k} += delta(axis_id);
+              endfor
+              set (shapes(:), prop, coords);
             endfor
           endif
         endfor
         % While a block moves, only its own wires are rerouted, around the
         % unchanged routes of the others. The drop routes everything again.
         if (! isempty(moved))
-          incident = unique([cache.incident{moved}]);
-          routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs, ...
-                                  cache.outputs,cache.routes,incident, ...
-                                  coherent_motion && ! cache.settled);
+          if (isscalar (moved)), incident = cache.incident{moved};
+          else incident = unique([cache.incident{moved}]); endif
+          if (coherent_motion && ! cache.settled)
+            motion.delta = delta;
+            routes = ob_route_wires ([], cache.edges, [], [], cache.routes, incident, motion);
+          else
+            routes = ob_route_wires (block_centers (diagram), cache.edges, cache.inputs, ...
+                                     cache.outputs, cache.routes, incident);
+          endif
           cache = update_routes(cache,routes,incident);
           cache.settled = false;
         endif
       elseif (! cache.settled)
+        for id = find (cache.deferred)
+          objects = cache.blocks{id};
+          for k = 1:(cache.inputs(id) + cache.outputs(id))
+            marker = objects(2*k);
+            side = 2 * (k > cache.inputs(id)) - 1;
+            pos = [get(marker,'xdata') + side * .012, get(marker,'ydata'), 0];
+            set (objects(2*k+1), 'position', pos, 'visible', 'on');
+          endfor
+        endfor
+        cache.deferred(:) = false;
         routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs,cache.outputs);
         cache = update_routes(cache,routes,1:rows(cache.edges));
         cache.settled = true;
@@ -785,14 +810,16 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   cla (ax);
   hold (ax, "on");
   xlim (ax, limits{1}); ylim (ax, limits{2});
-  set (ax, "xtick", [], "ytick", [], "box", "on");
+  set (ax, "xtick", [], "ytick", [], "box", "on", ...
+       "zlimmode", "manual", "climmode", "manual", "alimmode", "manual");
   edges = ob_edges (diagram);
   cache = struct ('path',state.path,'diagram',diagram,'selected',state.selected, ...
                   'blocks',{cell(1,numel(diagram.blocks))},'bodies',zeros(1,numel(diagram.blocks)), ...
                   'wires',zeros(rows(edges),2),'edges',edges,'handles',[], ...
                   'incident',{cell(1,numel(diagram.blocks))},'draw_key',key,'dirty',dirty, ...
                   'inputs',zeros(1,numel(diagram.blocks)),'outputs',zeros(1,numel(diagram.blocks)), ...
-                  'routes',{cell(rows(edges),1)},'settled',true);
+                  'routes',{cell(rows(edges),1)},'settled',true, ...
+                  'deferred',false(1,numel(diagram.blocks)));
   for id = 1:numel(diagram.blocks)
     [inputs,outputs] = ob_block_ports(diagram.blocks(id));
     if (isinf(inputs)), inputs = max(1,max([0;edges(edges(:,3)==id,4)])); endif
@@ -946,11 +973,14 @@ function ob_store_state (fig, state)
   data = get(fig,'__appdata__'); previous = data.ob_state_guard;
   data.ob_state_guard = true; set(fig,'__appdata__',data);
   unwind_protect
-    guidata(fig,state);
+    set (fig, '__guidata__', state);
   unwind_protect_cleanup
     if (isgraphics(fig))
-      data = get(fig,'__appdata__'); data.ob_state_guard = previous;
-      set(fig,'__appdata__',data);
+      data = get(fig,'__appdata__');
+      if (data.ob_state_guard != previous)
+        data.ob_state_guard = previous;
+        set(fig,'__appdata__',data);
+      endif
     endif
   end_unwind_protect
 endfunction
@@ -971,7 +1001,7 @@ endfunction
 function ob_scene_verified (fig, revision)
   if (isgraphics(fig))
     data = get(fig,'__appdata__');
-    if (data.ob_external_revision==revision)
+    if (data.ob_external_state && data.ob_external_revision==revision)
       data.ob_external_state = false; set(fig,'__appdata__',data);
     endif
   endif
@@ -1342,11 +1372,28 @@ function cache = update_routes (cache, routes, wires)
   % Move only the wires whose route changed; the line and arrow objects
   % are kept.
   for k = reshape (wires, 1, [])
-    if (! isequal (routes{k}, cache.routes{k}))
-      points = routes{k}; corners = arrow_corners (points);
-      set (cache.wires(k,1), 'xdata', points(:,1), 'ydata', points(:,2));
-      set (cache.wires(k,2), 'xdata', corners(:,1), 'ydata', corners(:,2));
+    points = routes{k}; old = cache.routes{k};
+    if (rows (points) == rows (old))
+      changed = any (points != old, 1);
+      if (! any (changed)), continue; endif
+    else
+      changed = [true true];
     endif
+    if (all (changed))
+      set (cache.wires(k,1), 'xdata', points(:,1), 'ydata', points(:,2));
+    elseif (changed(1))
+      set (cache.wires(k,1), 'xdata', points(:,1));
+    else
+      set (cache.wires(k,1), 'ydata', points(:,2));
+    endif
+    % Moving the source usually leaves the destination arrow unchanged.
+    if (all (points(end,:) == old(end,:)) ...
+        && points(end,2) == points(end-1,2) && old(end,2) == old(end-1,2) ...
+        && points(end,1)-points(end-1,1) > .001 && old(end,1)-old(end-1,1) > .001)
+      continue;
+    endif
+    corners = arrow_corners (points);
+    set (cache.wires(k,2), 'xdata', corners(:,1), 'ydata', corners(:,2));
   endfor
   cache.routes = routes;
 endfunction

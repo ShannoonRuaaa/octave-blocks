@@ -91,7 +91,12 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
   if (ischar (engine) && strcmp (engine, 'native'))
     [p, info.plan_reused, info.structure_reused] = cached_plan (model);
     slots = signal_slots (ids, p.signal_map, numel (model.blocks));
-    info.build_time = ob_native_load ();
+    % Resolve the private module once per loaded copy of this function.
+    persistent kernel
+    if (isempty (kernel))
+      info.build_time = ob_native_load ();
+      kernel = @__ob_rk4_native__;
+    endif
     extra = {};
     if (adaptive)
       extra = {full([options.reltol options.abstol options.maxstep])};
@@ -102,13 +107,14 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
       if (isempty (extra)), extra = {[]}; endif
       extra{2} = p.rates;
     endif
-    [values, info.integration_steps] = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, slots, stride, extra{:});
+    [values, info.integration_steps] = kernel (t, p.op, p.arg, p.a, p.b, p.order, slots, stride, extra{:});
   elseif (ischar (engine) && strcmp (engine, 'interpreted'))
     [values, info.integration_steps] = simulate (model, t, ids, stride, options);
   else
     error ('ob_native:InvalidEngine', 'Choose interpreted, native or auto');
   endif
-  result = struct ('t', t(1:stride:end), 'ids', ids, 'values', values);
+  if (stride > 1), t = t(1:stride:end); endif
+  result = struct ('t', t, 'ids', ids, 'values', values);
 endfunction
 
 function [p, reused, shared] = cached_plan (model)

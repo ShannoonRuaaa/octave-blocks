@@ -1,4 +1,4 @@
-function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subset, preview = false)
+function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subset, motion = [])
   % Orthogonal editor wire routes that keep different signals apart.
   %
   % ROUTES = ob_route_wires (CENTERS, EDGES, INPUTS, OUTPUTS)
@@ -30,6 +30,18 @@ function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subse
   routes = routes(:);
   if (count == 0 || isempty (subset)), return; endif
   g = geometry ();
+  % A trusted single-block motion changes only its incident endpoints.
+  % Retain the other endpoints, including the stationary end of each branch.
+  % The drop recomputes every port and performs the complete lane search.
+  if (! isempty (motion))
+    for k = subset(:)'
+      s = routes{k}(1,:); f = routes{k}(end,:);
+      if (edges(k,1) == motion.id), s += motion.delta; endif
+      if (edges(k,3) == motion.id), f += motion.delta; endif
+      routes{k} = plain (s, f, g);
+    endfor
+    return;
+  endif
   rect = [centers(:,1)-g.hw centers(:,1)+g.hw centers(:,2)-g.hh centers(:,2)+g.hh];
   net = edges(:,1)*(max (edges(:,2))+1) + edges(:,2);  % one id per output port
   inputs = inputs(:); outputs = outputs(:);
@@ -38,14 +50,6 @@ function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subse
   start = [rect(edges(:,1),2) centers(edges(:,1),2)+(many > 1).*(.036-.072*(ports-1)./max (many-1, 1))];
   many = inputs(edges(:,3)); ports = edges(:,4);
   finish = [rect(edges(:,3),1) centers(edges(:,3),2)+(many > 1).*(.036-.072*(ports-1)./max (many-1, 1))];
-  % Keep endpoint geometry live during continuous motion. The editor runs
-  % the complete obstacle and lane search again on mouse release.
-  if (preview)
-    for k = subset(:)'
-      routes{k} = plain (start(k,:), finish(k,:), g);
-    endfor
-    return;
-  endif
   gap = finish(:,1) - start(:,1);
   [unused, order] = sort ((gap < 2*g.min_stub)*1e3 + abs (gap));
   wanted = false (count, 1); wanted(subset) = true;
