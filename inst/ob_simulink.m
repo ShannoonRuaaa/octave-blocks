@@ -116,12 +116,15 @@ function varargout = ob_simulink (command, varargin)
       index = require_entry (systems, varargin{1});
       % A model still being wired opens; sim reports what is missing.
       model = realize_model (systems(index).model, false);
+      [config, options] = run_settings (systems(index).params, model);
       try
         % Workspace data for From Workspace and ExternalInput, when defined.
-        [config, options] = run_settings (systems(index).params, model);
         model = external_inputs (model, systems(index).params, config, varargin{1});
       catch
+        % Allow editing a model before its workspace inputs are defined.
       end_try_catch
+      model.simulink_params = systems(index).params;
+      model.simulink_params.NativeSnapshot = struct ('config', config, 'options', options);
       varargout{1} = octave_blocks (model);
       if (nargout == 0), varargout = {}; endif
     case 'close_system'

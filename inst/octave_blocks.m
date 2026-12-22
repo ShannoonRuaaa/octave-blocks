@@ -106,6 +106,12 @@ function fig = octave_blocks (initial_model = ob_example ())
                   "dragging", false, "config", [0 10 0.1], "status", status);
   state.undo = {}; state.redo = {};
   state.options = ob_solver_options ();
+  if (isfield (initial_model, 'simulink_params') && isstruct (initial_model.simulink_params) ...
+      && isscalar (initial_model.simulink_params) && isfield (initial_model.simulink_params, 'NativeSnapshot'))
+    original = initial_model.simulink_params.NativeSnapshot;
+    state.config = ob_validate_config (original.config);
+    state.options = ob_solver_options (original.options);
+  endif
   state.path = [];
   state.saved = ob_snapshot (state);
   % guidata writes this property in Octave. Track writes outside the editor

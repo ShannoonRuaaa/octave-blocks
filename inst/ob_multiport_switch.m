@@ -105,11 +105,12 @@ function [model, keys] = ob_multiport_switch (n_data_ports = 3, data_port_order 
     [keys, ports] = port_indices (indices, n);
     base = 1;
   else
-    base = port_base (data_port_order);
     if (! isempty (indices))
       error ('ob_multiport_switch:InvalidIndices', ...
-             'ob_multiport_switch: indices apply only to data_port_order ''Specify indices''');
+             ['ob_multiport_switch: called with too many inputs. ' ...
+              'Nonempty indices apply only to data_port_order ''Specify indices''']);
     endif
+    base = port_base (data_port_order);
     if (nargout > 1), keys = base + (0:n-1); endif
   endif
   additional = default_mode (default_port);
