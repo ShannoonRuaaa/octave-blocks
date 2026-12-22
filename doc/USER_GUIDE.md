@@ -243,6 +243,59 @@ and shapes as an interpreted run. In the command API, `SimulationMode`
 diagnostics are described in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
 and below.
 
+A Function block that calls your own `.m` file is evaluated by Octave at
+every call, which dominates the run time of models such as Mackey-Glass.
+The opt-in option `translate_functions` compiles such a function to C when
+its file holds a single scalar assignment (`y = 0.2 * z ./ (1 + z.^10);`)
+using arithmetic, powers and the math builtins that Function blocks support;
+any other function keeps the Octave call. Results may differ from Octave in
+the last bits, as for builtin Functions:
+
+```octave
+[result, info] = ob_accelerate (model, t, struct ('translate_functions', true));
+info.translated_functions   % Functions compiled to C
+```
+
+The rules are in [CODEGEN.md](CODEGEN.md#accelerated-simulation) (translated
+user Functions).
+
+From 1.2.0, `accelerate = 'engine'` (opt-in) runs the model on one
+precompiled engine instead of compiling it: the engine is built once per
+Octave version and compiler, the first time it is needed, and every later
+model and session reuses it, so a new model pays no compile. Its results are
+bit-identical to `accelerate = true` on the same toolchain. It covers flat
+rk4 and ode45 models of Constant, Time, Step, Gain, Sum, Product,
+Saturation, Dead Zone, Switch, builtin Functions, user Functions (your own
+`.m` functions, which Octave evaluates during the run exactly as for
+`accelerate = true`, or, with `translate_functions = true`, computed from
+the same translated C expression as the per-model build), Integrator,
+Limited Integrator, Unit Delay, Discrete Integrator, Rate Transition,
+Transport Delay, Scope, Inport and Outport blocks (virtual subsystems,
+sample times and root input tables included). Any other model is refused
+with `octave_blocks:accelerate_unsupported`, before anything is built (one
+rare case, a constant power that this C library computes differently from
+the compiler, is found when the engine starts); there
+is no automatic fallback, so catch it and run with `'auto'`:
+
+```octave
+try
+  result = ob_run (model, t, struct ('accelerate', 'engine'));
+catch err
+  if (! strcmp (err.identifier, 'octave_blocks:accelerate_unsupported'))
+    rethrow (err);
+  endif
+  result = ob_run (model, t, struct ('accelerate', 'auto'));
+end_try_catch
+```
+
+The subset, including the rule that refuses some C library functions of
+constant operands, of a state or of a root input alone (`sin (x)` of an
+Integrator output `x`; `sin (x + t)` is accepted) and the rule that
+refuses a translated Function raising to a power whose exponent may be
+-1, 0, 1 or 2 at compile time (a translated `u.^2` is refused; without
+`translate_functions` the same Function runs in Octave and is accepted), is in [CODEGEN.md](CODEGEN.md#accelerated-simulation)
+(precompiled engine).
+
 ## Upgrade and uninstall
 
 **Upgrade.** Install the new release over the old one; `pkg install`
@@ -291,8 +344,12 @@ Octave (GUI) Start menu entry), not `octave-cli`, and check that
 command API work without it.
 
 **C export compiles, but the accelerator says no compiler.** The
-accelerator calls `mkoctfile --mex`. On Windows it uses Octave's bundled
-`gcc`; on Linux install `mkoctfile` (`liboctave-dev`) and `gcc`. With
+accelerator calls `mkoctfile --mex` (after the first build in a cache it
+runs the compiler commands mkoctfile used directly, and falls back to
+mkoctfile when they fail; `OB_ACCELERATOR_DIRECT=0` always uses
+mkoctfile, see [CODEGEN.md](CODEGEN.md#accelerated-simulation)). On
+Windows it uses Octave's bundled `gcc`; on Linux install `mkoctfile`
+(`liboctave-dev`) and `gcc`. With
 `accelerate` `'auto'` the run falls back to the interpreter; `sim` in an
 accelerator mode explains the fallback in
 `SimulationMetadata.ExecutionInfo`.
@@ -391,8 +448,8 @@ export rejects algebraic loops. See [ALGEBRAIC.md](ALGEBRAIC.md) and try
 ### Solvers
 
 Supported solver options are `solver` (`rk4` by default), `reltol` (1e-6),
-`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false) and `accelerate`
-(false). Tolerances must be positive finite scalars; `maxstep` may also be
+`abstol` (1e-9), `maxstep` (Inf), `zero_crossings` (false), `accelerate`
+(false) and `translate_functions` (false; see [the accelerator](#the-accelerator)). Tolerances must be positive finite scalars; `maxstep` may also be
 Inf. Tolerances apply to adaptive solvers. Maximum step also bounds
 zero-crossing search segments, including event-enabled RK4. RK4 subdivides
 output intervals at scheduled discrete hits and known source transitions.

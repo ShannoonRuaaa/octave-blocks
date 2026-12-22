@@ -28,7 +28,7 @@ function test_ob_simulink_benchmarks (directory = '', time_octave = true, accele
   folder = fullfile (here, 'benchmarks');
   added = isempty (strfind (path (), folder));
   if (added), addpath (folder); endif
-  cache = tempname ();
+  [cache, cache_cleanup] = ob_test_cache ();
   previous = getenv ('OB_ACCELERATOR_CACHE');
   setenv ('OB_ACCELERATOR_CACHE', cache);
   unwind_protect
@@ -111,6 +111,15 @@ function [table, failures] = run_cases (ref, time_octave, accelerated)
     else
       status = 'FAILS';
       failures{end+1} = sprintf ('%s: max error %.3g (tolerance %.3g)', b.name, value, tolerance.(b.name));
+    endif
+    if (isempty (entry))
+      ob_test_accuracy ('test_ob_simulink_benchmarks', b.name, 'match', value, tolerance.(b.name));
+    elseif (strcmp (pending(entry).category, 'documented-difference'))
+      ob_test_accuracy ('test_ob_simulink_benchmarks', b.name, 'documented', value, tolerance.(b.name), ...
+                        pending(entry).diagnosis);
+    else
+      ob_test_accuracy ('test_ob_simulink_benchmarks', b.name, 'pending', value, tolerance.(b.name), ...
+                        [pending(entry).category ': ' pending(entry).diagnosis]);
     endif
     if (! time_octave), seconds = NaN; endif
     [compiled, compiled_status, failures] = accelerated_case (b, result, sl, scopes, status, ...

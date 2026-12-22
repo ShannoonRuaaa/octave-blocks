@@ -1,4 +1,4 @@
-function [dx, y, y_parts] = ob_linearize_eval (ctx, x, u)
+function [dx, y, y_parts, current] = ob_linearize_eval (ctx, x, u)
   % State derivatives DX and root outputs Y of a compiled ob_linearize_context
   % at state vector X and input vector U, at the context's time.  One
   % algebraic evaluation of the compiled graph (the pass the solvers make at
@@ -20,7 +20,12 @@ function [dx, y, y_parts] = ob_linearize_eval (ctx, x, u)
                               'shape', ctx.input_shapes{p}, 'method', 'zoh');
     offset += c;
   endfor
-  current = ob_runtime_eval (model, rt.edges, rt.order, ctx.t0, states);
+  if (isfield (ctx, 'linear_saturation'))
+    flow.linear_saturation = ctx.linear_saturation;
+    current = ob_runtime_eval (model, rt.edges, rt.order, ctx.t0, states, false, [], [], struct (), flow);
+  else
+    current = ob_runtime_eval (model, rt.edges, rt.order, ctx.t0, states);
+  endif
   dx_parts = cell (numel (ctx.state_ids), 1);
   for k = 1:numel (ctx.state_ids)
     id = ctx.state_ids(k);

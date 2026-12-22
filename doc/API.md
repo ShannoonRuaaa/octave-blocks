@@ -2,9 +2,11 @@
 
 The inventory below covers every installed function. **Stable** functions
 are the 1.x public API. **Experimental** functions and example topologies
-may change in any release. The 1.0 release gate is recorded in
-`tests/validation/v1.0.0/` of the tagged commit; earlier dated evidence is
-in [VALIDATION.md](VALIDATION.md).
+may change in any release. **Candidate** functions are proposed additions under evaluation and carry the same compatibility policy as experimental functions. Each release gate is recorded in
+`tests/validation/v<version>/` of its tagged commit: the 1.0.0 gate in
+`tests/validation/v1.0.0/` of `v1.0.0`, and the 1.1.0 gate in
+`tests/validation/v1.1.0/` in the 1.1.0 release preparation. Earlier dated evidence is in
+[VALIDATION.md](VALIDATION.md).
 
 Within 1.x, stable functions keep their documented signatures, options and
 result fields, and their default numerical results change only for
@@ -36,6 +38,10 @@ A model may also carry `port_shapes`, an optional cell vector indexed by
 Inport number. A nonempty `[rows cols]` entry declares the shape that port
 accepts; a root dataset or an incoming signal of another shape raises
 `octave_blocks:PortShape` ([details](ADVANCED_EXTENSIONS.md)).
+Since 1.1.0 the child model that `ob_rate_transition` returns for an
+unprotected transfer (continuous input, integrity off) carries
+`unprotected_transfer = true`; models built by 1.0.0 lack it and keep the
+output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 
 ### `ob_run` result
 
@@ -46,7 +52,7 @@ accepts; a root dataset or an incoming signal of another shape raises
 | `flat_values` | cell array of every compiled (flattened) block's first output, one row per time |
 | `order` | execution order of the compiled blocks |
 | `solver` | name of the solver used |
-| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate`) |
+| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, or from 1.2.0 `'octave'` or `'engine'`); from 1.2.0 also `translate_functions`, only when it is true) |
 | `integration_steps` | integration intervals, summed across solver restarts |
 | `signal_map` | struct array mapping hierarchy paths to `flat_values` columns |
 | `block_paths` | hierarchy path of each compiled block |
@@ -56,13 +62,42 @@ accepts; a root dataset or an incoming signal of another shape raises
 | `sample_times` | `[period offset]` of each compiled block |
 | `events` | located zero-crossing events (empty unless `zero_crossings`) |
 | `accelerated` | true when compiled C produced the result |
-| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model |
+| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.2.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
+
+From 1.2.0, `[result, info] = ob_run (...)` also returns how the run was
+made: `mode` (`'interpreted'`, `'c'`, `'octave'` or `'engine'`), `function` (the
+generated function, MEX or engine name), `reused` (session cache hit), `defined`
+(the generated Octave function was defined by this call), `generate_time`,
+`run_time` (seconds), `reason` (why the run was not accelerated, or
+`''`), and `inlined_functions` and `inlined_delays` (indices into
+`result.compiled_model.blocks` of the Function blocks and Transport Delays a
+generated Octave run evaluated inline; empty otherwise).
+`accelerate = 'octave'` is described in
+[RUNTIME.md](RUNTIME.md#generated-octave-runs); its results are
+bit-identical to interpreted runs. `accelerate = 'engine'` (precompiled engine, opt-in) is
+described in [CODEGEN.md](CODEGEN.md#accelerated-simulation); its results are
+bit-identical to `accelerate = true` on the same toolchain, and a model outside
+its subset raises `octave_blocks:accelerate_unsupported` (no fallback).
+
+For selective logging during simulation, use
+[`ob_run_logged (model, t, ids, engine, stride, options)`](RUNTIME.md#selective-logging-and-native-execution).
+It returns a compact numeric log with fields `t`, `ids` and `values`.
+The following accessors expect the full result from `ob_run`.
 
 `ob_scope_data (result, path, port)` returns a numeric matrix with one row
 per output time; a matrix signal's elements become columns in Octave column
 order. `path` is a root block index or a hierarchy path such as `[1 2]`
 (block 2 inside root subsystem 1); `port` defaults to 1.
 `ob_signal_values` returns the same samples as a cell column.
+
+Use `n = ob_scope_csv (result, path, 'trace.csv', 10, port)` to export
+the first sample and every tenth one after it. The optional stride and
+port both default to 1. The file has no header. Each row contains the
+original time followed by the signal elements in the same column order
+as `ob_scope_data`. The return value is the row count. The last sample
+is included only if it falls on the stride. This reduces export size
+without changing the simulation or its in-memory log. Use a new file on
+a filesystem supporting hard links so an existing file cannot be replaced.
 
 ### `sim` output
 
@@ -140,13 +175,26 @@ release.
 | `ob_runtime_step` | stable | `inst/` |
 | `ob_saturation_dynamic` | stable | `inst/` |
 | `ob_save_model` | stable | `inst/` |
+| `ob_run_logged` | candidate | `inst/` |
 | `ob_scope_data` | stable | `inst/` |
+| `ob_scope_csv` | candidate | `inst/` |
 | `ob_scope_paths` | stable | `inst/` |
 | `ob_second_order_integrator` | stable | `inst/` |
 | `ob_set_model_at` | stable | `inst/` |
 | `ob_sign` | stable | `inst/` |
 | `ob_signal_values` | stable | `inst/` |
 | `ob_simulink_setup` | stable | `inst/` |
+| `ob_simulink_atan2` | experimental | `inst/` |
+| `ob_simulink_fcn_builtin` | experimental | `inst/` |
+| `ob_simulink_fcn_default` | experimental | `inst/` |
+| `ob_simulink_log` | experimental | `inst/` |
+| `ob_simulink_log10` | experimental | `inst/` |
+| `ob_simulink_asin` | experimental | `inst/` |
+| `ob_simulink_acos` | experimental | `inst/` |
+| `ob_simulink_reciprocal` | experimental | `inst/` |
+| `ob_simulink_lower` | experimental | `inst/` |
+| `ob_simulink_upper` | experimental | `inst/` |
+| `ob_simulink_sqrt` | experimental | `inst/` |
 | `ob_simulink` | stable | `inst/` |
 | `ob_state_space` | stable | `inst/` |
 | `ob_stepinfo` | stable | `inst/` |
@@ -195,6 +243,29 @@ release.
 | `set_param` | stable | `inst/simulink/` |
 | `sim` | stable | `inst/simulink/` |
 
+## Additions in 1.1.0
+
+Stable functions gained optional arguments, outputs and parameters only,
+so 1.0 calls keep working ([NEWS](../NEWS) lists every change):
+
+- `[model, keys] = ob_multiport_switch (n, order, default, indices)`:
+  `indices` (default `{}`) gives one integer group per data port with
+  `order` `'Specify indices'`; `keys` lists the control values that select
+  a data port.
+- The command API's Multiport Switch has the dialog parameter
+  `DataPortIndices` (default `{1,2,3}`) and accepts `DataPortOrder`
+  `Specify indices`; its Rate Transition accepts `OctaveInputSampleTime`
+  `auto`; the new model parameter `OctaveMultiportDiagnostics` (default
+  `off`) opts in to Multiport Switch `DiagnosticForDefault` checks by `sim`
+  ([SIMULINK_API.md](SIMULINK_API.md#model-configuration)).
+- The `compiled_model` of an `ob_run` result gains `major_holds`, the
+  private hold blocks of unprotected Rate Transitions
+  ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
+- New identifiers: `ob_simulink:MultiportDefault`, the
+  `ob_multiport_switch:` and `ob_rate_transition:` identifiers and
+  `octave_blocks:UnprotectedTransfer` (tables below and in
+  [SIMULINK_API.md](SIMULINK_API.md#error-identifiers)).
+
 ## Saved models
 
 [MODEL_FORMAT.md](MODEL_FORMAT.md) defines the version marker and legacy
@@ -224,9 +295,24 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_unavailable` | Compiler, build, cache or MEX loading is unavailable. |
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
+| `octave_blocks:accelerate_engine_program` | The precompiled engine (`accelerate = 'engine'`) was given a program that fails its validation (internal error; 1.2.0). |
+| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (1.2.0; raised by every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor). |
 | `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
+| `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen` or `ob_accelerate` compiles an unprotected Rate Transition subsystem that feeds an Integrator or continuous arithmetic but whose block list or wiring differs from what `ob_rate_transition` built, or whose internal hold has no positive output clock (1.1.0). |
+| `ob_multiport_switch:InvalidIndices` | `ob_multiport_switch` `indices` are invalid for `'Specify indices'`, or given with a contiguous order (1.1.0). |
+| `ob_multiport_switch:InvalidOrder` | `ob_multiport_switch` `data_port_order` is not an accepted value (1.1.0). |
+| `ob_multiport_switch:InvalidDefault` | `ob_multiport_switch` `default_port` is not an accepted value (1.1.0). |
+| `ob_rate_transition:Usage` | `ob_rate_transition` is called without both rates (1.1.0). |
+| `ob_rate_transition:InvalidRate` | An `ob_rate_transition` rate is malformed, inherited or a continuous output rate, or the rates have no common base period (1.1.0). |
+| `ob_rate_transition:Deterministic` | A deterministic `ob_rate_transition` has offsets or periods that are not integer multiples (1.1.0). |
+| `ob_rate_transition:InvalidSize` | `ob_rate_transition` `signal_size` is invalid or disagrees with `initial_condition` (1.1.0). |
+| `ob_rate_transition:InvalidFlag` | `ob_rate_transition` `deterministic` or `integrity` is not a logical scalar (1.1.0). |
 
 This list is not an exhaustive error contract. Some operations still raise
-unidentified errors. `sim` warns with `ob_simulink:SolverSubstituted` when
-it runs a model with continuous states on a substitute solver
-([limitations](LIMITATIONS.md)).
+unidentified errors, and `validateattributes` checks in the builders keep
+Octave's own identifiers. `sim` warns with `ob_simulink:SolverSubstituted`
+when it runs a model with continuous states on a substitute solver
+([limitations](LIMITATIONS.md)), and, with the model parameter
+`OctaveMultiportDiagnostics` `on`, with `ob_simulink:MultiportDefault` when
+a Multiport Switch whose `DiagnosticForDefault` is `Warning` selects its
+default port.

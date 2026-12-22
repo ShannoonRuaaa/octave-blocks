@@ -4,16 +4,29 @@
 ##   octave_blocks               - Open the visual block diagram editor
 ## Simulation
 ##   ob_run                      - Simulate a model at requested output times
+##   ob_run_logged               - Log selected outputs with interpreted or native solvers
 ##   ob_runtime_init             - Initialize a resumable simulation context
 ##   ob_runtime_step             - Advance a simulation context
 ##   ob_runtime_outputs          - Read a context's current signal values
 ##   ob_scope_data               - Flatten logged signals into numeric traces
+##   ob_scope_csv                - Export a logged signal with optional sample stride
 ##   ob_scope_paths              - Find Scopes in a model hierarchy
 ##   ob_signal_values            - Read logged samples with their original shapes
 ##   ob_accelerate               - Run supported models with cached compiled C
 ## Programmatic modeling
 ##   ob_simulink                 - Dispatch Simulink-style modeling commands
 ##   ob_simulink_setup           - Opt in to Simulink-named command wrappers
+##   ob_simulink_atan2           - Simulink angle at the signed-zero origin
+##   ob_simulink_fcn_builtin     - Default built-in/Fcn expression
+##   ob_simulink_fcn_default     - Default Simulink Fcn expression
+##   ob_simulink_log             - Simulink natural logarithm
+##   ob_simulink_log10           - Simulink base-10 logarithm
+##   ob_simulink_asin            - Simulink inverse sine
+##   ob_simulink_acos            - Simulink inverse cosine
+##   ob_simulink_reciprocal      - Simulink reciprocal
+##   ob_simulink_lower           - Lower Saturation limit with scalar expansion
+##   ob_simulink_upper           - Upper Saturation limit with scalar expansion
+##   ob_simulink_sqrt            - Simulink square root with positive zero
 ## Simulink-style commands (opt in with ob_simulink_setup)
 ##   new_system                  - Create a model
 ##   load_system                 - Load a saved model

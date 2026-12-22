@@ -22,7 +22,10 @@ R+1, adds only the gate evidence and carries the tag.
    `OB_REQUIRE_IDA=1`, so the `ode15s` checks fail instead of skipping where
    SUNDIALS IDA is missing; set `OB_REQUIRE_IDA=1` for the Linux gate too
    (a Linux Octave without IDA fails the stages with `ode15s` cases
-   anyway, seven of them in the last such run). No stage log may report a
+   anyway, seven of them in the last such run). Run both gates with
+   `OB_REFERENCE_DIR` unset, so the suites read the recorded
+   `tests/reference` files; the manifest (`ReferenceDirectory`) and
+   `environment.txt` record it. No stage log may report a
    skipped check (`SKIPPED`, `gcc not found` or `accelerator skipped`).
    After any fix, commit it, save the fixture set again from that commit
    (when the release saves one) and commit it as the new R; then rerun
@@ -56,25 +59,31 @@ generated source archives alongside the uploaded ZIP.
 ## Testing on another machine before pushing
 
 The fixtures, gates and smoke tests can run on another machine before
-anything is pushed. Carry the branch there as a Git bundle and clone it
-fresh:
+anything is pushed. Carry the branch that holds the commit to test there
+as a Git bundle and clone it fresh. In the commands, `<branch>` is that
+branch (the release line, whatever its name, for example `release/1.0.0`
+for 1.0.0 or `development/1.1.0` for 1.1.0) and `<commit>` is the commit
+to test:
 
 ```sh
-git bundle create ob-<version>.bundle release/<version>
+git bundle create ob-<version>.bundle <branch>
 git bundle verify ob-<version>.bundle
 # Copy the bundle to the test machine, then run there:
-git clone --branch release/<version> ob-<version>.bundle ob-<version>-gate
+git clone --branch <branch> ob-<version>.bundle ob-<version>-gate
+git -C ob-<version>-gate checkout --detach <commit>
 git -C ob-<version>-gate rev-parse HEAD
 ```
 
-The printed revision must be the commit to test. To save fixtures, clone
-the commit before R this way, run `make_fixtures` there and copy the new
-folder back. For the gates and the archives, clone R, then copy the
+The printed revision must be the commit to test; if the branch tip is that
+commit, the checkout changes nothing. To save fixtures, clone the commit
+before R this way, run `make_fixtures` there and copy the new folder
+back. For the gates and the archives, clone R, then copy the
 manifests, smoke reports and archives back and commit R+1 on the original
 machine. A new bundle replaces the old one after every new commit. Keep the
 tag local until pushing is allowed; then push the branch and the tag,
 upload the archives built from R unchanged and merge into `main` without
-squashing or rebasing.
+squashing or rebasing. CI runs on pushes to every branch and on pull requests into `main`, and
+`main` requires its `linux-smoke` and `windows-launcher` checks.
 
 ## Version numbers
 

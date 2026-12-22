@@ -19,6 +19,17 @@ control signal. It must be a finite real scalar; logical controls are also
 accepted. On trigger modes, consecutive rises or falls through a zero sample
 are suppressed; a plateau can rearm that direction.
 
+Differences from Simulink R2026b, recorded by the edge-case producer
+([REFERENCE_EVIDENCE.md](REFERENCE_EVIDENCE.md#edge-case-producer)): a vector
+control is refused, while Simulink executes an Enabled Subsystem when
+any element of a vector enable is positive (`venable_vector`). `sim` runs
+conditional subsystems with sampled controls and suppresses a rise that
+leaves a zero reached from below under every solver. Simulink does the same
+with fixed-step solvers, but under `ode45` with zero-crossing detection a
+rising Triggered Subsystem executes again when the control leaves the plateau
+(a 1e-9 plateau at t = 0.5, `plateau_trigger_ode45`). An enable of 0 on a
+plateau does not execute in either product.
+
 ### Initial trigger control
 
 `initial_control` sets the previous control value at initialization. It is

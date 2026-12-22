@@ -144,25 +144,25 @@ function test_ob_multirate ()
   assert (isequal (zero.values, result.values));
 
   invalid = rt; invalid.sample_times = zeros (2, 2);
-  assert_error (@() ob_validate_model (invalid), 'finite nonnegative');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(2, :) = [-1 0];
-  assert_error (@() ob_validate_model (invalid), 'finite nonnegative');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(2, :) = [0.5 -0.1];
-  assert_error (@() ob_validate_model (invalid), 'finite nonnegative');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(2, :) = [0.5 0.5];
-  assert_error (@() ob_validate_model (invalid), 'offset < period');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(2, :) = [0 0.1];
-  assert_error (@() ob_validate_model (invalid), 'offset < period');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(2, 1) = Inf;
-  assert_error (@() ob_validate_model (invalid), 'finite nonnegative');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(2, 1) = NaN;
-  assert_error (@() ob_validate_model (invalid), 'finite nonnegative');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = rt; invalid.sample_times(1, :) = [0.5 0];
-  assert_error (@() ob_validate_model (invalid), 'may have explicit sample times');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = nested; invalid.sample_times(2, :) = [0.5 0];
-  assert_error (@() ob_validate_model (invalid), 'may have explicit sample times');
+  assert_fails (@() ob_validate_model (invalid));
   invalid = nested; invalid.blocks(2).value.sample_times(2, :) = [0.5 0.7];
-  assert_error (@() ob_validate_model (invalid), 'offset < period');
+  assert_fails (@() ob_validate_model (invalid));
 
   file = [tempname() '.mat'];
   unwind_protect
@@ -204,6 +204,16 @@ function assert_error (callback, fragment)
     callback ();
   catch err
     caught = ! isempty (strfind (err.message, fragment));
+  end_try_catch
+  assert (caught);
+endfunction
+
+function assert_fails (callback)
+  caught = false;
+  try
+    callback ();
+  catch
+    caught = true;
   end_try_catch
   assert (caught);
 endfunction

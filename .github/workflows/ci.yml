@@ -2,7 +2,9 @@ name: Release preparation checks
 
 on:
   push:
-    branches: [main, 'codex/**', 'release/**']
+    # Every branch push runs, so work in progress gets checks before its pull
+    # request. A branch with an open pull request also gets the pull_request run.
+    branches: ['**']
     # Release tags get a recorded run on the exact tagged commit (ROADMAP.md).
     tags: ['v*']
   pull_request:
@@ -19,6 +21,47 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  maintenance-regressions:
+    # Run the original 1.0.1 behavioral suites against the current sources.
+    # Keep the old fixtures and assertions together, including suites that
+    # now share a filename with their 1.2 counterparts.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
+    defaults:
+      run:
+        shell: bash
+    env:
+      OB_SOLVER_COMPATIBILITY: '1.0.1'
+      OB_REQUIRE_IDA: '1'
+      BASELINE: 6a000bbd2adaddd2b1aa2874f7f8e36d8cf66b65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run maintenance suites with the original fixtures
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          src=$(mktemp -d /tmp/ob-maintenance.XXXXXXXX)
+          export OB_ACCELERATOR_CACHE=$(mktemp -d /tmp/ob-cache.XXXXXXXX)
+          git archive HEAD -- . ':(exclude)tests' | tar -x -C "$src"
+          git archive "$BASELINE" tests | tar -x -C "$src"
+          cd "$src"
+          # The old runner records the revision via git and uses its own
+          # stage list. Keep the working tree private to the runner UID.
+          export GIT_DIR="$GITHUB_WORKSPACE/.git" GIT_WORK_TREE="$src"
+          bash tests/run-tests-linux.sh "$src" /tmp/ob-maintenance-results "$(nproc)" \
+            engine conditional events systems performance embedded api builders \
+            reference-conditional reference-extended reference-benchmarks accelerator \
+            c-codegen c-combined c-input c-event c-edges c-hierarchy
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maintenance-regressions
+          path: /tmp/ob-maintenance-results/*.log
+
   pull-request-notes:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -61,7 +104,8 @@ jobs:
 
   linux-smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # The full engine corpus also compiles the corresponding C models.
+    timeout-minutes: 75
     container:
       # Official Octave image, pinned to the declared dependency and image digest.
       image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
@@ -73,11 +117,10 @@ jobs:
       - name: Record toolchain and archive the checked-out revision
         run: |
           set -euo pipefail
-          # The runner-mounted HOME may be owned by a different UID.
-          # Give compiled modules a private cache inside this job container.
-          cache=$(mktemp -d /tmp/ob-accelerator.XXXXXXXX)
-          echo "OB_ACCELERATOR_CACHE=$cache" >> "$GITHUB_ENV"
           mkdir -p /tmp/ob-ci
+          # The container's mounted HOME can belong to the host runner.
+          cache=$(mktemp -d /tmp/ob-ci-cache-XXXXXXXXXX)
+          echo "OB_ACCELERATOR_CACHE=$cache" >> "$GITHUB_ENV"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           { git rev-parse HEAD; octave-cli --version; gcc --version; mkoctfile --version; } > /tmp/ob-ci/environment.txt
           git archive --format=tar.gz --prefix=octave-blocks/ -o /tmp/ob-ci/octave-blocks.tar.gz HEAD
@@ -89,18 +132,27 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_model_format(); test_ob_api_contract(); test_ob_package_layout(); test_ob_docs();" 2>&1 | tee /tmp/ob-ci/contracts.log
+      - name: Check model editing, solver boundaries and compiled callback regressions
+        run: |
+          set -euo pipefail
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_audit_models(); test_ob_audit_regressions();" 2>&1 | tee /tmp/ob-ci/regressions.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail
           # The same command CONTRIBUTING.md gives contributors: headless suites
           # that need no compiler, SUNDIALS IDA or Qt window.
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); ob_quick_check();" 2>&1 | tee /tmp/ob-ci/quick-check.log
+      - name: Check selective logging, native compilation and CSV export
+        run: |
+          set -euo pipefail
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_run_logged(); test_ob_scope_csv(); test_ob_csv_runner();" 2>&1 | tee /tmp/ob-ci/logging.log
       - name: Run the headless command API and builder suites
         run: |
           set -euo pipefail
           # The Linux accelerator passes the smoke test, so the accelerated cases
-          # run too (OB_SKIP_ACCELERATOR is not set).
-          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders();" 2>&1 | tee /tmp/ob-ci/suites.log
+          # run too (OB_SKIP_ACCELERATOR is not set), and test_ob_engine exercises
+          # the engine's POSIX paths (worker thread, -pthread, private cache).
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:

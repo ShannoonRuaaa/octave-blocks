@@ -7,7 +7,7 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   transfers a signal produced at IN_RATE to OUT_RATE with Simulink's
 %   single-tasking Rate Transition semantics.  IN_RATE is the sample time
 %   of the block that drives the input: 0 for a continuous signal, Ts or
-%   [Ts offset] for a discrete one.  OUT_RATE is Ts or [Ts offset] with
+%   [Ts offset] for a discrete one.  OUT_RATE is 0, Ts or [Ts offset] with
 %   Ts > 0 (Simulink's OutPortSampleTime).  IC is InitialCondition
 %   (default 0).  DET ('Ensure deterministic data transfer') and INTEGRITY
 %   ('Ensure data integrity during data transfer') are logical scalars,
@@ -31,11 +31,35 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   first sample (an IN_RATE offset larger than the OUT_RATE offset) and
 %   the start value of the two delaying slow-to-fast modes; without
 %   INTEGRITY such hits output 0.  Before the first OUT_RATE hit (OUT_RATE
-%   offset > 0) the output is 0, as Simulink logs it.  OUT_RATE = 0
-%   (discrete to continuous) and -1 (inherited) are rejected because Octave
-%   Blocks does not propagate sample times: state both rates explicitly.  A
-%   continuous integrator downstream of the output sees the held value
-%   between hits (doc/MULTIRATE.md).  The integrity-only slow-to-fast mode
+%   offset > 0) the output is 0, as Simulink logs it. OUT_RATE = 0
+%   in R2026b mode supports deterministic discrete-to-continuous transfer with a one-hit
+%   delay. Inherited rates (-1) are rejected. Supply both
+%   rates to this builder. The command API can infer the input rate.
+%
+%   Continuous input with INTEGRITY off (an unprotected transfer) also sets
+%   the field unprotected_transfer = true on the returned model.  In the
+%   diagram that contains the Subsystem block, the following consumers then
+%   read the input refreshed at every major-step boundary: the data input
+%   of a direct Integrator or Limited Integrator, and Gain, Sum or Product
+%   blocks whose input clock resolves to continuous (another input traced
+%   to a Clock, Integrator or Limited Integrator).  Major-step boundaries
+%   are the output times and the sample hits of the model and, for ode45
+%   and ode15s with a finite maxstep, steps of at most maxstep (rk4
+%   refreshes at output times and sample hits only).  maxstep boundaries
+%   come from transfers in the root diagram and its virtual subsystems; a
+%   transfer inside a conditional subsystem body refreshes when the body
+%   executes.  ob_run, ob_codegen and ob_accelerate use the same
+%   boundaries; ob_codegen refuses such a hold in a zero-crossing model
+%   with continuous subsystem controls (ob_codegen:Unsupported), where
+%   ob_run also refreshes it at every solver stop.  All other consumers
+%   (Scopes, discrete blocks, Limited Integrator reset ports, arithmetic
+%   with a Step, Sine Wave or Function input) see the output-rate hold,
+%   as in 1.0
+%   (doc/MULTIRATE.md).  A model saved before 1.1.0 has no
+%   unprotected_transfer field and keeps the output-rate hold until it is
+%   rebuilt with this function.
+%
+%   The integrity-only slow-to-fast mode
 %   samples at the common base period of both rates, which must exist.
 %
 %   IC sets the signal shape (also for ob_codegen).  For a vector or matrix
@@ -52,7 +76,7 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %
 %   Inputs (input_rate and output_rate are required):
 %     input_rate         IN_RATE: 0 (continuous), Ts or [Ts offset]
-%     output_rate        OUT_RATE: Ts or [Ts offset] with Ts > 0
+%     output_rate        OUT_RATE: 0, Ts or [Ts offset] with Ts > 0
 %     initial_condition  IC, a finite real array (default 0)
 %     deterministic      DET, a logical scalar (default true)
 %     integrity          INTEGRITY, a logical scalar (default true)
@@ -62,7 +86,16 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %   Outputs:
 %     model  virtual subsystem model (fields blocks, edges, execution and
 %            sample_times) for the value of a Subsystem block: Inport 1 is
-%            the input u, Outport 1 the output y.
+%            the input u, Outport 1 the output y.  An unprotected transfer
+%            (IN_RATE 0, INTEGRITY false) also has unprotected_transfer =
+%            true.  The field is saved with the model.  If the blocks or
+%            wiring of such a subsystem are edited afterwards and it feeds
+%            one of the consumers above, ob_run, ob_codegen and
+%            ob_accelerate raise octave_blocks:UnprotectedTransfer.
+%
+%   Errors carry the identifiers ob_rate_transition:Usage, :InvalidRate,
+%   :InvalidSize, :InvalidFlag and :Deterministic (validateattributes
+%   checks keep Octave's own identifiers).
 %
 %   Example:
 %     % Sample a continuous sine every 0.5 s and hold it
@@ -79,10 +112,11 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
 %     https://www.mathworks.com/help/simulink/slref/ratetransition.html
 
   if (nargin < 2)
-    error ('ob_rate_transition: supply input_rate, output_rate[, initial_condition, deterministic, integrity, signal_size]');
+    error ('ob_rate_transition:Usage', ...
+           'ob_rate_transition: supply input_rate, output_rate[, initial_condition, deterministic, integrity, signal_size]');
   endif
-  in_rate = sample_rate (input_rate, 'input_rate', true);
-  out_rate = sample_rate (output_rate, 'output_rate', false);
+  in_rate = sample_rate (input_rate, 'input_rate');
+  out_rate = sample_rate (output_rate, 'output_rate');
   validateattributes (initial_condition, {'numeric'}, {'nonempty', '2d', 'real', 'finite', 'nonsparse'}, ...
                       'ob_rate_transition', 'initial_condition');
   det = flag (deterministic, 'deterministic');
@@ -91,13 +125,22 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
   zero = zeros (size (ic));
 
   det = det && integrity;
+  if (out_rate(1) == 0 && ! ob_r2026b ())
+    error ('ob_rate_transition:InvalidRate', 'ob_rate_transition: discrete to continuous transfer is not supported in native mode');
+  endif
+  if (out_rate(1) == 0 && (! det || in_rate(1) == 0))
+    error ('ob_rate_transition:InvalidRate', ...
+           'ob_rate_transition: continuous output needs a discrete input and deterministic protected transfer');
+  endif
   if (det)
     if (any ([in_rate(2) out_rate(2)] != 0))
-      error (['ob_rate_transition: deterministic transfer needs zero sample-time offsets on both rates; ' ...
+      error ('ob_rate_transition:Deterministic', ...
+             ['ob_rate_transition: deterministic transfer needs zero sample-time offsets on both rates; ' ...
               'use deterministic = false']);
     endif
-    if (in_rate(1) > 0 && ! integer_multiple (in_rate(1), out_rate(1)))
-      error (['ob_rate_transition: deterministic transfer needs periods that are integer multiples ' ...
+    if (in_rate(1) > 0 && out_rate(1) > 0 && ! integer_multiple (in_rate(1), out_rate(1)))
+      error ('ob_rate_transition:Deterministic', ...
+             ['ob_rate_transition: deterministic transfer needs periods that are integer multiples ' ...
               '(%g and %g); use deterministic = false'], in_rate(1), out_rate(1));
     endif
   endif
@@ -136,22 +179,24 @@ function model = ob_rate_transition (input_rate, output_rate, initial_condition 
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.92, 0.50, y);
   rates(end+1:numel (model.blocks), :) = 0;
   model.sample_times = rates;
+  % A direct continuous derivative reads a separate major-step buffer.
+  % Keep the public output clock intact for logging and discrete consumers.
+  if (! integrity && in_rate(1) == 0), model.unprotected_transfer = true; endif
 endfunction
 
-function rate = sample_rate (value, name, allow_continuous)
+function rate = sample_rate (value, name)
   validateattributes (value, {'numeric'}, {'nonempty', 'vector', 'real', 'finite'}, 'ob_rate_transition', name);
   if (numel (value) > 2)
-    error ('ob_rate_transition: %s must be Ts or [Ts offset]', name);
+    error ('ob_rate_transition:InvalidRate', 'ob_rate_transition: %s must be Ts or [Ts offset]', name);
   endif
   rate = [double(value(:)') 0](1:2);
   if (rate(1) == -1)
-    error ('ob_rate_transition: inherited %s (-1) is not supported; give the sample time explicitly', name);
-  endif
-  if (rate(1) == 0 && ! allow_continuous)
-    error ('ob_rate_transition: %s must be positive (discrete to continuous transfer is not supported)', name);
+    error ('ob_rate_transition:InvalidRate', ...
+           'ob_rate_transition: inherited %s (-1) is not supported; give the sample time explicitly', name);
   endif
   if (rate(1) < 0 || (rate(1) == 0 && rate(2) != 0) || (rate(1) > 0 && (rate(2) < 0 || rate(2) >= rate(1))))
-    error ('ob_rate_transition: %s must be 0, Ts > 0 or [Ts offset] with 0 <= offset < Ts', name);
+    error ('ob_rate_transition:InvalidRate', ...
+           'ob_rate_transition: %s must be 0, Ts > 0 or [Ts offset] with 0 <= offset < Ts', name);
   endif
 endfunction
 
@@ -163,13 +208,15 @@ function ic = expand_ic (ic, signal_size)
   validateattributes (signal_size, {'numeric'}, {'vector', 'real', 'finite', 'integer', 'positive'}, ...
                       'ob_rate_transition', 'signal_size');
   if (numel (signal_size) > 2)
-    error ('ob_rate_transition: signal_size must be a width n or [rows cols]');
+    error ('ob_rate_transition:InvalidSize', ...
+           'ob_rate_transition: signal_size must be a width n or [rows cols]');
   endif
   shape = [double(signal_size(:)') 1](1:2);
   if (isscalar (ic))
     ic = repmat (ic, shape);
   elseif (! isequal (size (ic), shape))
-    error ('ob_rate_transition: initial_condition is %dx%d but signal_size is %dx%d', ...
+    error ('ob_rate_transition:InvalidSize', ...
+           'ob_rate_transition: initial_condition is %dx%d but signal_size is %dx%d', ...
            rows (ic), columns (ic), shape(1), shape(2));
   endif
 endfunction
@@ -177,7 +224,7 @@ endfunction
 function value = flag (value, name)
   if (! (islogical (value) || isnumeric (value)) || ! isscalar (value) || ! isreal (value) ...
       || ! any (double (value) == [0 1]))
-    error ('ob_rate_transition: %s must be a logical scalar', name);
+    error ('ob_rate_transition:InvalidFlag', 'ob_rate_transition: %s must be a logical scalar', name);
   endif
   value = logical (value);
 endfunction
@@ -199,5 +246,6 @@ function base = base_period (values)
       return;
     endif
   endfor
-  error ('ob_rate_transition: the sample times %s have no common base period', mat2str (values));
+  error ('ob_rate_transition:InvalidRate', ...
+         'ob_rate_transition: the sample times %s have no common base period', mat2str (values));
 endfunction

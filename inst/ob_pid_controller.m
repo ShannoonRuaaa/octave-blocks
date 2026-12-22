@@ -17,6 +17,7 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %     form      : 'parallel' (default) or 'ideal'
 %     domain    : 'continuous' (default) or 'discrete'
 %     Ts        : positive discrete sample period (default 0.1 when discrete)
+%                 or -1 to inherit the scheduler interval in R2026b mode
 %     offset    : nonnegative discrete sample offset (default 0)
 %     x0_i      : initial integrator state (default 0)
 %     x0_d      : initial derivative filter state (default 0)
@@ -60,11 +61,11 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %     result = ob_run (m, 0:0.1:10);
 %     y = ob_scope_data (result, 6);   % settles at 1
 %
+%     % Forward Euler gives the derivative filter pole 1-N*Ts.
+%     % For D != 0 use 0 < N*Ts < 2 (including inherited intervals).
 %     % discrete PID with output limits and anti-windup
 %     opts = struct ('domain', 'discrete', 'Ts', 0.05, ...
 %                    'limits', [-1 1], 'Kb', 1);
-%     % The forward Euler derivative pole is 1-N*Ts.
-%     % For nonzero D choose 0 < N*Ts < 2.
 %     pid = ob_pid_controller (2, 1, 0.1, 20, opts);
 %
 %   References:
@@ -247,7 +248,7 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
   wire (id_out_src, id_out, 1);
 
   model = struct ('blocks', blocks, 'edges', edges);
-  if (any (rates(:, 1) > 0))
+  if (is_disc)
     model.sample_times = rates;
   endif
   model.execution = struct ('mode', 'virtual');
@@ -283,7 +284,9 @@ function cfg = parse_pid_options (options)
   endif
   cfg.Ts = valid_scalar (cfg.Ts, 'Ts');
   cfg.offset = valid_scalar (cfg.offset, 'offset');
-  if (strcmp (cfg.domain, 'discrete') && (cfg.Ts <= 0 || cfg.offset < 0 || cfg.offset >= cfg.Ts))
+  if (strcmp (cfg.domain, 'discrete') && cfg.Ts == -1 && cfg.offset == 0 && ob_r2026b ())
+    cfg.Ts = 0;
+  elseif (strcmp (cfg.domain, 'discrete') && (cfg.Ts <= 0 || cfg.offset < 0 || cfg.offset >= cfg.Ts))
     error ('ob_pid_controller: discrete Ts must be positive and 0 <= offset < Ts');
   endif
   cfg.x0_i = valid_scalar (cfg.x0_i, 'x0_i');

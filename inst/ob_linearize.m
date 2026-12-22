@@ -12,6 +12,8 @@ function sys = ob_linearize (model, varargin)
 %     'Perturbation'  relative step DEL (default 1e-5, linmod's default)
 %     'Method'        'central' (default): state/input j is perturbed by
 %                     h = DEL*(1 + |x_j|) both ways, (f(+h) - f(-h))/(2h);
+%                     'linmod': central differences with unity incremental
+%                     gain through Saturation at the actual operating point.
 %                     'v5': linmod(...,'v5')'s rule, the forward difference
 %                     (f(+h) - f(0))/h with h = DEL*(1 + 1e-3*|x_j|)
 %   The result describes
@@ -33,7 +35,9 @@ function sys = ob_linearize (model, varargin)
 %   Limited Integrator states are linearized inside their limits; X0 must lie
 %   strictly between them and the block must not have a reset port.  Unit
 %   Delay, Discrete Integrator, Transport Delay, Rate Transition and
-%   conditional subsystem states raise ob_linearize:unsupported.
+%   conditional subsystem states raise ob_linearize:unsupported. For command
+%   models in R2026b mode, Transport Delay passes through and Unit Delay
+%   holds its initial output during continuous linearization.
 %
 %   The model is compiled once; each perturbation is one evaluation of the
 %   compiled graph at time t0.  Both methods perturb the whole model, like
@@ -55,7 +59,7 @@ function sys = ob_linearize (model, varargin)
 %     u0     input vector, or a cell {u1, u2, ...} with one value per root
 %            Inport (default []: zeros)
 %     name, value  'Time' (default 0), 'Perturbation' (default 1e-5) and
-%            'Method' ('central', default, or 'v5') as described above
+%            'Method' ('central', default, 'linmod' or 'v5') as described above
 %
 %   Outputs:
 %     sys  struct with the fields listed above: the matrices A, B, C, D,
@@ -81,6 +85,10 @@ function sys = ob_linearize (model, varargin)
     error ('ob_linearize: supply a model[, x0, u0, name, value...]');
   endif
   [x0, u0, opts] = parse_arguments (varargin);
+  if (ob_r2026b () && isscalar (model) && isfield (model, 'blocks') ...
+      && isfield (model.blocks, 'simulink') && isfield (model, 'edges'))
+    model = ob_linmod_model (model);
+  endif
   ctx = ob_linearize_context ('ob_linearize', model, x0, u0, opts.Time);
   ob_linearize_limits (ctx, ctx.x0, 'strict');
   sys = ob_linearize_jacobian (ctx, ctx.x0, ctx.u0, opts.Perturbation, opts.Method);
@@ -113,8 +121,8 @@ function [x0, u0, opts] = parse_arguments (args)
                             'ob_linearize', 'Perturbation');
         opts.Perturbation = double (value);
       case 'method'
-        if (! ischar (value) || ! any (strcmpi (value, {'central', 'v5'})))
-          error ('ob_linearize:arguments', 'ob_linearize: Method must be ''central'' or ''v5''');
+        if (! ischar (value) || ! any (strcmpi (value, {'central', 'v5', 'linmod'})))
+          error ('ob_linearize:arguments', 'ob_linearize: Method must be ''central'', ''v5'' or ''linmod''');
         endif
         opts.Method = lower (value);
       otherwise

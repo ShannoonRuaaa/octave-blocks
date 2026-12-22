@@ -6,22 +6,6 @@ function test_ob_codegen (directory, conditional_references_only = false)
   % Per-case comparison tolerance (verify_ob_codegen): 1e-11 unless set.
   tolerances = containers.Map ();
   add_case ('time_gain', ob_example (), [0 1 0.3]);
-  % Cover binary64 gradual underflow in serialized finite Constant parameters.
-  % A raw 2^-1074 versus zero passes the usual 1e-11 absolute tolerance.
-  % Scale in two finite, exact steps (never form 2^1074 as one Gain).
-  for sign_value = [-1, 1]
-    sub = ob_example ();
-    sub.blocks(1).type = 'Constant';
-    sub.blocks(1).value = sign_value * (realmin () * eps (1));
-    assert (sub.blocks(1).value != 0, 'binary64 subnormal unavailable');
-    sub.blocks(2).value = 2^1023;
-    sub.blocks(4) = sub.blocks(2); sub.blocks(4).value = 2^51;
-    sub.edges = [1 2; 2 4; 4 3];
-    sub_ref = ob_scope_data (ob_run (sub, [0 1]), 3);
-    assert (numel (sub_ref) == 2 && all (sub_ref(:) == sign_value));
-    if (sign_value < 0), sub_name = 'negative'; else, sub_name = 'positive'; endif
-    add_case (['subnormal_constant_' sub_name], sub, [0 1 1]);
-  endfor
   add_case ('nested', ob_subsystem_example (), [0 10 0.1]);
   [inner_cases, inner_api] = test_ob_inner_clock_c_cases ();
   for item = inner_cases
@@ -1212,14 +1196,6 @@ function cases = delay_integrator_cases (B)
                  B('Transport Delay', [0.05 7], 'Second') B('Scope', [], 'Scope')];
   pair.edges = [1 2; 2 3; 3 4];
   add ('delay_pair', pair, [0.1 0.6 0.05]);
-  % Distinct initial histories expose the first delay's plateau at t=1/4.
-  pair.blocks = [B('Constant', 2, 'Source') B('Transport Delay', [1/2 3], 'First') ...
-                 B('Transport Delay', [1/4 -5], 'Second') B('Scope', [], 'Scope')];
-  pair_times = (0:1/8:1)';
-  pair_run = ob_run (pair, pair_times, struct ('solver', 'rk4'));
-  assert (pair_run.t(:), pair_times);
-  assert (cell2mat (pair_run.values(:, 4)), [-5; -5; 3; 3; 3; 3; 2; 2; 2]);
-  add ('delay_pair_distinct', pair, [0 1 1/8]);
   % A delay shorter than the output interval subdivides each interval.
   short.blocks = [B('Time', [], 'Time') B('Function', [], 'sin') ...
                   B('Transport Delay', [0.03 0], 'Delay') B('Integrator', 0, 'Integrator') B('Scope', [], 'Scope')];

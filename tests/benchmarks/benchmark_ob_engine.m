@@ -120,7 +120,7 @@ function report = benchmark_ob_engine (sources, varargin)
       wall = toc (clock); cpu = cputime () - cpu;
       print = fingerprint (result, settings.ignore_fields);
       if (isempty (fingerprints{version})), fingerprints{version} = print; endif
-      if (! isequal (print.values, fingerprints{version}.values) ...
+      if (! isequaln (print.values, fingerprints{version}.values) ...
           || ! strcmp (print.signature, fingerprints{version}.signature))
         warning ('benchmark_ob_engine: %s changed between runs of version %d', name{1}, version);
       endif
@@ -279,7 +279,7 @@ function [values, signature, unhashed] = walk (value, ignore)
 endfunction
 
 function [same, gap] = compare_prints (a, b)
-  same = isequal (a.values, b.values) && strcmp (a.signature, b.signature) ...
+  same = isequaln (a.values, b.values) && strcmp (a.signature, b.signature) ...
          && a.unhashed == b.unhashed;
   gap = Inf;
   if (numel (a.values) == numel (b.values))

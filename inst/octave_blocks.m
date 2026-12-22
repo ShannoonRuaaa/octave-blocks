@@ -638,12 +638,18 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
   set (fig, "name", title_text);
+  % Rates belong to a single diagram. Reuse only on verified selections.
+  rates = [];
+  if (cached_selection && isfield (state.graphics, 'rates') && isequal (state.graphics.path, state.path))
+    rates = state.graphics.rates;
+  endif
   % Position is absent from the status text. Avoid revalidating the
   % diagram's sample times on every motion of a sampled block.
   if (! (geometry_only && trusted_state && ! isempty (motion) ...
          && isfield (state, 'graphics') && isfield (state.graphics, 'selected') ...
          && state.graphics.selected == state.selected))
-    set (state.status, "string", ob_status_text (state, diagram));
+    [status_text, rates] = ob_status_text (state, diagram, rates);
+    set (state.status, "string", status_text);
   endif
   if (isfield(state,'graphics'))
     cache = state.graphics;
@@ -712,6 +718,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
       endif
       cache.diagram = diagram; cache.selected = state.selected;
       cache.draw_key = key; cache.dirty = dirty;
+      cache.rates = rates;
       state.graphics = cache; ob_store_state(fig,state);
       ob_scene_verified(fig,revision);
       ob_flush_canvas (fig);
@@ -796,13 +803,14 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
     endfor
   endfor
   hold (ax, "off");
+  cache.rates = rates;
   cache.handles = [cache.wires(:)' cache.blocks{:}];
   state.graphics = cache; ob_store_state(fig,state);
   ob_scene_verified(fig,revision);
   ob_flush_canvas (fig);
 endfunction
 
-function status_text = ob_status_text (state, diagram)
+function [status_text, rates] = ob_status_text (state, diagram, rates)
   status_text = sprintf ("%d blocks / %d connections / %s / %s", ...
                          numel (diagram.blocks), rows (diagram.edges), ...
                          state.mode, state.options.solver);
@@ -829,7 +837,7 @@ function status_text = ob_status_text (state, diagram)
       endif
     endif
     if (ob_has_sample_time (block))
-      rates = ob_sample_times (diagram);
+      if (isempty (rates)), rates = ob_sample_times (diagram); endif
       status_text = [status_text sprintf(" / Ts=%.6g offset=%.6g", rates(state.selected, :))];
     endif
   endif

@@ -12,7 +12,9 @@ function runtime = ob_runtime_init (model, start_time = 0, options = struct ())
   % Inputs:
   %   model       Octave Blocks model struct.
   %   start_time  Initial time, a finite real scalar (default 0).
-  %   options     Optional solver settings struct, the same as ob_run's
+  %   options     Resumable contexts always run interpreted. Acceleration
+  %               applies only to whole runs through ob_run. Solver settings
+  %               use the same fields as ob_run's
   %               (solver, reltol, abstol, maxstep, zero_crossings).
   %
   % Outputs:

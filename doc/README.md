@@ -19,15 +19,25 @@
 - [Simulink cross-reference](SIMULINK_REFERENCE.md): Simulink concepts and
   their Octave Blocks status.
 
-## Planned features
+## Release plans
 
-The links below point to development versions. See [NEWS](../NEWS) for fixes shipped in 1.0.1.
+The [1.0.1 release notes](../NEWS) cover the maintenance line. This branch
+includes the 1.1.0 [command API](API.md) and 1.2.0 [selective logging](RUNTIME.md),
+CSV export and [compiled engine](CODEGEN.md). The 1.3.0 plan is TBD.
 
-| Version | Features and documentation |
-| --- | --- |
-| 1.1.0 | The [command API](https://github.com/ShannoonRuaaa/octave-blocks/blob/development/1.1.0/doc/API.md#additions-in-110) adds grouped Multiport Switch indices, optional diagnostics and automatic Rate Transition input rates. |
-| 1.2.0 | [Log selected signals](https://github.com/ShannoonRuaaa/octave-blocks/blob/1.2.0/doc/RUNTIME.md) with `ob_run_logged` and [export CSV](https://github.com/ShannoonRuaaa/octave-blocks/blob/1.2.0/doc/API.md) with `ob_scope_csv`. Run supported models with generated Octave code or a [reusable compiled engine](https://github.com/ShannoonRuaaa/octave-blocks/blob/1.2.0/doc/CODEGEN.md#accelerated-simulation). Simple Function blocks can optionally translate to C. |
-| 1.3.0 | TBD |
+### Reproducing 1.0.1 results
+
+Set `OB_SOLVER_COMPATIBILITY=1.0.1` before launching Octave and leave
+the command profile at `native`. This restores continuous-only step
+counts, the RK4 left limit at Step transitions, mixed-rate automatic
+fixed steps and the earlier built-in Zero Order Hold and From Workspace
+defaults. Leave the variable unset for ordinary 1.2.0 runs. Restart
+Octave when changing the setting so existing systems keep one convention.
+
+CI runs the maintenance regression suites from commit `6a000bb` against
+the current implementation in a separate folder. This keeps the original
+fixtures and assertions together even where both releases use the same
+test filename. The development suite runs independently with its defaults.
 
 ## Developing and reviewing
 
@@ -41,7 +51,7 @@ The links below point to development versions. See [NEWS](../NEWS) for fixes shi
   [release packaging](RELEASING.md).
 - [Maintaining](MAINTAINING.md): triage, labels, review order and merging
   for contributor pull requests.
-- [Road to 1.0](ROADMAP.md): release criteria, intermediate releases and scope.
+- [Roadmap](ROADMAP.md): release criteria, releases and scope.
 - [Compatibility gaps](COMPATIBILITY_GAPS.md) and [advanced plan][advanced-plan].
 - [C event runtime architecture](EVENT_CODEGEN_DEVELOPMENT.md): the typed
   event runtime behind `ob_codegen` and its regression guide.

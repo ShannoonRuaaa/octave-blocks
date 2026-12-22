@@ -13,7 +13,9 @@ function rates = ob_sample_times (model)
       || any (rates(:, 1) > 0 & rates(:, 2) >= rates(:, 1)))
     error ('ob_sample_times: use [0 0] to inherit, or period > 0 with 0 <= offset < period');
   endif
-  eligible = ismember ({model.blocks.type}, {'Unit Delay', 'Discrete Integrator', 'Rate Transition'});
+  types = {model.blocks.type};
+  eligible = strcmp (types, 'Unit Delay') | strcmp (types, 'Discrete Integrator') ...
+             | strcmp (types, 'Rate Transition');
   for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
     eligible(id) = ! strcmp (ob_execution_mode(model.blocks(id).value), 'virtual');
     options = ob_execution_options (model.blocks(id).value, false);

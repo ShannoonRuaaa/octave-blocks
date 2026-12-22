@@ -8,6 +8,10 @@ function ob_save_model (file, model, config, options = struct ())
   ## replacing it.  New files include @code{format_version = 1}.  This
   ## function has no return value.  Replacement uses @code{movefile}; this
   ## does not promise crash durability or atomicity on every filesystem.
+  ## The opt-in option @code{translate_functions} (1.2.0) is part of the
+  ## normalized options, and so written, only when it is true, so files
+  ## saved with the default settings hold the same six options as before
+  ## and still load in 1.0 and 1.1.
   ##
   ## Inputs:
   ##
@@ -49,6 +53,8 @@ function ob_save_model (file, model, config, options = struct ())
       && isscalar (model.simulink_params) && isfield (model.simulink_params, 'NativeSnapshot'))
     model.simulink_params = reconcile_params (model.simulink_params, config, options);
   endif
+  % Earlier 1.x releases reject unknown options when loading; the
+  % normalized options hold translate_functions only when it is true.
   format_version = 1;
   % Write beside the destination, then replace it only after a successful save.
   folder = fileparts (file);

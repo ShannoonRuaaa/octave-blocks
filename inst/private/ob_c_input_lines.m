@@ -1,4 +1,4 @@
-function lines = ob_c_input_lines (inputs, continuous)
+function lines = ob_c_input_lines (inputs, continuous, ode4 = false)
   % C support code for normalized sampled root inputs and host callbacks.
   lines = {};
   if (isempty (inputs)), return; endif
@@ -76,8 +76,11 @@ function lines = ob_c_input_lines (inputs, continuous)
            sprintf ('      memset(values + %d, 0, %d * sizeof(double));', offsets(port), counts(port)), ...
            '    else');
     endif
-    add (sprintf ('    ob_sample_input(ob_input_t%d, ob_input_v%d, %d, %d, %d, time, left, values + %d);', ...
-                  port, port, numel(inputs{port}.t), counts(port), strcmp(inputs{port}.method, 'linear'), offsets(port)));
+    linear = strcmp (inputs{port}.method, 'linear');
+    side = 'left';
+    if (ode4 && linear && ! isfield (inputs{port}, 'zero_after')), side = '0'; endif
+    add (sprintf ('    ob_sample_input(ob_input_t%d, ob_input_v%d, %d, %d, %d, time, %s, values + %d);', ...
+                  port, port, numel(inputs{port}.t), counts(port), linear, side, offsets(port)));
   endfor
   add ('  }', ...
        '  for (size_t i = 0; i < OB_INPUT_VALUE_COUNT; ++i) if (!isfinite(values[i])) return OB_NONFINITE;', ...

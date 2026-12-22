@@ -161,4 +161,4 @@ triggers. It checks them in
 both C emitters against the Simulink trace; the continuous ones, exported
 with RK4, are checked against Octave.
 `Launch-Blocks.ps1 -SelfTest` runs these checks; `test_ob_simulink_conditional`
-runs in the `reference-conditional` stage.
+is not yet registered there.

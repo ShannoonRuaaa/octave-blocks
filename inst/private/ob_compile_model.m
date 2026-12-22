@@ -2,10 +2,48 @@ function [flat, signal_map, block_paths] = ob_compile_model (model, topology_onl
   % Inline virtual subsystem boundaries before dependency sorting/integration.
   % Clock inheritance needs the same port mapping before workspace input
   % tables exist. That graph is for analysis only and cannot be executed.
-  ob_validate_model (model, ! topology_only);
-  [flat, signal_map, block_paths] = compile_level (model, []);
+  [edges, rates, inputs] = ob_validate_model (model, ! topology_only);
+  % Plain single-output graphs already use flat block numbers and ports.
+  % Reuse validated edges and strip editor metadata just as compile_level
+  % does. Root Inports, nested graphs and output proxies require remapping.
+  blocks = model.blocks;
+  kinds = {blocks.type};
+  if (! isempty (blocks) && ! any (strcmp (kinds, 'Subsystem') | strcmp (kinds, 'Inport')) ...
+      && ! isfield (blocks, 'outputs') && ! any (cellfun ('isclass', {blocks.value}, 'cell')))
+    flat.blocks = struct ('type', {blocks(:).type}, 'value', {blocks(:).value}, ...
+                          'name', {blocks(:).name}, 'x', {blocks(:).x}, 'y', {blocks(:).y});
+    flat.edges = full (double (edges));
+    flat.sample_times = rates;
+    flat.major_holds = [];
+    block_paths = num2cell (1:numel (blocks));
+    signal_map = struct ('path', block_paths, 'outputs', block_paths);
+  else
+    [flat, signal_map, block_paths] = compile_level (model, []);
+  endif
   if (topology_only), return; endif
-  flat.inputs = ob_model_inputs (model, true);
+  flat.inputs = inputs;
+  if (isfield (model, 'step_endpoint')), flat.step_endpoint = model.step_endpoint; endif
+  % Only user-facing control blocks have these rules. Switches used as
+  % implementation details (e.g. Multiport Switch) still reject NaN indices.
+  if (isfield (model, 'simulink_controls') && model.simulink_controls)
+    flat.simulink_controls = false (1, numel (block_paths));
+    for id = 1:numel (block_paths)
+      path = block_paths{id};
+      if (any (path == 0)), continue; endif
+      source = model;
+      for level = path(1:end-1), source = source.blocks(level).value; endfor
+      b = source.blocks(path(end));
+      flat.simulink_controls(id) = isfield (b, 'simulink') && isstruct (b.simulink) ...
+          && isfield (b.simulink, 'BlockType') ...
+          && any (strcmp (b.simulink.BlockType, {'Saturate','Switch','DeadZone'}));
+    endfor
+  endif
+  if (isfield (model, 'simulink_ode4')), flat.simulink_ode4 = model.simulink_ode4; endif
+  if (isfield (model, 'simulink_major_delay')), flat.simulink_major_delay = model.simulink_major_delay; endif
+  if (isfield (model, 'simulink_delay45')), flat.simulink_delay45 = model.simulink_delay45; endif
+  if (isfield (model, 'simulink_level45')), flat.simulink_level45 = model.simulink_level45; endif
+  if (isfield (model, 'simulink_ode3')), flat.simulink_ode3 = model.simulink_ode3; endif
+  if (isfield (model, 'ode4_period')), flat.ode4_period = model.ode4_period; endif
   % A constant feeding an enabled body does not give a clocked expression
   % an extra hit when the body activates between two clock ticks.
   types = {flat.blocks.type};
@@ -45,11 +83,12 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
   flat.blocks = struct ("type", {}, "value", {}, "name", {}, "x", {}, "y", {});
   flat.edges = zeros (0, 4);
   flat.sample_times = zeros (0, 2);
+  flat.major_holds = [];
   rates = ob_sample_times (model);
   signal_map = struct ("path", {}, "outputs", {});
   block_paths = {};
   inputs = outputs = cell (1, numel (model.blocks));
-  conditional = false (1, numel (model.blocks));
+  conditional = unprotected = false (1, numel (model.blocks));
   interface_in = interface_out = [];
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
@@ -82,11 +121,14 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
         child_map(k).outputs += offset;
       endfor
       child.edges(:, [1 3]) += offset;
+      flat.major_holds = [flat.major_holds child.major_holds + offset];
       flat.blocks = [flat.blocks child.blocks];
       flat.edges = [flat.edges; child.edges];
       flat.sample_times = [flat.sample_times; child.sample_times];
       signal_map = [signal_map child_map];
       block_paths = [block_paths child_paths];
+      unprotected(id) = isfield (block.value, 'unprotected_transfer') ...
+                        && isequal (block.value.unprotected_transfer, true);
       inputs{id} = child_inports + offset;
       outputs{id} = child_outports + offset;
     elseif (strcmp (block.type, 'Function') && ob_function_output_count(block) > 1)
@@ -127,9 +169,44 @@ function [flat, signal_map, block_paths, interface_in, interface_out] = compile_
     signal_map(end + 1) = struct ("path", path, "outputs", outputs{id});
   endfor
   edges = ob_edges (model);
+  if (any (unprotected))
+    % Direct consumers: the data input (port 1) of an Integrator or Limited
+    % Integrator, and arithmetic whose clock resolves to continuous. An
+    % arithmetic block with an unresolved (NaN) input clock, for example a
+    % Step, Sine Wave or Function input, keeps the 1.0 output-rate hold
+    % (see ob_signal_clocks). A Limited Integrator reset port keeps it too.
+    [clocks, arithmetic] = ob_signal_clocks (model, edges);
+    integrators = ismember ({model.blocks.type}, {'Integrator', 'Limited Integrator'});
+    major_consumer = integrators | (arithmetic & clocks(:,1)' == 0);
+    buffers = zeros (1, numel (model.blocks));
+  endif
   for k = 1:rows (edges)
     edge = edges(k, :);
     source = outputs{edge(1)}(edge(2));
+    % Unprotected continuous-to-discrete transfers expose the sampled
+    % output to sinks and inherited discrete math. Continuous consumers
+    % share one major-step input, including sums with a continuous input.
+    id = edge(1);
+    if (unprotected(id) && major_consumer(edge(3)) && (! integrators(edge(3)) || edge(4) == 1))
+      if (! buffers(id))
+        child = model.blocks(id).value;
+        if (! isequal ({child.blocks.type}, {'Inport', 'Rate Transition', 'Outport'}) ...
+            || ! isequal (ob_edges (child), [1 1 2 1; 2 1 3 1]) ...
+            || flat.sample_times(inputs{id}(1) + 1, 1) <= 0)
+          error ('octave_blocks:UnprotectedTransfer', ['ob_compile_model: unprotected Rate Transition ' ...
+                 'requires the original builder wiring and a positive output clock']);
+        endif
+        hold_id = numel (flat.blocks) + 1;
+        flat.blocks(hold_id) = flat.blocks(inputs{id}(1) + 1);
+        flat.blocks(hold_id).name = 'Major step hold';
+        flat.sample_times(hold_id, :) = [0 0];
+        flat.edges(end+1, :) = [inputs{id}(1) 1 hold_id 1];
+        flat.major_holds(end+1) = hold_id;
+        block_paths{hold_id} = [prefix id 0];
+        buffers(id) = hold_id;
+      endif
+      source = buffers(id);
+    endif
     if (conditional(edge(3)))
       target = inputs{edge(3)}; target_port = edge(4);
     elseif (strcmp (model.blocks(edge(3)).type, "Subsystem"))

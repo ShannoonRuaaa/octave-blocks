@@ -1,4 +1,17 @@
-function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime_integrate (model, edges, order, ids, states, start_time, end_time, options, memory = struct (), plan = 'lookup')
+function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = ob_runtime_integrate (model, edges, order, ids, states, start_time, end_time, options, memory = struct (), plan = 'lookup', initial0 = [], prep = [])
+  % INITIAL0, when given, is the evaluation at start_time with these states
+  % (plan program, left_limit false, no flow); fixed-step RK4 uses it as the
+  % first segment's first stage instead of evaluating it again.
+  % PREP_OUT (7th output) holds the values below that depend only on the
+  % plan, model, edges, order and ids (delays, ids, routes, limits, flat,
+  % flat_ids, program), or [] after an early return.  A later call with the
+  % same plan (10th input), model, edges, order and ids, without zero
+  % crossings, may pass it back as PREP to skip recomputing them (ob_run's
+  % single-hit steps; see ob_runtime_engine advance).  The routes read no
+  % state there: such a plan has no conditional bodies, so every ids entry
+  % is a top-level integrator.  Everything that reads states or the time
+  % span still runs on every call, in the same order.
+  prep_out = [];
   accepted = 0;
   if (nargout > 2)
     % Callers taking only states and steps skip building the event outputs.
@@ -7,27 +20,43 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     events = struct ('time', {}, 'path', {}, 'type', {}, 'channel', {}, ...
                     'side', {}, 'direction', {}, 'boundary', {});
   endif
-  event_mode = isfield (options, 'zero_crossings') && options.zero_crossings;
-  % A prepared plan (ob_prepare_runtime_model) supplies trusted index lists;
-  % older caches use the validated category lookups.  Callers that already
-  % looked it up pass it in place of 'lookup'.
-  if (ischar (plan)), plan = runtime_plan (model); endif
-  if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
-  else delays = plan.delay_blocks; endif
-  if (isempty (ids) && ! event_mode && isempty (delays))
-    states = refresh_endpoint (model, edges, order, states, end_time, plan);
-    return;
+  if (isstruct (prep))
+    % The caller's PREP from an earlier call with this plan, model, edges,
+    % order and ids and without zero crossings: no early return then.
+    event_mode = false;
+    delays = prep.delays; ids = prep.ids;
+  else
+    event_mode = isfield (options, 'zero_crossings') && options.zero_crossings;
+    % A prepared plan (ob_prepare_runtime_model) supplies trusted index lists;
+    % older caches use the validated category lookups.  Callers that already
+    % looked it up pass it in place of 'lookup'.
+    if (ischar (plan)), plan = runtime_plan (model); endif
+    if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
+    else delays = plan.delay_blocks; endif
+    if (isempty (ids) && ! event_mode && isempty (delays))
+      states = refresh_endpoint (model, edges, order, states, end_time, plan);
+      return;
+    endif
+    if (! iscell (ids)), ids = num2cell (reshape (ids, 1, [])); endif
   endif
-  if (! iscell (ids)), ids = num2cell (reshape (ids, 1, [])); endif
   boundaries = [start_time end_time];
   if (isempty (plan) || ! isempty (plan.boundary_blocks))
     boundaries = [boundaries enabled_boundaries(model, states, start_time, end_time)];
   endif
   if (!isempty(model.inputs))
-    % Gather every input signal's knot vector in one vectorized pass rather
-    % than a scalar-append loop over ports.
-    all_knots = cellfun (@(sig) sig.t(sig.t > start_time & sig.t < end_time)', ...
-                         model.inputs, 'UniformOutput', false);
+    % Gather every input signal's interior knots, in port order, by binary
+    % search.  The time tables are nondecreasing (ob_input_signal and
+    % ob_model_inputs normalize them; ob_conditional_inputs uses a scalar t),
+    % and lookup returns the last index with t(i) <= y, so t(lo:hi) is
+    % exactly the run with start_time < t < end_time.
+    all_knots = cell (1, numel (model.inputs));
+    for port = 1:numel (model.inputs)
+      t = model.inputs{port}.t;
+      lo = lookup (t, start_time) + 1;      % first index with t > start_time
+      hi = lookup (t, end_time);            % last index with t <= end_time
+      while (hi >= lo && t(hi) == end_time), hi -= 1; endwhile
+      all_knots{port} = t(lo:hi)';
+    endfor
     boundaries = [boundaries all_knots{:}];
     % On this private copy, start the outgoing flow at the right limit.
     % Accepted outputs and clock hits still read the exact final sample.
@@ -65,20 +94,35 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
   elseif (isfinite (bound) && end_time - start_time > bound)
     boundaries = ob_rk4_boundaries (boundaries, bound);
   endif
-  % The active graph is fixed throughout these smooth segments. Resolve each
-  % derivative's source once, before solver stages change only numeric states.
-  [routes, limits] = derivative_routes (model, edges, ids, states, plan);
-  % Flat integrators without limits take a lighter path: same arithmetic in
-  % the same order, with scalar double states packed into vectors (element-
-  % wise IEEE operations give identical bits) and fewer interpreted calls.
-  flat = all (cellfun ('numel', ids) == 1) && all (cellfun ('isempty', limits));
-  if (flat), flat_ids = [ids{:}]; endif
-  % Solver stages evaluate through the plan's program when it has one.
-  program = runtime_program (plan, order);
+  if (isstruct (prep))
+    routes = prep.routes; limits = prep.limits;
+    flat = prep.flat; flat_ids = prep.flat_ids;
+    program = prep.program;
+  else
+    % The active graph is fixed throughout these smooth segments. Resolve each
+    % derivative's source once, before solver stages change only numeric states.
+    [routes, limits] = derivative_routes (model, edges, ids, states, plan);
+    % Flat integrators without limits take a lighter path: same arithmetic in
+    % the same order, with scalar double states packed into vectors (element-
+    % wise IEEE operations give identical bits) and fewer interpreted calls.
+    flat = all (cellfun ('numel', ids) == 1) && all (cellfun ('isempty', limits));
+    if (flat), flat_ids = [ids{:}]; endif
+    % Solver stages evaluate through the plan's program when it has one.
+    program = runtime_program (plan, order);
+    if (nargout >= 7)
+      prep_ids = zeros (1, 0);
+      if (flat), prep_ids = flat_ids; endif
+      prep_out = struct ('delays', {delays}, 'ids', {ids}, 'routes', {routes}, ...
+                         'limits', {limits}, 'flat', flat, 'flat_ids', {prep_ids}, ...
+                         'program', {program});
+    endif
+  endif
   for segment = 1:numel (boundaries)-1
     begin = boundaries(segment); finish = boundaries(segment + 1);
     h = finish - begin;
     initial = [];
+    shared = [];
+    if (segment == 1), initial = initial0; endif
     if (segment > 1 && ! isempty (delays))
       % An interior boundary is not an accepted hit, so only its left limit
       % has been recorded.  Record the right limit too: a discontinuity there
@@ -91,22 +135,53 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     if (isempty (ids))
       % Only delay histories advance; no state is integrated.
     elseif (! strcmp (options.solver, "rk4"))
-      [states, count, times, solution] = adaptive_segment (model, edges, order, ids, routes, limits, ...
-                                                           states, begin, finish, options, program, plan);
+      [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
+                                                                   states, begin, finish, options, program, plan, memory);
       accepted += count;
       if (! isempty (delays))
         % Accepted interior solver points refine the delayed signal history.
+        % Flat scalar double states unpack directly, as adaptive_rhs does.
+        direct = flat && ! isempty (scalar_row (states(flat_ids)));
         for point = 2:numel (times)-1
-          sample = clamp_states (unpack_states (solution(point, :)', states, ids), ids, limits);
+          if (times(point) <= begin || times(point) >= finish || times(point) == times(point+1)), continue; endif
+          if (direct)
+            sample = states; sample(flat_ids) = num2cell (solution(point, :));
+          else
+            sample = clamp_states (unpack_states (solution(point, :)', states, ids), ids, limits);
+          endif
           evaluated = evaluate (model, edges, order, program, plan, times(point), sample, false);
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
       endif
-    % (The condition below also assigns packed, the scalar double state row.)
-    elseif (flat && ! isempty (program) && ! isempty (packed = scalar_row (states(flat_ids))))
+    elseif (isfield (model, 'simulink_ode3') && model.simulink_ode3)
+      % Fixed-step Bogacki-Shampine (Simulink FixedStepAuto). Use the
+      % third-order weights only. No embedded estimate or endpoint stage.
       accepted += 1;
-      states = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
-                           initial, begin, finish, h);
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, limits);
+      stage = set_integrator_states (states, ids, k1, h / 2);
+      middle = evaluate (model, edges, order, program, plan, begin + h / 2, stage, false);
+      k2 = derivatives (middle, ids, routes, limits);
+      stage = set_integrator_states (states, ids, k2, 3 * h / 4);
+      middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 4, stage, false);
+      k3 = derivatives (middle, ids, routes, limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    % The condition below is scalar_row (states(flat_ids)) inlined, with the
+    % same tests in the same short-circuit order (flat_ids is nonempty here,
+    % since the isempty (ids) branch comes first).  It also assigns values,
+    % the integrator states, and packed, their scalar double state row.
+    elseif (flat && ! isempty (program) && all (cellfun ('isclass', (values = states(flat_ids)), 'double')) ...
+            && all (cellfun ('prodofsize', values) == 1) && ! issparse (packed = [values{:}]) && isreal (packed))
+      accepted += 1;
+      % shared is the step's endpoint evaluation, at finish with left_limit
+      % true; the left-limit record below reuses its Transport Delay outputs.
+      [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                     initial, begin, finish, h);
     elseif (flat)
       accepted += 1;
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
@@ -136,7 +211,19 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
       accepted += 1;
       % Fixed steps decide saturation from the step's initial state, so a
       % step that reaches a bound lands on it rather than stopping short.
-      step_limits = saturation_at (states, ids, limits);
+      if (isfield (model, 'simulink_ode4') && model.simulink_ode4)
+        % derivatives reads each stage's clipped output instead of freezing
+        % the saturation mask at the start of the step.
+        step_limits = limits;
+        % Preserve the fixed solver's period through floating-point grid
+        % subtraction. A one-ulp change can flip an exact stage limit.
+        if (isfield (model, 'ode4_period') && ...
+            abs (h - model.ode4_period) <= 8 * eps * max (abs (begin), abs (finish)))
+          h = model.ode4_period;
+        endif
+      else
+        step_limits = saturation_at (states, ids, limits);
+      endif
       % The right-limit record above cannot change any output at 'begin'
       % (delays read history before it), so its evaluation is the first stage.
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
@@ -160,7 +247,15 @@ function [states, accepted, events, memory, reached, dispatch_flow] = ob_runtime
     if (! isempty (delays))
       % Record the left limit at the segment end; an accepted hit at this
       % time records the right limit, which preserves input discontinuities.
-      evaluated = evaluate (model, edges, order, program, plan, finish, states, true);
+      % After a packed step, states differs from the endpoint's stage only
+      % at the integrator ids (scalar doubles, never Transport Delay
+      % histories), and the time and left limit are the same, so the
+      % endpoint's delay outputs are the values ob_delay_output would return.
+      if (isempty (shared))
+        evaluated = evaluate (model, edges, order, program, plan, finish, states, true);
+      else
+        evaluated = ob_program_eval (program, plan.parameters, model, finish, states, true, [], shared);
+      endif
       states = record_delays (model, delays, states, evaluated, finish, 'left', plan);
     endif
   endfor
@@ -206,13 +301,17 @@ function row = scalar_row (values)
   endif
 endfunction
 
-function states = packed_rk4 (model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
+function [states, endpoint] = packed_rk4 (model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
   % The flat RK4 branch for scalar double states and a prepared program,
   % in one call: the same stage times, stage states and arithmetic, with the
   % evaluations made through ob_program_eval and flat_derivatives' fast
   % check inlined.  A stage whose derivatives are not all finite real full
   % double scalars takes flat_derivatives and flat_stage themselves, which
   % report the same first error or continue with the cell arithmetic.
+  % ENDPOINT is the last stage's evaluation (at FINISH, left limit true).
+  % The k3 evaluation reuses k2's Transport Delay outputs: the same time
+  % expression and left limit, and its stage differs from k2's only at the
+  % integrator ids, so every delay history is the same.
   if (isempty (initial))
     initial = ob_program_eval (program, parameters, model, begin, states, false, []);
   endif
@@ -241,7 +340,7 @@ function states = packed_rk4 (model, program, parameters, states, ids, routes, p
   else
     stage = states; stage(ids) = num2cell (packed + h / 2 * v2);
   endif
-  middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, []);
+  middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, [], middle);
   k3 = middle(routes);
   v3 = [];
   if (all (cellfun ('isclass', k3, 'double')) && all (cellfun ('prodofsize', k3) == 1))
@@ -321,6 +420,9 @@ function boundaries = delay_boundaries (model, states, delays, boundaries, plan,
       params = plan.parameters{id};
       if (! isstruct (params)), params = ob_block_parameters (model.blocks(id)); endif
     endif
+    % A major-step delay uses extrapolation when the delay is shorter
+    % than a hit interval. Native models retain delay-bounded subdivision.
+    if ((isfield (model, 'simulink_ode4') && model.simulink_ode4) || isfield (model, 'simulink_major_delay')), continue; endif
     shortest = min (shortest, params.delay);
     jumps = ob_transport_delay('jumps', params, states{id}, begin, finish, boundaries);
     added = added || ! isempty (jumps);
@@ -500,7 +602,7 @@ function k = derivatives (current, integrators, routes, limits)
   endfor
 endfunction
 
-function [states, accepted, times, solution] = adaptive_segment (model, edges, order, ids, routes, limits, states, start_time, end_time, options, program, plan)
+function [states, accepted, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, states, start_time, end_time, options, program, plan, memory)
   initial = pack_states (states, ids);
   maxstep = min (options.maxstep, end_time - start_time);
   packed_ids = num2cell (1:numel(ids));
@@ -512,7 +614,24 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
     flat_ids = [ids{:}];
   endif
   rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, end_time, flat_ids, program, plan);
-  if (lean_ode45 (options, maxstep))
+  if (isfield (model, 'simulink_level45'))
+    control = struct ();
+    if (isfield (memory, 'adaptive')), control = memory.adaptive; endif
+    params = ob_runtime_parameters (model, ids{1});
+    control.initial = params.initial(:);
+    control.gate = @(t) level_gate (model, edges, order, states, t, limits{1}.reset);
+    [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
+      options.reltol, options.abstol, min (maxstep, model.simulink_level45), [], control);
+    memory.adaptive = rmfield (control, {'gate', 'initial'});
+  elseif (isfield (model, 'simulink_delay45'))
+    % Persist step-size control in the first delay's run-local history.
+    id = find (strcmp ({model.blocks.type}, 'Transport Delay'), 1);
+    control = struct ();
+    if (isfield (states{id}, 'control')), control = states{id}.control; endif
+    [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
+      options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control);
+    states{id}.control = control;
+  elseif (lean_ode45 (options, maxstep))
     [times, solution] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
                                            options.reltol, options.abstol, maxstep);
   else
@@ -541,6 +660,11 @@ function [states, accepted, times, solution] = adaptive_segment (model, edges, o
   endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
+endfunction
+
+function yes = level_gate (model, edges, order, states, t, source)
+  current = ob_runtime_eval (model, edges, order, t, states);
+  yes = current{source} != 0;
 endfunction
 
 function yes = lean_ode45 (options, maxstep)
@@ -634,6 +758,13 @@ function boundaries = enabled_boundaries (model, states, begin, finish)
   for id = ids
     block = model.blocks(id);
     if (strcmp (block.type, 'Step'))
+      if (isfield (model, 'simulink_level45')), continue; endif
+      % A fixed-step Simulink solver samples an off-grid Step at its
+      % RK stages. Preserve the native subdivision in conditional graphs.
+      if (isfield (model, 'simulink_ode4') && model.simulink_ode4 ...
+          && ! any (ismember ({model.blocks.type}, {'Conditional Subsystem', 'Multiple Function'})))
+        continue;
+      endif
       event = block.value(1);
       if (event > begin && event < finish), boundaries(end + 1) = event; endif
     elseif (strcmp (block.type, 'Conditional Subsystem'))

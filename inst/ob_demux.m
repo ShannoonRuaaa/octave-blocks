@@ -14,11 +14,9 @@ function model = ob_demux (outputs = 2, input_width = [])
 %
 %   Simulink's default is Outputs = 2.  Simulink infers the input width;
 %   Octave Blocks needs it when the subsystem is built, so give M when it
-%   differs from N.  The input must be a column vector (a scalar when M is
-%   1).  Simulink's Demux also accepts a row vector, but the native Gain
-%   selection needs a column, so a row vector, like a different width, is
-%   reported by ob_run or ob_codegen as a Gain dimension error
-%   ("nonconformant").  Outputs of width 1 are scalars, wider outputs are
+%   differs from N. Supply columns in native mode. In R2026b
+%   compatibility mode, wider inputs are flattened in column-major
+%   order with vec. Outputs of width 1 are scalars, wider outputs are
 %   column vectors.  Use it to take a vector apart again
 %   (the role of a Bus Selector on a virtual bus, which Octave Blocks does
 %   not provide).
@@ -82,6 +80,9 @@ function model = ob_demux (outputs = 2, input_width = [])
   identity = eye (m);
   model = ob_builder_block ();
   [model, u] = ob_builder_block (model, 'Inport', 1, 'u', 0.10, 0.50);
+  if (m > 1 && ob_r2026b ())
+    [model, u] = ob_builder_block (model, 'Function', [], 'vec', 0.30, 0.50, u);
+  endif
   for k = 1:n
     y = 0.85 - 0.70 * (k - 1) / max (1, n - 1);
     rows = last(k)-widths(k)+1:last(k);

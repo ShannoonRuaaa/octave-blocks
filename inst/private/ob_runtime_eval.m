@@ -94,11 +94,19 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
     if (code == 5)
       % Gain
       if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
-      current{id} = blocks(id).value * current{sources};
+      u = current{sources};
+      if (isinteger (u) && isfield (model, 'simulink_controls') && isa (blocks(id).value, 'double'))
+        u = double (u);
+      endif
+      current{id} = blocks(id).value * u;
     elseif (code == 6)
       % Sum
       if (numel (sources) != 2), require_inputs (sources, 2, blocks, id); endif
-      current{id} = current{sources(1)} + current{sources(2)};
+      if (isinteger (current{sources(1)}) && isfield (model, 'simulink_controls'))
+        current{id} = ob_simulink_sum (current{sources(1)}, current{sources(2)});
+      else
+        current{id} = current{sources(1)} + current{sources(2)};
+      endif
     elseif (code == 12)
       % Scope, Inport, Outport
       if (numel (sources) != 1), require_inputs (sources, 1, blocks, id); endif
@@ -109,14 +117,22 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       endif
     elseif (code == 8 || code == 9 || code == 10)
       % Saturation, Dead Zone, Switch
+      if (code == 8 && isfield (flow, 'linear_saturation'))
+        point = flow.linear_saturation{id};
+        current{id} = point{2} + (current{sources} - point{1});
+        continue;
+      endif
       mode = [];
       if (has_modes), mode = flow.modes{id}; endif
-      current{id} = ob_control_output (blocks(id), current(sources), id, mode);
+      current{id} = ob_control_output (blocks(id), current(sources), id, mode, ...
+                                       isfield (model, 'simulink_controls') && model.simulink_controls(id));
     elseif (code == 20)
       % The plan carries the prepared parameters (see ob_runtime_parameters).
       if (planned), params = plan.parameters{id};
       else params = ob_runtime_parameters (model, id); endif
-      current{id} = ob_delay_output (params, states{id}, time, left_limit);
+      current{id} = ob_delay_output (params, states{id}, time, left_limit, ...
+          (isfield (model, 'simulink_ode4') && model.simulink_ode4) ...
+          || isfield (model, 'simulink_major_delay') || isfield (model, 'simulink_delay45'));
     elseif (code == 11)
       % Function
       if (isempty (sources)), error ('ob_run: Function needs an input'); endif
@@ -140,7 +156,8 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
       if (! isnumeric (value) || numel (value) != 3)
         error ("ob_run: Step value must be [time initial final]");
       endif
-      if (time < value(1) || (left_limit && time == value(1)))
+      if (time < value(1) || (left_limit && time == value(1) ...
+          && ! (isfield (model, 'step_endpoint') && model.step_endpoint)))
         current{id} = value(2);
       else
         current{id} = value(3);
@@ -148,7 +165,38 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
     elseif (code == 1)
       % External Input
       if (! isempty (sources)), require_inputs (sources, 0, blocks, id); endif
-      current{id} = ob_input_value (model.inputs{blocks(id).value}, time, left_limit);
+      signal = model.inputs{blocks(id).value};
+      if (isfield (signal, 'repeat_step') || isfield (signal, 'zero_after') ...
+          || ! (isa (time, 'double') && isscalar (time) && isreal (time) && isfinite (time)))
+        current{id} = ob_input_value (signal, time, left_limit);
+      else
+        % ob_input_value's general branch for a finite real double scalar
+        % time (its check passes and lookup applies), inlined with the
+        % identical expressions; keep it in step with ob_input_value.m.
+        knots = signal.t;
+        if (time < knots(1))
+          row = signal.values(1, :);
+        elseif (time > knots(end))
+          row = signal.values(end, :);
+        else
+          knot = lookup (knots, time);
+          zoh = strcmp (signal.method, 'zoh');
+          if (knots(knot) == time)
+            if (left_limit && (zoh || isa (time, 'double')) ...
+                && ! (! zoh && isfield (model, 'simulink_ode4') && model.simulink_ode4))
+              while (knot > 1 && knots(knot-1) == time), knot -= 1; endwhile
+              if (zoh && knot > 1), knot -= 1; endif
+            endif
+            row = signal.values(knot, :);
+          elseif (zoh)
+            row = signal.values(knot, :);
+          else
+            alpha = (time - knots(knot)) / (knots(knot + 1) - knots(knot));
+            row = (1 - alpha) * signal.values(knot, :) + alpha * signal.values(knot + 1, :);
+          endif
+        endif
+        current{id} = reshape (row, signal.shape);
+      endif
     elseif (code == 19)
       params = ob_runtime_parameters (model, id);
       current{id} = min (max (states{id}, params.lower), params.upper);
@@ -199,17 +247,10 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
         endif
         conditional_ready = true;
       endif
-      child_events = struct ('origin',time,'paths',{{}});
-      if (has_origin), child_events.origin = events.origin; endif
-      if (has_spacing), child_events.spacing = events.spacing; endif
-      if (has_options), child_events.options = events.options; endif
-      if (has_reconcile), child_events.reconcile = events.reconcile; endif
       child_flow = struct ();
       if (has_children && !isempty(flow.children{id}))
         child_flow = flow.children{id};
       endif
-      child_events.flow = child_flow;
-      child_events.accepted = accepted;
       descriptor = [];
       if (!isempty(conditional_map)), descriptor = conditional_map{id}; endif
       if (!(isstruct(descriptor) && isscalar(descriptor) ...
@@ -220,15 +261,38 @@ function [current, states] = ob_runtime_eval (model, edges, order, time, states,
         descriptor = ob_runtime_execution (model,id);
       endif
       execution = descriptor.options;
-      child_events.execution_descriptor = descriptor;
+      if (isfield (model,'simulink_controls') && ! isempty (inputs) ...
+          && (strcmp (execution.mode,'enabled') || ob_is_combined_mode (execution.mode)))
+        channel = numel (inputs) - ob_is_combined_mode (execution.mode);
+        if (channel > 0)
+          enable = inputs{channel};
+          if (isvector (enable) && numel (enable) > 1 && (isnumeric (enable) || islogical (enable)) ...
+              && isreal (enable) && all (isfinite (enable)))
+            inputs{channel} = any (enable > 0);
+          endif
+        endif
+      endif
+      child_paths = {};
       if (has_paths)
         for path = events.paths
           if (numel(path{1}) > 1 && path{1}(1) == id)
-            child_events.paths{end+1} = path{1}(2:end);
+            child_paths{end+1} = path{1}(2:end);
           endif
         endfor
       endif
-      if (sample(id) || !isempty(child_events.paths))
+      % Only the branches below read child_events: build it, with the same
+      % fields in the same order, when one of them can run.
+      if (sample(id) || !isempty(child_paths) || accepted)
+        child_events = struct ('origin',time,'paths',{child_paths});
+        if (has_origin), child_events.origin = events.origin; endif
+        if (has_spacing), child_events.spacing = events.spacing; endif
+        if (has_options), child_events.options = events.options; endif
+        if (has_reconcile), child_events.reconcile = events.reconcile; endif
+        child_events.flow = child_flow;
+        child_events.accepted = accepted;
+        child_events.execution_descriptor = descriptor;
+      endif
+      if (sample(id) || !isempty(child_paths))
         interval = inherited_interval;
         if (sample(id) && model.sample_times(id,1) > 0)
           interval = model.sample_times(id,1);

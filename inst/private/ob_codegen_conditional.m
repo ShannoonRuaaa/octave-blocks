@@ -1,17 +1,17 @@
-function info = ob_codegen_conditional (model, file, config, options = struct (), build = [])
-  if (isempty (build))
-    build = struct ('standalone', true, 'count_steps', false);
-  elseif (! isempty (build.external_shapes) || build.capacity_scale != 1)
-    error ('ob_codegen:InvalidOption', 'ob_codegen: typed models do not support external shapes or delay history scaling');
-  endif
+function [info, guards] = ob_codegen_conditional (model, file, config, options = struct (), compiled = [], build = struct ('count_steps', false, 'standalone', true))
   % Atomic bodies are typed recursive units, never flattened into double state.
+  % compiled optionally carries the root model's ob_compile_model and
+  % ob_execution_order results; guards is the event inventory (or []).
+  guards = [];
   options = ob_solver_options (options);
+  % This exporter has no Transport Delay history to resize.
+  if (isfield (build, 'capacity_scale') && build.capacity_scale != 1)
+    error ('ob_codegen:InvalidOption', 'ob_codegen: capacity_scale requires a Transport Delay history in the flat exporter');
+  endif
   if (ob_has_continuous_control(model) && !options.zero_crossings)
     error ('ob_codegen:Unsupported', 'ob_codegen: continuous subsystem control requires zero_crossings');
   endif
-  unit = ob_c_conditional_unit (model);
-  unit.count_steps = build.count_steps;
-  unit.maxstep = options.maxstep;
+  unit = ob_c_conditional_unit (model, {}, 'ob_', true, compiled);
   % The recursive count includes states hidden inside conditional children.
   % Without states or events the clock scheduler has no ODE steps to take.
   if (! strcmp (options.solver, 'rk4') && unit.continuous_count > 0)
@@ -23,15 +23,23 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
   unit.link_flags = ob_c_solver_libraries (options.solver, unit.continuous_count > 0);
   [unit, clocks] = ob_c_clock_inventory (unit);
   unit.clock_inventory = clocks;
+  unit.maxstep = options.maxstep;
+  unit.count_steps = build.count_steps;
+  unit.standalone = build.standalone;
+  if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
+    % The interpreter refreshes such a hold at every stop of a continuous
+    % control (Step times, input knots, guard crossings); the C event loop
+    % reconciles there without a refresh.
+    error ('ob_codegen:Unsupported', ['ob_codegen: an unprotected Rate Transition hold refreshed at major steps ' ...
+           'is not exported with continuous subsystem controls; run the model interpreted']);
+  endif
   if (options.zero_crossings)
     [unit, guards] = ob_c_event_inventory (unit);
     unit = event_flow_units (unit);
     unit.event_inventory = guards;
     unit.event_options = options;
   endif
-  times = [];
-  if (build.standalone), times = ob_time_grid (config(1), config(2), config(3)); endif
-  lines = ob_emit_c_conditional (unit, times);
+  lines = ob_emit_c_conditional (unit, ob_time_grid(config(1),config(2),config(3)));
   text = [strjoin(lines, char(10)) char(10)];
   folder = fileparts(file); if (isempty(folder)), folder = pwd(); endif
   temporary = [tempname(folder) '.c']; fid = -1;
@@ -40,7 +48,7 @@ function info = ob_codegen_conditional (model, file, config, options = struct ()
     if (fid < 0), error('ob_codegen:WriteFailed', 'ob_codegen: cannot write output directory'); endif
     written = fwrite(fid,text,'char'); status = fclose(fid); fid = -1;
     if (written != numel(text) || status != 0), error('ob_codegen:WriteFailed', 'ob_codegen: source write failed'); endif
-    [ok,message] = movefile(temporary,file,'f');
+    [ok,message] = ob_store_file(temporary,file);
     if (! ok), error('ob_codegen:WriteFailed', 'ob_codegen: %s',message); endif
   unwind_protect_cleanup
     if (fid >= 0), fclose(fid); endif

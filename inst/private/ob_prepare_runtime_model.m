@@ -1,4 +1,4 @@
-function model = ob_prepare_runtime_model (model, order = [])
+function model = ob_prepare_runtime_model (model, order = [], edges = [])
   % Prepare immutable graph/execution metadata after validation and flattening.
   % Rebuild rather than trusting a cache supplied by a caller or checkpoint.
   % ORDER, the context's execution order (ob_execution_order), adds the
@@ -7,7 +7,7 @@ function model = ob_prepare_runtime_model (model, order = [])
   if (! isfield (model, 'algebraic_loops'))
     [~, edges, ~, model.algebraic_loops] = ...
         ob_execution_order (model, true);
-  else
+  elseif (nargin < 3)
     canonical = sortrows (ob_edges (model), [3 4]);
     edges = canonical(:, [1 3]);
   endif
@@ -103,7 +103,7 @@ function program = evaluation_program (plan, order, blocks)
   codes = plan.codes; sources = plan.sources;
   count = numel (codes);
   order = reshape (order, 1, []);
-  if (plan.loops || any (ismember (codes, [0 15 16 17])) ...
+  if (plan.loops || any (codes == 0 | (codes >= 15 & codes <= 17)) ...
       || ! isequal (sort (order), 1:count))
     return;
   endif
@@ -146,7 +146,7 @@ function program = evaluation_program (plan, order, blocks)
       'first', first, 'second', second, 'third', third, ...
       'inputs', {sources(slots)}, 'sinks', sink_blocks, 'sink_sources', sink_sources, ...
       'preset', any (constants | times), 'copies', ! isempty (sink_blocks), ...
-      'controls', any (ismember (codes(slots), [8 9 10])));
+      'controls', any (codes(slots) >= 8 & codes(slots) <= 10));
 endfunction
 
 function plan = evaluation_plan (types, sources, loop_at, parameters, conditional_mask, ...
@@ -168,9 +168,11 @@ function plan = evaluation_plan (types, sources, loop_at, parameters, conditiona
            'Integrator','Limited Integrator','Transport Delay'};
   % Codes follow ob_runtime_eval's dispatch; 0 is an unknown type.
   values = [1 2 3 4 5 6 7 8 9 10 11 12 12 12 13 14 15 16 17 18 18 18 19 20];
-  [known, where] = ismember (types, names);
+  [sorted, permutation] = sort (names);
+  where = lookup (sorted, types, 'm');
+  known = where != 0;
   codes = zeros (1, numel (types));
-  codes(known) = values(where(known));
+  codes(known) = values(permutation(where(known)));
   resettable = zeros (1, 0);
   for id = reshape (find (limited_mask), 1, [])
     if (! strcmp (parameters{id}.reset, 'none')), resettable(end+1) = id; endif
