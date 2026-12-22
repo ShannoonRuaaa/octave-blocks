@@ -1,5 +1,39 @@
 # Simulink-style command API
 
+## Experimental extensions in 1.2.0
+
+After `pkg load octave-blocks`, call `ob_simulink_setup ()` to opt into the
+command names and namespaces. In a checkout use `ob_setup ('simulink')`.
+These names may shadow functions in other packages.
+
+```octave
+new_system ('plant');
+add_block ('simulink/Sources/Constant', 'plant/C', 'Value', '2');
+add_block ('simulink/Sinks/Out1', 'plant/Y');
+add_line ('plant', 'C/1', 'Y/1');
+input = Simulink.SimulationInput ('plant');
+input = input.setBlockParameter ('plant/C', 'Value', '3');
+result = sim (input, 'StopOnError', 'on');
+assert (result.yout(end) == 3);
+close_system ('plant', 0);
+```
+
+The extensions cover diagram queries and editing, configuration sets,
+linearization, parameter sweeps, signal comparisons, buses, dictionaries,
+masks, templates, dependency inspection and simulation control.
+
+- `parsim` and `batchsim` execute locally and synchronously. The
+  `Simulation` controller replays from the start on each step.
+- The SDI subset is headless. Time tolerance must be zero. Missing signals
+  and incomplete time coverage fail comparison.
+- Dictionaries and templates use Octave serialization even with `.sldd`
+  and `.sltx` extensions. Keep them separate from MathWorks files.
+  Only use trusted files and expressions.
+- The `coder` helpers support interpreted execution. See [C export](CODEGEN.md)
+  for the separate code generator and its supported model subset.
+
+See the [audit instructions](../tests/audit/README.md) for numerical checks.
+
 **Trust model files as you would scripts.** Loading a MAT file restores parameter text. Opening, saving or simulating a model may evaluate it in the base workspace. Only `SrcWorkspace='base'` is supported. Saving preserves command parameters including solver names, automatic steps and external input expressions. Workspace variables themselves are not bundled. Equal start and stop times give one initial sample.
 
 Octave Blocks can be built and run from scripts with Simulink's programmatic

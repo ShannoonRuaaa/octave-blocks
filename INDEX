@@ -60,3 +60,39 @@ Examples
 Example signal functions
  ob_demo_function ob_demo_multi_function
  ob_combined_enable_wave ob_combined_trigger_wave
+
+Additional compatibility commands (opt-in)
+ add_param
+ addterms
+ attachConfigSet
+ batchsim
+ bdIsDirty
+ bdIsLibrary
+ bdIsSubsystem
+ bdroot
+ delete_param
+ detachConfigSet
+ dlinmod
+ findop
+ gcb
+ gcbh
+ gcs
+ getActiveConfigSet
+ getConfigSet
+ getConfigSets
+ getSimulationJobs
+ getSimulinkBlockHandle
+ getfullname
+ isSimulinkStarted
+ linmod
+ parsim
+ replace_block
+ setActiveConfigSet
+ slCharacterEncoding
+ slIsFileChangedOnDisk
+ slbuild
+ sldiagnostics
+ sltrace
+ start_simulink
+ trim
+ Simulation

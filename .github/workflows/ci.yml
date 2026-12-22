@@ -136,6 +136,10 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_audit_models(); test_ob_audit_regressions();" 2>&1 | tee /tmp/ob-ci/regressions.log
+      - name: Audit compatibility APIs, numerical accuracy and native acceleration
+        run: |
+          set -euo pipefail
+          octave-cli -qf --eval "addpath(fullfile(pwd,'tests','audit')); run_audit()" 2>&1 | tee /tmp/ob-ci/audit.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail

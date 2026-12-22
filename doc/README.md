@@ -14,6 +14,7 @@
   Simulink library builders, the experimental
   [sampled FIR filters](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development) and the
   [linearization and analysis functions](ADVANCED_EXTENSIONS.md#linearization-and-analysis).
+- [Compatibility API roadmap](SIMULINK_API_ROADMAP.md)
 - [Simulink-style command API](SIMULINK_API.md), including
   [Dataset output](SIMULINK_API.md#dataset-output).
 - [Simulink cross-reference](SIMULINK_REFERENCE.md): Simulink concepts and

@@ -182,5 +182,41 @@
 ##   ob_combined_enable_wave     - Enable waveform for combined-control examples
 ##   ob_combined_trigger_wave    - Trigger waveform for combined-control examples
 ##
+## Additional compatibility commands (opt-in)
+##   add_param                    - Add custom user parameters to a loaded model or block.
+##   addterms                     - Attach Ground/Terminator blocks to unconnected ports.
+##   attachConfigSet              - Attach a Simulink.ConfigSet to a loaded model.
+##   batchsim                     - Execute simulations and return a Simulink.Simulation.Job-compatible struct.
+##   bdIsDirty                    - Return true if a loaded block diagram has unsaved edits.
+##   bdIsLibrary                  - Return true if a loaded block diagram is a Library.
+##   bdIsSubsystem                - Return true if a loaded block diagram is a Subsystem diagram.
+##   bdroot                       - Return the root block diagram name for a path, handle, or gcs.
+##   delete_param                 - Delete custom user parameters from a loaded model or block.
+##   detachConfigSet              - Detach an inactive Simulink.ConfigSet from a loaded model.
+##   dlinmod                      - Extract discrete-time state-space linearization of a loaded model.
+##   findop                       - Find an operating point struct of a loaded model.
+##   gcb                          - Return the path of the current block.
+##   gcbh                         - Return the numeric handle of the current block (-1 if none).
+##   gcs                          - Return the path of the current system.
+##   getActiveConfigSet           - Return the active Simulink.ConfigSet of a loaded model.
+##   getConfigSet                 - Return a named Simulink.ConfigSet attached to a loaded model.
+##   getConfigSets                - List names of all Simulink.ConfigSets attached to a loaded model.
+##   getSimulationJobs            - Return all batchsim jobs recorded in this session.
+##   getSimulinkBlockHandle       - Return numeric handle(s) for block or diagram path(s).
+##   getfullname                  - Convert a Simulink handle or path to a full block path.
+##   isSimulinkStarted            - Return true when the Simulink compatibility session is active.
+##   linmod                       - Linearize a loaded Simulink model around an operating point.
+##   parsim                       - Run multiple simulations specified by an array of Simulink.SimulationInput objects.
+##   replace_block                - Replace matching blocks in a system while preserving connections.
+##   setActiveConfigSet           - Activate an attached Simulink.ConfigSet on a loaded model.
+##   slCharacterEncoding          - Get or set the session character encoding (default UTF-8).
+##   slIsFileChangedOnDisk        - Return true if a loaded model file changed on disk.
+##   Simulation                   - Create a steppable simulation controller
+##   slbuild                      - Pre-compile the C99 accelerated simulation target for a model.
+##   sldiagnostics                - Collect block counts, sample times, algebraic loops, and timing diagnostics.
+##   sltrace                      - Trace upstream and/or downstream connected blocks in a loaded model.
+##   start_simulink               - Start the Simulink compatibility session.
+##   trim                         - Find a steady-state operating point (x, u, y, dx) of a loaded model.
+##
 ## Source checkout: ob_setup ().  Installed package: pkg load octave-blocks.
 ## See INDEX for categories and doc/README.md for the documentation index.

@@ -1,5 +1,9 @@
 Octave Blocks 1.2.0 (unreleased)
 
+ ** Add experimental opt-in simulation inputs, diagram editing, signal
+    comparison, dictionary, mask, template and simulation control APIs.
+    See doc/SIMULINK_API.md for file formats and current limitations.
+
  ** Expand the block library with selectors, local Goto and From tags,
     filters, vector operations, counters and signal generators. Add a
     two-channel controller example and a Qt library verification sweep.
