@@ -5400,19 +5400,31 @@ function cs = get_model_checksum (systems, sys_path, is_sub = false)
     idx = require_entry (systems, sys_path);
     model = realize_model (systems(idx).model);
   endif
+  % Structural checksum (matches Simulink.BlockDiagram.getChecksum):
+  % captures block types, names, value shapes, edges, and structural solver config
+  % while ignoring tunable scalar parameter values (e.g. Gain/Constant values).
+  tunable = {'Gain', 'Constant', 'Saturation', 'Dead Zone'};
   parts = {};
   for k = 1:numel (model.blocks)
     b = model.blocks(k);
-    parts{end+1} = sprintf ('B:%d:%s:%s:%s', k, b.type, b.name, disp_compact (b.value));
+    if (any (strcmp (b.type, tunable)) && isnumeric (b.value))
+      vtag = sprintf ('num:%s', mat2str (size (b.value)));
+    else
+      vtag = disp_compact (b.value);
+    endif
+    parts{end+1} = sprintf ('B:%d:%s:%s:%s', k, b.type, b.name, vtag);
   endfor
   if (! isempty (model.edges))
     parts{end+1} = sprintf ('E:%s', mat2str (model.edges));
   endif
   if (! is_sub)
     p = systems(idx).params;
-    fnames = sort (fieldnames (p));
-    for k = 1:numel (fnames)
-      parts{end+1} = sprintf ('P:%s=%s', fnames{k}, as_text (p.(fnames{k})));
+    structural_params = {'Solver', 'SolverType', 'FixedStep', 'ZeroCrossControl'};
+    for k = 1:numel (structural_params)
+      fn = structural_params{k};
+      if (isfield (p, fn))
+        parts{end+1} = sprintf ('P:%s=%s', fn, as_text (p.(fn)));
+      endif
     endfor
   endif
   cs = checksum_from_text (strjoin (parts, '\n'));

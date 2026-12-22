@@ -141,10 +141,16 @@ function test_ob_simulink_wave_a ()
   cs1 = Simulink.BlockDiagram.getChecksum ('m_wave_a');
   cs2 = Simulink.BlockDiagram.getChecksum ('m_wave_a');
   assert (isa (cs1, 'uint32') && numel (cs1) == 4 && isequal (cs1, cs2));
+  % Tunable Gain value change keeps structural checksum identical (matching Simulink)
   set_param ('m_wave_a/G', 'Gain', '7');
+  cs_tunable = Simulink.BlockDiagram.getChecksum ('m_wave_a');
+  assert (isequal (cs1, cs_tunable));
+  set_param ('m_wave_a/G', 'Gain', '2');
+  % Structural change (adding a block) changes checksum
+  add_block ('simulink/Sinks/Terminator', 'm_wave_a/T_chk');
   cs3 = Simulink.BlockDiagram.getChecksum ('m_wave_a');
   assert (! isequal (cs1, cs3));
-  set_param ('m_wave_a/G', 'Gain', '2');
+  delete_block ('m_wave_a/T_chk');
 
   Simulink.BlockDiagram.createSubsystem ({'m_wave_a/G', 'm_wave_a/Int'});
   sub_cs = Simulink.SubSystem.getChecksum ('m_wave_a/Subsystem');
