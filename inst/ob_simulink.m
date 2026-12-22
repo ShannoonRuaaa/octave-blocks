@@ -300,7 +300,24 @@ function varargout = ob_simulink (command, varargin)
     case 'getConfigSets'
       varargout{1} = get_config_sets (systems, varargin{1});
     case 'sim'
-      [varargout{1:max(1, nargout)}] = simulate (systems, nargout, varargin{:});
+      if (! isempty (varargin) && (isa (varargin{1}, 'Simulink.SimulationInput') ...
+          || (isstruct (varargin{1}) && isfield (varargin{1}, 'ModelName') && isfield (varargin{1}, 'BlockParameters'))))
+        varargout{1} = simulate_input_array (systems, varargin{:});
+      else
+        [varargout{1:max(1, nargout)}] = simulate (systems, nargout, varargin{:});
+      endif
+    case 'parsim'
+      varargout{1} = simulate_input_array (systems, varargin{:});
+    case 'getAlgebraicLoops'
+      varargout{1} = get_algebraic_loops (systems, path_from_arg (systems, varargin{1}));
+    case 'getInitialState'
+      varargout{1} = get_initial_state (systems, path_from_arg (systems, varargin{1}));
+    case 'getChecksum'
+      varargout{1} = get_model_checksum (systems, path_from_arg (systems, varargin{1}), false);
+    case 'getSubSystemChecksum'
+      varargout{1} = get_model_checksum (systems, path_from_arg (systems, varargin{1}), true);
+    case {'buildRapidAcceleratorTarget', 'slbuild'}
+      varargout{1} = build_accel_target (systems, path_from_arg (systems, varargin{1}), varargin{2:end});
     case 'linmod'
       index = require_entry (systems, varargin{1});
       graph = linearization_model (realize_model (systems(index).model));
@@ -5190,4 +5207,253 @@ function varargout = findop_system (systems, command, sys_name, varargin)
   else
     varargout = {op};
   endif
+endfunction
+
+%% ------------------------------------------------------------ Wave A helpers
+
+function outs = simulate_input_array (systems, sim_in, varargin)
+  stop_on_error = 'off';
+  for k = 1:2:numel (varargin)
+    if (k + 1 <= numel (varargin) && strcmpi (varargin{k}, 'StopOnError'))
+      stop_on_error = varargin{k+1};
+    endif
+  endfor
+  n = numel (sim_in);
+  if (n == 0)
+    outs = struct ([]);
+    return;
+  endif
+  out_cells = cell (size (sim_in));
+  for k = 1:n
+    si = sim_in(k);
+    try
+      if (! isempty (si.PreSimFcn) && isa (si.PreSimFcn, 'function_handle'))
+        si_new = si.PreSimFcn (si);
+        if (! isempty (si_new)), si = si_new; endif
+      endif
+      mname = si.ModelName;
+      if (isempty (find_entry (systems, mname)))
+        error ('ob_simulink:NotFound', 'sim: system ''%s'' is not loaded', mname);
+      endif
+      % Work on a snapshot of systems so SimulationInput never mutates the loaded model.
+      sys_work = systems;
+      % Apply BlockParameters
+      for j = 1:numel (si.BlockParameters)
+        bp = si.BlockParameters(j);
+        sys_work = set_param (sys_work, bp.BlockPath, bp.Name, bp.Value);
+      endfor
+      % Collect ModelParameters overrides
+      mparams = {};
+      for j = 1:numel (si.ModelParameters)
+        mp = si.ModelParameters(j);
+        mparams(end+1:end+2) = {mp.Name, mp.Value};
+      endfor
+      % Apply ExternalInput if provided
+      ext_var = '';
+      if (! isempty (si.ExternalInput))
+        ext_var = sprintf ('__ob_simin_ext_%d__', k);
+        assignin ('base', ext_var, si.ExternalInput);
+        mparams(end+1:end+2) = {'LoadExternalInput', 'on', 'ExternalInput', ext_var};
+      endif
+      % Apply Variables temporarily in base workspace
+      saved_vars = struct ('name', {}, 'existed', {}, 'value', {});
+      for j = 1:numel (si.Variables)
+        v = si.Variables(j);
+        ex = evalin ('base', sprintf ('exist (''%s'', ''var'')', v.Name));
+        old_val = [];
+        if (ex), old_val = evalin ('base', v.Name); endif
+        saved_vars(end+1) = struct ('name', v.Name, 'existed', logical (ex), 'value', old_val);
+        assignin ('base', v.Name, v.Value);
+      endfor
+      try
+        out = simulate (sys_work, 1, mname, mparams{:});
+        if (! isempty (si.UserString))
+          out.SimulationMetadata.UserString = si.UserString;
+        endif
+        if (! isempty (si.UserData))
+          out.SimulationMetadata.UserData = si.UserData;
+        endif
+      catch err_sim
+        for j = numel (saved_vars):-1:1
+          if (saved_vars(j).existed)
+            assignin ('base', saved_vars(j).name, saved_vars(j).value);
+          else
+            evalin ('base', sprintf ('clear (''%s'')', saved_vars(j).name));
+          endif
+        endfor
+        if (! isempty (ext_var))
+          evalin ('base', sprintf ('clear (''%s'')', ext_var));
+        endif
+        rethrow (err_sim);
+      end_try_catch
+      for j = numel (saved_vars):-1:1
+        if (saved_vars(j).existed)
+          assignin ('base', saved_vars(j).name, saved_vars(j).value);
+        else
+          evalin ('base', sprintf ('clear (''%s'')', saved_vars(j).name));
+        endif
+      endfor
+      if (! isempty (ext_var))
+        evalin ('base', sprintf ('clear (''%s'')', ext_var));
+      endif
+      if (! isempty (si.PostSimFcn) && isa (si.PostSimFcn, 'function_handle'))
+        out = si.PostSimFcn (out);
+      endif
+      out_cells{k} = out;
+    catch err
+      if (strcmpi (stop_on_error, 'on'))
+        rethrow (err);
+      endif
+      out_cells{k} = struct ('tout', [], 'yout', [], 'logsout', struct (), ...
+                             'who', {{}}, 'ErrorMessage', err.message, ...
+                             'SimulationMetadata', struct ('ModelInfo', struct ('ModelName', si.ModelName), ...
+                                                           'ExecutionInfo', struct ('StopEvent', 'Error', 'ErrorDiagnostic', err.message)));
+    end_try_catch
+  endfor
+  if (n == 1)
+    outs = out_cells{1};
+  else
+    all_fields = {};
+    for k = 1:n
+      all_fields = union (all_fields, fieldnames (out_cells{k}));
+    endfor
+    for k = 1:n
+      s = out_cells{k};
+      for f = 1:numel (all_fields)
+        if (! isfield (s, all_fields{f})), s.(all_fields{f}) = []; endif
+      endfor
+      s = orderfields (s, all_fields);
+      if (k == 1)
+        outs = repmat (s, size (sim_in));
+      else
+        outs(k) = s;
+      endif
+    endfor
+  endif
+endfunction
+
+function loops_out = get_algebraic_loops (systems, sys_path)
+  idx = require_entry (systems, sys_path);
+  model = realize_model (systems(idx).model);
+  flat = ob_compile_model (model, true);
+  [~, ~, ~, loops] = ob_execution_order (flat, true);
+  n = numel (loops);
+  loops_out = struct ('AlgebraicLoopId', {}, 'BlockHandles', {}, 'BlockPaths', {}, 'IsArtificial', {});
+  for k = 1:n
+    ids = loops{k};
+    bpaths = cell (numel (ids), 1);
+    bhandles = zeros (numel (ids), 1);
+    for j = 1:numel (ids)
+      bpaths{j} = [systems(idx).name '/' flat.blocks(ids(j)).name];
+      bhandles(j) = get_block_handle (systems, bpaths{j});
+    endfor
+    loops_out(k) = struct ('AlgebraicLoopId', k, 'BlockHandles', bhandles, ...
+                           'BlockPaths', {bpaths}, 'IsArtificial', false);
+  endfor
+endfunction
+
+function xinit = get_initial_state (systems, sys_path)
+  idx = require_entry (systems, sys_path);
+  model = realize_model (systems(idx).model);
+  flat = ob_compile_model (model, true);
+  sigs = struct ('values', {}, 'dimensions', {}, 'label', {}, 'blockName', {}, 'stateName', {});
+  for k = 1:numel (flat.blocks)
+    b = flat.blocks(k);
+    if (any (strcmp (b.type, {'Integrator', 'Limited Integrator', 'Unit Delay', 'Discrete Integrator'})))
+      v = b.value;
+      if (isstruct (v))
+        if (isfield (v, 'x0')), val = v.x0;
+        elseif (isfield (v, 'initial')), val = v.initial;
+        else val = 0; endif
+      elseif (isnumeric (v) && ! isempty (v))
+        val = v(1);
+      else
+        val = 0;
+      endif
+      lbl = 'CSTATE';
+      if (any (strcmp (b.type, {'Unit Delay', 'Discrete Integrator'}))), lbl = 'DSTATE'; endif
+      sigs(end+1) = struct ('values', double (val(:)'), 'dimensions', numel (val), ...
+                            'label', lbl, 'blockName', [systems(idx).name '/' b.name], ...
+                            'stateName', b.name);
+    endif
+  endfor
+  xinit = struct ('time', 0, 'signals', sigs);
+endfunction
+
+function cs = get_model_checksum (systems, sys_path, is_sub = false)
+  if (is_sub)
+    [idx, levels] = resolve_diagram (systems, sys_path);
+    target = ob_model_at (systems(idx).model, levels);
+    model = realize_model (target);
+  else
+    idx = require_entry (systems, sys_path);
+    model = realize_model (systems(idx).model);
+  endif
+  parts = {};
+  for k = 1:numel (model.blocks)
+    b = model.blocks(k);
+    parts{end+1} = sprintf ('B:%d:%s:%s:%s', k, b.type, b.name, disp_compact (b.value));
+  endfor
+  if (! isempty (model.edges))
+    parts{end+1} = sprintf ('E:%s', mat2str (model.edges));
+  endif
+  if (! is_sub)
+    p = systems(idx).params;
+    fnames = sort (fieldnames (p));
+    for k = 1:numel (fnames)
+      parts{end+1} = sprintf ('P:%s=%s', fnames{k}, as_text (p.(fnames{k})));
+    endfor
+  endif
+  cs = checksum_from_text (strjoin (parts, '\n'));
+endfunction
+
+function s = disp_compact (v)
+  if (isnumeric (v) || islogical (v))
+    s = mat2str (v);
+  elseif (ischar (v))
+    s = v;
+  elseif (isstruct (v))
+    f = sort (fieldnames (v));
+    items = cell (1, numel (f));
+    for k = 1:numel (f)
+      items{k} = [f{k} '=' disp_compact(v.(f{k}))];
+    endfor
+    s = ['{' strjoin(items, ',') '}'];
+  elseif (iscell (v))
+    items = cellfun (@disp_compact, v, 'UniformOutput', false);
+    s = ['[' strjoin(items, ',') ']'];
+  elseif (isa (v, 'function_handle'))
+    s = func2str (v);
+  else
+    s = class (v);
+  endif
+endfunction
+
+function cs = checksum_from_text (txt)
+  hex = hash ('sha256', txt);
+  cs = zeros (4, 1, 'uint32');
+  for k = 1:4
+    chunk = hex((k-1)*8 + 1 : k*8);
+    cs(k) = uint32 (hex2dec (chunk));
+  endfor
+endfunction
+
+function info = build_accel_target (systems, sys_path, varargin)
+  idx = require_entry (systems, sys_path);
+  model = realize_model (systems(idx).model);
+  [config, options] = run_settings (systems(idx).params, model);
+  t0 = tic ();
+  times = [config(1), config(1) + config(3)];
+  accelerated = false;
+  note = '';
+  try
+    [~, accelerated, note] = ob_accelerate (model, times, options);
+  catch err
+    note = err.message;
+  end_try_catch
+  info = struct ('ModelName', systems(idx).name, ...
+                 'Checksum', get_model_checksum (systems, sys_path, false), ...
+                 'Accelerated', accelerated, ...
+                 'BuildTime', toc (t0), ...
+                 'Note', note);
 endfunction

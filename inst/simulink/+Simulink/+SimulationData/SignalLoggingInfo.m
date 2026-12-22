@@ -1,0 +1,6 @@
+function info = SignalLoggingInfo (block_path = '', port_idx = 1, varargin)
+  % SIGNALLOGGINGINFO  Create a Simulink.SimulationData.SignalLoggingInfo-compatible struct.
+  info = struct ('BlockPath', Simulink.SimulationData.BlockPath (block_path), ...
+                 'OutputPortIndex', port_idx, ...
+                 'LoggingInfo', Simulink.SimulationData.LoggingInfo (varargin{:}));
+endfunction

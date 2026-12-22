@@ -172,3 +172,36 @@
 2. **Namespace Layout:** Expose MATLAB-style dotted APIs via Octave `+Simulink/`, `+simulink/`, `+configset/`, `+edittime/`, `+modelfinder/`, `+ModelAdvisor/`, `+LibraryBrowser/`, `+slblocksearchdb/`, `+sltrace/`, and `+matlab/` packages alongside `ob_simulink` dispatch.
 3. **No Silent Divergence:** Any proprietary binary format (`.slxp` encrypted models, Polyspace backends) or desktop-only UI hook must either map to a documented open Octave equivalent or raise an identified `octave_blocks:*` error.
 4. **Verification per Milestone:** Each phase ships with paired Octave unit tests, `test_ob_error_identifiers()` compliance, updated `doc/SIMULINK_API.md` & `doc/COMPATIBILITY_GAPS.md`, and MATLAB R2026b parity/timing benchmarks where applicable.
+
+---
+
+## Part 2 — Simulation Execution, Run-Time Data, SDI, Debugging, Authoring & Integration (~340 Additional Symbols)
+
+### Wave A — Core Simulation I/O, Run-Time Data & Acceleration (Next on `development/1.2.5`)
+- **Simulation I/O & Execution:** `Simulink.SimulationInput` (`setBlockParameter`, `setModelParameter`, `setVariable`, `setExternalInput`, `setInitialState`, `setPreSimFcn`, `setPostSimFcn`, `setUserString`, `setUserData`, `applyToModel`, `loadVariablesFromMATFile`, `removeProperty`, `validate`, `showContents`), `Simulink.SimulationOutput` (`get`, `find`, `who`, `set`), `Simulink.SimulationMetadata`, `Simulink.Simulation.BlockParameter`, `Simulink.Simulation.Variable`
+- **Multi-Simulation:** `parsim`, `batchsim`, `Simulink.Simulation.Future`, `Simulink.Simulation.Job`, `getSimulationJobs`
+- **SimulationData Containers:** `Simulink.SimulationData.Dataset` (`addElement`, `getElement`, `find`, `removeElement`, `extractTimetable`), `Simulink.SimulationData.Signal`, `Simulink.SimulationData.State`, `Simulink.SimulationData.BlockPath`, `Simulink.SimulationData.Unit`, `Simulink.SimulationData.Parameter`, `Simulink.SimulationData.LoggingInfo`, `Simulink.SimulationData.ModelLoggingInfo` (`createFromModel`), `Simulink.SimulationData.SignalLoggingInfo`, `Simulink.SimulationData.createStructOfTimeseries`, `Simulink.SimulationData.forEachTimeseries`, `findSignal`, `getLogAsSpecifiedInModel`, `setLogAsSpecifiedInModel`, `verifySignalAndModelPaths`
+- **Compilation, Loops, Initial State & Acceleration:** `Simulink.BlockDiagram.getAlgebraicLoops`, `Simulink.BlockDiagram.getInitialState`, `Simulink.BlockDiagram.getChecksum`, `Simulink.SubSystem.getChecksum`, `Simulink.getFileChecksum`, `Simulink.BlockDiagram.buildRapidAcceleratorTarget`, `slbuild`
+
+### Wave B — Headless SDI, Signal Comparison & Diagnostics (`v1.3.0`)
+- **SDI Run/Signal Store:** `Simulink.sdi.Run` (`create`, `getLatest`), `Simulink.sdi.Signal`, `createRun`, `addToRun`, `getAllRunIDs`, `getRun`, `getRunCount`, `getRunIDByIndex`, `getSignal`, `deleteRun`, `deleteSignal`, `copyRun`, `clear`, `isValidRunID`, `isValidSignalID`, `markSignalForStreaming`, `exportRun`, `save`, `load`, `plot`
+- **Comparison & Metrics:** `Simulink.sdi.compareRuns`, `Simulink.sdi.compareSignals`, `Simulink.sdi.DiffRunResult` (`getLatest`), `Simulink.sdi.DiffSignalResult`, `Simulink.sdi.constraints.MatchesSignal` / `MatchesSignalOptions`, `Simulink.analytics.getMetrics`, signal stats (`min`, `max`, `mean`, `median`, `std`, `rms`, `bounds`)
+- **Diagnostics:** `sldiagnostics`, `Simulink.suppressDiagnostic`, `Simulink.restoreDiagnostic`, `Simulink.getSuppressedDiagnostics`, `Simulink.SuppressedDiagnostic`, `sldiagviewer.{createStage, reportError, reportWarning, reportInfo, diary, DiagnosticReceiver, reportSimulationMetadataDiagnostics, Comparator.*}`
+
+### Wave C — Design Studies, Steppable Sim, Masks & `coder.*` Shims (`v1.4.0`)
+- **Design Studies:** `simulink.multisim.{DesignStudy, Exhaustive, Sequential, BlockParameter, ModelParameter, Variable, ExternalInput, MultisimDatastore}`
+- **Operating Points & Steppable Simulation:** `Simulink.op.ModelOperatingPoint`, `Simulink.op.ModelBlockOperatingPoint`, `Simulation` (`initialize`, `start`, `step`, `pause`, `resume`, `stop`, `terminate`), `slsim.allowedModelChanges`
+- **Profiling:** `Simulink.profiler.Data`, `generateReport`, `solverprofiler.{profileModel, getReportText}`
+- **Programmatic Masks:** `Simulink.Mask`, `Simulink.MaskParameter`, `Simulink.Mask.Workspace`, `Simulink.Mask.Constraints`
+- **`coder.*` Execution Shims:** `coder.{target, inline, unroll, varsize, const, nullcopy, extrinsic, columnMajor, rowMajor, isColumnMajor, isRowMajor, sameSizeBinaryOp}`
+
+### Wave D — Authoring, Programmatic Debugger & Templates (`v1.5.0`)
+- **MATLAB S-Functions & System Objects:** `Simulink.MSFcnRunTimeBlock` / `RunTimeBlock` + lifecycle callbacks (`setup`, `Start`, `Outputs`, `Update`, `Derivatives`, `Terminate`), System Object callbacks (`outputImpl`, `updateImpl`, `getSampleTimeImpl`, etc.)
+- **Debugger (`sldebug`):** `sldebug`, `step`, `next`, `continue`, `run`, `stop`, `quit`, `break`, `tbreak`, `ebreak`, `xbreak`, `zcbreak`, `nanbreak`, `rbreak`, `states`, `slist`, `zclist`, `stimes`, `systems`, `where`, `status`, `probe`, `disp`, `trace`, `ashow`, `bshow`
+- **Templates & Dependencies:** `Simulink.createFromTemplate`, `Simulink.exportToTemplate`, `Simulink.findTemplates`, `dependencies.{fileDependencyAnalysis, toolboxDependencyAnalysis}`
+
+### Wave E — External Code, FMU & MLDATX/Parquet Integration (`v2.0.0`)
+- **C/C++/Python/Rust & FMU:** `legacy_code`, `Simulink.SFunctionBuilder.*`, `Simulink.CodeImporter.*`, `Simulink.CustomCode.*`, `Simulink.RustImporter.*`, `Symbol`/`SymbolSpec`, `fmudialog.*`, `Simulink.fmuexport.*`, `mldatxfile`, `Simulink.sdi.Parquet.*`
+
+### Out of Scope / Desktop-GUI & Proprietary Hardware
+- SDI interactive UI preferences/tabs/cursors, `Simulink.dialog.*`, `Simulink.HMI.*`, `simulink.dashboard.*`, `uisim*` App Designer controls, `solverprofiler.explainWithAI`, `androidlib`, `arduino.supportpkg.*`, `legoev3`.
