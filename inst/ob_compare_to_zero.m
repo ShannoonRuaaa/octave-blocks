@@ -1,0 +1,28 @@
+function model = ob_compare_to_zero (op = '<=')
+% OB_COMPARE_TO_ZERO  Build a Simulink-style Compare To Zero subsystem.
+%   model = ob_compare_to_zero ()
+%   model = ob_compare_to_zero (op)
+%
+%   Compares the input u against 0 using operator OP ('==', '~=' / '!=',
+%   '<', '<=', '>=', or '>') and outputs 1 where the relation holds and 0
+%   elsewhere.  Built from ob_compare_to_constant(op, 0) for full solver,
+%   C99 ob_codegen, and ob_accelerate parity.
+%
+%   Inputs (optional):
+%     op  comparison operator (default '<=')
+%
+%   Outputs:
+%     model  virtual subsystem model (Inport 1 is u, Outport 1 is 0/1 result).
+%
+%   Example:
+%     model = ob_compare_to_zero ('>=');
+%     octave_blocks (model);
+%
+%   Reference:
+%     https://www.mathworks.com/help/simulink/slref/comparetozero.html
+
+  if (nargin > 1)
+    error ('ob_compare_to_zero:Usage', 'ob_compare_to_zero: supply at most one argument (op)');
+  endif
+  model = ob_compare_to_constant (op, 0);
+endfunction

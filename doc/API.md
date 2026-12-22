@@ -137,6 +137,7 @@ release.
 | `ob_atomic_feedthrough` | experimental | `inst/` |
 | `ob_backlash` | stable | `inst/` |
 | `ob_bode` | stable | `inst/` |
+| `ob_bias` | stable | `inst/` |
 | `ob_c2d_state_space` | stable | `inst/` |
 | `ob_chirp` | stable | `inst/` |
 | `ob_codegen` | stable | `inst/` |
@@ -144,31 +145,87 @@ release.
 | `ob_coulomb_viscous_friction` | stable | `inst/` |
 | `ob_dead_zone_dynamic` | stable | `inst/` |
 | `ob_demux` | stable | `inst/` |
+| `ob_digital_clock` | stable | `inst/` |
 | `ob_disconnect` | stable | `inst/` |
+| `ob_discrete_filter` | stable | `inst/` |
 | `ob_discrete_fir` | experimental | `inst/` |
 | `ob_discrete_state_space` | stable | `inst/` |
 | `ob_discrete_transfer_function` | stable | `inst/` |
 | `ob_edges` | stable | `inst/` |
 | `ob_findop` | stable | `inst/` |
 | `ob_first_order_filter` | stable | `inst/` |
+| `ob_hit_crossing` | stable | `inst/` |
+| `ob_unary_minus` | stable | `inst/` |
+| `ob_slider_gain` | stable | `inst/` |
+| `ob_polynomial` | stable | `inst/` |
+| `ob_dot_product` | stable | `inst/` |
+| `ob_reciprocal_sqrt` | stable | `inst/` |
+| `ob_signed_sqrt` | stable | `inst/` |
+| `ob_sum_of_elements` | stable | `inst/` |
+| `ob_product_of_elements` | stable | `inst/` |
+| `ob_minmax_running_resettable` | stable | `inst/` |
+| `ob_sine_wave_function` | stable | `inst/` |
+| `ob_compare_to_constant` | stable | `inst/` |
+| `ob_compare_to_zero` | stable | `inst/` |
+| `ob_interval_test` | stable | `inst/` |
+| `ob_interval_test_dynamic` | stable | `inst/` |
+| `ob_detect_change` | stable | `inst/` |
+| `ob_detect_increase` | stable | `inst/` |
+| `ob_detect_decrease` | stable | `inst/` |
+| `ob_detect_rise_positive` | stable | `inst/` |
+| `ob_detect_rise_nonnegative` | stable | `inst/` |
+| `ob_detect_fall_negative` | stable | `inst/` |
+| `ob_detect_fall_nonpositive` | stable | `inst/` |
+| `ob_combinatorial_logic` | stable | `inst/` |
+| `ob_shift_arithmetic` | stable | `inst/` |
+| `ob_counter_free_running` | stable | `inst/` |
+| `ob_counter_limited` | stable | `inst/` |
+| `ob_wrap_to_zero` | stable | `inst/` |
+| `ob_discrete_zero_pole` | stable | `inst/` |
+| `ob_transfer_fcn_first_order` | stable | `inst/` |
+| `ob_transfer_fcn_lead_or_lag` | stable | `inst/` |
+| `ob_transfer_fcn_real_zero` | stable | `inst/` |
+| `ob_difference` | stable | `inst/` |
+| `ob_discrete_derivative` | stable | `inst/` |
+| `ob_tapped_delay` | stable | `inst/` |
+| `ob_first_order_hold` | stable | `inst/` |
+| `ob_unit_delay_enabled` | stable | `inst/` |
+| `ob_unit_delay_resettable` | stable | `inst/` |
+| `ob_repeating_sequence_stair` | stable | `inst/` |
+| `ob_repeating_sequence_interpolated` | stable | `inst/` |
+| `ob_uniform_random_number` | stable | `inst/` |
+| `ob_random_number` | stable | `inst/` |
+| `ob_band_limited_white_noise` | stable | `inst/` |
+| `ob_derivative` | stable | `inst/` |
+| `ob_second_order_integrator_limited` | stable | `inst/` |
+| `ob_pwm` | stable | `inst/` |
+| `ob_vector_concatenate` | stable | `inst/` |
+| `ob_assignment` | stable | `inst/` |
+| `ob_manual_switch` | stable | `inst/` |
+| `ob_index_vector` | stable | `inst/` |
+| `ob_prelookup` | stable | `inst/` |
+| `ob_interpolation_prelookup` | stable | `inst/` |
 | `ob_input_signal` | stable | `inst/` |
 | `ob_input_value` | stable | `inst/` |
 | `ob_linearize` | stable | `inst/` |
 | `ob_load_model` | stable | `inst/` |
 | `ob_logical_operator` | stable | `inst/` |
 | `ob_lookup_table_1d` | stable | `inst/` |
+| `ob_lookup_table_2d` | stable | `inst/` |
 | `ob_minmax` | stable | `inst/` |
 | `ob_model_at` | stable | `inst/` |
 | `ob_moving_average` | experimental | `inst/` |
 | `ob_multiport_switch` | stable | `inst/` |
 | `ob_mux` | stable | `inst/` |
 | `ob_pid_controller` | stable | `inst/` |
+| `ob_pid_controller_2dof` | stable | `inst/` |
 | `ob_pulse_generator` | stable | `inst/` |
 | `ob_quantizer` | stable | `inst/` |
 | `ob_rate_limiter` | stable | `inst/` |
 | `ob_rate_transition` | stable | `inst/` |
 | `ob_relational_operator` | stable | `inst/` |
 | `ob_relay` | stable | `inst/` |
+| `ob_repeating_sequence` | stable | `inst/` |
 | `ob_run` | stable | `inst/` |
 | `ob_runtime_init` | stable | `inst/` |
 | `ob_runtime_outputs` | stable | `inst/` |
@@ -180,8 +237,10 @@ release.
 | `ob_scope_csv` | candidate | `inst/` |
 | `ob_scope_paths` | stable | `inst/` |
 | `ob_second_order_integrator` | stable | `inst/` |
+| `ob_selector` | stable | `inst/` |
 | `ob_set_model_at` | stable | `inst/` |
 | `ob_sign` | stable | `inst/` |
+| `ob_signal_generator` | stable | `inst/` |
 | `ob_signal_values` | stable | `inst/` |
 | `ob_simulink_setup` | stable | `inst/` |
 | `ob_simulink_atan2` | experimental | `inst/` |
@@ -226,6 +285,7 @@ release.
 | `ob_staggered_enables_example` | experimental | `inst/examples/` |
 | `ob_subsystem_example` | experimental | `inst/examples/` |
 | `ob_tutorial` | experimental | `inst/examples/` |
+| `ob_two_channel_controller_example` | experimental | `inst/examples/` |
 | `ob_zero_crossing_example` | experimental | `inst/examples/` |
 | `add_block` | stable | `inst/simulink/` |
 | `add_line` | stable | `inst/simulink/` |
@@ -307,6 +367,10 @@ identifier; the complete lists are in
 | `ob_rate_transition:Deterministic` | A deterministic `ob_rate_transition` has offsets or periods that are not integer multiples (1.1.0). |
 | `ob_rate_transition:InvalidSize` | `ob_rate_transition` `signal_size` is invalid or disagrees with `initial_condition` (1.1.0). |
 | `ob_rate_transition:InvalidFlag` | `ob_rate_transition` `deterministic` or `integrity` is not a logical scalar (1.1.0). |
+| `octave_blocks:InvalidGotoTag` | A `Goto` or `From` block has an empty or non-string tag (1.2.0). |
+| `octave_blocks:DuplicateGotoTag` | Two local `Goto` blocks in the same diagram share a tag (1.2.0). |
+| `octave_blocks:MissingGotoTag` | A `From` block references a tag with no local `Goto` writer in the same diagram (1.2.0). |
+| `octave_blocks:AlgebraicLoop` | Local `Goto`/`From` tags form a direct cycle without state (1.2.0). |
 
 This list is not an exhaustive error contract. Some operations still raise
 unidentified errors, and `validateattributes` checks in the builders keep

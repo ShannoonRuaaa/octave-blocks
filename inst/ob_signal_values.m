@@ -46,7 +46,21 @@ function samples = ob_signal_values (result, path, port = 1)
     if (isequal (result.signal_map(k).path, path(:)'))
       ids = result.signal_map(k).outputs;
       if (port > numel (ids)), error ("ob_signal_values: output port does not exist"); endif
-      samples = result.flat_values(:, ids(port));
+      fid = ids(port);
+      if (isfield (result, "raw_values") && ! isempty (result.raw_values))
+        shape = result.raw_shapes{fid};
+        width = prod (shape);
+        cols = result.raw_offsets(fid) + (1:width);
+        if (width == 1)
+          samples = num2cell (result.raw_values(cols, :).');
+        else
+          count = columns (result.raw_values);
+          stacked = reshape (result.raw_values(cols, :), [shape count]);
+          samples = reshape (num2cell (stacked, [1 2]), count, 1);
+        endif
+      else
+        samples = result.flat_values(:, fid);
+      endif
       return;
     endif
   endfor
