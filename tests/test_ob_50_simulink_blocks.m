@@ -190,9 +190,9 @@ function test_ob_50_simulink_blocks()
   y = run_sig (ob_transfer_fcn_first_order(0.5, 0, 1), t28, u28);
   assert (y(:)', [0.5 0.75 0.875 0.9375 0.96875], 1e-12); passed += 1;
 
-  % 29. ob_transfer_fcn_lead_or_lag
-  y = run_sig (ob_transfer_fcn_lead_or_lag(0.8, 0.5, 0, 1), 0:20, ones (1, 21));
-  assert (abs (y(end) - 1) < 0.02); passed += 1;
+  % 29. ob_transfer_fcn_lead_or_lag (instantaneous gain = 1, DC gain = (1 - z0)/(1 - p))
+  y = run_sig (ob_transfer_fcn_lead_or_lag(0.8, 0.5, 0, 1), 0:30, ones (1, 31));
+  assert (abs (y(1) - 1) < 1e-12 && abs (y(end) - (1 - 0.5) / (1 - 0.8)) < 0.01); passed += 1;
 
   % 30. ob_transfer_fcn_real_zero
   y = run_sig (ob_transfer_fcn_real_zero(0.5, 0, 1), 0:3, [1 2 4 4]);

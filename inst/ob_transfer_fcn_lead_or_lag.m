@@ -4,15 +4,17 @@ function model = ob_transfer_fcn_lead_or_lag (pole = 0.95, zero_val = 0.75, x0 =
 %   model = ob_transfer_fcn_lead_or_lag (pole, zero_val)
 %   model = ob_transfer_fcn_lead_or_lag (pole, zero_val, x0, sample_time)
 %
-%   Implements the unity-DC-gain discrete lead/lag compensator
-%       H(z) = ((1 - p) / (1 - z0)) * (1 - z0 * z^-1) / (1 - p * z^-1)
-%   with initial previous input/output state x0.  Built on ob_discrete_filter
-%   for full solver, C99 ob_codegen, and ob_accelerate parity.
+%   Implements the Simulink discrete lead/lag compensator with unit instantaneous
+%   gain and DC gain (1 - z0) / (1 - p):
+%       H(z) = (1 - z0 * z^-1) / (1 - p * z^-1)
+%       y[k] = u[k] - z0 * u[k-1] + p * y[k-1]
+%   with initial previous output y[-1] = x0 (u[-1] = 0).  Built on
+%   ob_discrete_filter for full solver, C99 ob_codegen, and ob_accelerate parity.
 %
 %   Inputs (optional):
 %     pole         finite real scalar pole p (default 0.95)
-%     zero_val     finite real scalar zero z0 ~= 1 (default 0.75)
-%     x0           finite real scalar initial condition (default 0)
+%     zero_val     finite real scalar zero z0 (default 0.75)
+%     x0           finite real scalar initial previous output y[-1] (default 0)
 %     sample_time  positive discrete period Ts or [Ts offset] (default 1)
 %
 %   Outputs:
@@ -29,9 +31,9 @@ function model = ob_transfer_fcn_lead_or_lag (pole = 0.95, zero_val = 0.75, x0 =
     error ('ob_transfer_fcn_lead_or_lag:InvalidPole', 'ob_transfer_fcn_lead_or_lag: pole must be a finite real scalar');
   endif
   if (! isnumeric (zero_val) || ! isreal (zero_val) || issparse (zero_val) ...
-      || ! isscalar (zero_val) || ! isfinite (zero_val) || zero_val == 1)
+      || ! isscalar (zero_val) || ! isfinite (zero_val))
     error ('ob_transfer_fcn_lead_or_lag:InvalidZero', ...
-           'ob_transfer_fcn_lead_or_lag: zero_val must be a finite real scalar not equal to 1');
+           'ob_transfer_fcn_lead_or_lag: zero_val must be a finite real scalar');
   endif
   if (! isnumeric (x0) || ! isreal (x0) || issparse (x0) || ! isscalar (x0) || ! isfinite (x0))
     error ('ob_transfer_fcn_lead_or_lag:InvalidInitialCondition', ...
@@ -40,10 +42,8 @@ function model = ob_transfer_fcn_lead_or_lag (pole = 0.95, zero_val = 0.75, x0 =
 
   p = double (pole);
   z0 = double (zero_val);
-  g = (1 - p) / (1 - z0);
-  b = g * [1, -z0];
+  b = [1, -z0];
   a = [1, -p];
-  % Steady-state DF-II-T state for constant input/output x0: w0 = (b2 - a2)*x0
-  w0 = (b(2) - a(2)) * double (x0);
+  w0 = p * double (x0);
   model = ob_discrete_filter (b, a, sample_time, w0);
 endfunction

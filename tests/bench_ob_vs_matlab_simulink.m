@@ -46,15 +46,17 @@ function bench_ob_vs_matlab_simulink ()
   add_block ('simulink/Sources/Clock', [m '/t']);
   add_block ('simulink/Math Operations/Sine Wave Function', [m '/Src'], ...
              'Amplitude', '1', 'Bias', '0', 'Frequency', '2*pi', 'Phase', '0');
+  add_block ('simulink/Discrete/Zero-Order Hold', [m '/ZOH'], 'SampleTime', '1e-3');
   add_block ('simulink/Discrete/Transfer Fcn First Order', [m '/FO'], ...
-             'PoleZ', '0.9', 'ICPrevOutput', '0', 'SampleTime', '1e-3');
+             'PoleZ', '0.9', 'ICPrevOutput', '0');
   add_block ('simulink/Discrete/Transfer Fcn Lead or Lag', [m '/LeadLag'], ...
-             'PoleZ', '0.95', 'ZeroZ', '0.8', 'ICPrevOutput', '0', 'SampleTime', '1e-3');
+             'PoleZ', '0.95', 'ZeroZ', '0.8', 'ICPrevOutput', '0');
   add_block ('simulink/Discrete/Transfer Fcn Real Zero', [m '/RZ'], ...
-             'ZeroZ', '0.5', 'ICPrevInput', '0', 'SampleTime', '1e-3');
+             'ZeroZ', '0.5', 'ICPrevInput', '0');
   add_block ('simulink/Sinks/Out1', [m '/Out']);
   add_line (m, 't/1', 'Src/1');
-  add_line (m, 'Src/1', 'FO/1');
+  add_line (m, 'Src/1', 'ZOH/1');
+  add_line (m, 'ZOH/1', 'FO/1');
   add_line (m, 'FO/1', 'LeadLag/1');
   add_line (m, 'LeadLag/1', 'RZ/1');
   add_line (m, 'RZ/1', 'Out/1');
@@ -66,11 +68,14 @@ function bench_ob_vs_matlab_simulink ()
              'OutValues', '[0 1 3 2 5 1 4]', 'tsamp', '1e-3');
   add_block ('simulink/Discontinuities/Wrap To Zero', [m '/Wrap'], 'Threshold', '4');
   add_block ('simulink/Logic and Bit Operations/Detect Increase', [m '/Inc'], 'vinit', '0');
+  add_block ('simulink/Commonly Used Blocks/Data Type Conversion', [m '/Cast'], ...
+             'OutDataTypeStr', 'double');
   add_block ('simulink/Discrete/Difference', [m '/Diff'], 'ICPrevInput', '0');
   add_block ('simulink/Sinks/Out1', [m '/Out']);
   add_line (m, 'Stair/1', 'Wrap/1');
   add_line (m, 'Wrap/1', 'Inc/1');
-  add_line (m, 'Inc/1', 'Diff/1');
+  add_line (m, 'Inc/1', 'Cast/1');
+  add_line (m, 'Cast/1', 'Diff/1');
   add_line (m, 'Diff/1', 'Out/1');
   run_bench (m, 'B3_LogicCounters');
 
@@ -105,8 +110,8 @@ function bench_ob_vs_matlab_simulink ()
   add_block ('simulink/Sources/Constant', [m '/v3'], 'Value', '[1; 2; 3]');
   add_block ('simulink/Signal Routing/Vector Concatenate', [m '/Cat'], 'NumInputs', '2');
   add_block ('simulink/Math Operations/Assignment', [m '/Assign'], ...
-             'NumberOfDimensions', '1', 'IndexOptions', {'Index vector (dialog)'}, ...
-             'Indices', {'2'});
+             'NumberOfDimensions', '1', 'IndexOptionArray', {'Index vector (dialog)'}, ...
+             'IndexParamArray', {'2'});
   add_block ('simulink/Math Operations/Dot Product', [m '/Dot']);
   add_block ('simulink/Sinks/Out1', [m '/Out']);
   add_line (m, 't/1', 's/1');
