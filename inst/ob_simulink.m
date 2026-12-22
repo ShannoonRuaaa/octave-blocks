@@ -672,8 +672,12 @@ function params = builtin_defaults (path, params)
   % Simulink R2026b gives some built-in/<BlockType> blocks different
   % defaults from the library blocks above (recorded in
   % simulink-api-reference.json by reference_ob_simulink_api.m).
-  if (! ob_r2026b () && any (strcmp (path, {'built-in/Lookup_n-D', 'built-in/Fcn', ...
-      'built-in/ZeroOrderHold', 'built-in/FromWorkspace'}))), return; endif
+  if (! ob_r2026b ())
+    if (any (strcmp (path, {'built-in/Lookup_n-D', 'built-in/Fcn'}))), return; endif
+    if (! ob_legacy_solver () && any (strcmp (path, {'built-in/ZeroOrderHold', 'built-in/FromWorkspace'})))
+      return;
+    endif
+  endif
   switch (path)
     case 'built-in/Lookup_n-D'
       params.NumberOfTableDimensions = '2';
@@ -3101,7 +3105,8 @@ function [config, options] = run_settings (params, model = [])
     % With fixed-step integration, periodic hits determine the grid even
     % when continuous states are present (R2026b, mixed-rate probe).
     step = [];
-    if (! isempty (model) && ((ob_r2026b () && strcmp (options.solver, 'rk4')) || ! ob_has_continuous (model)))
+    if (! isempty (model) && (((ob_r2026b () || ob_legacy_solver ()) && strcmp (options.solver, 'rk4')) ...
+                             || ! ob_has_continuous (model)))
       step = common_step ([discrete_times(model) pulse_times]);
     endif
     if (isempty (step) && span == 0), step = min (1, maxstep); endif
@@ -3317,7 +3322,7 @@ function varargout = simulate (systems, count, name, varargin)
     if (ob_r2026b ())
       [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl);
     else
-      model.step_endpoint = strcmp (options.solver, 'rk4');
+      model.step_endpoint = strcmp (options.solver, 'rk4') && ! ob_legacy_solver ();
     endif
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3);
     if (! isempty (rows))

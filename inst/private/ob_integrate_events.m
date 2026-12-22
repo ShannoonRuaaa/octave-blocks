@@ -8,7 +8,8 @@ function [states, accepted, records, memory, reached, dispatch_flow] = ob_integr
   dispatch_flow = struct ();
   dynamic_controls = isfield(model,'continuous_controls') && model.continuous_controls;
   % Empty active paths can also mean that every integrator is disabled.
-  guard_only = isempty (ids) && ! ob_has_continuous (model);
+  guard_only = isempty (ids) && ! ob_has_continuous (model) ...
+               && ! ob_legacy_solver ();
   % The trusted plan's evaluation program, looked up once for every
   % evaluation below (see evaluate).
   fast = [];

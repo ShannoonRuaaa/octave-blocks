@@ -204,7 +204,8 @@ function lines = ob_emit_c_event_root (root)
         '    }', ...
         '    ob_model origin=*m,candidate;ob_event_snapshot sampled;', ...
         '    double lower=begin,upper=finish;');
-    if (root.count_steps && isempty (entries) && ! isempty (guards))
+    if (root.count_steps && isempty (entries) && ! isempty (guards) ...
+        && ! ob_legacy_solver ())
       % Only a structurally stateless model counts guard-only intervals.
       add ('    for (size_t i=0;i<OB_EVENT_COUNT;++i) if (at.active[i]) { origin.integration_steps+=1.0; break; }');
     endif

@@ -873,6 +873,9 @@ function key = export_fingerprint (model, options, t, cache, translations, names
   % default "rk4" are the same setting).
   options.accelerate = true;
   options.solver = double (options.solver);
+  if (options.zero_crossings && ob_legacy_solver ())
+    options.continuous_steps_only = true;
+  endif
   % With translate_functions off (ob_solver_options then leaves the field
   % out) the digest covers exactly what it did before the option existed.
   translate = isfield (options, 'translate_functions') && options.translate_functions;

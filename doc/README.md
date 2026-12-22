@@ -19,6 +19,26 @@
 - [Simulink cross-reference](SIMULINK_REFERENCE.md): Simulink concepts and
   their Octave Blocks status.
 
+## Release plans
+
+The [1.0.1 release notes](../NEWS) cover the maintenance line. This branch
+includes the 1.1.0 [command API](API.md) and 1.2.0 [selective logging](RUNTIME.md),
+CSV export and [compiled engine](CODEGEN.md). The 1.3.0 plan is TBD.
+
+### Reproducing 1.0.1 results
+
+Set `OB_SOLVER_COMPATIBILITY=1.0.1` before launching Octave and leave
+the command profile at `native`. This restores continuous-only step
+counts, the RK4 left limit at Step transitions, mixed-rate automatic
+fixed steps and the earlier built-in Zero Order Hold and From Workspace
+defaults. Leave the variable unset for ordinary 1.2.0 runs. Restart
+Octave when changing the setting so existing systems keep one convention.
+
+CI runs the maintenance regression suites from commit `6a000bb` against
+the current implementation in a separate folder. This keeps the original
+fixtures and assertions together even where both releases use the same
+test filename. The development suite runs independently with its defaults.
+
 ## Developing and reviewing
 
 - [Licensing and solver provenance](LICENSING.md): GPL distribution and retained MIT notices.
