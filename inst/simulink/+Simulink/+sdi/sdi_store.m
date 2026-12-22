@@ -39,10 +39,24 @@ function varargout = sdi_store (action, varargin)
       db.next_sig_id += 1;
       sig_struct.ID = sid;
       sig_struct.RunID = rid;
+      if (! isfield (sig_struct, 'AbsTol')), sig_struct.AbsTol = 0; endif
+      if (! isfield (sig_struct, 'RelTol')), sig_struct.RelTol = 0; endif
+      if (! isfield (sig_struct, 'TimeTol')), sig_struct.TimeTol = 0; endif
       db.signals(end+1) = sig_struct;
       db.runs(ridx).SignalIDs(end+1) = sid;
       setappdata (0, key, db);
       varargout{1} = sid;
+    case 'set_signal_prop'
+      sid = varargin{1};
+      pname = varargin{2};
+      pval = varargin{3};
+      if (! isempty (db.signals))
+        pos = find ([db.signals.ID] == sid, 1);
+        if (! isempty (pos))
+          db.signals(pos).(pname) = pval;
+          setappdata (0, key, db);
+        endif
+      endif
     case 'set_latest_diff'
       db.latest_diff = varargin{1};
       setappdata (0, key, db);
@@ -57,6 +71,7 @@ function db = empty_db ()
   db = struct ('next_run_id', 1, 'next_sig_id', 1, ...
                'runs', struct ('ID', {}, 'Name', {}, 'DateCreated', {}, 'SignalIDs', {}), ...
                'signals', struct ('ID', {}, 'RunID', {}, 'Name', {}, 'BlockPath', {}, ...
-                                  'PortIndex', {}, 'Values', {}, 'DataType', {}, 'Units', {}), ...
+                                  'PortIndex', {}, 'Values', {}, 'DataType', {}, 'Units', {}, ...
+                                  'AbsTol', {}, 'RelTol', {}, 'TimeTol', {}), ...
                'latest_diff', []);
 endfunction

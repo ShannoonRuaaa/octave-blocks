@@ -18,7 +18,7 @@ function test_simulink_stages1_2_matlab()
   n_blks = numel(Simulink.findBlocks('m_p1'));
   n_gains = numel(Simulink.findBlocksOfType('m_p1', 'Gain'));
   fprintf('MATLAB_API  T01_ModelQueries      loaded=%d dirty=%d n_blks=%d n_gains=%d root=%s\n', ...
-          bdIsLoaded('m_p1'), bdIsDirty('m_p1'), n_blks, n_gains, bdroot(hG));
+          bdIsLoaded('m_p1'), bdIsDirty('m_p1'), n_blks, n_gains, getfullname(bdroot(hG)));
 
   % T02: Subsystem Create + Expand Simulation Parity
   out_flat = sim('m_p1');
@@ -30,7 +30,7 @@ function test_simulink_stages1_2_matlab()
           out_flat.yout(end), out_sub.yout(end), out_exp.yout(end));
 
   % T03: replace_block + ConfigSet Switch
-  replace_block('m_p1', 'Name', 'G', 'simulink/Math Operations/Gain', 'noprompt');
+  replace_block('m_p1', 'Name', 'G', 'Gain', 'noprompt');
   set_param('m_p1/G', 'Gain', '4');
   out_rep = sim('m_p1');
   cs_alt = Simulink.ConfigSet;
@@ -129,8 +129,10 @@ function test_simulink_stages1_2_matlab()
   [r1, ~, sids1] = Simulink.sdi.createRun('Base', 'namevalue', {'y'}, {ts_b});
   [r2, ~, sids2] = Simulink.sdi.createRun('Cmp', 'namevalue', {'y'}, {ts_c});
   sig1 = Simulink.sdi.getSignal(sids1(1));
-  d_tight = Simulink.sdi.compareSignals(sids1(1), sids2(1), 1e-3, 0);
-  d_loose = Simulink.sdi.compareSignals(sids1(1), sids2(1), 0.02, 0);
+  sig1.AbsTol = 1e-3;
+  d_tight = Simulink.sdi.compareSignals(sids1(1), sids2(1));
+  sig1.AbsTol = 0.02;
+  d_loose = Simulink.sdi.compareSignals(sids1(1), sids2(1));
   fprintf('MATLAB_API  T09_SDI_Compare       runs=%d min=%.4f max=%.4f mean=%.4f tight=%s loose=%s maxdiff=%.6f\n', ...
           Simulink.sdi.getRunCount(), min(sig1.Values.Data), max(sig1.Values.Data), mean(sig1.Values.Data), ...
           char(d_tight.Status), char(d_loose.Status), max(abs(d_tight.Diff.Data)));

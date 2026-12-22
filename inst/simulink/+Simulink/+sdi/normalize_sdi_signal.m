@@ -27,5 +27,6 @@ function s = normalize_sdi_signal (name, val, block_path = '', port_idx = 1)
     error ('ob_simulink:InvalidParameter', 'Simulink.sdi: unsupported signal value type ''%s''', class (val));
   endif
   s = struct ('ID', 0, 'RunID', 0, 'Name', name, 'BlockPath', block_path, ...
-              'PortIndex', port_idx, 'Values', ts, 'DataType', class (ts.Data), 'Units', units);
+              'PortIndex', port_idx, 'Values', ts, 'DataType', class (ts.Data), ...
+              'Units', units, 'AbsTol', 0, 'RelTol', 0, 'TimeTol', 0);
 endfunction

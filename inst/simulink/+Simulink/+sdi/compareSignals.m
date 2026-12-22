@@ -1,7 +1,22 @@
-function res = compareSignals (sig_id1, sig_id2, abs_tol = 0, rel_tol = 0, time_tol = 0)
-  % COMPARESIGNALS  Compare two SDI signals within AbsTol and RelTol tolerances.
+function res = compareSignals (sig_id1, sig_id2, varargin)
+  % COMPARESIGNALS  Compare two SDI signals using baseline Signal tolerances (or optional overrides).
   s1 = Simulink.sdi.getSignal (sig_id1);
   s2 = Simulink.sdi.getSignal (sig_id2);
+  abs_tol = s1.AbsTol; rel_tol = s1.RelTol; time_tol = s1.TimeTol;
+  if (! isempty (varargin) && ischar (varargin{1}))
+    for k = 1:2:numel (varargin)
+      if (k + 1 > numel (varargin)), break; endif
+      switch lower (varargin{k})
+        case 'abstol', abs_tol = varargin{k+1};
+        case 'reltol', rel_tol = varargin{k+1};
+        case 'timetol', time_tol = varargin{k+1};
+      endswitch
+    endfor
+  else
+    if (numel (varargin) >= 1 && ! isempty (varargin{1})), abs_tol = varargin{1}; endif
+    if (numel (varargin) >= 2 && ! isempty (varargin{2})), rel_tol = varargin{2}; endif
+    if (numel (varargin) >= 3 && ! isempty (varargin{3})), time_tol = varargin{3}; endif
+  endif
   t1 = s1.Values.Time(:); d1 = s1.Values.Data;
   t2 = s2.Values.Time(:); d2 = s2.Values.Data;
   if (isequal (t1, t2))

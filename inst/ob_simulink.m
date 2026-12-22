@@ -199,6 +199,14 @@ function varargout = ob_simulink (command, varargin)
       if (isempty (varargin))
         cur = get_current_system (systems);
         if (isempty (cur)), varargout{1} = ''; else varargout{1} = root_name (cur); endif
+      elseif (isnumeric (varargin{1}))
+        hs = varargin{1};
+        out_h = zeros (size (hs));
+        for k = 1:numel (hs)
+          p = path_from_arg (systems, hs(k));
+          out_h(k) = get_block_handle (systems, root_name (p));
+        endfor
+        varargout{1} = out_h;
       else
         p = path_from_arg (systems, varargin{1});
         if (iscell (p))
@@ -4684,6 +4692,9 @@ function [systems, replaced] = replace_blocks (systems, sys_arg, varargin)
     error ('ob_simulink:Usage', 'replace_block: expected system, search criteria, and replacement library path');
   endif
   replacement = args{end};
+  if (isempty (strfind (replacement, '/')))
+    replacement = ['built-in/' replacement];
+  endif
   filters = args(1:end-1);
   if (numel (filters) == 1)
     filters = {'BlockType', filters{1}};
