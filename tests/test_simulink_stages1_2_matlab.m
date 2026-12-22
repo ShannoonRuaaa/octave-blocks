@@ -131,11 +131,14 @@ function test_simulink_stages1_2_matlab()
   sig1 = Simulink.sdi.getSignal(sids1(1));
   sig1.AbsTol = 1e-3;
   d_tight = Simulink.sdi.compareSignals(sids1(1), sids2(1));
+  status_tight = char(d_tight.Status);
+  maxdiff_tight = max(abs(d_tight.Diff.Data));
   sig1.AbsTol = 0.02;
   d_loose = Simulink.sdi.compareSignals(sids1(1), sids2(1));
+  status_loose = char(d_loose.Status);
   fprintf('MATLAB_API  T09_SDI_Compare       runs=%d min=%.4f max=%.4f mean=%.4f tight=%s loose=%s maxdiff=%.6f\n', ...
           Simulink.sdi.getRunCount(), min(sig1.Values.Data), max(sig1.Values.Data), mean(sig1.Values.Data), ...
-          char(d_tight.Status), char(d_loose.Status), max(abs(d_tight.Diff.Data)));
+          status_tight, status_loose, maxdiff_tight);
 
   % T10: sldiagnostics & checksum determinism
   cs1 = Simulink.BlockDiagram.getChecksum('m_wa');
