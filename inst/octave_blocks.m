@@ -39,6 +39,8 @@ function fig = octave_blocks (initial_model = ob_example ())
                 "menubar", "none", "position", [120 100 1100 650], ...
                 "closerequestfcn", @(src, evt) ob_close (src), ...
                 "windowbuttondownfcn", @ob_pointer_select, ...
+                "windowscrollwheelfcn", @ob_view, ...
+                "windowkeypressfcn", @ob_view, ...
                 "windowbuttonmotionfcn", @(src, evt) ob_drag (src), ...
                 "windowbuttonupfcn", @(src, evt) ob_stop_drag (src));
   ax = axes ("parent", fig, "position", [0.04 0.08 0.92 0.48], ...
@@ -70,7 +72,7 @@ function fig = octave_blocks (initial_model = ob_example ())
   endfor
   uicontrol (fig, "style", "pushbutton", "string", "Library...", ...
              "units", "normalized", "position", [0.556 0.76 0.105 0.06], ...
-             "tooltipstring", "Add a block from the Simulink-style library (the add_block paths)", ...
+             "tooltipstring", "Add a library block. Press Ctrl+L to browse by category.", ...
              "callback", @(src, evt) ob_action (src, "library", ""));
   advanced_labels = {"Transport Delay", "Limited Int."};
   advanced_types = {"Transport Delay", "Limited Integrator"};
@@ -242,7 +244,7 @@ function ob_action (src, action, data)
       state.selected = numel (diagram.blocks);
     case "library"
       % A block from the add_block library, built by ob_simulink itself.
-      [block, rate, accepted] = ob_library_dialog (diagram);
+      [block, rate, accepted] = ob_library_dialog (diagram, strcmp (data, 'categories'));
       if (! accepted), return; endif
       if (ischar (block))
         % Diagram ports need the native numbering and subsystem updates.
@@ -579,6 +581,37 @@ function ob_action (src, action, data)
   ob_draw (fig, false, selection_only);
 endfunction
 
+function ob_view (fig, evt)
+  state = guidata (fig);
+  if (isempty (state) || state.dragging), return; endif
+  ax = state.axes;
+  origin = [get(ax,'xlim')(1) get(ax,'ylim')(1)];
+  span = [diff(get(ax,'xlim')) diff(get(ax,'ylim'))];
+  if (isfield (evt, 'VerticalScrollCount'))
+    point = get (ax, 'currentpoint')(1,1:2);
+    if (any (! isfinite (point) | point < origin | point > origin + span)), return; endif
+    next = max (1/16, min (1, span * 1.2^evt.VerticalScrollCount));
+    origin = point - (point-origin) .* next ./ span;
+    span = next;
+  elseif (isfield (evt, 'Key'))
+    switch (evt.Key)
+      case 'l'
+        if (any (strcmp (evt.Modifier, 'control'))), ob_action (fig, 'library', 'categories'); endif
+        return;
+      case 'home', origin = [0 0]; span = [1 1];
+      case 'leftarrow', origin(1) -= span(1)/5;
+      case 'rightarrow', origin(1) += span(1)/5;
+      case 'downarrow', origin(2) -= span(2)/5;
+      case 'uparrow', origin(2) += span(2)/5;
+      otherwise, return;
+    endswitch
+  else
+    return;
+  endif
+  origin = max (0, min (1-span, origin));
+  set (ax, 'xlim', origin(1)+[0 span(1)], 'ylim', origin(2)+[0 span(2)]);
+endfunction
+
 function ob_drag (fig)
   state = guidata (fig);
   if (! state.dragging), return; endif
@@ -722,7 +755,8 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
         if (! isempty(moved))
           incident = unique([cache.incident{moved}]);
           routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs, ...
-                                  cache.outputs,cache.routes,incident);
+                                  cache.outputs,cache.routes,incident, ...
+                                  coherent_motion && ! cache.settled);
           cache = update_routes(cache,routes,incident);
           cache.settled = false;
         endif
@@ -744,9 +778,13 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
       return;
     endif
   endif
+  limits = get (ax, {'xlim', 'ylim'});
+  if (isfield (state, 'graphics') && ! isequal (state.graphics.path, state.path))
+    limits = {[0 1], [0 1]};
+  endif
   cla (ax);
   hold (ax, "on");
-  xlim (ax, [0 1]); ylim (ax, [0 1]);
+  xlim (ax, limits{1}); ylim (ax, limits{2});
   set (ax, "xtick", [], "ytick", [], "box", "on");
   edges = ob_edges (diagram);
   cache = struct ('path',state.path,'diagram',diagram,'selected',state.selected, ...
@@ -1061,7 +1099,7 @@ function [signals, accepted] = ob_edit_root_inputs (model)
   signals = staged; accepted = true;
 endfunction
 
-function [block, rate, accepted] = ob_library_dialog (diagram)
+function [block, rate, accepted] = ob_library_dialog (diagram, categorized)
   % Choose an add_block library path, edit its dialog parameters (Simulink
   % names and defaults) and build the block with ob_simulink ('library_block').
   block = []; rate = [0 0]; accepted = false;
@@ -1070,6 +1108,14 @@ function [block, rate, accepted] = ob_library_dialog (diagram)
   % ports, subsystems and From Workspace have their own controls.
   hidden = regexp (paths, '^simulink/(Commonly Used Blocks|Ports & Subsystems)/|/From Workspace$', 'once');
   paths = paths(cellfun (@isempty, hidden));
+  if (categorized)
+    groups = regexprep (paths, '/[^/]+$', '');
+    names = unique (groups);
+    [id, ok] = listdlg ("ListString", names, "SelectionMode", "single", ...
+                        "Name", "Library categories", "PromptString", "Category:");
+    if (! ok || isempty (id)), return; endif
+    paths = paths(strcmp (groups, names{id}));
+  endif
   [choice, ok] = listdlg ("ListString", paths, "SelectionMode", "single", ...
                           "Name", "Add library block", "PromptString", "Library block:", ...
                           "ListSize", [420 360]);

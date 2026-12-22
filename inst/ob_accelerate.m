@@ -981,8 +981,19 @@ function result = assemble (model, t, options, runtime, generated, values, ticks
   if (! isempty (records)), result.events = [result.events records]; endif
   if (scopes_only)
     result.values = cell (0, numel (model.blocks));
-    result.raw_values = values;
-    result.raw_offsets = generated.offsets;
+    % Keep flat IDs stable for nested paths. Only the stored rows move.
+    keep = find (strcmp ({blocks.type}, 'Scope'));
+    offsets = -ones (size (generated.offsets));
+    widths = cellfun (@prod, generated.shapes);
+    rows_kept = zeros (1, sum (widths(keep)));
+    cursor = 0;
+    for id = keep(:)'
+      offsets(id) = cursor;
+      rows_kept(cursor + (1:widths(id))) = generated.offsets(id) + (1:widths(id));
+      cursor += widths(id);
+    endfor
+    result.raw_values = values(rows_kept, :);
+    result.raw_offsets = offsets;
     result.raw_shapes = generated.shapes;
   else
     result.values = ob_root_values (flat_values, runtime.signal_map, numel (model.blocks));

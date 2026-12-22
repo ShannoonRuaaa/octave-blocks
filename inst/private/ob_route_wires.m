@@ -1,4 +1,4 @@
-function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subset)
+function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subset, preview = false)
   % Orthogonal editor wire routes that keep different signals apart.
   %
   % ROUTES = ob_route_wires (CENTERS, EDGES, INPUTS, OUTPUTS)
@@ -38,6 +38,14 @@ function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subse
   start = [rect(edges(:,1),2) centers(edges(:,1),2)+(many > 1).*(.036-.072*(ports-1)./max (many-1, 1))];
   many = inputs(edges(:,3)); ports = edges(:,4);
   finish = [rect(edges(:,3),1) centers(edges(:,3),2)+(many > 1).*(.036-.072*(ports-1)./max (many-1, 1))];
+  % Keep endpoint geometry live during continuous motion. The editor runs
+  % the complete obstacle and lane search again on mouse release.
+  if (preview)
+    for k = subset(:)'
+      routes{k} = plain (start(k,:), finish(k,:), g);
+    endfor
+    return;
+  endif
   gap = finish(:,1) - start(:,1);
   [unused, order] = sort ((gap < 2*g.min_stub)*1e3 + abs (gap));
   wanted = false (count, 1); wanted(subset) = true;
