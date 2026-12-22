@@ -13,13 +13,14 @@ function test_simulink_stage5_octave ()
 
   % P02: AliasType & CoderInfo
   at = Simulink.AliasType ('single');
-  ci = Simulink.CoderInfo ('StorageClass', 'ExportedGlobal');
+  ci = Simulink.CoderInfo ();
+  ci.StorageClass = 'ExportedGlobal';
   fprintf ('OCTAVE_S5  P02_TypesCoder     base=%s sc=%s\n', at.BaseType, ci.StorageClass);
 
   % P03: slexpr & VariantControl
   ex = slexpr ('kp * 2');
   vc = Simulink.VariantControl ('Value', 1);
-  fprintf ('OCTAVE_S5  P03_ExprVariant    expr=%s val=%d\n', ex.Expression, vc.Value);
+  fprintf ('OCTAVE_S5  P03_ExprVariant    expr=%s val=%d\n', ex.ExpressionString, vc.Value);
 
   % P04: LookupTable & Breakpoint
   bp = Simulink.Breakpoint ('Value', [0 1 2 3]);

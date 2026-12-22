@@ -27,7 +27,7 @@ function test_ob_simulink_stage5 ()
 
   % 3. slexpr
   ex = slexpr ('kp * 2');
-  assert (strcmp (ex.Expression, 'kp * 2'));
+  assert (strcmp (ex.ExpressionString, 'kp * 2'));
 
   % 4. Simulink.AliasType
   at = Simulink.AliasType ('single');
