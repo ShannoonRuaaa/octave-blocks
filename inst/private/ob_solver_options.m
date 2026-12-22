@@ -18,7 +18,8 @@ function options = ob_solver_options (input = struct ())
   % It comes last, so the fields of earlier releases keep their order, and
   % the normalized struct holds it only when it is true (below).
   options = struct ("solver", "rk4", "reltol", 1e-6, "abstol", 1e-9, "maxstep", Inf, ...
-                    'zero_crossings', false, 'accelerate', false, 'translate_functions', false);
+                    'zero_crossings', false, 'accelerate', false, 'translate_functions', false, ...
+                    'log_signals', 'all');
   fields = fieldnames (input);
   for k = 1:numel (fields)
     name = fields{k};
@@ -70,5 +71,12 @@ function options = ob_solver_options (input = struct ())
     options.translate_functions = true;
   else
     options = rmfield (options, 'translate_functions');
+  endif
+  log_mode = options.log_signals;
+  if (! ischar (log_mode) || rows (log_mode) != 1 || ! any (strcmp (log_mode, {'all', 'scopes'})))
+    error ('octave_blocks:InvalidOption', "ob_solver_options: log_signals must be 'all' or 'scopes'");
+  endif
+  if (strcmp (log_mode, 'all'))
+    options = rmfield (options, 'log_signals');
   endif
 endfunction
