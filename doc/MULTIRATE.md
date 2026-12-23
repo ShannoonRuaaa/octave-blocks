@@ -146,8 +146,17 @@ The resolved delay period travels with the executable model returned by
 hits intact. See [the mixed-rate comparison](../tests/audit/test_ob_mixed_clocks.m)
 for the MATLAB, Octave and generated C checks.
 
-Different offsets and unresolved feedback can prevent inference. Supply
-an explicit delay period in those cases. A Rate Transition connected
+For inputs with a shared offset smaller than the common period, the
+result keeps that offset. With clocks `[0.5 0.125]` and `[0.75 0.125]`,
+the result clock is `[0.25 0.125]`. The inherited delay emits zero before
+0.125 s, its initial condition at 0.125 s and the first sample at 0.375 s.
+If offsets differ or the shared offset reaches or exceeds the common
+period, the result starts at zero time. Its period is the greatest common
+divisor of all periods and positive offsets. See the
+[six offset cases](../tests/audit/test_ob_offset_arithmetic.m).
+
+Unresolved feedback can prevent inference. Supply an explicit delay
+period in that case. A Rate Transition connected
 directly to mixed arithmetic still requires an explicit input period.
 Native mode retains output-schedule timing for inherited delays.
 

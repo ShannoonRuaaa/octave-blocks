@@ -2189,7 +2189,7 @@ function [period, offset] = discrete_rate (value)
   endif
 endfunction
 
-function model = delay_chain (n, x0, rate)
+function model = delay_chain (n, x0, rate, hold_output = false)
   % Virtual subsystem for a Simulink Delay of N samples: In1, a chain of N
   % Unit Delays (each starting at X0) at RATE, Out1.
   model = ob_builder_block ();
@@ -2198,10 +2198,16 @@ function model = delay_chain (n, x0, rate)
     [model, previous] = ob_builder_block (model, 'Unit Delay', x0, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
   endfor
+  if (hold_output)
+    % The delay state starts at x0, but the output port stays zero until
+    % the first sample hit. Use the same hold in Octave and generated C.
+    [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (x0)), ...
+                                          'Sample', 0.8, 0.5, previous);
+  endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)
     model.sample_times = zeros (numel (model.blocks), 2);
-    model.sample_times(2:n+1, :) = repmat (rate, n, 1);
+    model.sample_times(2:previous, :) = repmat (rate, previous-1, 1);
   endif
 endfunction
 
@@ -2675,13 +2681,16 @@ endfunction
 function model = inherit_delay_rates (model, resolver = [], prefix = [])
   % Resolve all inherited delays against a single immutable graph, before
   % transfers are lowered. Event-driven subsystems advance on triggers.
-  if (isempty (resolver)), resolver = virtual_clock_resolver (model, @common_step); endif
+  if (isempty (resolver)), resolver = virtual_clock_resolver (model, @common_clock); endif
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
     if (strcmp (block.type, 'Unit Delay') && isfield (block, 'simulink') ...
         && isfield (block.simulink, 'InheritDelay') && block.simulink.InheritDelay)
       rate = resolver ([prefix id], 1);
-      if (isfinite (rate(1)) && rate(1) > 0)
+      if (isfinite (rate(1)) && rate(1) > 0 && rate(2) > 0)
+        model.blocks(id).type = 'Subsystem';
+        model.blocks(id).value = delay_chain (1, block.value, rate, true);
+      elseif (isfinite (rate(1)) && rate(1) > 0)
         if (! isfield (model, 'sample_times') || isempty (model.sample_times))
           model.sample_times = zeros (numel (model.blocks), 2);
         endif
@@ -3051,7 +3060,13 @@ function rate = workspace_consumer_rate (model, consumers, source, step)
   endwhile
   if (isempty (candidates))
     rate = [step 0];
-  elseif (any (candidates(:, 1) == 0))
+  else
+    rate = common_clock (candidates);
+  endif
+endfunction
+
+function rate = common_clock (candidates)
+  if (any (candidates(:, 1) == 0))
     rate = [0 0];
   elseif (all (all (candidates == candidates(1, :))))
     rate = candidates(1, :);
@@ -3913,7 +3928,7 @@ function value = compiled_times (systems, paths)
     % implementation subsystems with their own internal delay blocks.
     model = realize_model (systems(index).model, true, true, false);
     merge_rates = [];
-    if (ob_r2026b ()), merge_rates = @common_step; endif
+    if (ob_r2026b ()), merge_rates = @common_clock; endif
     graph = clock_graph (model, [], merge_rates);
     for k = reshape (find (indices == index), 1, [])
       target = targets{k};

@@ -108,11 +108,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         clocks(id,:) = [0 0];
       elseif (all (all (inputs == inputs(1,:))))
         clocks(id,:) = inputs(1,:);
-      elseif (! isempty (merge_rates) && all (inputs(:,2) == 0) ...
+      elseif (! isempty (merge_rates) ...
               && (elementwise(id) || any (strcmp (types{id}, {'Sum','Product'}))))
         % Synchronous discrete arithmetic runs on the common sample grid.
         % Rate Transition auto inference keeps its stricter single-rate rule.
-        clocks(id,:) = [merge_rates(inputs(:,1)') 0];
+        clocks(id,:) = merge_rates (inputs);
       else
         % Different discrete clocks: unresolved, so the output-rate hold.
         continue;
