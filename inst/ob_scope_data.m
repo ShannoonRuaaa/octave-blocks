@@ -37,13 +37,14 @@ function traces = ob_scope_data (result, id, port = 1)
   ## @seealso{ob_signal_values, ob_scope_paths}
   ## @end deftypefn
 
-  if (isfield (result, "raw_values") && ! isempty (result.raw_values) && isfield (result, "signal_map"))
+  if (isfield (result, "raw_values") && isfield (result, "signal_map"))
     path = id(:)';
     for k = 1:numel (result.signal_map)
       if (isequal (result.signal_map(k).path, path))
         ids = result.signal_map(k).outputs;
         if (port > numel (ids)), error ("ob_signal_values: output port does not exist"); endif
         fid = ids(port);
+        if (result.raw_offsets(fid) < 0), error ("ob_scope_data: signal was not logged"); endif
         width = prod (result.raw_shapes{fid});
         cols = result.raw_offsets(fid) + (1:width);
         traces = result.raw_values(cols, :).';

@@ -1,4 +1,4 @@
-function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subset)
+function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subset, motion = [])
   % Orthogonal editor wire routes that keep different signals apart.
   %
   % ROUTES = ob_route_wires (CENTERS, EDGES, INPUTS, OUTPUTS)
@@ -30,6 +30,18 @@ function routes = ob_route_wires (centers, edges, inputs, outputs, routes, subse
   routes = routes(:);
   if (count == 0 || isempty (subset)), return; endif
   g = geometry ();
+  % A trusted single-block motion changes only its incident endpoints.
+  % Retain the other endpoints, including the stationary end of each branch.
+  % The drop recomputes every port and performs the complete lane search.
+  if (! isempty (motion))
+    for k = subset(:)'
+      s = routes{k}(1,:); f = routes{k}(end,:);
+      if (edges(k,1) == motion.id), s += motion.delta; endif
+      if (edges(k,3) == motion.id), f += motion.delta; endif
+      routes{k} = plain (s, f, g);
+    endfor
+    return;
+  endif
   rect = [centers(:,1)-g.hw centers(:,1)+g.hw centers(:,2)-g.hh centers(:,2)+g.hh];
   net = edges(:,1)*(max (edges(:,2))+1) + edges(:,2);  % one id per output port
   inputs = inputs(:); outputs = outputs(:);

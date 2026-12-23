@@ -73,8 +73,9 @@ function options = ob_solver_options (input = struct ())
     options = rmfield (options, 'translate_functions');
   endif
   log_mode = options.log_signals;
-  if (! ischar (log_mode) || rows (log_mode) != 1 || ! any (strcmp (log_mode, {'all', 'scopes'})))
-    error ('octave_blocks:InvalidOption', "ob_solver_options: log_signals must be 'all' or 'scopes'");
+  if (! ischar (log_mode) || rows (log_mode) != 1 ...
+      || ! any (strcmp (log_mode, {'all', 'scopes', 'compact-scopes'})))
+    error ('octave_blocks:InvalidOption', "ob_solver_options: log_signals must be 'all', 'scopes' or 'compact-scopes'");
   endif
   if (strcmp (log_mode, 'all'))
     options = rmfield (options, 'log_signals');

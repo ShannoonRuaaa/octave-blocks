@@ -8,7 +8,8 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
   %   t       Strictly increasing finite output times.
   %   ids     Root indices (port 1), or a vector of structs with path
   %           (block index vector) and port (positive integer) fields.
-  %   engine  'interpreted' (default) or 'native' (requires mkoctfile and C++).
+  %   engine  'interpreted' (default), 'native' (requires mkoctfile and C++)
+  %           or 'auto' to try native and fall back for unsupported models.
   %   stride  Keep samples 1, 1 + stride, ... without changing solver steps.
   %   options ob_run solver settings. Both engines support RK4 and ode45.
   %           Only the interpreter supports ode15s and zero crossings.
@@ -75,10 +76,27 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
       endif
     endif
   endif
+  info.structure_reused = false;
+  if (ischar (engine) && strcmp (engine, 'auto'))
+    try
+      [result, info] = ob_run_logged (model, t, ids, 'native', stride, options);
+      return;
+    catch err
+      if (! any (strcmp (err.identifier, {'ob_native:Unsupported', 'ob_native:BuildFailed'})))
+        rethrow (err);
+      endif
+      engine = info.engine = 'interpreted';
+    end_try_catch
+  endif
   if (ischar (engine) && strcmp (engine, 'native'))
-    [p, info.plan_reused] = cached_plan (model);
+    [p, info.plan_reused, info.structure_reused] = cached_plan (model);
     slots = signal_slots (ids, p.signal_map, numel (model.blocks));
-    info.build_time = ob_native_load ();
+    % Resolve the private module once per loaded copy of this function.
+    persistent kernel
+    if (isempty (kernel))
+      info.build_time = ob_native_load ();
+      kernel = @__ob_rk4_native__;
+    endif
     extra = {};
     if (adaptive)
       extra = {full([options.reltol options.abstol options.maxstep])};
@@ -89,28 +107,57 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
       if (isempty (extra)), extra = {[]}; endif
       extra{2} = p.rates;
     endif
-    [values, info.integration_steps] = __ob_rk4_native__ (t, p.op, p.arg, p.a, p.b, p.order, slots, stride, extra{:});
+    [values, info.integration_steps] = kernel (t, p.op, p.arg, p.a, p.b, p.order, slots, stride, extra{:});
   elseif (ischar (engine) && strcmp (engine, 'interpreted'))
     [values, info.integration_steps] = simulate (model, t, ids, stride, options);
   else
-    error ('ob_native:InvalidEngine', 'Choose interpreted or native');
+    error ('ob_native:InvalidEngine', 'Choose interpreted, native or auto');
   endif
-  result = struct ('t', t(1:stride:end), 'ids', ids, 'values', values);
+  if (stride > 1), t = t(1:stride:end); endif
+  result = struct ('t', t, 'ids', ids, 'values', values);
 endfunction
 
-function [p, reused] = cached_plan (model)
+function [p, reused, shared] = cached_plan (model)
   % Retain one plan. Compare the complete binary stream, including types,
   % dimensions and signs of zeros, before skipping model validation.
-  persistent previous plan
+  persistent previous plan skeleton tunable
   key = save ('-binary', '-', 'model');
   reused = ! isempty (previous) && strcmp (previous, key);
-  if (! reused)
-    p = ob_native_plan (model);
-    previous = key;
-    plan = p;
-  else
+  shared = reused;
+  if (reused)
     p = plan;
+    return;
   endif
+  if (! isempty (tunable) && strcmp (skeleton, structure_key (model, tunable)))
+    p = plan;
+    p.arg(tunable) = [model.blocks(tunable).value];
+    shared = true;
+  else
+    p = ob_native_plan (model);
+    tunable = [];
+    if (isempty (p.signal_map)), tunable = find (p.op <= 3); endif
+    skeleton = structure_key (model, tunable);
+  endif
+  previous = key;
+  plan = p;
+endfunction
+
+function key = structure_key (model, indices)
+  % Only scalar Constant, Integrator and Gain arguments can change. Every
+  % other field, including rates, edges and block types, stays in the key.
+  key = '';
+  if (isempty (indices) || ! isstruct (model.blocks) ...
+      || numel (model.blocks) < indices(end) || ! isfield (model.blocks, 'value'))
+    return;
+  endif
+  for id = indices(:)'
+    x = model.blocks(id).value;
+    if (! isa (x, 'double') || ! isscalar (x) || issparse (x) || ! isreal (x) || ! isfinite (x))
+      return;
+    endif
+  endfor
+  [model.blocks(indices).value] = deal ([]);
+  key = save ('-binary', '-', 'model');
 endfunction
 
 function slots = signal_slots (ids, map, count)

@@ -72,6 +72,47 @@ Octave version and generated adaptive solver code. Only the last validated model
 `info.plan_reused` indicates a match and `info.build_time` reports seconds
 spent building the module, zero for a cached build.
 
+Use `'auto'` as the fourth argument to `ob_run_logged` to try native
+execution first. Unsupported models and native build failures fall back
+to the interpreter. Check `info.engine` for the engine used. Solver failures
+and invalid signal selections still raise errors.
+
+For parameter sweeps on flat models, `info.structure_reused` also covers
+changes to finite real double scalar Constant, Gain and Integrator values.
+The plan keeps its validated order and updates the numerical arguments.
+The C++ solver evaluates only derivative dependencies at trial stages.
+On models without discrete clocks, it also skips output-only branches at
+unlogged steps. It evaluates the full graph for retained samples and
+scheduled clock updates. The time grid and solver steps stay unchanged.
+
+For accelerated `ob_run` calls, `log_signals = 'scopes'` skips conversion
+to per-sample cells. All signals remain readable through `ob_scope_data`
+and `ob_signal_values`. Use `log_signals = 'compact-scopes'` to retain only
+Scope rows after the gateway returns. Reading a discarded signal raises
+an error. Peak gateway memory still includes all rows.
+Event records, conditional subsystems and multiple-function cores can
+require full logging.
+
+## Editor navigation and library presets
+
+Scroll over the canvas to zoom around the pointer. Use the arrow keys
+to pan and Home to restore the full diagram. During continuous dragging,
+wires follow the ports with temporary bends. The block title and port
+markers move with the block. Release to restore port numbers and route
+around obstacles. Press Ctrl+L for categories or use Library for the full list.
+
+```octave
+ob_simulink ('register_preset', 'User/Control/Double', ...
+             'simulink/Math Operations/Gain', 'Gain', '2');
+b = ob_simulink ('library_block', 'User/Control/Double', 'Controller');
+assert (b.value == 2);
+ob_simulink ('clear_presets');
+```
+
+Presets are session-local shortcuts for the editor and `library_block`.
+They use existing block dialogs and save as the underlying built-in block.
+Use unique `User/Category/Name` paths. Clearing functions also clears presets.
+
 ## Resuming a simulation
 
 The Octave engine exposes an independent execution context. `ob_run` uses this

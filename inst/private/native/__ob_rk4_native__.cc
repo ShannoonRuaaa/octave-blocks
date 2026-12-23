@@ -234,11 +234,32 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
   if (selected.numel () > std::numeric_limits<index_type>::max () / rows)
     error_with_id ("ob_native:InvalidPlan", "Log dimensions exceed the index limit");
   Matrix output (rows, selected.numel ());
+  // Each selected signal owns a contiguous column. Resolve its write
+  // cursor once, including repeated selections of the same signal.
+  std::vector<double *> cursors;
+  double *data = output.fortran_vec ();
+  for (index_type j = 0; j < selected.numel (); ++j)
+    cursors.push_back (data + j * rows);
+
+  // At trial times only the derivatives are observed. Walk the sorted
+  // program backwards once, stopping at held signals and state boundaries.
+  std::vector<bool> needed (n, false);
+  for (const auto& state : states) needed[state.a] = true;
+  std::vector<Instruction> derivatives;
+  for (auto it = program.rbegin (); it != program.rend (); ++it)
+    {
+      if (! needed[it->id] || it->code == op_transition || it->code == op_major_hold)
+        continue;
+      derivatives.push_back (*it);
+      if (it->a >= 0) needed[it->a] = true;
+      if (it->b >= 0) needed[it->b] = true;
+    }
+  std::reverse (derivatives.begin (), derivatives.end ());
 
   // Signals for accepted times are reused for the first RK4 stage.
-  auto evaluate = [&] (double now, bool sample = false)
+  auto evaluate = [&] (double now, bool sample = false, bool trial = false)
     {
-      for (const auto& i : program)
+      for (const auto& i : (trial ? derivatives : program))
         {
           switch (i.code)
             {
@@ -296,14 +317,14 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
     {
       for (std::size_t j = 0; j < ns; ++j)
         signals[states[j].id] = base[j] + scale * previous[j];
-      evaluate (now);
+      evaluate (now, false, true);
       slopes (next.data ());
     };
   auto rhs = [&] (double time, const double *state, double *derivative)
     {
       for (std::size_t j = 0; j < ns; ++j)
         signals[states[j].id] = state[j];
-      evaluate (time);
+      evaluate (time, false, true);
       slopes (derivative);
     };
   auto segment = [&] (double begin, double end)
@@ -383,6 +404,7 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
             clock.advance (now);
           }
     };
+  index_type until_log = 0;
   for (index_type i = 0; i < nt; ++i)
     {
       if (i % 256 == 0) OCTAVE_QUIT;
@@ -391,8 +413,14 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
         error_with_id ("ob_native:InvalidTime", "Time gaps must be finite and positive");
       if (clocks.empty ())
         {
-          if (i) integrate (begin, end);
-          evaluate (end);
+          if (i)
+            {
+              if (end - begin <= maxstep) segment (begin, end);
+              else integrate (begin, end);
+            }
+          // Between retained samples only the next step's slopes are
+          // needed. Scheduled graphs still evaluate every clock boundary.
+          evaluate (end, false, until_log != 0);
         }
       else if (! i)
         hit (origin, true);
@@ -419,9 +447,13 @@ DEFUN_DLD (__ob_rk4_native__, args, nargout,
               now = event;
             }
         }
-      if (i % stride == 0)
-        for (index_type j = 0; j < selected.numel (); ++j)
-          output(i / stride, j) = signals[channels[j]];
+      if (! until_log)
+        {
+          for (std::size_t j = 0; j < channels.size (); ++j)
+            *cursors[j]++ = signals[channels[j]];
+          until_log = stride;
+        }
+      --until_log;
     }
   return ovl (output, steps);
 }
