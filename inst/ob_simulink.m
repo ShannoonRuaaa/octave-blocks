@@ -724,6 +724,7 @@ function meta = library_block (source)
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
       params.IntegratorMethod = 'Integration: Forward Euler';
       params.InitialConditionSource = 'internal';
+      params.InitialConditionSetting = 'Auto';
       params.ExternalReset = 'none';
       params.LimitOutput = 'off';
       params.LowerSaturationLimit = '-inf';
@@ -1080,7 +1081,10 @@ function params = builtin_defaults (path, params)
       params.Table = '[4 5 6;16 19 20;10 18 23]';
     case 'built-in/Fcn'
       params.Expr = 'sin(u[1])';
-    case {'built-in/ZeroOrderHold', 'built-in/UnitDelay', 'built-in/DiscreteIntegrator', 'built-in/DiscreteStateSpace'}
+    case 'built-in/DiscreteIntegrator'
+      params.SampleTime = '1';
+      params.InitialConditionSetting = 'Output';
+    case {'built-in/ZeroOrderHold', 'built-in/UnitDelay', 'built-in/DiscreteStateSpace'}
       params.SampleTime = '1';
     case 'built-in/Step'
       params.SampleTime = '-1';
@@ -1543,6 +1547,9 @@ function [type, value, extra] = realize (meta, name)
     case 'DiscreteIntegrator'
       type = 'Discrete Integrator';
       external = strcmp (p.InitialConditionSource, 'external');
+      if (! any (strcmp (p.InitialConditionSetting, {'Auto','Output'})))
+        error ('ob_simulink:InvalidParameter', 'InitialConditionSetting must be Auto or Output');
+      endif
       if (! external && ! strcmp (p.InitialConditionSource, 'internal'))
         error ('ob_simulink:InvalidParameter', 'InitialConditionSource must be internal or external');
       endif
@@ -2301,8 +2308,12 @@ function body = integrator_body (x0, rate, params)
     hold_id = numel (body.blocks);
   endif
   if (external), body.external_initial_storage = [state hold_id]; endif
-  if (reset || external)
-    body = reset_integrator_state (body, state, rate, params.ExternalReset, external, lo, hi);
+  output_initial = direct != 0 && strcmp (params.InitialConditionSetting, 'Output');
+  if (reset || external || output_initial)
+    [body, load_initial, selected] = reset_integrator_state (body, state, rate, params.ExternalReset, external, lo, hi, output_initial);
+    if (output_initial)
+      body = initialize_integrator_output (body, state, hold_id, load_initial, selected, step-direct);
+    endif
   endif
   if (limited)
     if (any (isfinite (lo(:))) || any (isfinite (hi(:))))
@@ -2316,7 +2327,28 @@ function body = integrator_body (x0, rate, params)
   endif
 endfunction
 
-function body = reset_integrator_state (body, state, rate, mode, external, lo, hi)
+function body = initialize_integrator_output (body, state, hold_id, load_initial, selected, carry)
+  % On the first hit and resets, bypass the direct term completely.
+  % The next state retains only the part of the input not used by the
+  % direct term. Avoid subtracting two large increments to recover x0.
+  output_row = find (body.edges(:,3) == hold_id);
+  state_row = find (body.edges(:,3) == state);
+  [body, output] = ob_builder_block (body, 'Switch', .5, 'Initial output', .8, .3, ...
+                                    [selected load_initial body.edges(output_row,1)]);
+  body.edges(output_row,1) = output;
+  next = selected;
+  if (carry != 0)
+    input = find (strcmp ({body.blocks.type}, 'Inport') & cellfun (@(v) isequal (v, 1), {body.blocks.value}));
+    [body, inc] = ob_builder_block (body, 'Gain', carry, 'Initial increment', .2, .45, input);
+    [body, next] = ob_builder_block (body, 'Sum', [], 'Initial update', .35, .45, [selected inc]);
+  endif
+  [body, update] = ob_builder_block (body, 'Switch', .5, 'Next state', .5, .45, ...
+                                    [next load_initial body.edges(state_row,1)]);
+  body.edges(state_row,1) = update;
+  body.sample_times(update,:) = [0 0];
+endfunction
+
+function [body, reset, selected] = reset_integrator_state (body, state, rate, mode, external, lo, hi, output_initial)
   % Select the initial state before both the output and update equations.
   % Sampling the output prevents a reset change between hits leaking out.
   uses = find (body.edges(:,1) == state);
@@ -2329,6 +2361,10 @@ function body = reset_integrator_state (body, state, rate, mode, external, lo, h
     % flag stays high until the first hit, including a nonzero offset.
     port = 2 + ! isempty (reset);
     [body, initial] = ob_builder_block (body, 'Inport', port, 'Initial', .1, .13);
+  else
+    [body, initial] = ob_builder_block (body, 'Constant', body.blocks(state).value, 'Initial', .75, .92);
+  endif
+  if (external || output_initial)
     [body, zero] = ob_builder_block (body, 'Constant', 0, 'Zero', .25, .13);
     [body, first] = ob_builder_block (body, 'Unit Delay', 1, 'First hit', .42, .13, zero);
     body.sample_times(first,:) = rate;
@@ -2336,8 +2372,6 @@ function body = reset_integrator_state (body, state, rate, mode, external, lo, h
     else
       [body, reset] = ob_builder_block (body, 'Sum', [], 'Load initial', .57, .13, [first reset]);
     endif
-  else
-    [body, initial] = ob_builder_block (body, 'Constant', body.blocks(state).value, 'Initial', .75, .92);
   endif
   [body, selected] = ob_builder_block (body, 'Switch', .5, 'Select state', .68, .78, [initial reset state]);
   body.edges(uses,1) = selected;
@@ -2753,6 +2787,9 @@ function meta = add_new_params (meta)
   endif
   if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'InitialConditionSource'))
     meta.Params.InitialConditionSource = 'internal';
+  endif
+  if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'InitialConditionSetting'))
+    meta.Params.InitialConditionSetting = 'Auto';
   endif
   if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'LimitOutput'))
     meta.Params.LimitOutput = 'off';
@@ -3964,6 +4001,7 @@ function value = canonical_enum (kind, field, value)
     case 'DiscreteIntegrator'
       table = struct ('IntegratorMethod', {integrator_methods()}, 'LimitOutput', {on_off}, ...
                       'InitialConditionSource', {{'internal','external'}}, ...
+                      'InitialConditionSetting', {{'Auto','Output'}}, ...
                       'ExternalReset', {{'none','rising','falling','either','level'}});
     case 'Signum', table = struct ('ZeroCross', {on_off});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});

@@ -309,6 +309,29 @@ before computing the output and advancing the state.
 The [external initialization comparison](../tests/audit/test_ob_external_initial.m)
 covers scalar and two-channel signals, offsets, saturation and reset.
 
+### Initial state or initial output
+
+`InitialConditionSetting` determines how a Discrete-Time Integrator uses
+the initial value at startup and on reset. The library block defaults to
+`Auto`, which initializes the state. The `built-in/DiscreteIntegrator`
+block defaults to `Output`. With `Output`, the block emits
+the initial value exactly after any limits apply. The source can be
+internal or external.
+
+For an initial value of 4, input of 2 and integration period of 0.5 s,
+the increment is 1. The following values apply at the initialization hit.
+
+| Method | Auto output | Output setting | State saved with Output |
+| --- | ---: | ---: | ---: |
+| Forward Euler | 4 | 4 | 5 |
+| Backward Euler | 5 | 4 | 4 |
+| Trapezoidal | 4.5 | 4 | 4.5 |
+
+Subsequent hits use the ordinary update until the next reset.
+The [initialization comparison](../tests/audit/test_ob_initial_setting.m)
+also covers accumulation, inherited sampling and a positive offset.
+The legacy `Compatibility` setting cannot be selected for new blocks.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
