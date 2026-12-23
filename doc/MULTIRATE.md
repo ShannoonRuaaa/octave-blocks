@@ -191,6 +191,21 @@ until 0.375 s. Over the following half second it contributes 2.
 The [hybrid delay comparison](../tests/audit/test_ob_offset_delays.m)
 checks the integral and the sampled outputs on dense and sparse grids.
 
+### Discrete-time integrator clocks
+
+In the R2026b command profile, a forward Euler Discrete-Time Integrator
+with `SampleTime = -1` inherits a known discrete input period and offset.
+The period determines both when the state advances and the factor
+multiplying its input. For example, if a Zero-Order Hold samples every
+0.5 s, the next state is `x + 0.5*u` even when the solver steps every
+0.125 s. With a positive offset, the block emits zero until the first
+hit and then exposes its initial condition. This also applies to
+explicitly specified positive offsets.
+
+The [integrator comparison](../tests/audit/test_ob_integrator_clocks.m)
+checks a continuous ramp, a sampled ramp, the integral of the held
+output and a sampled feedback loop with input `u - x`.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and

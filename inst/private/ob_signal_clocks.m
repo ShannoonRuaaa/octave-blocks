@@ -22,7 +22,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     inherited = [inherited, {'Abs', 'Saturate', 'DeadZone', 'MinMax', 'Switch', 'MultiPortSwitch'}];
   endif
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
-  delays = false (1, n);
+  state_nodes = false (1, n);
   elementwise = false (1, n);
   if (! isempty (merge_rates))
     elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
@@ -50,10 +50,10 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     endif
     if (isfield (block, 'simulink') && isstruct (block.simulink) && isscalar (block.simulink))
       meta = block.simulink;
-      if (! isempty (merge_rates) && isfield (meta, 'InheritDelay') && meta.InheritDelay ...
+      if (! isempty (merge_rates) && isfield (meta, 'InheritState') && meta.InheritState ...
           && explicit(id,1) == 0)
         arithmetic(id) = true;
-        delays(id) = true;
+        state_nodes(id) = true;
       endif
       if (isfield (meta, 'TransferRate') && meta.TransferRate(1) > 0)
         clocks(id,:) = meta.TransferRate;
@@ -104,8 +104,8 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       % can supply clocks to later cycles in topological order.
       if (next == 0)
         pending = arithmetic & isnan (clocks(:,1))';
-        if (! any (pending & delays)), break; endif
-        [groups, membership] = feedback_groups (n, edges, pending, delays);
+        if (! any (pending & state_nodes)), break; endif
+        [groups, membership] = feedback_groups (n, edges, pending, state_nodes);
         next = 1;
       endif
       if (next > numel (groups)), break; endif
@@ -146,7 +146,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   endwhile
 endfunction
 
-function [groups, membership] = feedback_groups (n, edges, pending, delays)
+function [groups, membership] = feedback_groups (n, edges, pending, state_nodes)
   % A structural diagonal makes dmperm's fine blocks the strongly
   % connected components. Source rows give upstream components first.
   links = edges(pending(edges(:,1)) & pending(edges(:,3)), [1 3]);
@@ -156,7 +156,7 @@ function [groups, membership] = feedback_groups (n, edges, pending, delays)
   membership = zeros (1, n);
   for k = find (diff (cuts) > 1)
     ids = order(cuts(k):cuts(k+1)-1);
-    if (any (delays(ids)))
+    if (any (state_nodes(ids)))
       groups{end+1} = ids;
       membership(ids) = k;
     endif
@@ -185,7 +185,7 @@ function rate = feedback_clock (ids, membership, sources, remaining, clocks, typ
   if (! count), return; endif
   if (any (any (anchors(1:count,:) != anchors(1,:))))
     error ('ob_simulink:InconsistentSampleTimes', ...
-           'Inconsistent sample times in inherited feedback. Combine the inputs before the loop or specify the Unit Delay sample time.');
+           'Inconsistent sample times in inherited feedback. Combine the inputs before the loop or specify the state block sample time.');
   endif
   rate = anchors(1,:);
 endfunction
