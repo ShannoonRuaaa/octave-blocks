@@ -2672,16 +2672,17 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
   if (resolve_clocks && root)
-    if (ob_r2026b ()), model = inherit_delay_rates (model); endif
+    if (ob_r2026b ())
+      model = inherit_delay_rates (model, virtual_clock_resolver (model, @common_clock, strict));
+    endif
     model = resolve_hierarchy_rates (model, strict);
   endif
   model = conditional_outputs (model, strict);
 endfunction
 
-function model = inherit_delay_rates (model, resolver = [], prefix = [])
+function model = inherit_delay_rates (model, resolver, prefix = [])
   % Resolve all inherited delays against a single immutable graph, before
   % transfers are lowered. Event-driven subsystems advance on triggers.
-  if (isempty (resolver)), resolver = virtual_clock_resolver (model, @common_clock); endif
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
     if (strcmp (block.type, 'Unit Delay') && isfield (block, 'simulink') ...
@@ -2759,7 +2760,7 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
   rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
 endfunction
 
-function resolve = virtual_clock_resolver (model, merge_rates = [])
+function resolve = virtual_clock_resolver (model, merge_rates = [], strict = false)
   % Only compile the hierarchy when a local clock cannot be resolved.
   % Use the same virtual port mapping as simulation, preserving independent
   % clocks on separate outputs and the original declared transfer rates.
@@ -2771,7 +2772,10 @@ function resolve = virtual_clock_resolver (model, merge_rates = [])
       attempted = true;
       try
         graph = clock_graph (model, [], merge_rates);
-      catch
+      catch err
+        if (strict && strcmp (err.identifier, 'ob_simulink:InconsistentSampleTimes'))
+          rethrow (err);
+        endif
         % Incomplete diagrams can still be edited. The strict caller
         % reports its normal unresolved-rate diagnostic.
         return;

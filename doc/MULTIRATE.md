@@ -155,8 +155,24 @@ period, the result starts at zero time. Its period is the greatest common
 divisor of all periods and positive offsets. See the
 [six offset cases](../tests/audit/test_ob_offset_arithmetic.m).
 
-Unresolved feedback can prevent inference. Supply an explicit delay
-period in that case. A Rate Transition connected
+### Feedback with an inherited Unit Delay
+
+When a sampled signal drives a Sum inside a feedback loop, an inherited
+Unit Delay in the loop follows that signal's clock. For example, sum
+the 0.5 s and 0.75 s inputs first, then add half the previous state.
+The state updates every 0.25 s. A second accumulator downstream can
+inherit the same period through a Gain. The
+[feedback comparison](../tests/audit/test_ob_feedback_clocks.m) checks
+both states, including the case where the two clocks share an offset.
+
+Feeding different rates into separate sums inside the same inherited
+loop raises an inconsistent sample times error. Combine the inputs
+before the loop or set the Unit Delay sample time explicitly. A loop
+without a known external discrete clock needs an explicit rate for
+independent scheduling. This inference does not solve instantaneous
+algebraic loops.
+
+A Rate Transition connected
 directly to mixed arithmetic still requires an explicit input period.
 Native mode retains output-schedule timing for inherited delays.
 
