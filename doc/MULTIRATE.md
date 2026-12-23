@@ -65,8 +65,9 @@ has a row in `dims` giving its row count and column count.
 
 ```octave
 m = ob_scalar_initial_example ('nested');
-[report, dims] = ob_check_diagram (m, [5 3 2]);
+[report, dims, inputs] = ob_check_diagram (m, [5 3 2]);
 assert (dims, [1 2]);
+assert (inputs, [1 2]);
 disp (report.children{5}.sample_times);
 ```
 

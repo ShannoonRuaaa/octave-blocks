@@ -123,8 +123,17 @@ before reopening a saved model.
 - R2026b enables inherited discrete PID periods, the indexed Fcn
   expression, a two-dimensional built-in lookup default, zero-length
   Delay and a Timeseries view implemented as an Octave struct.
-- Mux and Demux builders accept row vectors in this profile. They
-  flatten wider inputs in column-major order. Deterministic protected
+- Mux and Demux accept row and column vectors. A count uses the connected
+  signal widths. A vector can mix fixed widths with `-1` for inherited
+  ports. With five components, Demux `Outputs = '[1 -1]'` produces
+  widths 1 and 4, while `Outputs = '2'` gives 3 and 2. Earlier inherited
+  ports receive any extra components. The executable copy resolves widths
+  again after binding workspace inputs, so changing a source leaves the
+  original parameter text intact. This requires statically known widths.
+  The profile does not infer dimensions from downstream consumers or
+  change signal sizes during a run. Uneven inherited splits issue an
+  `ob_simulink:NonuniformDemux` warning with the resulting widths.
+- Deterministic protected
   Rate Transition can target a continuous output from a discrete input.
 - Fixed-step runs use grid-aligned times, stage-local integrator limits
   and linear delay history. FixedStepAuto can use the third-order
@@ -164,6 +173,16 @@ Every command that changes a system (`add_block`, `delete_block`,
 `in` counts data inputs only: an enabled subsystem with one In1 reports
 `[1 1 1 0 0 0 0 0 0 0]`, a Resettable Subsystem `[1 1 0 0 0 0 0 0 1 0]`,
 and sinks (Scope, To Workspace, Out1, ...) have no outputs.
+
+`get_param(block, 'CompiledPortWidths')` checks a fresh executable copy
+of the diagram without starting a simulation. `Inport` and `Outport`
+contain element counts in port order. A Demux splitting five elements
+into two outputs reports `Inport = 5` and `Outport = [3 2]`. Absent ports
+return empty arrays. Query the parent subsystem for its separate
+`Enable`, `Trigger` and `Reset` fields. Configure workspace inputs first.
+This query requires a complete diagram supported by the static checker,
+including a dependency order free of direct algebraic cycles. Octave
+compiles on demand, so no separate compile or terminate command is needed.
 
 ### Simulation output
 
@@ -416,7 +435,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Signal Routing/Multiport Switch` | MultiPortSwitch | `Inputs` (3), `DataPortOrder` (`One-based contiguous`; also `Zero-based contiguous` or `Specify indices`), `DataPortIndices` (`{1,2,3}`; used with `Specify indices`, one group per data port), `DataPortForDefault` (`Last data port`; also `Additional data port`), `DiagnosticForDefault` (`Error`; also `Warning` or `None`; applied only when the model's `OctaveMultiportDiagnostics` is `on`), `SampleTime` (−1) | `ob_multiport_switch` (control truncated toward zero, as Simulink does); with `Specify indices` the number of data ports is the number of groups in `DataPortIndices` |
 | `Sources/Pulse Generator` | DiscretePulseGenerator | `PulseType` (`Time based`; also `Sample based`), `TimeSource` (`Use simulation time` only), `Amplitude` (1), `Period` (10), `PulseWidth` (5, percent; samples when sample based), `PhaseDelay` (0), `SampleTime` (1, used when sample based) | `ob_pulse_generator`; a sample-based pulse is the time-based pulse with edges at `Period*SampleTime`, `PulseWidth*SampleTime` and `PhaseDelay*SampleTime`, sampled and held at `[SampleTime 0]` by a native Rate Transition, so it has Simulink's discrete rate for `FixedStep` `auto` and for inherited blocks downstream; `PulseWidth` is 1 to `Period` samples (`Period` holds `Amplitude`), as in Simulink |
 | `Sources/Chirp Signal` | SubSystem, MaskType `chirp` | `f1` (0.1), `T` (100), `f2` (1) | `ob_chirp` |
-| `Signal Routing/Mux`, `Commonly Used Blocks/Mux`; `Signal Routing/Demux`, `Commonly Used Blocks/Demux` | Mux; Demux | `Inputs` (2) / `Outputs` (2): a count of scalar signals or a vector of widths; `DisplayOption` (`bar`, cosmetic) | `ob_mux`, `ob_demux` (column vectors; widths must be declared because signal widths are not propagated). A count takes scalars. When a signal does not have the declared shape, `sim` stops with an `ob_simulink:MuxWidth` or `ob_simulink:DemuxWidth` error naming the block (Simulink would infer the width). It also adds the same hint to dimension errors raised in models with Mux or Demux blocks |
+| `Signal Routing/Mux`, `Commonly Used Blocks/Mux`, `Signal Routing/Demux`, `Commonly Used Blocks/Demux` | Mux, Demux | `Inputs` (2) / `Outputs` (2) as a count or vector of widths. `DisplayOption` (`bar`, cosmetic) | Native mode uses declared column widths and a count means scalar signals. The R2026b profile resolves counts and inherited widths from connected vectors. Incompatible declarations raise `ob_simulink:MuxWidth` or `ob_simulink:DemuxWidth`. |
 | `Continuous/Integrator, Second-Order` | SecondOrderIntegrator | `ICX` (0.0), `ICDXDT` (0.0); `ICSourceX`/`ICSourceDXDT` (`internal`), `LimitX`/`LimitDXDT` (`off`), `WrapX` (`off`), `ExternalReset` (`none`) and `ShowOutput` (`both`) only at these values | `ob_second_order_integrator` (outputs x and dx/dt) |
 
 All library paths start with `simulink/`. Simulink has no

@@ -1,7 +1,9 @@
-function [report, dimensions] = ob_check_diagram (model, path = [])
+function [report, dimensions, inputs] = ob_check_diagram (model, path = [])
   % OB_CHECK_DIAGRAM  Check a fixed-shape diagram before simulation.
   %   report = ob_check_diagram (model)
   %   [report, dimensions] = ob_check_diagram (model, path)
+  %   [report, dimensions, inputs] = ob_check_diagram (model, path)
+  % INPUTS gives incoming signal dimensions in destination port order.
   % PATH is a row of block indices from the root to the selected block.
   % DIMENSIONS has one [rows columns] row per output of that block.
   % Returns block paths, dimensions, clocks and dependency order. Each
@@ -22,9 +24,20 @@ function [report, dimensions] = ob_check_diagram (model, path = [])
   endif
   report = diagram_report (unit);
   dimensions = zeros (0, 2);
+  inputs = zeros (0, 2);
   if (! isempty (path))
     validateattributes (path, {'numeric'}, {'row','real','finite','positive','integer'});
-    dimensions = port_dimensions (report, double (path));
+    path = double (path);
+    dimensions = port_dimensions (report, path);
+    if (nargout >= 3)
+      parent = path(1:end-1);
+      edges = ob_edges (ob_model_at (model, parent));
+      incoming = edges(edges(:,3) == path(end), :);
+      for k = 1:rows (incoming)
+        source = port_dimensions (report, [parent incoming(k,1)]);
+        inputs(incoming(k,4),:) = source(incoming(k,2),:);
+      endfor
+    endif
   endif
 endfunction
 
