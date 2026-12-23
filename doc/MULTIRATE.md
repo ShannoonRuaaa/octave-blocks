@@ -248,7 +248,7 @@ Rate Transition, in this order of rules:
 - Everything else is unresolved: different discrete clocks meeting in one
   block, constant-only paths, Step, Sine Wave and Ramp sources (realized
   as subsystems), root Inports, From Workspace blocks with an inherited
-  `SampleTime`, arbitrary Function blocks, combined control boundaries and unresolved
+  `SampleTime`, arbitrary Function blocks, inherited inputs inside conditional bodies and unresolved
   feedback. Specify the input rate explicitly for these.
 
 For sampled enabled subsystems, a downstream automatic transfer uses
@@ -258,6 +258,13 @@ trigger clock and holds its output between qualifying edges. With a
 0.125 s data period, a 0.25 s trigger and a deterministic transfer to
 0.125 s, the transfer delivers the preceding trigger-clock sample.
 See [the gated clock comparison](../tests/audit/test_ob_gated_clocks.m).
+
+Combined enabled and triggered subsystems also use the trigger clock for
+downstream transfers. The enable signal determines whether an edge can
+update the output. A sampled resettable subsystem retains the clock of
+each data output. The reset signal can restore a delay's initial state
+without changing its sample period. The [control clock comparison](../tests/audit/test_ob_control_clocks.m)
+checks these cases with a 0.25 s control and a 0.125 s receiving clock.
 
 For example, a virtual subsystem can pass a 0.5 s signal through one
 port and scale a 0.75 s signal on another. A deterministic transfer

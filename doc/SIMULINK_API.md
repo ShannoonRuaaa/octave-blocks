@@ -216,8 +216,11 @@ sources, supported inherited paths and virtual diagrams. A sampled
 enabled subsystem reports the union of its enable and internal clocks.
 Its data ports retain their own clocks. A triggered subsystem reports
 the trigger clock at its boundary and `[-1 -1]` inside, including on the
-Trigger block. Combined enable and trigger controls, reset controls and
-arbitrary functions remain outside this query.
+Trigger block. This also applies to combined enabled and triggered
+subsystems, where both control blocks report `[-1 -1]`. A sampled
+resettable subsystem reports the union of the reset and data clocks.
+Its Reset block reports the reset signal's own clock. Arbitrary functions
+remain outside this query.
 
 ### Simulation output
 

@@ -3799,20 +3799,22 @@ function graph = clock_graph (model, inputs = [])
         pending = false;
       endif
       gate = rates(src(end),:);
-      child = struct ('gate', gate, 'mode', mode);
+      child = struct ('gate', gate);
       proxies = consumers{id};
-      switch (mode)
-        case 'enabled'
-          child.graph = clock_graph (body, rates(src(1:end-1),:));
-          for proxy = proxies'
-            port = flat.blocks(proxy).value;
-            boundary(proxy,:) = child.graph.outputs(port,:);
-          endfor
-        case {'rising','falling','either'}
-          boundary(proxies,:) = repmat (gate, numel (proxies), 1);
-        otherwise
-          continue;
-      endswitch
+      if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+        % Reset edges affect state, not the sample times of data ports.
+        child.graph = clock_graph (body, rates(src(1:end-1),:));
+        for proxy = proxies'
+          port = flat.blocks(proxy).value;
+          boundary(proxy,:) = child.graph.outputs(port,:);
+        endfor
+      elseif (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
+        % The trigger is always the last control, including when an
+        % enable input qualifies the edge at a different sample rate.
+        boundary(proxies,:) = repmat (gate, numel (proxies), 1);
+      else
+        continue;
+      endif
       graph.children{id} = child;
       boundary(id,:) = gate;
       pending = true;
@@ -3838,11 +3840,11 @@ function clocks = block_clocks (graph, path)
     prefix = graph.locations{id}(1:end-1);
     m = numel (prefix);
     if (n > m && isequal (path(1:m), prefix))
-      if (! strcmp (child.mode, 'enabled')), clocks = [-1 -1];
+      if (! isfield (child, 'graph')), clocks = [-1 -1];
       elseif (path(m+1) == 0), clocks = child.gate;
       else clocks = block_clocks (child.graph, path(m+1:end)); endif
       return;
-    elseif ((n == 0 || (n <= m && isequal (prefix(1:n), path))) && strcmp (child.mode, 'enabled'))
+    elseif ((n == 0 || (n <= m && isequal (prefix(1:n), path))) && isfield (child, 'graph'))
       clocks = [clocks; block_clocks(child.graph, [])];
     endif
   endfor
