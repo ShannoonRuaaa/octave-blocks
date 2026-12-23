@@ -2674,10 +2674,11 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
     child = model.blocks(id).value;
-    if (strcmp (ob_execution_mode (child), 'virtual'))
+    mode = ob_execution_mode (child);
+    if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
       child = resolve_hierarchy_rates (child, strict, resolver, [prefix id]);
     else
-      % Enabled and triggered bodies own separate execution clocks.
+      % Triggered bodies execute on events, not on the producer clock.
       child = resolve_hierarchy_rates (child, strict);
     endif
     model.blocks(id).value = child;
@@ -2721,7 +2722,7 @@ function resolve = virtual_clock_resolver (model)
   % Only compile the hierarchy when a local clock cannot be resolved.
   % Use the same virtual port mapping as simulation, preserving independent
   % clocks on separate outputs and the original declared transfer rates.
-  rates = []; map = []; attempted = false;
+  graph = []; attempted = false;
   resolve = @output_rate;
   function rate = output_rate (path, output_port)
     rate = [NaN NaN];
@@ -2729,22 +2730,35 @@ function resolve = virtual_clock_resolver (model)
       attempted = true;
       try
         graph = clock_graph (model);
-        rates = graph.rates;
-        map = graph.map;
       catch
         % Incomplete diagrams can still be edited. The strict caller
         % reports its normal unresolved-rate diagnostic.
         return;
       end_try_catch
     endif
-    if (isempty (rates)), return; endif
-    for item = map
-      if (isequal (item.path, path) && output_port <= numel (item.outputs))
-        rate = rates(item.outputs(output_port),:);
-        return;
-      endif
-    endfor
+    if (! isempty (graph)), rate = graph_output_rate (graph, path, output_port); endif
   endfunction
+endfunction
+
+function rate = graph_output_rate (graph, path, port)
+  % Virtual paths are already in the signal map. Enabled and resettable
+  % bodies have local maps seeded from their parent's incoming wires.
+  rate = [NaN NaN];
+  for item = graph.map
+    if (isequal (item.path, path) && port <= numel (item.outputs))
+      rate = graph.rates(item.outputs(port),:);
+      return;
+    endif
+  endfor
+  for id = find (! cellfun (@isempty, graph.children))
+    child = graph.children{id};
+    prefix = graph.locations{id}(1:end-1);
+    n = numel (prefix);
+    if (isfield (child, 'graph') && numel (path) > n && isequal (path(1:n), prefix))
+      rate = graph_output_rate (child.graph, path(n+1:end), port);
+      return;
+    endif
+  endfor
 endfunction
 
 function model = inherit_pid_rates (model, resolver, prefix)
