@@ -57,10 +57,11 @@ function model = ob_hybrid_loop (plant, controller, rates, reference = 1, initia
   model.sample_times = zeros (numel (model.blocks), 2);
   model.sample_times([6 4],:) = double (rates);
   % Reject dimension changes and instantaneous feedback before execution.
-  report = ob_check_diagram (model);
-  if (! isempty (observer))
-    scope = find (cellfun (@(path) isequal (path, 12), report.paths));
-    if (! isequal (report.shapes{scope}, size (reference)))
+  if (isempty (observer))
+    ob_check_diagram (model);
+  else
+    [unused, estimate] = ob_check_diagram (model, 11);
+    if (! isequal (estimate, size (reference)))
       error ('octave_blocks:EstimateShape', 'Reference must have one entry per estimated state');
     endif
   endif

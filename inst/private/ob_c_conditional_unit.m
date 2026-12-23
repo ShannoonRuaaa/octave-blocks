@@ -35,7 +35,13 @@ function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_',
         error ('ob_codegen:InvalidShape', 'ob_codegen: conditional control at block %s must be scalar', location);
       endif
       child_prefix = [prefix 'u' num2str(id) '_'];
-      child = ob_c_conditional_unit (block.value, shapes(1:end-controls), child_prefix, false);
+      try
+        child = ob_c_conditional_unit (block.value, shapes(1:end-controls), child_prefix, false);
+      catch err
+        path = strtrim (sprintf ('%d ', unit.paths{id}(1:end-1)));
+        err.message = sprintf ('Subsystem "%s" at %s: %s', block.name, path, err.message);
+        rethrow (err);
+      end_try_catch
       unit.children{id} = child;
       unit.has_continuous_children |= child.has_continuous;
       unit.shapes{id} = [0 0];
@@ -55,7 +61,10 @@ function unit = ob_c_conditional_unit (model, input_shapes = {}, prefix = 'ob_',
   for id = reshape (find (unit.numeric_state), 1, [])
     source = unit.sources{id};
     if (! isequal (unit.shapes{id}, unit.shapes{source}))
-      error ('ob_codegen:InvalidShape', 'ob_codegen: state input shape must match its initial condition at block %s', strtrim(sprintf('%d ',unit.paths{id})));
+      error ('ob_codegen:InvalidShape', ...
+             'ob_codegen: state input shape must match its initial condition at block %s "%s" (input %dx%d, initial %dx%d)', ...
+             strtrim(sprintf('%d ',unit.paths{id})), unit.flat.blocks(id).name, ...
+             unit.shapes{source}, unit.shapes{id});
     endif
   endfor
   out_ids = find (strcmp ({model.blocks.type}, 'Outport'));

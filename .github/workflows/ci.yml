@@ -135,7 +135,7 @@ jobs:
       - name: Check model editing, solver boundaries and compiled callback regressions
         run: |
           set -euo pipefail
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_observer_feedback();" 2>&1 | tee /tmp/ob-ci/observer.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_observer_feedback(); test_ob_diagram_hierarchy();" 2>&1 | tee /tmp/ob-ci/observer.log
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_audit_models(); test_ob_audit_regressions();" 2>&1 | tee /tmp/ob-ci/regressions.log
       - name: Audit compatibility APIs, numerical accuracy and native acceleration
         run: |

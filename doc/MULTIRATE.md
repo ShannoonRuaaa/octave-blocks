@@ -51,9 +51,29 @@ The builder automatically checks fixed signal dimensions and rejects
 instantaneous algebraic loops. The editor menu also offers this check
 on demand. A sampled hold can feed through at a hit. Use a real delay
 only where the model calls for one. The check uses the C exporter's
-static shape rules and requires configured root inputs. Conditional
-subsystems and arbitrary host functions can exceed its coverage.
+static shape rules and requires configured root inputs. It inspects
+conditional bodies even while disabled, without executing user functions.
+Arbitrary host functions and variable-size signals remain outside this check.
 Ordinary simulation retains its existing numerical loop solver.
+
+### Inspecting a signal inside a subsystem
+
+Select a block and choose **Control and electronics → Check dimensions
+and direct loops** to see the dimensions of each port. From Octave, pass
+the block indices from the root down to the selected block. Each output
+has a row in `dims` giving its row count and column count.
+
+```octave
+m = ob_scalar_initial_example ('nested');
+[report, dims] = ob_check_diagram (m, [5 3 2]);
+assert (dims, [1 2]);
+disp (report.children{5}.sample_times);
+```
+
+The report keeps virtual subsystems in the parent graph. Conditional
+subsystems have separate reports indexed by their compiled core ID in
+`children`. A core has shape `[0 0]` because its numeric outputs are
+stored separately. Use the original block path for the port query above.
 
 ### Editable subsystem templates
 

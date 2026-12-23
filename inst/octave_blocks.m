@@ -460,8 +460,17 @@ function ob_action (src, action, data)
       state.model.inputs = signals;
     case "check_diagram"
       try
-        ob_check_diagram (state.model);
-        msgbox ("Fixed dimensions agree and no direct loops were found.", "Diagram check");
+        selected = [];
+        if (state.selected > 0), selected = [state.path state.selected]; endif
+        [unused, dims] = ob_check_diagram (state.model, selected);
+        message = "Fixed dimensions agree and no direct loops were found.";
+        if (! isempty (dims))
+          message = [message sprintf("\n%s", diagram.blocks(state.selected).name)];
+          for port = 1:rows (dims)
+            message = [message sprintf("\nPort %d   %d x %d", port, dims(port,:))];
+          endfor
+        endif
+        msgbox (message, "Diagram check");
       catch err
         errordlg (err.message, "Diagram check");
       end_try_catch
