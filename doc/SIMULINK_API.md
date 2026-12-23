@@ -450,7 +450,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Continuous/Integrator`, `Commonly Used Blocks/Integrator`; `Continuous/Integrator Limited` | Integrator | `InitialCondition`, `LimitOutput`, `UpperSaturationLimit`, `LowerSaturationLimit`, `ExternalReset` (`none`, `rising`, `falling`, `either`, `level`, `level hold`) | Integrator, or Limited Integrator with limits/reset port |
 | `Continuous/Transport Delay` | TransportDelay | `DelayTime`, `InitialOutput` | Transport Delay |
 | `Discrete/Unit Delay` | UnitDelay | `InitialCondition`, `SampleTime` (−1) | Unit Delay |
-| `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1), `IntegratorMethod`, `LimitOutput`, `LowerSaturationLimit`, `UpperSaturationLimit` | Integration or accumulation with forward Euler, backward Euler or trapezoidal updates and [scalar or per-channel limits](MULTIRATE.md#discrete-integrator-limits) |
+| `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1), `IntegratorMethod`, `LimitOutput`, `LowerSaturationLimit`, `UpperSaturationLimit`, `ExternalReset` | Integration or accumulation with forward Euler, backward Euler or trapezoidal updates, [limits](MULTIRATE.md#discrete-integrator-limits) and [sampled reset](MULTIRATE.md#discrete-integrator-reset) |
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
 | `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
 | `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2 for `Discrete/Delay`, 1 for `Commonly Used Blocks/Delay`, as in Simulink R2026b), `InitialCondition` (0.0; 0 for the Commonly Used copy), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
@@ -675,7 +675,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   Transition `Integrity` or `Deterministic` `off` with an inherited input
   rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
   and a positive `OutPortSampleTime`), the PID anti-windup, filter and
-  integrator options, Discrete-Time Integrator reset,
+  integrator options, Discrete-Time Integrator external initial conditions,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
   `ShowSaturationPort`, `IgnoreLimit` and `AbsoluteTolerance`.

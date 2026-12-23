@@ -254,6 +254,27 @@ channel must start within its own bounds. The R2026b profile also sizes
 a Zero-Order Hold from its input when the shape is statically known.
 See the [two-channel comparison](../tests/audit/test_ob_integrator_channels.m).
 
+### Discrete integrator reset
+
+Set `ExternalReset` to add a second input to a Discrete-Time Integrator.
+Connect the data signal to port 1 and a scalar reset signal to port 2.
+The integrator checks reset at its sample hits. The comparison uses
+positive versus nonpositive values for edges and nonzero values for level.
+
+| Setting | When the state returns to its initial condition |
+| --- | --- |
+| `none` | No reset port (default) |
+| `rising` | The previous sample was nonpositive and the current one is positive |
+| `falling` | The previous sample was positive and the current one is nonpositive |
+| `either` | Either of these changes |
+| `level` | The current or previous sample is nonzero, including the first zero after release |
+
+Reset precedes both the output calculation and the state update. For
+example, with initial state 3, period 0.5 s and input 2, a reset hit
+produces 3 for forward Euler, 4 for backward Euler and 3.5 for trapezoidal
+integration. See the [reset comparison](../tests/audit/test_ob_integrator_reset.m)
+for all six methods with explicit and inherited timing.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
