@@ -1,0 +1,186 @@
+{
+  "Revision": "ba48be8ff92c5915829581e49e79f8ff77fc88b3",
+  "Octave": "GNU Octave (x86_64-w64-mingw32) version 11.3.0",
+  "Compiler": "gcc.exe (GCC) 15.2.0",
+  "PowerShell": "7.7.0",
+  "OB_SKIP_ACCELERATOR": "",
+  "ReferenceDirectory": null,
+  "AccuracyLog": null,
+  "OB_REQUIRE_IDA": "1",
+  "EngineFuzzCount": "300",
+  "UncommittedPaths": 0,
+  "StartedUtc": "2026-12-23T10:20:33.3097095Z",
+  "Stages": [
+    {
+      "Name": "engine",
+      "Stdout": "engine.log",
+      "ExitCode": 0,
+      "Seconds": 110.0533794,
+      "Stderr": "engine.stderr.log"
+    },
+    {
+      "Name": "performance",
+      "Stdout": "performance.log",
+      "ExitCode": 0,
+      "Seconds": 145.4677625,
+      "Stderr": "performance.stderr.log"
+    },
+    {
+      "Name": "systems",
+      "Stdout": "systems.log",
+      "ExitCode": 0,
+      "Seconds": 670.1152108,
+      "Stderr": "systems.stderr.log"
+    },
+    {
+      "Name": "embedded",
+      "Stdout": "embedded.log",
+      "ExitCode": 0,
+      "Seconds": 27.6076005,
+      "Stderr": "embedded.stderr.log"
+    },
+    {
+      "Name": "audit",
+      "Stdout": "audit.log",
+      "ExitCode": 0,
+      "Seconds": 621.4485891,
+      "Stderr": "audit.stderr.log"
+    },
+    {
+      "Name": "conditional",
+      "Stdout": "conditional.log",
+      "ExitCode": 0,
+      "Seconds": 913.4560591,
+      "Stderr": "conditional.stderr.log"
+    },
+    {
+      "Name": "release-contract",
+      "Stdout": "release-contract.log",
+      "ExitCode": 0,
+      "Seconds": 74.6672482,
+      "Stderr": "release-contract.stderr.log"
+    },
+    {
+      "Name": "events",
+      "Stdout": "events.log",
+      "ExitCode": 0,
+      "Seconds": 970.2329349,
+      "Stderr": "events.stderr.log"
+    },
+    {
+      "Name": "api",
+      "Stdout": "api.log",
+      "ExitCode": 0,
+      "Seconds": 432.167582,
+      "Stderr": "api.stderr.log"
+    },
+    {
+      "Name": "reference-conditional",
+      "Stdout": "reference-conditional.log",
+      "ExitCode": 0,
+      "Seconds": 307.5024439,
+      "Stderr": "reference-conditional.stderr.log"
+    },
+    {
+      "Name": "reference-benchmarks",
+      "Stdout": "reference-benchmarks.log",
+      "ExitCode": 0,
+      "Seconds": 164.0467519,
+      "Stderr": "reference-benchmarks.stderr.log"
+    },
+    {
+      "Name": "reference-edge",
+      "Stdout": "reference-edge.log",
+      "ExitCode": 0,
+      "Seconds": 306.2984483,
+      "Stderr": "reference-edge.stderr.log"
+    },
+    {
+      "Name": "reference-extended",
+      "Stdout": "reference-extended.log",
+      "ExitCode": 0,
+      "Seconds": 687.3863001,
+      "Stderr": "reference-extended.stderr.log"
+    },
+    {
+      "Name": "builders",
+      "Stdout": "builders.log",
+      "ExitCode": 0,
+      "Seconds": 898.4855472,
+      "Stderr": "builders.stderr.log"
+    },
+    {
+      "Name": "c-input",
+      "Stdout": "c-input.log",
+      "ExitCode": 0,
+      "Seconds": 14.3237419,
+      "Stderr": "c-input.stderr.log"
+    },
+    {
+      "Name": "c-codegen",
+      "Stdout": "c-codegen.log",
+      "ExitCode": 0,
+      "Seconds": 523.0098625,
+      "Stderr": "c-codegen.stderr.log"
+    },
+    {
+      "Name": "c-edges",
+      "Stdout": "c-edges.log",
+      "ExitCode": 0,
+      "Seconds": 28.038343,
+      "Stderr": "c-edges.stderr.log"
+    },
+    {
+      "Name": "c-hierarchy",
+      "Stdout": "c-hierarchy.log",
+      "ExitCode": 0,
+      "Seconds": 80.0948085,
+      "Stderr": "c-hierarchy.stderr.log"
+    },
+    {
+      "Name": "c-event",
+      "Stdout": "c-event.log",
+      "ExitCode": 0,
+      "Seconds": 419.2241517,
+      "Stderr": "c-event.stderr.log"
+    },
+    {
+      "Name": "launcher",
+      "Stdout": "launcher.log",
+      "ExitCode": 0,
+      "Seconds": 1.5122444,
+      "Stderr": "launcher.stderr.log"
+    },
+    {
+      "Name": "package",
+      "Stdout": "package.log",
+      "ExitCode": 0,
+      "Seconds": 99.5018606,
+      "Stderr": "package.stderr.log"
+    },
+    {
+      "Name": "c-combined",
+      "Stdout": "c-combined.log",
+      "ExitCode": 0,
+      "Seconds": 1166.7867035,
+      "Stderr": "c-combined.stderr.log"
+    },
+    {
+      "Name": "accelerator",
+      "Stdout": "accelerator.log",
+      "ExitCode": 0,
+      "Seconds": 8201.2237195,
+      "Stderr": "accelerator.stderr.log"
+    },
+    {
+      "Name": "editor",
+      "Stdout": "editor.log",
+      "ExitCode": 0,
+      "Seconds": 140.3636239,
+      "Stderr": "editor.stderr.log"
+    }
+  ],
+  "SourceUnchanged": true,
+  "Complete": true,
+  "FinishedUtc": "2026-12-23T13:01:26.9964118Z"
+}
