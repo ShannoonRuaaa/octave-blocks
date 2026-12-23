@@ -176,6 +176,21 @@ A Rate Transition connected
 directly to mixed arithmetic still requires an explicit input period.
 Native mode retains output-schedule timing for inherited delays.
 
+### Explicit and inherited delay chains
+
+In the R2026b command profile, Unit Delay and positive-length Delay
+blocks emit zero before a positive first offset. At the first hit the
+port publishes its initial condition. A three-sample Delay publishes
+that condition for three hits, then publishes the first captured input
+on the fourth. A discrete sample time inherited from an upstream delay
+applies to every stage of the chain.
+
+For example, a Unit Delay with initial condition 4 and sample time
+`[0.5 0.375]` contributes zero to a downstream continuous Integrator
+until 0.375 s. Over the following half second it contributes 2.
+The [hybrid delay comparison](../tests/audit/test_ob_offset_delays.m)
+checks the integral and the sampled outputs on dense and sparse grids.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
@@ -187,7 +202,7 @@ hit(k) = start_time + offset + k * period, k = 0, 1, 2, ...
 
 The scheduler computes times from integer ticks, rather than repeatedly adding
 the period. A model starting at 10 with period 0.3 and offset 0.1 has its first
-hit at 10.1, then 10.4, 10.7, and so on. Before the first hit, the block emits
+hit at 10.1, then 10.4, 10.7, and so on. Before the first hit, a native delay emits
 its initial condition. A `[0 0]` row has no independent clock and participates
 at requested output times instead. `[0 nonzero]`, negative periods, invalid
 offsets, nonfinite values, and metadata with the wrong number of rows are

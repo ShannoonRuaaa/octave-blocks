@@ -1507,11 +1507,6 @@ function [type, value, extra] = realize (meta, name)
       type = 'Function'; value = []; extra.name = operator;
     case 'MATLABFcn', type = 'Function'; value = []; extra.name = function_name (p.MATLABFcn, bt);
     case 'Fcn', type = 'Function'; value = []; extra.name = function_name (p.Expr, bt);
-    case 'UnitDelay'
-      type = 'Unit Delay'; value = E('InitialCondition');
-      timing = E('SampleTime');
-      extra.rate = sample_rate (timing);
-      if (ob_r2026b ()), extra.inherit_delay = timing(1) == -1; endif
     case 'ZeroOrderHold'
       % A sampled hold of the input at an explicit rate. An inherited or
       % continuous SampleTime (Simulink's default -1) is refused by sim
@@ -1520,8 +1515,9 @@ function [type, value, extra] = realize (meta, name)
     case 'Memory'
       % A fixed solver's output schedule is the major-step clock.
       type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = [0 0];
-    case 'Delay'
-      n = E('DelayLength');
+    case {'UnitDelay','Delay'}
+      n = 1;
+      if (strcmp (bt, 'Delay')), n = E('DelayLength'); endif
       if (! ob_r2026b () && (! isnumeric (n) || ! isscalar (n) || ! isreal (n) ...
           || ! isfinite (n) || n < 1 || n != fix (n)))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a positive integer', name);
@@ -1529,9 +1525,13 @@ function [type, value, extra] = realize (meta, name)
       if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || ! isfinite (n) || n < 0 || n != fix (n))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a nonnegative integer', name);
       endif
-      x0 = E('InitialCondition'); rate = sample_rate (E('SampleTime'));
+      x0 = E('InitialCondition'); timing = E('SampleTime');
+      rate = sample_rate (timing);
+      if (ob_r2026b ()), extra.inherit_delay = n > 0 && timing(1) == -1; endif
       if (n == 0 && rate(1) > 0), type = 'Rate Transition'; value = 0; extra.rate = rate;
       elseif (n == 0), type = 'Gain'; value = 1;
+      elseif (ob_r2026b () && rate(2) > 0)
+        type = 'Subsystem'; value = delay_chain (n, x0, rate, true);
       elseif (n == 1), type = 'Unit Delay'; value = x0; extra.rate = rate;
       else type = 'Subsystem'; value = delay_chain (n, x0, rate); endif
     case 'DiscreteIntegrator'
@@ -2685,13 +2685,18 @@ function model = inherit_delay_rates (model, resolver, prefix = [])
   % transfers are lowered. Event-driven subsystems advance on triggers.
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
-    if (strcmp (block.type, 'Unit Delay') && isfield (block, 'simulink') ...
-        && isfield (block.simulink, 'InheritDelay') && block.simulink.InheritDelay)
+    if (isfield (block, 'simulink') && isfield (block.simulink, 'InheritDelay') ...
+        && block.simulink.InheritDelay)
       rate = resolver ([prefix id], 1);
-      if (isfinite (rate(1)) && rate(1) > 0 && rate(2) > 0)
+      if (! isfinite (rate(1)) || rate(1) <= 0), continue; endif
+      if (strcmp (block.type, 'Subsystem'))
+        % The unclocked chain contains only In1, N states and Out1.
+        states = block.value.blocks(2:end-1);
+        model.blocks(id).value = delay_chain (numel (states), states(1).value, rate, rate(2) > 0);
+      elseif (rate(2) > 0)
         model.blocks(id).type = 'Subsystem';
         model.blocks(id).value = delay_chain (1, block.value, rate, true);
-      elseif (isfinite (rate(1)) && rate(1) > 0)
+      else
         if (! isfield (model, 'sample_times') || isempty (model.sample_times))
           model.sample_times = zeros (numel (model.blocks), 2);
         endif
@@ -2741,6 +2746,14 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
     parent = ob_model_at (model, p(1:end-1));
     block = parent.blocks(p(end));
     if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
+    if (numel (p) > 1 && strcmp (block.type, 'Unit Delay') && ! isempty (merge_rates))
+      container = ob_model_at (model, p(1:end-2));
+      meta = block_meta (container.blocks(p(end-1)));
+      if (! isempty (meta) && isfield (meta, 'InheritDelay') && meta.InheritDelay)
+        % Propagate through every stage before resolving the outer port.
+        flat.blocks(k).simulink.InheritDelay = true;
+      endif
+    endif
     if (strcmp (flat.blocks(k).type, 'External Input') && ! isempty (input_rates))
       boundary(k,:) = input_rates(block.value,:);
     endif
@@ -3939,9 +3952,9 @@ function value = compiled_times (systems, paths)
       diagram = ob_model_at (model, target(1:end-1));
       meta = [];
       if (target(end) > 0), meta = block_meta (diagram.blocks(target(end))); endif
-      if (ob_r2026b () && ! isempty (meta) && any (strcmp (meta_kind (meta), {'Sum','Product'})))
-        % Arithmetic library blocks may expand to a virtual diagram.
-        % Their compiled clock is the result rate, not all input rates.
+      if (ob_r2026b () && ! isempty (meta) && any (strcmp (meta_kind (meta), {'Sum','Product','UnitDelay','Delay'})))
+        % These library blocks can expand to a virtual diagram. Report
+        % the output clock without including its internal Inport rate.
         clocks = graph_output_rate (graph, target, 1);
         if (isnan (clocks(1))), clocks = block_clocks (graph, target); endif
       else
