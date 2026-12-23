@@ -2686,9 +2686,10 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
   model = infer_transfer_rates (model, strict, resolver, prefix);
 endfunction
 
-function [rates, map, flat, paths] = virtual_clocks (model)
+function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (model, input_rates = [])
   [flat, map, paths] = ob_compile_model (model, true);
   clock_parent = zeros (1, numel (paths));
+  boundary = NaN (numel (paths), 2);
   % Execution strips library metadata. Recover the clock declarations
   % for workspace sources and the supported stateless library operations.
   for k = 1:numel (paths)
@@ -2697,6 +2698,9 @@ function [rates, map, flat, paths] = virtual_clocks (model)
     parent = ob_model_at (model, p(1:end-1));
     block = parent.blocks(p(end));
     if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
+    if (strcmp (flat.blocks(k).type, 'External Input') && ! isempty (input_rates))
+      boundary(k,:) = input_rates(block.value,:);
+    endif
     if (numel (p) > 1 && flat.sample_times(k,1) == 0 ...
         && any (strcmp (block.type, {'Discrete Integrator','Rate Transition'})))
       container = ob_model_at (model, p(1:end-2));
@@ -2710,7 +2714,7 @@ function [rates, map, flat, paths] = virtual_clocks (model)
       endif
     endif
   endfor
-  rates = ob_signal_clocks (flat, flat.edges, true, clock_parent);
+  rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary);
 endfunction
 
 function resolve = virtual_clock_resolver (model)
@@ -2724,7 +2728,9 @@ function resolve = virtual_clock_resolver (model)
     if (! attempted)
       attempted = true;
       try
-        [rates, map] = virtual_clocks (model);
+        graph = clock_graph (model);
+        rates = graph.rates;
+        map = graph.map;
       catch
         % Incomplete diagrams can still be edited. The strict caller
         % reports its normal unresolved-rate diagnostic.
@@ -3770,13 +3776,87 @@ function value = get_param (systems, path, name)
   endswitch
 endfunction
 
+function graph = clock_graph (model, inputs = [])
+  [rates, graph.map, flat, locations, parent, boundary] = virtual_clocks (model, inputs);
+  edges = sortrows (flat.edges, [3 4]);
+  [sources, consumers] = ob_c_adjacency (numel (locations), edges(:,[1 3]));
+  graph.locations = locations;
+  graph.children = cell (size (locations));
+  graph.sources = sources;
+  graph.transfers = strcmp ({flat.blocks.type}, 'Rate Transition');
+  cores = find (strcmp ({flat.blocks.type}, 'Conditional Subsystem'));
+  if (! isempty (cores))
+    % Resolve upstream bodies before using their output clocks as inputs
+    % to another body. Never treat an enable as a data signal.
+    order = ob_execution_order (flat, true);
+    pending = false;
+    for id = reshape (order(ismember (order, cores)), 1, [])
+      body = flat.blocks(id).value;
+      mode = ob_execution_mode (body);
+      src = sources{id};
+      if (pending && any (isnan (rates(src,1))))
+        rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary);
+        pending = false;
+      endif
+      gate = rates(src(end),:);
+      child = struct ('gate', gate, 'mode', mode);
+      proxies = consumers{id};
+      switch (mode)
+        case 'enabled'
+          child.graph = clock_graph (body, rates(src(1:end-1),:));
+          for proxy = proxies'
+            port = flat.blocks(proxy).value;
+            boundary(proxy,:) = child.graph.outputs(port,:);
+          endfor
+        case {'rising','falling','either'}
+          boundary(proxies,:) = repmat (gate, numel (proxies), 1);
+        otherwise
+          continue;
+      endswitch
+      graph.children{id} = child;
+      boundary(id,:) = gate;
+      pending = true;
+    endfor
+    if (pending), rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary); endif
+  endif
+  graph.rates = rates;
+  graph.outputs = zeros (0,2);
+  for id = find (strcmp ({flat.blocks.type}, 'Outport'))
+    if (isscalar (locations{id}))
+      graph.outputs(flat.blocks(id).value,:) = rates(id,:);
+    endif
+  endfor
+endfunction
+
+function clocks = block_clocks (graph, path)
+  n = numel (path);
+  ids = find (cellfun (@(p) n == 0 || (numel (p) >= n && isequal (p(1:n), path)), graph.locations));
+  incoming = [graph.sources{ids(graph.transfers(ids))}];
+  clocks = graph.rates([ids incoming(:)'],:);
+  for id = find (! cellfun (@isempty, graph.children))
+    child = graph.children{id};
+    prefix = graph.locations{id}(1:end-1);
+    m = numel (prefix);
+    if (n > m && isequal (path(1:m), prefix))
+      if (! strcmp (child.mode, 'enabled')), clocks = [-1 -1];
+      elseif (path(m+1) == 0), clocks = child.gate;
+      else clocks = block_clocks (child.graph, path(m+1:end)); endif
+      return;
+    elseif ((n == 0 || (n <= m && isequal (prefix(1:n), path))) && strcmp (child.mode, 'enabled'))
+      clocks = [clocks; block_clocks(child.graph, [])];
+    endif
+  endfor
+  clocks = unique (clocks, 'rows');
+endfunction
+
 function value = compiled_times (systems, paths)
   single_query = ! iscell (paths);
   if (single_query), paths = {paths}; endif
   value = targets = cell (size (paths));
   indices = zeros (size (paths));
   for k = 1:numel (paths)
-    [indices(k), levels, id] = resolve (systems, paths{k});
+    [indices(k), levels, id] = resolve_port_or_block (systems, paths{k});
+    if (ischar (id)), id = 0; endif
     if (isempty (id)), error ('ob_simulink:Usage', 'CompiledSampleTime requires a block'); endif
     targets{k} = [levels id];
   endfor
@@ -3784,15 +3864,9 @@ function value = compiled_times (systems, paths)
     % Inspect the declared graph before automatic transfers become
     % implementation subsystems with their own internal delay blocks.
     model = realize_model (systems(index).model, true, true, false);
-    [rates, unused, flat, locations] = virtual_clocks (model);
-    sources = ob_c_adjacency (numel (locations), flat.edges(:,[1 3]));
-    transfers = strcmp ({flat.blocks.type}, 'Rate Transition');
+    graph = clock_graph (model);
     for k = reshape (find (indices == index), 1, [])
-      path = targets{k}; n = numel (path);
-      ids = find (cellfun (@(p) numel (p) >= n && isequal (p(1:n), path), locations));
-      % A rate-changing block executes at both the input and output hits.
-      incoming = [sources{ids(transfers(ids))}];
-      clocks = unique (rates([ids incoming(:)'],:), 'rows');
+      clocks = block_clocks (graph, targets{k});
       if (isempty (clocks) || any (isnan (clocks(:))))
         error ('ob_simulink:UnresolvedClock', 'Cannot determine compiled sample times for %s', paths{k});
       endif

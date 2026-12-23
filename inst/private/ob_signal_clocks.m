@@ -1,4 +1,4 @@
-function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [])
+function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [], boundary = [])
   % Resolve stateless paths within one diagram. A constant has no clock
   % constraint (Inf). NaN denotes missing, ambiguous or cyclic inputs.
   %
@@ -54,6 +54,12 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       endif
     endif
   endfor
+  % Known clocks crossing a conditional boundary seed the same queue as
+  % explicit rates. Unknown boundary clocks must remain unresolved.
+  if (! isempty (boundary))
+    known = ! isnan (boundary(:,1));
+    clocks(known,:) = boundary(known,:);
+  endif
   if (any (clock_parent))
     % Only the timing graph changes. The execution graph retains each
     % controller state's numerical input and feedback connections.

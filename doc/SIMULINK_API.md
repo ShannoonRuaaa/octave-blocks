@@ -212,8 +212,12 @@ every 0.5 s reports `{[0 0]; [.5 0]}`. Query a virtual subsystem for
 the clocks inside it, or pass a cell array of block paths to inspect
 individual clocks with one compilation. Unknown clocks raise
 `ob_simulink:UnresolvedClock`. This query covers explicitly clocked
-sources, supported inherited paths and virtual diagrams. It does not
-resolve arbitrary functions or inspect triggered execution contexts.
+sources, supported inherited paths and virtual diagrams. A sampled
+enabled subsystem reports the union of its enable and internal clocks.
+Its data ports retain their own clocks. A triggered subsystem reports
+the trigger clock at its boundary and `[-1 -1]` inside, including on the
+Trigger block. Combined enable and trigger controls, reset controls and
+arbitrary functions remain outside this query.
 
 ### Simulation output
 
