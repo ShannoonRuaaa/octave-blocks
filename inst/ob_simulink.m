@@ -2803,7 +2803,8 @@ function model = realize_entry (entry, strict = true, resolve_clocks = true)
   model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
 endfunction
 
-function model = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
+function [model, needs_clock] = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
+  needs_clock = false;
   if (isfield (model,'simulink_ports'))
     for port = model.simulink_ports
       if (strcmp (port.BlockType,'TriggerPort') && strcmpi (port.Params.TriggerType, 'function-call'))
@@ -2815,17 +2816,14 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
-      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false, resolve_clocks, params);
+      [model.blocks(id).value, child_clock] = realize_model (model.blocks(id).value, strict, false, resolve_clocks, params);
+      needs_clock |= child_clock;
     elseif (! isempty (meta))
       model = realize_block (model, id);
       if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ob_r2026b ())
-        % Seed at the state node so downstream ports inherit the same
-        % solver clock even when its input is continuous.
-        fallback = 0;
-        if (! isempty (params) && strcmpi (params.Solver, 'ode4') && ! strcmpi (params.FixedStep, 'auto'))
-          fallback = evaluate (params.FixedStep, 'model', 'FixedStep');
-        endif
-        model.blocks(id).simulink.ContinuousInputStep = fallback;
+        needs_clock |= model.blocks(id).simulink.InheritState;
+        model.blocks(id).simulink.ContinuousInputStep = 0;
+        model.blocks(id).simulink.ConstantInputRate = [0 0];
       endif
     endif
   endfor
@@ -2838,6 +2836,14 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
+  if (root && needs_clock && ! isempty (params) && any (strcmp (params.Solver, {'ode4','FixedStepAuto'})))
+    % Only the fully realized hierarchy includes clocks from later siblings
+    % and outer diagrams. Use the same automatic grid as simulation.
+    config = run_settings (params, model);
+    [~, fastest] = discrete_times (model);
+    if (isempty (fastest) || fastest(1) == 0), fastest = [config(3) 0]; endif
+    model = seed_integrator_steps (model, config(3), fastest);
+  endif
   if (resolve_clocks && root)
     if (ob_r2026b ())
       model = inherit_state_rates (model, virtual_clock_resolver (model, @common_clock, strict), strict);
@@ -2845,6 +2851,21 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
     model = resolve_hierarchy_rates (model, strict);
   endif
   model = conditional_outputs (model, strict);
+endfunction
+
+function model = seed_integrator_steps (model, step, fastest)
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (isfield (block, 'simulink') && isfield (block.simulink, 'ContinuousInputStep'))
+      model.blocks(id).simulink.ContinuousInputStep = step;
+      model.blocks(id).simulink.ConstantInputRate = fastest;
+    elseif (strcmp (block.type, 'Subsystem'))
+      meta = block_meta (block);
+      if (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem'))
+        model.blocks(id).value = seed_integrator_steps (block.value, step, fastest);
+      endif
+    endif
+  endfor
 endfunction
 
 function model = inherit_state_rates (model, resolver, strict, prefix = [])
@@ -2950,6 +2971,7 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
         flat.blocks(k).simulink.InheritState = true;
         if (isfield (meta, 'ContinuousInputStep'))
           flat.blocks(k).simulink.ContinuousInputStep = meta.ContinuousInputStep;
+          flat.blocks(k).simulink.ConstantInputRate = meta.ConstantInputRate;
         endif
       endif
     endif
@@ -4490,15 +4512,23 @@ function step = common_step (values)
   step = str2double (sprintf ('%.15g', step));      % drop rounding residue
 endfunction
 
-function values = discrete_times (model)
+function [values, fastest] = discrete_times (model)
   values = [];
+  candidates = zeros (0,2);
+  % A continuous source or state makes the solver step the base task.
+  % Zero is a candidate for inheritance only, never a periodic hit.
+  if (nargout > 1 && any (ismember ({model.blocks.type}, {'Time','Integrator','Limited Integrator'})))
+    candidates = [0 0];
+  endif
   for id = from_workspace_ids (model)
     rate = model.blocks(id).simulink.WorkspaceRate;
     values = [values rate(rate > 0)];
+    if (nargout > 1 && rate(1) >= 0), candidates(end+1,:) = rate; endif
   endfor
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times))
     rates = model.sample_times;
     values = [values rates(rates(:, 1) > 0, 1)' rates(rates(:, 2) > 0, 2)'];
+    if (nargout > 1), candidates = [candidates; rates(rates(:,1) > 0,:)]; endif
   endif
   for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
     % A Rate Limiter is inherited or continuous in Simulink, so its
@@ -4508,9 +4538,22 @@ function values = discrete_times (model)
     if (isfield (meta, 'TransferRate'))
       % A deterministic slow-to-fast builder contains only a slow delay.
       values = [values meta.TransferRate(meta.TransferRate > 0)];
+      if (nargout > 1 && meta.TransferRate(1) > 0), candidates(end+1,:) = meta.TransferRate; endif
     endif
-    values = [values discrete_times(model.blocks(id).value)];
+    if (nargout > 1)
+      [child, rate] = discrete_times (model.blocks(id).value);
+      if (! isempty (rate)), candidates(end+1,:) = rate; endif
+    else
+      child = discrete_times (model.blocks(id).value);
+    endif
+    values = [values child];
   endfor
+  if (nargout > 1)
+    % Constant input inherits an actual task, including its offset, rather
+    % than the solver grid that combines every task's hits.
+    [~, first] = min (candidates(:,1));
+    fastest = candidates(first,:);
+  endif
 endfunction
 
 function a = float_gcd (a, b)

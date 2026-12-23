@@ -225,11 +225,28 @@ condition for `x`. The latter two methods have direct feedthrough. Switching
 from forward Euler can therefore introduce an algebraic loop.
 
 Use an explicit positive sample period or, in the R2026b profile, inherit
-a known discrete input clock. A continuous Clock input can also inherit
-an explicit `ode4` fixed step. For other continuous inputs without a
-known period, specify the sample time. The
+a known discrete input clock. With a continuous Clock input and
+`ode4`, the integrator inherits the fixed step, including an automatic
+step. For continuous inputs without a known period or fixed grid,
+specify the sample time. The
 [six-method comparison](../tests/audit/test_ob_integrator_methods.m)
 checks sample hits, held outputs and compiled port clocks.
+
+### Automatic fixed-step timing
+
+In the R2026b profile, `FixedStep = auto` uses the common grid of
+periodic hits in the model. Without periodic hits, the default grid
+divides the simulation span into 50 intervals. For example, 0.5 s and
+0.75 s periods give a 0.25 s step. Adding a 0.125 s offset to the first
+clock reduces the step to 0.125 s.
+
+An inherited discrete integrator driven by a Constant uses the base
+step when a continuous Clock is present. In a purely discrete model
+with those two periodic sources, it takes the faster task's clock
+`[0.5 0.125]`, including its offset. An integrator driven directly by a
+discrete signal keeps that signal's own clock. The
+[automatic timing comparison](../tests/audit/test_ob_auto_integrator.m)
+checks output times, state values and compiled clocks.
 
 ### Discrete integrator limits
 
