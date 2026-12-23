@@ -184,6 +184,25 @@ This query requires a complete diagram supported by the static checker,
 including a dependency order free of direct algebraic cycles. Octave
 compiles on demand, so no separate compile or terminate command is needed.
 
+`CompiledPortDimensions` reports the shape of each port as its rank
+followed by the size of each dimension. The entries appear in port order.
+For example, a Demux with one scalar output and one three-element vector
+reports `Outport = [1 1 1 3]`. A 2-by-3 matrix reports `[2 2 3]` and
+has width 6. A scalar enable input appears separately as `Enable = [1 1]`.
+Both row and column vectors use the default one-dimensional convention.
+Explicit two-dimensional singleton axes and higher-rank signals are
+outside this representation. Use `ob_check_diagram` to see the native
+Octave orientation of a row or column vector.
+
+Both queries accept a cell array of paths and preserve its shape. Each
+model compiles once per call. A later query picks up parameter changes.
+
+```octave
+ports = get_param ({'plant/Join', 'plant/Split'}, 'CompiledPortDimensions');
+disp (ports{1}.Outport);
+disp (ports{2}.Inport);
+```
+
 ### Simulation output
 
 `sim` returns a struct (Simulink returns a `Simulink.SimulationOutput`

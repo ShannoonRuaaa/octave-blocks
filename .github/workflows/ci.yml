@@ -140,7 +140,7 @@ jobs:
       - name: Audit compatibility APIs, numerical accuracy and native acceleration
         run: |
           set -euo pipefail
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_widths();" 2>&1 | tee /tmp/ob-ci/inherited-widths.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_widths(); test_ob_compiled_dimensions();" 2>&1 | tee /tmp/ob-ci/inherited-widths.log
           octave-cli -qf --eval "addpath(fullfile(pwd,'tests','audit')); run_audit()" 2>&1 | tee /tmp/ob-ci/audit.log
           octave-cli -qf --eval "ob_setup('tests'); ob_simulink_setup(); addpath(fullfile(pwd,'tests','audit')); audit_design_data(); test_ob_routing_clocks(); test_ob_hybrid()" 2>&1 | tee /tmp/ob-ci/design-data.log
       - name: Run the contributor quick check

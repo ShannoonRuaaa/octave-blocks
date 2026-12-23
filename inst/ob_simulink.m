@@ -3612,6 +3612,10 @@ function systems = set_param (systems, path, varargin)
 endfunction
 
 function value = get_param (systems, path, name)
+  if (any (strcmp (name, {'CompiledPortWidths','CompiledPortDimensions'})))
+    value = compiled_ports (systems, path, strcmp (name, 'CompiledPortDimensions'));
+    return;
+  endif
   if (iscell (path))
     value = cellfun (@(item) get_param (systems, item, name), path, 'UniformOutput', false);
     return;
@@ -3668,11 +3672,6 @@ function value = get_param (systems, path, name)
     case 'Ports'
       value = zeros (1, 10);
       if (! ischar (id)), value = port_counts (diagram, id); endif
-    case 'CompiledPortWidths'
-      if (ischar (id))
-        error ('ob_simulink:UnsupportedFeature', 'Query the parent subsystem for control port widths');
-      endif
-      value = compiled_widths (systems(index), levels, id);
     otherwise
       field = param_field (meta, name);
       if (! isempty (field))
@@ -3685,24 +3684,67 @@ function value = get_param (systems, path, name)
   endswitch
 endfunction
 
-function value = compiled_widths (entry, levels, id)
+function value = compiled_ports (systems, paths, dimensions)
   % Compile a fresh copy so workspace changes are visible without running
   % a simulation or mutating the open diagram. Keep data and controls apart.
   % Width inspection should not repeat the simulation warning per query.
   warning ('off', 'ob_simulink:NonuniformDemux', 'local');
-  model = realize_model (entry.model);
-  config = run_settings (entry.params, model);
-  model = external_inputs (model, entry.params, config, entry.name);
-  counts = port_counts (ob_model_at (entry.model, levels), id);
-  [unused, outputs, inputs] = ob_check_diagram (model, [levels id]);
+  single_query = ! iscell (paths);
+  if (single_query), paths = {paths}; endif
+  value = targets = cell (size (paths));
+  indices = zeros (size (paths));
+  for k = 1:numel (paths)
+    [indices(k), levels, id] = resolve_port_or_block (systems, paths{k});
+    if (ischar (id))
+      error ('ob_simulink:UnsupportedFeature', 'Query the parent subsystem for control port dimensions');
+    endif
+    targets{k} = [levels id];
+  endfor
+  for index = unique (indices(:))'
+    entry = systems(index);
+    model = realize_model (entry.model);
+    config = run_settings (entry.params, model);
+    model = external_inputs (model, entry.params, config, entry.name);
+    slots = find (indices == index);
+    [unused, outputs, inputs] = ob_check_diagram (model, targets(slots));
+    for j = 1:numel (slots)
+      target = targets{slots(j)};
+      counts = port_counts (ob_model_at (entry.model, target(1:end-1)), target(end));
+      value{slots(j)} = port_info (counts, outputs{j}, inputs{j}, dimensions);
+    endfor
+  endfor
+  if (single_query), value = value{1}; endif
+endfunction
+
+function value = port_info (counts, outputs, inputs, dimensions)
   value = struct ('Inport', [], 'Outport', [], 'Enable', [], 'Trigger', [], ...
                   'State', [], 'LConn', [], 'RConn', [], 'Ifaction', [], ...
                   'Reset', [], 'Event', []);
-  if (counts(1)), value.Inport = prod (inputs(1:counts(1),:), 2)'; endif
-  if (counts(2)), value.Outport = prod (outputs(1:counts(2),:), 2)'; endif
-  if (counts(3)), value.Enable = 1; endif
-  if (counts(4)), value.Trigger = 1; endif
-  if (counts(9)), value.Reset = 1; endif
+  if (counts(1)), value.Inport = port_sizes (inputs(1:counts(1),:), dimensions); endif
+  if (counts(2)), value.Outport = port_sizes (outputs(1:counts(2),:), dimensions); endif
+  control = port_sizes ([1 1], dimensions);
+  if (counts(3)), value.Enable = control; endif
+  if (counts(4)), value.Trigger = control; endif
+  if (counts(9)), value.Reset = control; endif
+endfunction
+
+function sizes = port_sizes (shapes, dimensions)
+  % Simulink concatenates a rank followed by the extents of each port.
+  % Both Octave vector orientations represent a default 1-D signal.
+  widths = prod (shapes, 2)';
+  if (! dimensions), sizes = widths; return; endif
+  matrix = all (shapes > 1, 2);
+  sizes = zeros (1, 2 * rows (shapes) + sum (matrix));
+  offset = 0;
+  for k = 1:rows (shapes)
+    if (matrix(k))
+      sizes(offset + (1:3)) = [2 shapes(k,:)];
+      offset += 3;
+    else
+      sizes(offset + (1:2)) = [1 widths(k)];
+      offset += 2;
+    endif
+  endfor
 endfunction
 
 function value = port_counts (diagram, id)

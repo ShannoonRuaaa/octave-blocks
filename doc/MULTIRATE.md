@@ -69,6 +69,8 @@ m = ob_scalar_initial_example ('nested');
 assert (dims, [1 2]);
 assert (inputs, [1 2]);
 disp (report.children{5}.sample_times);
+[report, sizes] = ob_check_diagram (m, {2, [5 3 2]});
+assert (sizes{1}, sizes{2});
 ```
 
 The report keeps virtual subsystems in the parent graph. Conditional
