@@ -74,6 +74,20 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
     switch (types{id})
       case {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'}
         if (isnumeric (block.value) && ndims (block.value) == 2), sizes{id} = size (block.value); endif
+        % A library Zero-Order Hold has no user-defined initial condition.
+        % Size its zero buffer from the signal before consumers see it.
+        if (infer_routes && strcmp (types{id}, 'Rate Transition') && numel (in) == 1 ...
+            && ! isempty (in{1}) && ! isequal (in{1}, sizes{id}) && all (paths{id} > 0))
+          location = paths{id};
+          diagram = ob_model_at (model, location(1:end-1));
+          original = diagram.blocks(location(end));
+          if (isfield (original, 'simulink') && isfield (original.simulink, 'Kind') ...
+              && strcmp (original.simulink.Kind, 'ZeroOrderHold'))
+            sizes{id} = in{1};
+            diagram.blocks(location(end)).value = zeros (in{1});
+            model = ob_set_model_at (model, location(1:end-1), diagram);
+          endif
+        endif
       case {'Time', 'Step'}
         sizes{id} = [1 1];
       case 'External Input'

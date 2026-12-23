@@ -234,7 +234,7 @@ checks sample hits, held outputs and compiled port clocks.
 ### Discrete integrator limits
 
 Set `LimitOutput` to `on` to bound both the stored state and the visible
-output. The scalar `LowerSaturationLimit` and `UpperSaturationLimit` default
+output. The parameters `LowerSaturationLimit` and `UpperSaturationLimit` default
 to `-inf` and `inf`. Leave one side infinite for a one-sided limit. The
 lower bound must be smaller than the upper bound and the initial condition
 must lie within the interval.
@@ -244,6 +244,15 @@ integration emits 0.95 and saves 1 for the next hit. A negative increment
 then moves the state away from the limit immediately. The
 [saturation comparison](../tests/audit/test_ob_integrator_limits.m) checks
 recovery with explicit and inherited sample times.
+
+Use column vectors to set independent limits for each channel. For
+example, `LowerSaturationLimit = [-0.5; -Inf]` and
+`UpperSaturationLimit = [Inf; 0.5]` bound the first channel from below
+and the second from above. A scalar initial condition expands to both
+channels. Nonscalar parameters must have matching dimensions, and every
+channel must start within its own bounds. The R2026b profile also sizes
+a Zero-Order Hold from its input when the shape is statically known.
+See the [two-channel comparison](../tests/audit/test_ob_integrator_channels.m).
 
 ## Periods, offsets, and hits
 

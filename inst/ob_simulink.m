@@ -2218,8 +2218,32 @@ function methods = integrator_methods ()
              'Accumulation: Forward Euler', 'Accumulation: Backward Euler', 'Accumulation: Trapezoidal'};
 endfunction
 
+function [x0, lo, hi] = integrator_limits (x0, params)
+  lo = evaluate (params.LowerSaturationLimit, 'DiscreteIntegrator', 'LowerSaturationLimit');
+  hi = evaluate (params.UpperSaturationLimit, 'DiscreteIntegrator', 'UpperSaturationLimit');
+  shape = [];
+  for item = {x0, lo, hi}
+    value = item{1};
+    if (! isnumeric (value) || ! isreal (value) || isempty (value) || ndims (value) > 2 ...
+        || any (isnan (value(:))) || (! isscalar (value) && ! isempty (shape) && ! isequal (size (value), shape)))
+      error ('ob_simulink:InvalidParameter', 'Discrete integrator initial condition and limits must have matching dimensions or be scalar');
+    endif
+    if (! isscalar (value)), shape = size (value); endif
+  endfor
+  if (isscalar (x0) && ! isempty (shape)), x0 = repmat (x0, shape); endif
+  if (any (lo(:) >= hi(:)) || any (! isfinite (x0(:))) || any (x0(:) < lo(:) | x0(:) > hi(:)))
+    error ('ob_simulink:InvalidParameter', 'Each discrete integrator channel requires ordered limits containing its initial condition');
+  endif
+  % Native constant blocks require finite values. For a finite signal,
+  % the largest representable magnitude leaves an unbounded lane unchanged.
+  if (! isscalar (lo)), lo(lo == -Inf) = -realmax; endif
+  if (! isscalar (hi)), hi(hi == Inf) = realmax; endif
+endfunction
+
 function body = integrator_body (x0, rate, params)
   method = params.IntegratorMethod;
+  limited = is_true (params.LimitOutput);
+  if (limited), [x0, lo, hi] = integrator_limits (x0, params); endif
   % Auto initialization uses x0 as the state. The current input also
   % contributes to the output for backward Euler and trapezoidal rules.
   step = rate(1);
@@ -2241,14 +2265,8 @@ function body = integrator_body (x0, rate, params)
     port = find (strcmp ({body.blocks.type}, 'Outport'));
     body = ob_hold_builder_output (body, port, zeros (size (x0)), rate);
   endif
-  if (is_true (params.LimitOutput))
-    lo = evaluate (params.LowerSaturationLimit, 'DiscreteIntegrator', 'LowerSaturationLimit');
-    hi = evaluate (params.UpperSaturationLimit, 'DiscreteIntegrator', 'UpperSaturationLimit');
-    if (! isscalar (lo) || ! isscalar (hi) || ! isreal (lo) || ! isreal (hi) ...
-        || ! (lo < hi) || any (x0(:) < lo | x0(:) > hi))
-      error ('ob_simulink:InvalidParameter', 'Discrete integrator requires ordered scalar limits containing its initial condition');
-    endif
-    if (isfinite (lo) || isfinite (hi))
+  if (limited)
+    if (any (isfinite (lo(:))) || any (isfinite (hi(:))))
       % Clamp the next state separately from the direct output. The
       % trapezoidal output uses only half the increment.
       body = limit_integrator_input (body, state, lo, hi, 'State limit');
@@ -2262,7 +2280,7 @@ endfunction
 function body = limit_integrator_input (body, target, lo, hi, label)
   row = find (body.edges(:,3) == target);
   source = body.edges(row,1);
-  if (isfinite (lo) && isfinite (hi))
+  if (isscalar (lo) && isscalar (hi) && isfinite (lo) && isfinite (hi))
     kind = 'Saturation'; value = [lo hi];
   else
     kind = 'Subsystem'; value = saturation_subsystem (lo, hi);
@@ -3054,6 +3072,13 @@ endfunction
 
 function yes = has_width_routes (model)
   yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Rate Transition'))
+    meta = block_meta (model.blocks(id));
+    if (! isempty (meta) && strcmp (meta_kind (meta), 'ZeroOrderHold'))
+      yes = true;
+      return;
+    endif
+  endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
     if ((isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
