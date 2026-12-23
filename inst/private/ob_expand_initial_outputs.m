@@ -184,6 +184,28 @@ function [model, outputs] = resolve_route (model, path, inputs)
   outputs = {};
   parent = ob_model_at (model, path(1:end-1));
   block = parent.blocks(path(end));
+  if (isfield (block.value, 'external_initial_storage'))
+    % The data and external initial condition determine the state size.
+    % Reset detection and first-hit flags stay scalar.
+    body = block.value;
+    storage = body.external_initial_storage;
+    shape = size (body.blocks(storage(1)).value);
+    for input = inputs([1 end])
+      if (isempty (input{1}) || prod (input{1}) == 1), continue; endif
+      if (prod (shape) != 1 && ! isequal (shape, input{1}))
+        error ('ob_simulink:InvalidParameter', 'Incompatible data and initial state dimensions at %s', block.name);
+      endif
+      shape = input{1};
+    endfor
+    for id = storage
+      if (isscalar (body.blocks(id).value))
+        body.blocks(id).value = repmat (body.blocks(id).value, shape);
+      endif
+    endfor
+    outputs = {shape};
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
   if (! isfield (block, 'simulink') || ! isfield (block.simulink, 'RouteSpec')), return; endif
   spec = block.simulink.RouteSpec;
   if (any (cellfun (@isempty, inputs)))

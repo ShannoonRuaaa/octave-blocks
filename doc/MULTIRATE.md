@@ -292,6 +292,23 @@ produces 3 for forward Euler, 4 for backward Euler and 3.5 for trapezoidal
 integration. See the [reset comparison](../tests/audit/test_ob_integrator_reset.m)
 for all six methods with explicit and inherited timing.
 
+### External initial conditions
+
+Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.
+The last input supplies the initial value. Use port 2 without reset or
+port 3 when port 2 carries the reset signal. The default `internal`
+setting reads the `InitialCondition` parameter.
+
+The block samples the external value at its first hit and at each reset.
+Changes between these events do not overwrite the stored state. With
+sample time `[0.5 0.125]` and an initial signal of `3 + t`, the first
+state is 3.125. A rising reset at 1.25 s loads 4.625 at the next hit,
+1.625 s. With limits enabled, the block clips the sampled initial value
+before computing the output and advancing the state.
+
+The [external initialization comparison](../tests/audit/test_ob_external_initial.m)
+covers scalar and two-channel signals, offsets, saturation and reset.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
