@@ -723,6 +723,9 @@ function meta = library_block (source)
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
       params.IntegratorMethod = 'Integration: Forward Euler';
+      params.LimitOutput = 'off';
+      params.LowerSaturationLimit = '-inf';
+      params.UpperSaturationLimit = 'inf';
     case {'simulink/Continuous/Integrator', 'simulink/Commonly Used Blocks/Integrator', 'built-in/Integrator'}
       kind = 'Integrator';
       params = P('InitialCondition', '0', 'LimitOutput', 'off', 'UpperSaturationLimit', 'inf', ...
@@ -1538,7 +1541,7 @@ function [type, value, extra] = realize (meta, name)
     case 'DiscreteIntegrator'
       type = 'Discrete Integrator'; value = E('InitialCondition');
       timing = E('SampleTime'); rate = sample_rate (timing);
-      advanced = ! strcmp (p.IntegratorMethod, 'Integration: Forward Euler');
+      advanced = is_true (p.LimitOutput) || ! strcmp (p.IntegratorMethod, 'Integration: Forward Euler');
       if (advanced && ! any (strcmp (p.IntegratorMethod, integrator_methods ())))
         error ('ob_simulink:InvalidParameter', 'Unknown IntegratorMethod: %s', p.IntegratorMethod);
       endif
@@ -1550,7 +1553,7 @@ function [type, value, extra] = realize (meta, name)
       endif
       if (ob_r2026b ()), extra.inherit_state = timing(1) == -1; endif
       if (advanced && rate(1) > 0)
-        type = 'Subsystem'; value = integrator_body (value, rate, p.IntegratorMethod);
+        type = 'Subsystem'; value = integrator_body (value, rate, p);
       elseif (ob_r2026b () && rate(2) > 0)
         value = sampled_chain (1, value, rate, true, type);
         type = 'Subsystem';
@@ -2215,7 +2218,8 @@ function methods = integrator_methods ()
              'Accumulation: Forward Euler', 'Accumulation: Backward Euler', 'Accumulation: Trapezoidal'};
 endfunction
 
-function body = integrator_body (x0, rate, method)
+function body = integrator_body (x0, rate, params)
+  method = params.IntegratorMethod;
   % Auto initialization uses x0 as the state. The current input also
   % contributes to the output for backward Euler and trapezoidal rules.
   step = rate(1);
@@ -2237,6 +2241,36 @@ function body = integrator_body (x0, rate, method)
     port = find (strcmp ({body.blocks.type}, 'Outport'));
     body = ob_hold_builder_output (body, port, zeros (size (x0)), rate);
   endif
+  if (is_true (params.LimitOutput))
+    lo = evaluate (params.LowerSaturationLimit, 'DiscreteIntegrator', 'LowerSaturationLimit');
+    hi = evaluate (params.UpperSaturationLimit, 'DiscreteIntegrator', 'UpperSaturationLimit');
+    if (! isscalar (lo) || ! isscalar (hi) || ! isreal (lo) || ! isreal (hi) ...
+        || ! (lo < hi) || any (x0(:) < lo | x0(:) > hi))
+      error ('ob_simulink:InvalidParameter', 'Discrete integrator requires ordered scalar limits containing its initial condition');
+    endif
+    if (isfinite (lo) || isfinite (hi))
+      % Clamp the next state separately from the direct output. The
+      % trapezoidal output uses only half the increment.
+      body = limit_integrator_input (body, state, lo, hi, 'State limit');
+      if (direct != 0)
+        body = limit_integrator_input (body, hold_id, lo, hi, 'Output limit');
+      endif
+    endif
+  endif
+endfunction
+
+function body = limit_integrator_input (body, target, lo, hi, label)
+  row = find (body.edges(:,3) == target);
+  source = body.edges(row,1);
+  if (isfinite (lo) && isfinite (hi))
+    kind = 'Saturation'; value = [lo hi];
+  else
+    kind = 'Subsystem'; value = saturation_subsystem (lo, hi);
+  endif
+  node = body.blocks(target);
+  [body, id] = ob_builder_block (body, kind, value, label, node.x, node.y-.1, source);
+  body.edges(row,1) = id;
+  body.sample_times(id,:) = [0 0];
 endfunction
 
 function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit Delay')
@@ -2610,6 +2644,11 @@ function meta = add_new_params (meta)
   if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'IntegratorMethod'))
     meta.Params.IntegratorMethod = 'Integration: Forward Euler';
   endif
+  if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'LimitOutput'))
+    meta.Params.LimitOutput = 'off';
+    meta.Params.LowerSaturationLimit = '-inf';
+    meta.Params.UpperSaturationLimit = 'inf';
+  endif
   % Parameters added after 1.0.0 get their library defaults on metadata
   % that already has a Kind, which upgrade_meta leaves unchanged.
   if (strcmp (meta_kind (meta), 'MultiPortSwitch') && isstruct (meta.Params) ...
@@ -2755,10 +2794,10 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
       rate = resolver ([prefix id], 1);
       if (strcmp (block.type, 'Discrete Integrator'))
         method = block.simulink.Params.IntegratorMethod;
-        if (! strcmp (method, 'Integration: Forward Euler'))
+        if (is_true (block.simulink.Params.LimitOutput) || ! strcmp (method, 'Integration: Forward Euler'))
           if (isfinite (rate(1)) && rate(1) > 0)
             model.blocks(id).type = 'Subsystem';
-            model.blocks(id).value = integrator_body (block.value, rate, method);
+            model.blocks(id).value = integrator_body (block.value, rate, block.simulink.Params);
           elseif (strict)
             error ('ob_simulink:UnresolvedClock', '%s requires a known discrete input clock or an explicit sample period', method);
           endif
@@ -2789,7 +2828,7 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
         for item = library_blocks (block.value, '', 'DiscreteIntegrator')
           info = item{1}{2};
           if (isfield (info,'InheritState') && info.InheritState ...
-              && ! strcmp (info.Params.IntegratorMethod, 'Integration: Forward Euler'))
+              && (is_true (info.Params.LimitOutput) || ! strcmp (info.Params.IntegratorMethod, 'Integration: Forward Euler')))
             error ('ob_simulink:UnsupportedFeature', 'Event-driven integrators require an explicit period for %s', info.Params.IntegratorMethod);
           endif
         endfor
@@ -3768,7 +3807,7 @@ function value = canonical_enum (kind, field, value)
       table = struct ('DataPortOrder', {{'One-based contiguous', 'Zero-based contiguous', 'Specify indices'}}, ...
                       'DataPortForDefault', {{'Last data port', 'Additional data port'}}, ...
                       'DiagnosticForDefault', {{'None', 'Warning', 'Error'}});
-    case 'DiscreteIntegrator', table = struct ('IntegratorMethod', {integrator_methods()});
+    case 'DiscreteIntegrator', table = struct ('IntegratorMethod', {integrator_methods()}, 'LimitOutput', {on_off});
     case 'Signum', table = struct ('ZeroCross', {on_off});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});

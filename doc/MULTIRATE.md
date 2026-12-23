@@ -231,6 +231,20 @@ known period, specify the sample time. The
 [six-method comparison](../tests/audit/test_ob_integrator_methods.m)
 checks sample hits, held outputs and compiled port clocks.
 
+### Discrete integrator limits
+
+Set `LimitOutput` to `on` to bound both the stored state and the visible
+output. The scalar `LowerSaturationLimit` and `UpperSaturationLimit` default
+to `-inf` and `inf`. Leave one side infinite for a one-sided limit. The
+lower bound must be smaller than the upper bound and the initial condition
+must lie within the interval.
+
+For example, with bounds of ±1, state 0.8 and increment 0.3, trapezoidal
+integration emits 0.95 and saves 1 for the next hit. A negative increment
+then moves the state away from the limit immediately. The
+[saturation comparison](../tests/audit/test_ob_integrator_limits.m) checks
+recovery with explicit and inherited sample times.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and

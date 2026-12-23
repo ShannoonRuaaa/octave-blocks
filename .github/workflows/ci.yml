@@ -150,6 +150,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_offset_delays();" 2>&1 | tee /tmp/ob-ci/offset-delays.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_clocks();" 2>&1 | tee /tmp/ob-ci/integrator-clocks.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_methods();" 2>&1 | tee /tmp/ob-ci/integrator-methods.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_limits();" 2>&1 | tee /tmp/ob-ci/integrator-limits.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail
