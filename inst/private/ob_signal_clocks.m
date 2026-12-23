@@ -1,4 +1,4 @@
-function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [], boundary = [])
+function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [], boundary = [], merge_rates = [])
   % Resolve stateless paths within one diagram. A constant has no clock
   % constraint (Inf). NaN denotes missing, ambiguous or cyclic inputs.
   %
@@ -22,6 +22,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     inherited = [inherited, {'Abs', 'Saturate', 'DeadZone', 'MinMax', 'Switch', 'MultiPortSwitch'}];
   endif
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
+  elementwise = false (1, n);
+  if (! isempty (merge_rates))
+    elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
+    arithmetic |= elementwise;
+  endif
   if (infer_transfer)
     % In flattened virtual bodies an Inport is a wired pass-through.
     % A root input is an External Input and has no incoming wire.
@@ -44,6 +49,10 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     endif
     if (isfield (block, 'simulink') && isstruct (block.simulink) && isscalar (block.simulink))
       meta = block.simulink;
+      if (! isempty (merge_rates) && isfield (meta, 'InheritDelay') && meta.InheritDelay ...
+          && explicit(id,1) == 0)
+        arithmetic(id) = true;
+      endif
       if (isfield (meta, 'TransferRate') && meta.TransferRate(1) > 0)
         clocks(id,:) = meta.TransferRate;
       elseif (isfield (meta, 'WorkspaceRate'))
@@ -77,6 +86,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     % Its library contract is unary. Never infer through arbitrary Functions.
     [~, ~, remaining(id)] = ob_block_ports (model.blocks(id));
     if (strcmp (types{id}, 'Inport')), remaining(id) = 1; endif
+    if (elementwise(id)), remaining(id) = 2; endif
   endfor
   queue = zeros (1, n);
   ready = find (! isnan (clocks(:,1)));
@@ -98,6 +108,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         clocks(id,:) = [0 0];
       elseif (all (all (inputs == inputs(1,:))))
         clocks(id,:) = inputs(1,:);
+      elseif (! isempty (merge_rates) && all (inputs(:,2) == 0) ...
+              && (elementwise(id) || any (strcmp (types{id}, {'Sum','Product'}))))
+        % Synchronous discrete arithmetic runs on the common sample grid.
+        % Rate Transition auto inference keeps its stricter single-rate rule.
+        clocks(id,:) = [merge_rates(inputs(:,1)') 0];
       else
         % Different discrete clocks: unresolved, so the output-rate hold.
         continue;

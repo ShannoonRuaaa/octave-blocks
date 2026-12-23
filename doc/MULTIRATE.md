@@ -132,6 +132,25 @@ introduce estimation error. Align actuator hits with predictor hits
 when using a zero-order-hold discretization, or use a continuous observer
 to account for each change in the held command.
 
+## Mixed-rate arithmetic
+
+In the R2026b command profile, a Unit Delay with `SampleTime = -1`
+inherits a known discrete input clock. Sum and Product use the greatest
+common divisor of zero-offset input periods. For example, inputs sampled
+every 0.5 s and 0.75 s give an inherited period of 0.25 s. With a solver
+step of 0.125 s, the delay holds its initial condition for the first two
+samples and publishes the value computed at time zero at 0.25 s.
+
+The resolved delay period travels with the executable model returned by
+`ob_simulink ('get_model', name)`. Changing output times leaves those
+hits intact. See [the mixed-rate comparison](../tests/audit/test_ob_mixed_clocks.m)
+for the MATLAB, Octave and generated C checks.
+
+Different offsets and unresolved feedback can prevent inference. Supply
+an explicit delay period in those cases. A Rate Transition connected
+directly to mixed arithmetic still requires an explicit input period.
+Native mode retains output-schedule timing for inherited delays.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
