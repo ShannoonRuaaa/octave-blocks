@@ -286,6 +286,7 @@ release.
 | `ob_linear_system_example` | experimental | `inst/examples/` |
 | `ob_multioutput_example` | experimental | `inst/examples/` |
 | `ob_multirate_example` | experimental | `inst/examples/` |
+| `ob_observer_feedback_example` | experimental | `inst/examples/` |
 | `ob_oscillator` | experimental | `inst/examples/` |
 | `ob_scalar_initial_example` | experimental | `inst/examples/` |
 | `ob_staggered_enables_example` | experimental | `inst/examples/` |

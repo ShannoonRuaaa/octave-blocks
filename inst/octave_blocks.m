@@ -52,6 +52,8 @@ function fig = octave_blocks (initial_model = ob_example ())
   endfor
   uimenu (control, "label", "Sampled feedback demo", "separator", "on", ...
           "callback", @(src, evt) ob_action (src, "example_hybrid", ""));
+  uimenu (control, "label", "Observer feedback demo", ...
+          "callback", @(src, evt) ob_action (src, "example_observer", ""));
   uimenu (control, "label", "Check dimensions and direct loops", ...
           "callback", @(src, evt) ob_action (src, "check_diagram", ""));
   ax = axes ("parent", fig, "position", [0.04 0.08 0.92 0.48], ...
@@ -464,7 +466,8 @@ function ob_action (src, action, data)
         errordlg (err.message, "Diagram check");
       end_try_catch
       return;
-    case {"example", "example_nested", "example_inputs", "example_multirate", "example_control", "example_hybrid"}
+    case {"example", "example_nested", "example_inputs", "example_multirate", ...
+          "example_control", "example_hybrid", "example_observer"}
       if (! ob_discard (state)), return; endif
       state.config = [0 10 0.1]; state.options = ob_solver_options ();
       if (strcmp (action, "example_nested"))
@@ -478,6 +481,9 @@ function ob_action (src, action, data)
       elseif (strcmp (action, "example_control"))
         state.model = ob_control_example ();
         state.config = [0 4 0.1];
+      elseif (strcmp (action, "example_observer"))
+        state.model = ob_observer_feedback_example ();
+        state.config = [0 8 .05];
       elseif (strcmp (action, "example_hybrid"))
         pid = ob_pid_controller (1, .2, .01, 10, struct ('domain','discrete','Ts',.1));
         state.model = ob_hybrid_loop (ob_rc (1, 1), pid, [.05 0; .2 .05]);

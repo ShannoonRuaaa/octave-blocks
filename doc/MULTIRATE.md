@@ -80,6 +80,35 @@ estimate = ob_run (obs, 0:.01:1);
 disp (estimate.values{end,end});
 ```
 
+### Feedback from estimated states
+
+Select **Control and electronics → Observer feedback demo** to control a
+series RLC circuit using only a voltage measurement. The sensor samples
+every 50 ms, the predictor updates every 100 ms and the actuator samples
+every 200 ms. The observer estimates both current and voltage. Scope 12
+records these estimates in that order.
+
+```octave
+m = ob_observer_feedback_example ();
+r = ob_run (m, 0:.05:8);
+z = ob_scope_data (r, 12);
+plot (r.t, ob_scope_data (r, 8), r.t, z(:,2));
+legend ('Capacitor voltage', 'Predicted voltage');
+```
+
+For a custom model, pass `'split'` as the eighth argument to
+`ob_luenberger_observer` and supply the resulting subsystem as the sixth
+argument to `ob_hybrid_loop`. Port 1 receives the held actuator command
+and port 2 receives the sampled measurement. The controller multiplies
+the state reference minus the estimate by its gain. Choose the reference
+for the desired equilibrium, accounting for steady-state error.
+
+A discrete predictor uses the command at its own hit for the whole
+prediction interval. An actuator change between predictor hits can
+introduce estimation error. Align actuator hits with predictor hits
+when using a zero-order-hold discretization, or use a continuous observer
+to account for each change in the held command.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and

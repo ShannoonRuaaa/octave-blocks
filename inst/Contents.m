@@ -176,6 +176,7 @@
 ##   ob_combined_control_example - Combined enable and trigger controls
 ##   ob_combined_continuous_example - Independent continuous guards
 ##   ob_multirate_example        - Sampled hold driving an integrator
+##   ob_observer_feedback_example - RLC voltage control using estimated states
 ##   ob_zero_crossing_example    - Located switching event
 ##   ob_gated_outputs_example    - Enabled Outports with different source rates
 ##   ob_scalar_initial_example   - Scalar InitialOutput expansion

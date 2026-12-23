@@ -57,6 +57,7 @@ Examples
  ob_enabled_continuous_example ob_enabled_multirate_example
  ob_combined_control_example ob_combined_continuous_example
  ob_multirate_example ob_zero_crossing_example ob_gated_outputs_example
+ ob_observer_feedback_example
  ob_scalar_initial_example ob_staggered_enables_example ob_algebraic_example
  ob_two_channel_controller_example ob_tutorial
 Example signal functions
