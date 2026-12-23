@@ -56,6 +56,12 @@
 ##   ob_input_signal             - Create an external input dataset
 ##   ob_input_value              - Evaluate an external input dataset
 ##   ob_state_space              - Build a continuous state-space system
+##   ob_hybrid_loop              - Connect sampled feedback to a plant
+##   ob_check_diagram            - Check signal dimensions and direct loops
+##   ob_luenberger_observer      - Estimate states from controls and measurements
+##   ob_rc                       - Build an RC low-pass circuit
+##   ob_rlc                      - Build a series RLC circuit
+##   ob_dc_motor                 - Model armature voltage to shaft speed
 ##   ob_transfer_function        - Build a continuous transfer function
 ##   ob_pid_controller           - Build a PID controller
 ##   ob_pid_controller_2dof      - Build a two-degree-of-freedom PID controller

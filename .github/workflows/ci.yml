@@ -140,7 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli -qf --eval "addpath(fullfile(pwd,'tests','audit')); run_audit()" 2>&1 | tee /tmp/ob-ci/audit.log
-          octave-cli -qf --eval "ob_setup('tests'); ob_simulink_setup(); addpath(fullfile(pwd,'tests','audit')); audit_design_data(); test_ob_routing_clocks()" 2>&1 | tee /tmp/ob-ci/design-data.log
+          octave-cli -qf --eval "ob_setup('tests'); ob_simulink_setup(); addpath(fullfile(pwd,'tests','audit')); audit_design_data(); test_ob_routing_clocks(); test_ob_hybrid()" 2>&1 | tee /tmp/ob-ci/design-data.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail
