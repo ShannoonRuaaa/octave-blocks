@@ -178,7 +178,7 @@ function varargout = ob_simulink (command, varargin)
     case 'open_system'
       index = require_entry (systems, varargin{1});
       % A model still being wired opens; sim reports what is missing.
-      model = realize_model (systems(index).model, false);
+      model = realize_entry (systems(index), false);
       [config, options] = run_settings (systems(index).params, model);
       try
         % Workspace data for From Workspace and ExternalInput, when defined.
@@ -373,7 +373,7 @@ function varargout = ob_simulink (command, varargin)
       varargout{1} = build_accel_target (systems, path_from_arg (systems, varargin{1}), varargin{2:end});
     case 'linmod'
       index = require_entry (systems, varargin{1});
-      graph = ob_linmod_model (realize_model (systems(index).model));
+      graph = ob_linmod_model (realize_entry (systems(index)));
       args = varargin(2:end);
       method = 'linmod';
       if (! isempty (args) && ischar (args{end}) && strcmpi (args{end}, 'v5'))
@@ -390,7 +390,7 @@ function varargout = ob_simulink (command, varargin)
     case 'get_model'
       % Octave Blocks model and run settings behind a loaded system.
       index = require_entry (systems, varargin{1});
-      varargout{1} = realize_model (systems(index).model);
+      varargout{1} = realize_entry (systems(index));
       [varargout{2}, varargout{3}] = run_settings (systems(index).params, varargout{1});
       % With the workspace data that sim would load (ExternalInput, From Workspace).
       varargout{1} = external_inputs (varargout{1}, systems(index).params, varargout{2}, varargin{1});
@@ -579,7 +579,7 @@ function entry = save_entry (entry, file)
   % An InitialOutput naming a variable that is not defined yet does not
   % prevent saving (Simulink evaluates it only when compiling), nor does an
   % automatic Rate Transition input rate that cannot be inferred yet.
-  model = realize_model (entry.model, false);
+  model = realize_entry (entry, false);
   [config, options] = run_settings (entry.params, model);
   % MaxStep 'auto' stays 'auto': the bound for unprotected transfers
   % follows StopTime and is recomputed whenever the model runs.
@@ -722,6 +722,7 @@ function meta = library_block (source)
     case {'simulink/Discrete/Discrete-Time Integrator', ...
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
+      params.IntegratorMethod = 'Integration: Forward Euler';
     case {'simulink/Continuous/Integrator', 'simulink/Commonly Used Blocks/Integrator', 'built-in/Integrator'}
       kind = 'Integrator';
       params = P('InitialCondition', '0', 'LimitOutput', 'off', 'UpperSaturationLimit', 'inf', ...
@@ -1537,8 +1538,20 @@ function [type, value, extra] = realize (meta, name)
     case 'DiscreteIntegrator'
       type = 'Discrete Integrator'; value = E('InitialCondition');
       timing = E('SampleTime'); rate = sample_rate (timing);
+      advanced = ! strcmp (p.IntegratorMethod, 'Integration: Forward Euler');
+      if (advanced && ! any (strcmp (p.IntegratorMethod, integrator_methods ())))
+        error ('ob_simulink:InvalidParameter', 'Unknown IntegratorMethod: %s', p.IntegratorMethod);
+      endif
+      if (advanced && timing(1) == 0)
+        error ('ob_simulink:InvalidParameter', 'Discrete integration requires a discrete or inherited sample time');
+      endif
+      if (advanced && timing(1) == -1 && ! ob_r2026b ())
+        error ('ob_simulink:UnsupportedFeature', 'Use the R2026b profile or specify an explicit integrator period');
+      endif
       if (ob_r2026b ()), extra.inherit_state = timing(1) == -1; endif
-      if (ob_r2026b () && rate(2) > 0)
+      if (advanced && rate(1) > 0)
+        type = 'Subsystem'; value = integrator_body (value, rate, p.IntegratorMethod);
+      elseif (ob_r2026b () && rate(2) > 0)
         value = sampled_chain (1, value, rate, true, type);
         type = 'Subsystem';
       else
@@ -2197,6 +2210,35 @@ function [period, offset] = discrete_rate (value)
   endif
 endfunction
 
+function methods = integrator_methods ()
+  methods = {'Integration: Forward Euler', 'Integration: Backward Euler', 'Integration: Trapezoidal', ...
+             'Accumulation: Forward Euler', 'Accumulation: Backward Euler', 'Accumulation: Trapezoidal'};
+endfunction
+
+function body = integrator_body (x0, rate, method)
+  % Auto initialization uses x0 as the state. The current input also
+  % contributes to the output for backward Euler and trapezoidal rules.
+  step = rate(1);
+  if (strncmp (method, 'Accumulation:', 13)), step = 1; endif
+  direct = step;
+  if (! isempty (strfind (method, 'Trapezoidal'))), direct /= 2;
+  elseif (! isempty (strfind (method, 'Forward Euler'))), direct = 0; endif
+  % Every channel has the same coefficients. Scalar gains keep the
+  % realization linear in the signal width without dense identity matrices.
+  body = ob_discrete_state_space (1, step, 1, direct, rate(1), 0, rate(2));
+  state = find (strcmp ({body.blocks.type}, 'Unit Delay'));
+  body.blocks(state).value = x0;
+  % The scalar builder also creates a scalar hold for direct feedthrough.
+  % Match its storage to the state even when the first hit is at time zero.
+  hold_id = find (strcmp ({body.blocks.type}, 'Rate Transition'));
+  if (! isempty (hold_id))
+    body.blocks(hold_id).value = zeros (size (x0));
+  elseif (rate(2) > 0)
+    port = find (strcmp ({body.blocks.type}, 'Outport'));
+    body = ob_hold_builder_output (body, port, zeros (size (x0)), rate);
+  endif
+endfunction
+
 function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit Delay')
   % A delay line or a single discrete integrator at a shared clock.
   model = ob_builder_block ();
@@ -2565,6 +2607,9 @@ function meta = block_meta (block)
 endfunction
 
 function meta = add_new_params (meta)
+  if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'IntegratorMethod'))
+    meta.Params.IntegratorMethod = 'Integration: Forward Euler';
+  endif
   % Parameters added after 1.0.0 get their library defaults on metadata
   % that already has a Kind, which upgrade_meta leaves unchanged.
   if (strcmp (meta_kind (meta), 'MultiPortSwitch') && isstruct (meta.Params) ...
@@ -2652,7 +2697,11 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_model (model, strict = true, root = true, resolve_clocks = true)
+function model = realize_entry (entry, strict = true, resolve_clocks = true)
+  model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
+endfunction
+
+function model = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
   if (isfield (model,'simulink_ports'))
     for port = model.simulink_ports
       if (strcmp (port.BlockType,'TriggerPort') && strcmpi (port.Params.TriggerType, 'function-call'))
@@ -2664,9 +2713,18 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
-      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false, resolve_clocks);
+      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false, resolve_clocks, params);
     elseif (! isempty (meta))
       model = realize_block (model, id);
+      if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ob_r2026b ())
+        % Seed at the state node so downstream ports inherit the same
+        % solver clock even when its input is continuous.
+        fallback = 0;
+        if (! isempty (params) && strcmpi (params.Solver, 'ode4') && ! strcmpi (params.FixedStep, 'auto'))
+          fallback = evaluate (params.FixedStep, 'model', 'FixedStep');
+        endif
+        model.blocks(id).simulink.ContinuousInputStep = fallback;
+      endif
     endif
   endfor
   if (root)
@@ -2680,14 +2738,14 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
   if (resolve_clocks && root)
     if (ob_r2026b ())
-      model = inherit_state_rates (model, virtual_clock_resolver (model, @common_clock, strict));
+      model = inherit_state_rates (model, virtual_clock_resolver (model, @common_clock, strict), strict);
     endif
     model = resolve_hierarchy_rates (model, strict);
   endif
   model = conditional_outputs (model, strict);
 endfunction
 
-function model = inherit_state_rates (model, resolver, prefix = [])
+function model = inherit_state_rates (model, resolver, strict, prefix = [])
   % Resolve all inherited states against a single immutable graph, before
   % transfers are lowered. Event-driven subsystems advance on triggers.
   for id = 1:numel (model.blocks)
@@ -2695,6 +2753,18 @@ function model = inherit_state_rates (model, resolver, prefix = [])
     if (isfield (block, 'simulink') && isfield (block.simulink, 'InheritState') ...
         && block.simulink.InheritState)
       rate = resolver ([prefix id], 1);
+      if (strcmp (block.type, 'Discrete Integrator'))
+        method = block.simulink.Params.IntegratorMethod;
+        if (! strcmp (method, 'Integration: Forward Euler'))
+          if (isfinite (rate(1)) && rate(1) > 0)
+            model.blocks(id).type = 'Subsystem';
+            model.blocks(id).value = integrator_body (block.value, rate, method);
+          elseif (strict)
+            error ('ob_simulink:UnresolvedClock', '%s requires a known discrete input clock or an explicit sample period', method);
+          endif
+          continue;
+        endif
+      endif
       if (! isfinite (rate(1)) || rate(1) <= 0), continue; endif
       if (strcmp (block.type, 'Subsystem'))
         % The unclocked chain contains only In1, N states and Out1.
@@ -2714,7 +2784,15 @@ function model = inherit_state_rates (model, resolver, prefix = [])
       if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
       mode = ob_execution_mode (block.value);
       if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
-        model.blocks(id).value = inherit_state_rates (block.value, resolver, [prefix id]);
+        model.blocks(id).value = inherit_state_rates (block.value, resolver, strict, [prefix id]);
+      elseif (strict)
+        for item = library_blocks (block.value, '', 'DiscreteIntegrator')
+          info = item{1}{2};
+          if (isfield (info,'InheritState') && info.InheritState ...
+              && ! strcmp (info.Params.IntegratorMethod, 'Integration: Forward Euler'))
+            error ('ob_simulink:UnsupportedFeature', 'Event-driven integrators require an explicit period for %s', info.Params.IntegratorMethod);
+          endif
+        endfor
       endif
     endif
   endfor
@@ -3690,6 +3768,7 @@ function value = canonical_enum (kind, field, value)
       table = struct ('DataPortOrder', {{'One-based contiguous', 'Zero-based contiguous', 'Specify indices'}}, ...
                       'DataPortForDefault', {{'Last data port', 'Additional data port'}}, ...
                       'DiagnosticForDefault', {{'None', 'Warning', 'Error'}});
+    case 'DiscreteIntegrator', table = struct ('IntegratorMethod', {integrator_methods()});
     case 'Signum', table = struct ('ZeroCross', {on_off});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
@@ -3950,7 +4029,7 @@ function value = compiled_times (systems, paths)
   for index = unique (indices(:))'
     % Inspect the declared graph before automatic transfers become
     % implementation subsystems with their own internal delay blocks.
-    model = realize_model (systems(index).model, true, true, false);
+    model = realize_entry (systems(index), true, false);
     merge_rates = [];
     if (ob_r2026b ()), merge_rates = @common_clock; endif
     graph = clock_graph (model, [], merge_rates);
@@ -3996,7 +4075,7 @@ function value = compiled_ports (systems, paths, dimensions)
   endfor
   for index = unique (indices(:))'
     entry = systems(index);
-    model = realize_model (entry.model);
+    model = realize_entry (entry);
     config = run_settings (entry.params, model);
     model = external_inputs (model, entry.params, config, entry.name);
     slots = find (indices == index);
@@ -4371,7 +4450,7 @@ function varargout = simulate (systems, count, name, varargin)
             'The [t, x, y] form needs ReturnWorkspaceOutputs ''off'' and no name/value pairs.'], count);
   endif
   started = clock (); total = tic ();
-  model = realize_model (systems(index).model);
+  model = realize_model (systems(index).model, true, true, true, params);
   [config, options] = run_settings (params, model);
   if (isempty (times) && ! strcmp (options.solver, 'rk4') ...
       && strcmpi (params.OutputOption, 'SpecifiedOutputTimes'))
@@ -5501,7 +5580,7 @@ endfunction
 
 function order_paths = get_execution_order (systems, sys_path)
   index = require_entry (systems, sys_path);
-  model = realize_model (systems(index).model);
+  model = realize_entry (systems(index));
   flat = ob_compile_model (model, true);
   order = ob_execution_order (flat, true);
   n = numel (order);
@@ -5514,7 +5593,7 @@ endfunction
 
 function st = get_sample_times (systems, sys_path)
   index = require_entry (systems, sys_path);
-  model = realize_model (systems(index).model);
+  model = realize_entry (systems(index));
   flat = ob_compile_model (model, true);
   rates = flat.sample_times;
   if (isempty (rates)), rates = [0 0]; endif
@@ -5634,7 +5713,7 @@ endfunction
 
 function varargout = dlinmod_system (systems, sys_name, ts = 0, x = [], u = [])
   idx = require_entry (systems, sys_name);
-  graph = ob_linmod_model (realize_model (systems(idx).model));
+  graph = ob_linmod_model (realize_entry (systems(idx)));
   sys = ob_linearize (graph, x, u);
   if (ts > 0 && ! isempty (sys.A))
     [Ad, Bd, Cd, Dd] = ob_c2d_state_space (sys.A, sys.B, sys.C, sys.D, ts);
@@ -5646,7 +5725,7 @@ endfunction
 
 function varargout = findop_system (systems, command, sys_name, varargin)
   idx = require_entry (systems, sys_name);
-  graph = ob_linmod_model (realize_model (systems(idx).model));
+  graph = ob_linmod_model (realize_entry (systems(idx)));
   op = ob_findop (graph, varargin{:});
   if (strcmp (command, 'trim'))
     varargout = {op.x, op.u, op.y, op.dx};
@@ -5772,7 +5851,7 @@ endfunction
 
 function loops_out = get_algebraic_loops (systems, sys_path)
   idx = require_entry (systems, sys_path);
-  model = realize_model (systems(idx).model);
+  model = realize_entry (systems(idx));
   flat = ob_compile_model (model, true);
   [~, ~, ~, loops] = ob_execution_order (flat, true);
   n = numel (loops);
@@ -5792,7 +5871,7 @@ endfunction
 
 function xinit = get_initial_state (systems, sys_path)
   idx = require_entry (systems, sys_path);
-  model = realize_model (systems(idx).model);
+  model = realize_entry (systems(idx));
   flat = ob_compile_model (model, true);
   sigs = struct ('values', {}, 'dimensions', {}, 'label', {}, 'blockName', {}, 'stateName', {});
   for k = 1:numel (flat.blocks)
@@ -5825,7 +5904,7 @@ function cs = get_model_checksum (systems, sys_path, is_sub = false)
     model = realize_model (target);
   else
     idx = require_entry (systems, sys_path);
-    model = realize_model (systems(idx).model);
+    model = realize_entry (systems(idx));
   endif
   % Structural checksum (matches Simulink.BlockDiagram.getChecksum):
   % captures block types, names, value shapes, edges, and structural solver config
@@ -5890,7 +5969,7 @@ endfunction
 
 function info = build_accel_target (systems, sys_path, varargin)
   idx = require_entry (systems, sys_path);
-  model = realize_model (systems(idx).model);
+  model = realize_entry (systems(idx));
   [config, options] = run_settings (systems(idx).params, model);
   t0 = tic ();
   times = [config(1), config(1) + config(3)];

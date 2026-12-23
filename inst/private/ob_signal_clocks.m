@@ -23,6 +23,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   endif
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
   state_nodes = false (1, n);
+  continuous_step = zeros (1, n);
   elementwise = false (1, n);
   if (! isempty (merge_rates))
     elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
@@ -54,6 +55,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
           && explicit(id,1) == 0)
         arithmetic(id) = true;
         state_nodes(id) = true;
+        if (isfield (meta, 'ContinuousInputStep')), continuous_step(id) = meta.ContinuousInputStep; endif
       endif
       if (isfield (meta, 'TransferRate') && meta.TransferRate(1) > 0)
         clocks(id,:) = meta.TransferRate;
@@ -128,7 +130,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       if (isempty (inputs))
         clocks(id,:) = [Inf 0];
       elseif (any (inputs(:,1) == 0))
-        clocks(id,:) = [0 0];
+        clocks(id,:) = [continuous_step(id) 0];
       elseif (all (all (inputs == inputs(1,:))))
         clocks(id,:) = inputs(1,:);
       elseif (! isempty (merge_rates) ...

@@ -212,7 +212,8 @@ report their [common clock](MULTIRATE.md#mixed-rate-arithmetic).
 An inherited Unit Delay or positive-length Delay follows that clock even
 on a finer solver grid. See [initial outputs and delay chains](MULTIRATE.md#explicit-and-inherited-delay-chains).
 The [Discrete-Time Integrator](MULTIRATE.md#discrete-time-integrator-clocks)
-uses the inherited period for its forward Euler update.
+uses the inherited period for integration. See the
+[integration and accumulation methods](MULTIRATE.md#integration-and-accumulation-methods).
 For example, a sampled hold receiving a continuous Clock and emitting
 every 0.5 s reports `{[0 0]; [.5 0]}`. Query a virtual subsystem for
 the clocks inside it, or pass a cell array of block paths to inspect
@@ -448,7 +449,8 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `User-Defined Functions/MATLAB Fcn`, `Interpreted MATLAB Function`; `User-Defined Functions/Fcn` | MATLABFcn; Fcn | `MATLABFcn` (sin); `Expr` (`sin(u)`) | Function block; the expression must be `name` or `name(u)` |
 | `Continuous/Integrator`, `Commonly Used Blocks/Integrator`; `Continuous/Integrator Limited` | Integrator | `InitialCondition`, `LimitOutput`, `UpperSaturationLimit`, `LowerSaturationLimit`, `ExternalReset` (`none`, `rising`, `falling`, `either`, `level`, `level hold`) | Integrator, or Limited Integrator with limits/reset port |
 | `Continuous/Transport Delay` | TransportDelay | `DelayTime`, `InitialOutput` | Transport Delay |
-| `Discrete/Unit Delay`; `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | UnitDelay; DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1) | Unit Delay, forward-Euler Discrete Integrator |
+| `Discrete/Unit Delay` | UnitDelay | `InitialCondition`, `SampleTime` (−1) | Unit Delay |
+| `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1), `IntegratorMethod` | Integration or accumulation with forward Euler, backward Euler or trapezoidal updates |
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
 | `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
 | `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2 for `Discrete/Delay`, 1 for `Commonly Used Blocks/Delay`, as in Simulink R2026b), `InitialCondition` (0.0; 0 for the Commonly Used copy), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
@@ -673,7 +675,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   Transition `Integrity` or `Deterministic` `off` with an inherited input
   rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
   and a positive `OutPortSampleTime`), the PID anti-windup, filter and
-  integrator options, Discrete-Time Integrator methods, limits and reset,
+  integrator options, Discrete-Time Integrator limits and reset,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
   `ShowSaturationPort`, `IgnoreLimit` and `AbsoluteTolerance`.

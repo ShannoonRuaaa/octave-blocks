@@ -206,6 +206,31 @@ The [integrator comparison](../tests/audit/test_ob_integrator_clocks.m)
 checks a continuous ramp, a sampled ramp, the integral of the held
 output and a sampled feedback loop with input `u - x`.
 
+### Integration and accumulation methods
+
+Set `IntegratorMethod` to a method such as `Integration: Trapezoidal` or
+`Accumulation: Backward Euler`. Integration scales the sampled input by
+the sample period. Accumulation uses a scale of one. Call the resulting
+increment `d`. At a sample hit the block computes the output below and
+then advances the stored state to `x + d`.
+
+| Method | Output at a hit |
+| --- | --- |
+| Forward Euler (default) | `x` |
+| Backward Euler | `x + d` |
+| Trapezoidal | `x + d/2` |
+
+With the default initialization, the first hit uses the specified initial
+condition for `x`. The latter two methods have direct feedthrough. Switching
+from forward Euler can therefore introduce an algebraic loop.
+
+Use an explicit positive sample period or, in the R2026b profile, inherit
+a known discrete input clock. A continuous Clock input can also inherit
+an explicit `ode4` fixed step. For other continuous inputs without a
+known period, specify the sample time. The
+[six-method comparison](../tests/audit/test_ob_integrator_methods.m)
+checks sample hits, held outputs and compiled port clocks.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
