@@ -2660,14 +2660,88 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
-  if (resolve_clocks)
-    model = inherit_pid_rates (model);
-    model = infer_transfer_rates (model, strict);
+  if (resolve_clocks && root)
+    model = resolve_hierarchy_rates (model, strict);
   endif
   model = conditional_outputs (model, strict);
 endfunction
 
-function model = inherit_pid_rates (model)
+function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [])
+  % All producers must have their current parameters before an inner
+  % transfer can depend on a source outside its own diagram.
+  if (isempty (resolver)), resolver = virtual_clock_resolver (model); endif
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    meta = block_meta (model.blocks(id));
+    if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
+    child = model.blocks(id).value;
+    if (strcmp (ob_execution_mode (child), 'virtual'))
+      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id]);
+    else
+      % Enabled and triggered bodies own separate execution clocks.
+      child = resolve_hierarchy_rates (child, strict);
+    endif
+    model.blocks(id).value = child;
+  endfor
+  model = inherit_pid_rates (model, resolver, prefix);
+  model = infer_transfer_rates (model, strict, resolver, prefix);
+endfunction
+
+function [rates, map, flat, paths] = virtual_clocks (model)
+  [flat, map, paths] = ob_compile_model (model, true);
+  clock_parent = zeros (1, numel (paths));
+  % Execution strips library metadata. Recover the clock declarations
+  % for workspace sources and the supported stateless library operations.
+  for k = 1:numel (paths)
+    p = paths{k};
+    if (any (p == 0)), continue; endif
+    parent = ob_model_at (model, p(1:end-1));
+    block = parent.blocks(p(end));
+    if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
+    if (numel (p) > 1 && flat.sample_times(k,1) == 0 ...
+        && any (strcmp (block.type, {'Discrete Integrator','Rate Transition'})))
+      container = ob_model_at (model, p(1:end-2));
+      meta = block_meta (container.blocks(p(end-1)));
+      if (! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
+          && strcmpi (meta.Params.TimeDomain, 'Discrete-time'))
+        % The single-input PID builder contains only leaf blocks. The
+        % input owns the clock even when a filter feeds back internally.
+        port = find (strcmp ({parent.blocks.type}, 'Inport'));
+        if (isscalar (port)), clock_parent(k) = k - p(end) + port; endif
+      endif
+    endif
+  endfor
+  rates = ob_signal_clocks (flat, flat.edges, true, clock_parent);
+endfunction
+
+function resolve = virtual_clock_resolver (model)
+  % Only compile the hierarchy when a local clock cannot be resolved.
+  % Use the same virtual port mapping as simulation, preserving independent
+  % clocks on separate outputs and the original declared transfer rates.
+  rates = []; map = []; attempted = false;
+  resolve = @output_rate;
+  function rate = output_rate (path, output_port)
+    rate = [NaN NaN];
+    if (! attempted)
+      attempted = true;
+      try
+        [rates, map] = virtual_clocks (model);
+      catch
+        % Incomplete diagrams can still be edited. The strict caller
+        % reports its normal unresolved-rate diagnostic.
+        return;
+      end_try_catch
+    endif
+    if (isempty (rates)), return; endif
+    for item = map
+      if (isequal (item.path, path) && output_port <= numel (item.outputs))
+        rate = rates(item.outputs(output_port),:);
+        return;
+      endif
+    endfor
+  endfunction
+endfunction
+
+function model = inherit_pid_rates (model, resolver, prefix)
   edges = []; clocks = [];
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
@@ -2682,6 +2756,10 @@ function model = inherit_pid_rates (model)
     source = edges(edges(:,3) == id, 1);
     if (! isscalar (source)), continue; endif
     rate = clocks(source, :);
+    if (isnan (rate(1)))
+      port = edges(edges(:,3) == id, 2);
+      rate = resolver ([prefix source], port);
+    endif
     if (isfinite (rate(1)) && rate(1) > 0)
       sampled = ismember ({child.blocks.type}, {'Discrete Integrator', 'Rate Transition'});
       child.sample_times(sampled, :) = repmat (rate, nnz (sampled), 1);
@@ -2690,7 +2768,7 @@ function model = inherit_pid_rates (model)
   endfor
 endfunction
 
-function model = infer_transfer_rates (model, strict = true)
+function model = infer_transfer_rates (model, strict, resolver, prefix)
   % STRICT (sim, get_model) rejects an automatic input rate that cannot be
   % inferred.  Otherwise (save_system, open_system, port renumbering on a
   % model still being wired) such a block stays the native hold.
@@ -2711,6 +2789,10 @@ function model = infer_transfer_rates (model, strict = true)
     if (isempty (source)), continue; endif
     if (isempty (clocks)), clocks = ob_signal_clocks (model, edges, true); endif
     input = clocks(source, :);
+    if (isnan (input(1)))
+      port = edges(edges(:,3) == id, 2);
+      input = resolver ([prefix source], port);
+    endif
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');
     if (! isfinite (input(1)))
@@ -3612,6 +3694,10 @@ function systems = set_param (systems, path, varargin)
 endfunction
 
 function value = get_param (systems, path, name)
+  if (strcmp (name, 'CompiledSampleTime'))
+    value = compiled_times (systems, path);
+    return;
+  endif
   if (any (strcmp (name, {'CompiledPortWidths','CompiledPortDimensions'})))
     value = compiled_ports (systems, path, strcmp (name, 'CompiledPortDimensions'));
     return;
@@ -3682,6 +3768,39 @@ function value = get_param (systems, path, name)
         error ('ob_simulink:UnknownParameter', 'get_param: %s block does not have a parameter named ''%s''', meta.BlockType, name);
       endif
   endswitch
+endfunction
+
+function value = compiled_times (systems, paths)
+  single_query = ! iscell (paths);
+  if (single_query), paths = {paths}; endif
+  value = targets = cell (size (paths));
+  indices = zeros (size (paths));
+  for k = 1:numel (paths)
+    [indices(k), levels, id] = resolve (systems, paths{k});
+    if (isempty (id)), error ('ob_simulink:Usage', 'CompiledSampleTime requires a block'); endif
+    targets{k} = [levels id];
+  endfor
+  for index = unique (indices(:))'
+    % Inspect the declared graph before automatic transfers become
+    % implementation subsystems with their own internal delay blocks.
+    model = realize_model (systems(index).model, true, true, false);
+    [rates, unused, flat, locations] = virtual_clocks (model);
+    sources = ob_c_adjacency (numel (locations), flat.edges(:,[1 3]));
+    transfers = strcmp ({flat.blocks.type}, 'Rate Transition');
+    for k = reshape (find (indices == index), 1, [])
+      path = targets{k}; n = numel (path);
+      ids = find (cellfun (@(p) numel (p) >= n && isequal (p(1:n), path), locations));
+      % A rate-changing block executes at both the input and output hits.
+      incoming = [sources{ids(transfers(ids))}];
+      clocks = unique (rates([ids incoming(:)'],:), 'rows');
+      if (isempty (clocks) || any (isnan (clocks(:))))
+        error ('ob_simulink:UnresolvedClock', 'Cannot determine compiled sample times for %s', paths{k});
+      endif
+      if (rows (clocks) == 1), value{k} = clocks;
+      else value{k} = num2cell (clocks, 2); endif
+    endfor
+  endfor
+  if (single_query), value = value{1}; endif
 endfunction
 
 function value = compiled_ports (systems, paths, dimensions)

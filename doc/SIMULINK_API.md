@@ -203,6 +203,18 @@ disp (ports{1}.Outport);
 disp (ports{2}.Inport);
 ```
 
+`get_param(block, 'CompiledSampleTime')` reports a single `[period offset]`
+pair or a column cell array of distinct pairs for a multirate block.
+An inherited single-input discrete PID follows the clock at its input,
+including when the signal comes from a virtual subsystem output.
+For example, a sampled hold receiving a continuous Clock and emitting
+every 0.5 s reports `{[0 0]; [.5 0]}`. Query a virtual subsystem for
+the clocks inside it, or pass a cell array of block paths to inspect
+individual clocks with one compilation. Unknown clocks raise
+`ob_simulink:UnresolvedClock`. This query covers explicitly clocked
+sources, supported inherited paths and virtual diagrams. It does not
+resolve arbitrary functions or inspect triggered execution contexts.
+
 ### Simulation output
 
 `sim` returns a struct (Simulink returns a `Simulink.SimulationOutput`
@@ -739,11 +751,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `ob_simulink:MuxWidth` where Simulink outputs `[1 2 3]` (recorded,
   scenario `followup`); write `[1;2]` and declare `Inputs` `[2 1]`; `Integrator, Second-Order` covers only its default options, and
   `Integrator, Second-Order Limited` is not supported. Rate Transition uses
-  the native hold by default, because Octave Blocks does not propagate
-  sample times. Set a positive `OutPortSampleTime` and use
+  the native hold by default. Set a positive `OutPortSampleTime` and use
   `OctaveInputSampleTime` = `auto` for a declared clock or a clock inferred
   through Gain, Sum, Product, Abs, Saturate, DeadZone, MinMax, Switch or
-  MultiPortSwitch in the same diagram. Alternatively, give
+  MultiPortSwitch in the same diagram. Clock inference also follows
+  virtual subsystem ports and arithmetic paths. Alternatively, give
   the input rate explicitly to use the Integrity/Deterministic modes
   described in [MULTIRATE.md](MULTIRATE.md#rate-transition). `sim` and
   `get_model` raise `ob_simulink:InvalidParameter` when an `auto` rate
