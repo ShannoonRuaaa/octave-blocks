@@ -1,6 +1,6 @@
 # Simulink API & Environment Compatibility Roadmap
 
-**Planning baseline** — 1.2.0, before the experimental command extensions.
+**Planning baseline** — 1.1.0, before the experimental command extensions.
 The tables below describe the original proposal. See the [command guide](SIMULINK_API.md)
 for implemented behavior and limitations. Performance targets are goals.
 **Target:** Phased compatibility plan covering every deduplicated symbol across Simulink Environment Fundamentals, Modeling, Architecture, Design Data, Analysis/Transformation, and Simulation I/O, while preserving `octave-blocks` invariants (C99/engine/interpreter parity, `<= 2.0x` MATLAB runtime on compiled simulation workloads, zero breaking changes within `1.x`).
@@ -16,7 +16,7 @@ for implemented behavior and limitations. Performance targets are goals.
 
 ---
 
-## Baseline Inventory (Already Implemented in `1.2.0`)
+## Baseline Inventory (Already Implemented in `1.1.0`)
 
 | Area | Implemented Today (`ob_simulink` / Core) |
 | --- | --- |

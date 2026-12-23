@@ -62,7 +62,7 @@ The fixtures, gates and smoke tests can run on another machine before
 anything is pushed. Carry the branch that holds the commit to test there
 as a Git bundle and clone it fresh. In the commands, `<branch>` is that
 branch (the release line, whatever its name, for example `release/1.0.0`
-for 1.0.0 or `development/1.1.0` for 1.1.0) and `<commit>` is the commit
+for 1.0.0 or `release/1.1.0` for 1.1.0) and `<commit>` is the commit
 to test:
 
 ```sh

@@ -228,7 +228,7 @@ hierarchical snapshots, and the remaining milestone gaps.
 
 ## Generated Octave runs
 
-From 1.2.0, `ob_run` option `accelerate = 'octave'` (opt-in) runs the whole
+From 1.1.0, `ob_run` option `accelerate = 'octave'` (opt-in) runs the whole
 simulation loop in a generated, model-specific Octave function instead of the
 scheduler. No compiler is involved, and every result field is bit-identical to
 the interpreted run (`isequaln` on every field, including `values`,

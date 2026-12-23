@@ -1,8 +1,8 @@
 function [model, result] = ob_two_channel_controller_example ()
-% OB_TWO_CHANNEL_CONTROLLER_EXAMPLE  Two-channel controller demo using 1.2.0 blocks.
+% OB_TWO_CHANNEL_CONTROLLER_EXAMPLE  Two-channel controller demo using 1.1.0 blocks.
 %   [model, result] = ob_two_channel_controller_example ()
 %
-%   Demonstrates the 1.2.0 core workflow in a single runnable diagram:
+%   Demonstrates the 1.1.0 core workflow in a single runnable diagram:
 %     - A periodic Repeating Sequence command drives a 2-DOF PID controller.
 %     - A 2-channel plant outputs a 2-element state/measurement vector.
 %     - A Selector picks the measured channel (channel 2) from the vector.

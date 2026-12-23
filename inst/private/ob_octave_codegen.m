@@ -1,5 +1,5 @@
 function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, options)
-  % ob_run with accelerate = 'octave' (1.2.0, opt-in): run the model's
+  % ob_run with accelerate = 'octave' (1.1.0, opt-in): run the model's
   % simulation loop in a generated, model-specific Octave function whose
   % results are bit-identical to the interpreted run.
   %

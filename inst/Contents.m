@@ -175,7 +175,7 @@
 ##   ob_scalar_initial_example   - Scalar InitialOutput expansion
 ##   ob_staggered_enables_example - Independent enable events
 ##   ob_algebraic_example        - Feedback with an algebraic variable
-##   ob_two_channel_controller_example - Two-channel controller demo with 1.2.0 blocks
+##   ob_two_channel_controller_example - Two-channel controller demo with 1.1.0 blocks
 ## Example signal functions
 ##   ob_demo_function            - Damped sine Function block implementation
 ##   ob_demo_multi_function      - Function with independently shaped outputs

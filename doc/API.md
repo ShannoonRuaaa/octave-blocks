@@ -52,7 +52,7 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `flat_values` | cell array of every compiled (flattened) block's first output, one row per time |
 | `order` | execution order of the compiled blocks |
 | `solver` | name of the solver used |
-| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, or from 1.2.0 `'octave'` or `'engine'`); from 1.2.0 also `translate_functions`, only when it is true) |
+| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, or from 1.1.0 `'octave'` or `'engine'`); from 1.1.0 also `translate_functions`, only when it is true) |
 | `integration_steps` | integration intervals, summed across solver restarts |
 | `signal_map` | struct array mapping hierarchy paths to `flat_values` columns |
 | `block_paths` | hierarchy path of each compiled block |
@@ -62,9 +62,9 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `sample_times` | `[period offset]` of each compiled block |
 | `events` | located zero-crossing events (empty unless `zero_crossings`) |
 | `accelerated` | true when compiled C produced the result |
-| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.2.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
+| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.1.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
 
-From 1.2.0, `[result, info] = ob_run (...)` also returns how the run was
+From 1.1.0, `[result, info] = ob_run (...)` also returns how the run was
 made: `mode` (`'interpreted'`, `'c'`, `'octave'` or `'engine'`), `function` (the
 generated function, MEX or engine name), `reused` (session cache hit), `defined`
 (the generated Octave function was defined by this call), `generate_time`,
@@ -396,8 +396,8 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_unavailable` | Compiler, build, cache or MEX loading is unavailable. |
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
-| `octave_blocks:accelerate_engine_program` | The precompiled engine (`accelerate = 'engine'`) was given a program that fails its validation (internal error; 1.2.0). |
-| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (1.2.0; raised by every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor). |
+| `octave_blocks:accelerate_engine_program` | The precompiled engine (`accelerate = 'engine'`) was given a program that fails its validation (internal error; 1.1.0). |
+| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (1.1.0; raised by every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor). |
 | `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
 | `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen` or `ob_accelerate` compiles an unprotected Rate Transition subsystem that feeds an Integrator or continuous arithmetic but whose block list or wiring differs from what `ob_rate_transition` built, or whose internal hold has no positive output clock (1.1.0). |
 | `ob_multiport_switch:InvalidIndices` | `ob_multiport_switch` `indices` are invalid for `'Specify indices'`, or given with a contiguous order (1.1.0). |
@@ -408,10 +408,10 @@ identifier; the complete lists are in
 | `ob_rate_transition:Deterministic` | A deterministic `ob_rate_transition` has offsets or periods that are not integer multiples (1.1.0). |
 | `ob_rate_transition:InvalidSize` | `ob_rate_transition` `signal_size` is invalid or disagrees with `initial_condition` (1.1.0). |
 | `ob_rate_transition:InvalidFlag` | `ob_rate_transition` `deterministic` or `integrity` is not a logical scalar (1.1.0). |
-| `octave_blocks:InvalidGotoTag` | A `Goto` or `From` block has an empty or non-string tag (1.2.0). |
-| `octave_blocks:DuplicateGotoTag` | Two local `Goto` blocks in the same diagram share a tag (1.2.0). |
-| `octave_blocks:MissingGotoTag` | A `From` block references a tag with no local `Goto` writer in the same diagram (1.2.0). |
-| `octave_blocks:AlgebraicLoop` | Local `Goto`/`From` tags form a direct cycle without state (1.2.0). |
+| `octave_blocks:InvalidGotoTag` | A `Goto` or `From` block has an empty or non-string tag (1.1.0). |
+| `octave_blocks:DuplicateGotoTag` | Two local `Goto` blocks in the same diagram share a tag (1.1.0). |
+| `octave_blocks:MissingGotoTag` | A `From` block references a tag with no local `Goto` writer in the same diagram (1.1.0). |
+| `octave_blocks:AlgebraicLoop` | Local `Goto`/`From` tags form a direct cycle without state (1.1.0). |
 
 This list is not an exhaustive error contract. Some operations still raise
 unidentified errors, and `validateattributes` checks in the builders keep

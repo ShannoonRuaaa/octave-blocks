@@ -314,7 +314,7 @@ Transport Delays and Limited Integrators in typed models and algebraic loops rai
 `octave_blocks:accelerate_unsupported` before anything is compiled; a
 missing or failing compiler raises `octave_blocks:accelerate_unavailable`.
 
-**Precompiled engine (`accelerate = 'engine'`, 1.2.0, opt-in).** With
+**Precompiled engine (`accelerate = 'engine'`, 1.1.0, opt-in).** With
 `accelerate = 'engine'` (an `ob_run` and `ob_accelerate` option value)
 nothing model-specific is compiled. `private/ob_engine_program` turns the
 model into a program of op records, and one model-independent engine MEX
@@ -772,7 +772,7 @@ unwinds out of the MEX file; on the simulation-thread path the waiting
 thread then stays blocked, harmlessly, until Octave exits.
 
 **Translated user Functions (opt-in).** With the solver option
-`translate_functions = true` (default `false`; 1.2.0), an accelerated run
+`translate_functions = true` (default `false`; 1.1.0), an accelerated run
 compiles simple user Functions to C instead of calling Octave, which removes
 the per-call cost that dominates models such as Mackey-Glass:
 
@@ -983,7 +983,7 @@ runs (`ob_octave_codegen`), the accelerator front end (`ob_accelerate_plan`,
 | `octave_blocks:accelerate_engine_program` | the precompiled engine (`accelerate = 'engine'`) is given a program that fails its validation (an internal error; the program is not run) |
 | `octave_blocks:accelerate_engine_compiler` | (warning) the C compiler could not be identified, so the engine is built for this session only |
 | `octave_blocks:accelerate` | a compiled accelerator or engine MEX file is called directly with the wrong arguments (no program, or a time vector that is empty, not real double or not dense; an engine program with user Functions without the call helper, one without them with a helper, or a helper that is not a function handle; an unknown engine entry, or a `'probe'` argument that is not a real double row) |
-| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.2.0) |
+| `octave_blocks:InvalidOption` | the solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor; 1.1.0) |
 | `octave_blocks:unsupported_block` | `ob_run` or `ob_codegen` meets a block that is not supported inside a conditional subsystem or with `zero_crossings=true` |
 | `octave_blocks:PortShape` | a root dataset, or a signal reaching a subsystem Inport, differs from the shape declared in that model's `port_shapes` (also raised by `ob_run`, `ob_save_model`, `ob_load_model` and the editor) |
 

@@ -284,7 +284,7 @@ agreement, `D` documented difference or `E` both reject. Four cases run in
 Simulink only: three are slow in Octave Blocks (`stiff_ss_ode45` took 59 s;
 `vdp_ode45` and `tol_maxstep_tiny` need many more steps) and Octave cannot
 express the fourth (`ext_timeseries`). The first 164 of the other 171 ran
-in Octave Blocks 1.2.0 under Octave 11.3.0 on Windows in 243 s, 27 s of
+in the earlier development snapshot (then numbered 1.2.0) under Octave 11.3.0 on Windows in 243 s, 27 s of
 it in `stiff_ss_ode15s` and `vdp_ode15s`. A case run with default solver
 settings records the solver Simulink chose (`solver`), so the drift check
 applies the variable-step tolerance to it.

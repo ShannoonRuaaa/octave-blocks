@@ -1,4 +1,4 @@
-function [clocks, arithmetic] = ob_signal_clocks (model, edges)
+function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false)
   % Resolve stateless paths within one diagram. A constant has no clock
   % constraint (Inf). NaN denotes missing, ambiguous or cyclic inputs.
   %
@@ -14,6 +14,13 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges)
   n = numel (model.blocks);
   types = {model.blocks.type};
   clocks = NaN (n, 2);
+  inherited = {'Gain', 'Sum', 'Product'};
+  % Look through stateless library blocks only when resolving an opt-in
+  % automatic transfer. The compiler uses the narrower arithmetic set to
+  % decide which consumers see major steps rather than the sampled hold.
+  if (infer_transfer)
+    inherited = [inherited, {'Abs', 'Saturate', 'DeadZone', 'MinMax', 'Switch', 'MultiPortSwitch'}];
+  endif
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
   explicit = zeros (n, 2);
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), explicit = model.sample_times; endif
@@ -37,7 +44,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges)
       elseif (isfield (meta, 'WorkspaceRate'))
         if (meta.WorkspaceRate(1) >= 0), clocks(id,:) = meta.WorkspaceRate;
         else clocks(id,:) = NaN; endif
-      elseif (isfield (meta, 'Kind') && any (strcmp (meta.Kind, {'Gain', 'Sum', 'Product'})))
+      elseif (isfield (meta, 'Kind') && any (strcmp (meta.Kind, inherited)))
         arithmetic(id) = true;
       endif
     endif
@@ -47,7 +54,9 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges)
   % Process each edge once, regardless of block creation order.
   remaining = zeros (1, n);
   for id = find (arithmetic)
-    [remaining(id), unused] = ob_block_ports (model.blocks(id));
+    % Abs uses a Function node with unbounded arity in the native format.
+    % Its library contract is unary. Never infer through arbitrary Functions.
+    [~, ~, remaining(id)] = ob_block_ports (model.blocks(id));
   endfor
   queue = zeros (1, n);
   ready = find (! isnan (clocks(:,1)));

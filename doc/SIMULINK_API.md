@@ -1,6 +1,6 @@
 # Simulink-style command API
 
-## Experimental extensions in 1.2.0
+## Experimental extensions in 1.1.0
 
 After `pkg load octave-blocks`, call `ob_simulink_setup ()` to opt into the
 command names and namespaces. In a checkout use `ob_setup ('simulink')`.
@@ -381,7 +381,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Math Operations/Gain`, `Commonly Used Blocks/Gain` | Gain | `Gain` (1), `Multiplication` (`Element-wise(K.*u)`; also `Matrix(K*u)`, `Matrix(u*K)`, `Matrix(K*u) (u vector)`) | Gain for scalar K or `Matrix(K*u)`; otherwise a subsystem: Constant K into a `times` Function (K.*u), a Product (u*K), or a `vec` Function before the Gain (K*u(:)) |
 | `Math Operations/Sum`, `Commonly Used Blocks/Sum` (`|++`); `Math Operations/Add`, `built-in/Sum` (`++`); `Math Operations/Subtract` (`+-`) | Sum | `Inputs` (`'+-+'`, `'|++'`, or a count) | Sum, or a virtual subsystem of Gain(−1) and Sum blocks |
 | `Math Operations/Product`, `Commonly Used Blocks/Product`; `Math Operations/Divide` | Product | `Inputs` (2; `*/`), `Multiplication` (`Element-wise(.*)`) | Element-wise `times`/`rdivide` Functions; `Matrix(*)` with two inputs uses Product |
-| `Math Operations/Abs`, `Sqrt`, `Math Function`, `Trigonometric Function` | Abs, Sqrt, Math, Trigonometry | `Operator` | Function block calling the Octave function of that name; an operator without one (`reciprocal`, `pow`, `hermitian`, `10^u`, `magnitude^2`) is refused (`ob_simulink:InvalidParameter`), and so is Math `square` (Simulink's u.^2 is not the signal package's square wave; a file saved before 1.2.0 with such a block still calls `square` under `ob_load_model`/`ob_run` and in the editor, so reopen it with `load_system` and set another operator). Domain results follow Octave. Sqrt of −0 and atan2 at the origin return +0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)) |
+| `Math Operations/Abs`, `Sqrt`, `Math Function`, `Trigonometric Function` | Abs, Sqrt, Math, Trigonometry | `Operator` | Function block calling the Octave function of that name; an operator without one (`reciprocal`, `pow`, `hermitian`, `10^u`, `magnitude^2`) is refused (`ob_simulink:InvalidParameter`), and so is Math `square` (Simulink's u.^2 is not the signal package's square wave; a file saved before 1.1.0 with such a block still calls `square` under `ob_load_model`/`ob_run` and in the editor, so reopen it with `load_system` and set another operator). Domain results follow Octave. Sqrt of −0 and atan2 at the origin return +0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)) |
 | `User-Defined Functions/MATLAB Fcn`, `Interpreted MATLAB Function`; `User-Defined Functions/Fcn` | MATLABFcn; Fcn | `MATLABFcn` (sin); `Expr` (`sin(u)`) | Function block; the expression must be `name` or `name(u)` |
 | `Continuous/Integrator`, `Commonly Used Blocks/Integrator`; `Continuous/Integrator Limited` | Integrator | `InitialCondition`, `LimitOutput`, `UpperSaturationLimit`, `LowerSaturationLimit`, `ExternalReset` (`none`, `rising`, `falling`, `either`, `level`, `level hold`) | Integrator, or Limited Integrator with limits/reset port |
 | `Continuous/Transport Delay` | TransportDelay | `DelayTime`, `InitialOutput` | Transport Delay |
@@ -542,10 +542,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   rejects `.slx`/`.mdl` even when the file exists, and `save_system` writes
   `.mat` files (which Simulink rejects). `save_system` keeps the run
   settings, output format, workspace output preference and simulation mode. A file saved by `ob_save_model` with
-  `accelerate = 'octave'` (1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
+  `accelerate = 'octave'` (1.1.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
   loads as `normal` mode, since the generated Octave loop has no
   `SimulationMode`, so `save_system` writes it back with
-  `accelerate = false`. A file saved with `accelerate = 'engine'` (1.2.0)
+  `accelerate = false`. A file saved with `accelerate = 'engine'` (1.1.0)
   loads as `accelerator` mode, like every other accelerated setting: the
   command API runs it with the per-model accelerator (`accelerate = 'auto'`)
   and `save_system` writes it back that way. Commands
@@ -704,7 +704,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   the native hold by default, because Octave Blocks does not propagate
   sample times. Set a positive `OutPortSampleTime` and use
   `OctaveInputSampleTime` = `auto` for a declared clock or a clock inferred
-  through Gain, Sum or Product in the same diagram. Alternatively, give
+  through Gain, Sum, Product, Abs, Saturate, DeadZone, MinMax, Switch or
+  MultiPortSwitch in the same diagram. Alternatively, give
   the input rate explicitly to use the Integrity/Deterministic modes
   described in [MULTIRATE.md](MULTIRATE.md#rate-transition). `sim` and
   `get_model` raise `ob_simulink:InvalidParameter` when an `auto` rate

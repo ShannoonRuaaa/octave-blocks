@@ -1,4 +1,12 @@
-Octave Blocks 1.2.0 (unreleased)
+Octave Blocks 1.1.0 (release candidate)
+
+ ** Improve editor dragging, wire routing and block lookup. Reuse native
+    solver plans. With acceleration, log_signals = 'scopes' keeps every
+    signal available on demand. Use 'compact-scopes' for Scope rows only.
+
+ ** Extend automatic Rate Transition input clock inference through Abs,
+    Saturate, DeadZone, MinMax, Switch and MultiPortSwitch. Conflicting
+    input rates still require an explicit setting.
 
  ** Add experimental design data descriptors, workspace queries, model
     checks and zero-order hold discretization to the opt-in command API.
@@ -13,7 +21,7 @@ Octave Blocks 1.2.0 (unreleased)
 
  ** Set OB_SOLVER_COMPATIBILITY=1.0.1 before starting Octave to reproduce
     the earlier stateless event step counts and command-model RK4 Step
-    endpoint convention. Leave it unset for 1.2.0 behavior.
+    endpoint convention. Leave it unset for 1.1.0 behavior.
 
  ** Use ob_simulink ('compatibility', 'R2026b') before opening systems
     to opt into Simulink block defaults, fixed and adaptive delay history,
@@ -127,7 +135,7 @@ Octave Blocks 1.2.0 (unreleased)
     before), with the message "accelerate must be false, true, 'auto',
     'octave', or 'engine'" (before: "false, true, or 'auto'").
     ob_save_model saves 'octave' as given, so
-    such files need 1.2.0; the command API (sim, SimulationMode) does not
+    such files need 1.1.0; the command API (sim, SimulationMode) does not
     expose the option and loads such a file in normal mode. Defaults and
     the results of the existing modes are unchanged (doc/RUNTIME.md).
 
@@ -182,7 +190,7 @@ Octave Blocks 1.2.0 (unreleased)
     mode, program_time and engine_compiler for engine runs (other runs keep
     their fields), and ob_run's info.mode is 'engine'. The value is
     case-sensitive ('Engine' raises octave_blocks:InvalidOption). Files
-    saved with 'engine' need 1.2.0 and load in the command API as
+    saved with 'engine' need 1.1.0 and load in the command API as
     Accelerator mode, which runs the per-model accelerator ('auto').
     Defaults and the results of the existing modes are unchanged
     (doc/CODEGEN.md).
@@ -243,7 +251,7 @@ Octave Blocks 1.2.0 (unreleased)
     variable OB_ACCELERATOR_DIRECT=0. ob_accelerate's info gains the fields
     compiler ('direct', 'mkoctfile', or '' when cached) and compiler_note.
 
-Octave Blocks 1.1.0
+Routing and timing changes in this release
 
 A minor release of the 1.x line. It adds grouped Multiport Switch
 indices, automatic Rate Transition input rates for the command API and

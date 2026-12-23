@@ -21,5 +21,5 @@ function [fList, pList] = fileDependencyAnalysis (files)
       endfor
     endif
   endwhile
-  pList = struct ('Name', {'GNU Octave', 'Octave Blocks'}, 'Version', {OCTAVE_VERSION, '1.2.0'});
+  pList = struct ('Name', {'GNU Octave', 'Octave Blocks'}, 'Version', {OCTAVE_VERSION, '1.1.0'});
 endfunction

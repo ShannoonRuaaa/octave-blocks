@@ -536,9 +536,9 @@ function params = params_from_settings (params, config, options)
   else params.ZeroCrossControl = 'DisableAll'; endif
   % Saved accelerate settings come back as Accelerator mode (Rapid
   % Accelerator runs the same accelerator, so it is not kept apart).  The
-  % generated Octave loop (accelerate 'octave', 1.2.0) has no
+  % generated Octave loop (accelerate 'octave', 1.1.0) has no
   % SimulationMode: its results are the interpreter's, so it comes back as
-  % Normal mode.  The precompiled engine ('engine', 1.2.0) comes back as
+  % Normal mode.  The precompiled engine ('engine', 1.1.0) comes back as
   % Accelerator mode, which runs the per-model accelerator ('auto').
   if (isfield (options, 'accelerate') && ! isequal (options.accelerate, false) ...
       && ! isequal (options.accelerate, 'octave'))
@@ -877,7 +877,7 @@ function meta = library_block (source)
       params = P('ICSourceX', 'internal', 'ICX', '0.0', 'LimitX', 'off', 'WrapX', 'off', ...
                  'ICSourceDXDT', 'internal', 'ICDXDT', '0.0', 'LimitDXDT', 'off', ...
                  'ExternalReset', 'none', 'ShowOutput', 'both');
-    % ---- 1.2.0 blocks.
+    % ---- 1.1.0 blocks.
     case {'simulink/Signal Routing/Selector', 'built-in/Selector'}
       kind = 'Selector';
       params = P('NumberOfDimensions', '1', 'IndexMode', 'One-based', ...
@@ -2694,7 +2694,7 @@ function model = infer_transfer_rates (model, strict = true)
     if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
     source = edges(edges(:, 3) == id, 1);
     if (isempty (source)), continue; endif
-    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges); endif
+    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges, true); endif
     input = clocks(source, :);
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');
@@ -5155,7 +5155,7 @@ function info = mdl_info (file)
   meta = struct ('BlockCount', numel (model.blocks), 'EdgeCount', rows (ob_edges (model)), ...
                  'Solver', options.solver, 'Config', config);
   info = struct ('BlockDiagramName', name, 'FileName', file, 'Description', desc, ...
-                 'Metadata', meta, 'ReleaseName', 'Octave-Blocks 1.2.0');
+                 'Metadata', meta, 'ReleaseName', 'Octave-Blocks 1.1.0');
 endfunction
 
 function cs = make_config_set (name, params)

@@ -5,15 +5,15 @@ function options = ob_solver_options (input = struct ())
   endif
   % accelerate: false (interpreted), true (compiled C through ob_accelerate;
   % an error if the model is outside the C subset), 'auto' (compiled when
-  % supported, otherwise interpreted) or, from 1.2.0 (opt-in), 'octave': a
+  % supported, otherwise interpreted) or, from 1.1.0 (opt-in), 'octave': a
   % generated model-specific Octave loop whose results are bit-identical to
   % the interpreted run (ob_octave_codegen; it never compiles C), or, from
-  % 1.2.0 (opt-in), 'engine': like true, but run by a precompiled, model-
+  % 1.1.0 (opt-in), 'engine': like true, but run by a precompiled, model-
   % independent engine MEX (built once per installation) whose results are
   % bit-identical to true's; models outside its subset raise the error true
   % raises for unsupported models.  See CODEGEN.md and RUNTIME.md.  Other
   % values (the strings are case-sensitive) raise octave_blocks:InvalidOption.
-  % translate_functions (1.2.0, opt-in): true lets accelerated runs compile
+  % translate_functions (1.1.0, opt-in): true lets accelerated runs compile
   % simple user Functions to C instead of calling Octave (ob_accelerate).
   % It comes last, so the fields of earlier releases keep their order, and
   % the normalized struct holds it only when it is true (below).

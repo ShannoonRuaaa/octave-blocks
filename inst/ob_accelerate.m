@@ -115,7 +115,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % precompiled engine below is bound to its name with autoload instead,
   % leaving the path unchanged.
   %
-  % Precompiled engine (1.2.0, opt-in): with options.accelerate = 'engine'
+  % Precompiled engine (1.1.0, opt-in): with options.accelerate = 'engine'
   % nothing model-specific is compiled.  The model becomes a program of
   % op records (private/ob_engine_program) that one model-independent
   % engine MEX file runs (private/ob_engine_source).  The engine is

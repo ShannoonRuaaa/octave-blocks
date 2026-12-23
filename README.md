@@ -14,6 +14,12 @@ functions and inspect scalar, vector or matrix signals in a Scope.
 Models use Octave Blocks' own `.mat` format. Simulink `.slx` and `.mdl`
 files cannot be opened.
 
+**1.1.0 release candidate** · [Release notes](NEWS) · [Source branch](https://github.com/ShannoonRuaaa/octave-blocks/tree/release/1.1.0)
+
+This candidate combines editor improvements, selective signal logging,
+native acceleration, more blocks and experimental command APIs.
+Use the stable downloads below for the published package.
+
 **Download Octave Blocks 1.0.1**
 · [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.zip)
 · [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.tar.gz)

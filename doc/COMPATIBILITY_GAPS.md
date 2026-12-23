@@ -1,6 +1,6 @@
 # Compatibility status and remaining work
 
-Status: **active and incomplete**, reviewed for 1.2.0 development. The goal
+Status: **active and incomplete**, reviewed for 1.1.0 development. The goal
 is to extend Octave Blocks toward full Simulink functionality, including
 subsystems, variable-step solvers and code generation. Passing a milestone
 does not complete that goal. This ledger describes current scope; dated

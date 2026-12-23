@@ -27,12 +27,12 @@ function [result, info] = ob_run (model, t, options = struct ())
   %                     as compiled C (ob_accelerate) and raises an error if
   %                     that is impossible; 'auto' compiles when supported
   %                     and otherwise falls back to interpretation.
-  %                     'octave' (1.2.0, opt-in) runs the model in a
+  %                     'octave' (1.1.0, opt-in) runs the model in a
   %                     generated, cached model-specific Octave function
   %                     whose result is bit-identical to the interpreted
   %                     run (no compiler); models outside its subset are
   %                     interpreted, with the same result, and the second
-  %                     output says why (see RUNTIME.md).  'engine' (1.2.0,
+  %                     output says why (see RUNTIME.md).  'engine' (1.1.0,
   %                     opt-in) runs the model like true, but in a
   %                     precompiled model-independent engine (one build per
   %                     installation, no per-model compile) whose result is

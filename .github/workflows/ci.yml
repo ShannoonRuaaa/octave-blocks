@@ -24,7 +24,7 @@ jobs:
   maintenance-regressions:
     # Run the original 1.0.1 behavioral suites against the current sources.
     # Keep the old fixtures and assertions together, including suites that
-    # now share a filename with their 1.2 counterparts.
+    # now share a filename with the current suites.
     runs-on: ubuntu-latest
     timeout-minutes: 60
     container:
@@ -140,7 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           octave-cli -qf --eval "addpath(fullfile(pwd,'tests','audit')); run_audit()" 2>&1 | tee /tmp/ob-ci/audit.log
-          octave-cli -qf --eval "ob_setup('tests'); ob_simulink_setup(); addpath(fullfile(pwd,'tests','audit')); audit_design_data()" 2>&1 | tee /tmp/ob-ci/design-data.log
+          octave-cli -qf --eval "ob_setup('tests'); ob_simulink_setup(); addpath(fullfile(pwd,'tests','audit')); audit_design_data(); test_ob_routing_clocks()" 2>&1 | tee /tmp/ob-ci/design-data.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail
