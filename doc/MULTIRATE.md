@@ -398,8 +398,20 @@ crosses zero at 0.625 s while a parent is paused from 0.5 to 1 s,
 an inner trigger can detect the changed sign at 1 s. A parent first
 enabled at 1 s instead initializes the trigger history at that time.
 The outer crossing can add a logged row while the body is paused.
-Expressions combining child Inports with local states and controls
-inside event-driven parents retain their existing timing policies.
+
+A child can also combine its own integrator state with an outer
+integrator or Clock signal supplied through an Inport. For example,
+consider a trigger when wall time plus active time reaches 2.25 s.
+It fires at 1.125 s if the child runs throughout. Pausing the child
+from 0.5 to 1 s delays the trigger to 1.375 s because the outer state
+continues to advance.
+
+The [mixed-state comparison](../tests/audit/test_ob_mixed_state_roots.m)
+checks this calculation, a parent reset, two crossings within a step
+and a sum of three integrators across two conditional boundaries.
+The solver uses the same trial time for all active states. Arithmetic
+mixing local states with workspace tables and controls inside event-driven
+parents retain their existing timing policies.
 
 ### Combined enable and trigger crossings
 

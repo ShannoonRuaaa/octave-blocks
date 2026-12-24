@@ -5118,7 +5118,7 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function [yes, events] = adaptive_mesh_model (model, locate = false, nested = false)
+function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {})
   events = struct ('times', [], 'sources', {{}}, 'inputs', {cell(0,2)});
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
@@ -5170,7 +5170,8 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, nested = fa
       yes = false; return;
     endif
     if (! triggered)
-      [valid, inner] = adaptive_mesh_model (child, locate, true);
+      owner = struct ('model',model,'id',id);
+      [valid, inner] = adaptive_mesh_model (child, locate, [{owner} parents]);
       if (! valid), yes = false; return; endif
       requests = [requests; inner.inputs];
       if (! isempty (inner.sources))
@@ -5192,7 +5193,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, nested = fa
       if (! isscalar (source)), yes = false; return; endif
       if (locate && strcmp (types{source}, 'Inport'))
         input = model.blocks(source).value;
-        if (nested)
+        if (! isempty (parents))
           events.inputs(end+1,:) = {input,role};
           continue;
         endif
@@ -5205,7 +5206,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, nested = fa
           yes = false; return;
         endif
         events.times = [events.times; control_roots(signal,role)];
-      elseif (locate && smooth_control (model, source, types))
+      elseif (locate && smooth_control (model, source, types, parents))
         events.sources{end+1} = source;
       elseif (any (strcmp (role, {'rising','falling','either'})) ...
               || ! (sampled(source) || strcmp (types{source}, 'Constant')))
@@ -5223,7 +5224,7 @@ function yes = polynomial_product (block)
         && all (sum_signs (meta.Params.Inputs, '*/') == '*');
 endfunction
 
-function yes = smooth_control (model, source, types)
+function yes = smooth_control (model, source, types, parents)
   % Stop at integrators. Their state is continuous even when the
   % derivative changes at a discrete hit.
   yes = false;
@@ -5235,6 +5236,21 @@ function yes = smooth_control (model, source, types)
     seen(id) = true;
     switch types{id}
       case {'Time','Integrator'}
+        yes = true;
+      case 'Inport'
+        % Follow a data dependency, not a separate event. The expression
+        % in this body is the quantity that must cross zero.
+        if (isempty (parents)), yes = false; return; endif
+        owner = parents{1};
+        edges = owner.model.edges;
+        port = model.blocks(id).value;
+        parent = edges(edges(:,3) == owner.id & edges(:,4) == port,1);
+        if (! isscalar (parent)), yes = false; return; endif
+        kinds = {owner.model.blocks.type};
+        if (strcmp (kinds{parent}, 'Constant')), continue; endif
+        if (! smooth_control (owner.model, parent, kinds, parents(2:end)))
+          yes = false; return;
+        endif
         yes = true;
       case 'Constant'
         continue;

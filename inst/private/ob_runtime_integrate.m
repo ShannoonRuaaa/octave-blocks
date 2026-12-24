@@ -714,13 +714,7 @@ endfunction
 function callback = guard_turns (model, plan, order, states, ids, groups)
   callbacks = {};
   for group = groups
-    local = model; layout = plan; sequence = order; frame = states;
-    for core = group.prefix
-      child = frame{core}.child;
-      local = child.model; layout = runtime_plan (local);
-      sequence = child.order; frame = child.states;
-    endfor
-    f = local_turns (local, layout, sequence, states, ids, group);
+    f = local_turns (model, plan, order, states, ids, group);
     if (! isempty (f)), callbacks{end+1} = f; endif
   endfor
   callback = [];
@@ -745,20 +739,44 @@ function callback = local_turns (model, plan, order, states, ids, group)
   % active state vector can be repacked when a subsystem changes mode.
   callback = [];
   if (isempty (plan)), return; endif
-  guards = group.ids;
-  needed = false (1,numel (model.blocks)); needed(guards) = true;
+  % Build a read-only graph for this control and its ancestors. Each
+  % child input aliases the parent wire, not the single-row sample
+  % stored in the child runtime at the previous major hit.
+  blocks = model.blocks; sources = plan.sources; frame = states;
+  bases = 0;
+  for core = group.prefix
+    inputs = sources{bases(end)+core};
+    child = frame{core}.child;
+    layout = runtime_plan (child.model);
+    if (isempty (layout)), return; endif
+    base = numel (blocks); bases(end+1) = base;
+    blocks = [blocks child.model.blocks];
+    order = [order(:)' base+child.order(:)'];
+    for j = 1:numel (child.model.blocks)
+      if (strcmp (blocks(base+j).type,'External Input'))
+        blocks(base+j).type = 'Inport';
+        sources{base+j} = inputs(blocks(base+j).value);
+      else
+        sources{base+j} = base+layout.sources{j};
+      endif
+    endfor
+    frame = child.states;
+  endfor
+  guards = bases(end)+group.ids;
+  needed = false (1,numel (blocks)); needed(guards) = true;
   slots = zeros (size (needed)); offset = 0;
   for path = ids
     width = numel (get_state (states,path{1}));
-    if (width == 1 && numel (path{1}) == numel (group.prefix)+1 ...
-        && all (path{1}(1:end-1) == group.prefix))
-      slots(path{1}(end)) = offset+1;
+    depth = numel (path{1});
+    if (width == 1 && depth <= numel (bases) ...
+        && all (path{1}(1:end-1) == group.prefix(1:depth-1)))
+      slots(bases(depth)+path{1}(end)) = offset+1;
     endif
     offset += width;
   endfor
   for id = fliplr (order(:)')
     if (! needed(id)), continue; endif
-    block = model.blocks(id);
+    block = blocks(id);
     switch block.type
       case 'Integrator'
         if (! slots(id)), return; endif
@@ -769,13 +787,13 @@ function callback = local_turns (model, plan, order, states, ids, group)
       case {'Gain','Product','Sum','Inport','Outport','Function'}
         if (strcmp (block.type,'Gain') && ! isscalar (block.value)), return; endif
         if (strcmp (block.type,'Function') && ! strcmp (block.name,'times')), return; endif
-        needed(plan.sources{id}) = true;
+        needed(sources{id}) = true;
       otherwise
         return;
     endswitch
   endfor
   steps = order(needed(order));
-  callback = @(t,h,x,d) ob_guard_turns (model.blocks, plan.sources, steps, slots, guards, t,h,x,d);
+  callback = @(t,h,x,d) ob_guard_turns (blocks, sources, steps, slots, guards, t,h,x,d);
 endfunction
 
 function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)
