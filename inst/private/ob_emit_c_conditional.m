@@ -48,13 +48,13 @@ function lines = ob_emit_c_conditional (root, times)
       '  else for(size_t c=0;c<bc;++c)for(size_t r=0;r<ar;++r){double x=0.0;', ...
       '    for(size_t k=0;k<ac;++k){x+=a[r+k*ar]*b[k+c*br];} o[r+c*ar]=x;}', '}');
   endif
-  observe_ida = stiff && root.has_continuous;
-  if (observe_ida)
-    observer = ob_c_ida_observer ();
+  observe = adaptive && root.has_continuous;
+  if (observe)
+    observer = ob_c_step_observer (stiff);
     add (observer.type);
   endif
   emit_unit(root);
-  if (observe_ida), add (observer.setter{:}); endif
+  if (observe), add (observer.setter{:}); endif
   if (root.standalone)
     lines = [lines ob_c_csv_runner(nums(times), '  static ob_model model;', root.value_count > 0)];
   endif
@@ -102,7 +102,7 @@ function lines = ob_emit_c_conditional (root, times)
       endif
     endif
     if (u.root), add('  ob_input_provider input_provider; ob_input_event input_event; void *input_user;'); endif
-    if (u.root && observe_ida), add (observer.fields); endif
+    if (u.root && observe), add (observer.fields); endif
     if (u.root && (adaptive || root.count_steps)), add ('  double integration_steps;'); endif
     if(u.root&&event_mode)
       add('  double clock_tick[OB_CLOCK_STORAGE];size_t event_count;double last_event_time;', ...
@@ -852,8 +852,8 @@ function lines = ob_emit_c_conditional (root, times)
       'static int ob_ode_rhs(const ob_model *model,double time,double end,const double *base,const double *y,double *dy){', ...
       '  (void)base; ob_model stage=*model; ob_unpack_active(&stage,y);', ...
       '  return ob_shared_rhs(&stage,time>=end?end:time,dy,time>=end);}'};
+    ode.observe_step = true;
     if (stiff)
-      ode.observe_ida = true;
       lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
     add ('static int ob_integrate_shared(ob_model *m,double start,double end){', ...

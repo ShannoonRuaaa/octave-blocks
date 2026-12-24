@@ -9,14 +9,14 @@ function lines = ob_c_ida_lines (o)
   if (isfield (o, 'shared_rhs')), dimension = 'ob_active_count(model)'; endif
   context = 'const ob_model *model';
   accepted = '    ++*points;*steps+=1.0;';
-  if (isfield (o,'observe_ida') && o.observe_ida)
+  if (isfield (o,'observe_step') && o.observe_step)
     % IDA can overshoot the segment end. Report the interpolated state
     % once, before committing scheduled resets and sample updates.
-    call = 'model->observe_ida(time>=target?end:origin+time,x,n,model->observer_user)';
+    call = 'model->observe_step(time>=target?end:origin+time,x,n,model->observer_user)';
     if (isfield (o,'shared_rhs'))
       call = 'ob_observe_active(model,time>=target?end:origin+time,x)';
     endif
-    accepted = [accepted ' if(model->observe_ida && ' call ')goto cleanup;'];
+    accepted = [accepted ' if(model->observe_step && ' call ')goto cleanup;'];
   endif
   if (isfield (o, 'event_search') && o.event_search)
     context = 'ob_ode_search *model';

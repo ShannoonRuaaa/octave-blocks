@@ -1255,10 +1255,14 @@ with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
 
-For continuous `ode15s` exports, a C host can collect accepted
+For continuous `ode15s` and `ode45` exports, a C host can collect accepted
 integration steps within a single `ob_model_step` call. For example,
 include the generated oscillator file in this program and link it with
-the flags above.
+the flags above. For `ode45`, replace `ob_model_set_ida_observer` with
+`ob_model_set_ode45_observer` and link with the math library alone.
+The [ode45 observer checks](../tests/audit/test_ob_ode45_observer.m)
+cover a smooth oscillator, two independently enabled ramps and four
+crossings in one host call. This interface observes generated C only.
 
 ```c
 #include <stdio.h>
@@ -1292,7 +1296,7 @@ For conditional and event-search models, the callback has a fixed width of
 child in block order, applying the same rule recursively. An inactive
 integrator has a `NaN` entry. This keeps sibling columns stable through
 pauses and distinguishes an inactive state from a held block output.
-When all states are inactive, IDA takes no steps and sends no rows.
+When all states are inactive, neither solver sends rows.
 At a reset hit the last row of the incoming segment contains the
 pre-reset state. The following segment starts from the reset state.
 

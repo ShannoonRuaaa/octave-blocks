@@ -204,9 +204,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (translated.ids)), lines = [lines translation_helpers(translated.expressions)]; endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('declarations', delay)]; endif
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
-  observe_ida = stiff && ! isempty (continuous);
-  if (observe_ida)
-    observer = ob_c_ida_observer ();
+  observe = adaptive && ! isempty (continuous);
+  if (observe)
+    observer = ob_c_step_observer (stiff);
     add (observer.type);
   endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
@@ -216,7 +216,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  double tick[OB_BLOCK_COUNT];', '  double start_time;', ...
        '  double value[OB_VALUE_COUNT];', '  double time;', '  int initialized;', ...
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
-  if (observe_ida)
+  if (observe)
     add (observer.fields);
   endif
   if (! isempty (resettable))
@@ -474,13 +474,14 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   add ('int ob_model_init(ob_model *model, double start_time) {', ...
        '  return ob_model_init_inputs(model, start_time, NULL, NULL, NULL);', '}');
-  if (observe_ida)
+  if (observe)
     add (observer.setter{:});
   endif
   if (adaptive && ! isempty (continuous))
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
-    if (stiff), ode.observe_ida = true; lines = [lines ob_c_ida_lines(ode)];
+    ode.observe_step = true;
+    if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
     add ('static int ob_rhs(const ob_model *model, double time, const double *state, double *dy, int left) {', ...

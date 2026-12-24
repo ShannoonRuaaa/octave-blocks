@@ -74,6 +74,10 @@ function lines = ob_c_ode45_lines (o)
     active_count = 'ob_active_count(model->origin)';
     accepted = ['      status=ob_ode_accept(model,t_new,x_new,steps);' ...
                 ' if(status!=OB_OK || model->found)return status;'];
+  elseif (isfield (o,'observe_step') && o.observe_step)
+    call = 'model->observe_step(fmin(t_new,end),x_new,OB_ODE_COUNT,model->observer_user)';
+    if (shared), call = 'ob_observe_active(model,fmin(t_new,end),x_new)'; endif
+    accepted = [accepted ' if(model->observe_step && t_new>t_old && ' call ')return OB_STEP_FAILED;'];
   endif
   a = [0 0 0 0 0; 1/5 0 0 0 0; 3/40 9/40 0 0 0; 44/45 -56/15 32/9 0 0; ...
        19372/6561 -25360/2187 64448/6561 -212/729 0; ...
