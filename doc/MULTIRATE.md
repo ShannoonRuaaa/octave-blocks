@@ -248,6 +248,13 @@ discrete signal keeps that signal's own clock. The
 [automatic timing comparison](../tests/audit/test_ob_auto_integrator.m)
 checks output times, state values and compiled clocks.
 
+When the shortest period belongs to several tasks, the inherited
+clock uses the earliest offset among them. For example, the
+[equal-period comparison](../tests/audit/test_ob_equal_periods.m)
+checks that both orders of `[0.5 0.375]` and `[0.5 0.125]` select
+`[0.5 0.125]`. The first Forward Euler update becomes visible at
+0.625 s for this clock.
+
 ### Variable-step timing
 
 In the R2026b profile, a Discrete-Time Integrator with `SampleTime = -1`

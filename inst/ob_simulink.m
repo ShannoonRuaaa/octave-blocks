@@ -4649,8 +4649,10 @@ function [values, fastest] = discrete_times (model)
   if (nargout > 1)
     % Constant input inherits an actual task, including its offset, rather
     % than the solver grid that combines every task's hits.
-    [~, first] = min (candidates(:,1));
-    fastest = candidates(first,:);
+    % Equal periods resolve to the earliest hit regardless of block order.
+    if (isempty (candidates)), fastest = candidates; return; endif
+    period = min (candidates(:,1));
+    fastest = [period min(candidates(candidates(:,1) == period,2))];
   endif
 endfunction
 
