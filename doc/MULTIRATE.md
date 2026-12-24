@@ -334,8 +334,7 @@ the Clock value at 0.375 s. The [control comparison](../tests/audit/test_ob_cont
 checks the event times, memory updates and integrated output. Octave
 brackets an interior crossing with samples on both sides. R2026b can
 save two or three closely spaced rows, so raw row counts may differ.
-Continuous input runs use the interpreter. Combined controls and
-tables with repeated times or a final switch to zero
+Continuous input runs use the interpreter. Tables with repeated times or a final switch to zero
 remain outside this control timing policy.
 
 ### State-dependent controls
@@ -372,8 +371,25 @@ The extra search covers scalar expressions through degree 32 in the
 step coordinate. Other expressions retain endpoint checks. A tangency
 or poorly resolved state can still hide an event. Reduce MaxStep when
 validating short pulses. Logged rows around a crossing can differ from
-R2026b. Nested and combined state-dependent controls remain outside
-this automatic timing policy.
+R2026b. Nested state-dependent controls remain outside this automatic
+timing policy.
+
+### Combined enable and trigger crossings
+
+For a top-level **Enabled and Triggered Subsystem** with a continuous
+trigger, automatic ode45 timing considers both control ports. Each
+can use a linear input table or a supported state expression. The
+enable can also be constant or sampled. An edge executes the body only
+when Enable is positive. An edge arriving at an exactly zero Enable
+can therefore be skipped even when both signals are about to rise.
+
+A periodic trigger checks Enable on its own clock. For example, if
+Enable falls at 0.625 s and the Outport resets when disabled, a
+continuous trigger lets the output reset at 0.625 s. A trigger sampled
+every 0.5 s from time zero delays that reset until 1 s. The
+[combined control comparison](../tests/audit/test_ob_combined_roots.m)
+checks simultaneous changes, all three edge selections, and independent
+hold and reset settings for the output and an inherited Unit Delay.
 
 ### Workspace inputs with ode45
 

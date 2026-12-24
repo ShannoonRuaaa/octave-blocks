@@ -5154,29 +5154,32 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
           && strcmp (ob_execution_options (child, false).control, 'sampled'))
         continue;
       endif
-      if (ob_is_combined_mode (mode)), yes = false; return; endif
     endif
     if (triggered || strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
       % A direct root input has a known table. Child Inports are supplied
       % by their parent at runtime and cannot be interpreted as tables.
-      port = 1 + sum (strcmp ({child.blocks.type}, 'Inport'));
-      source = model.edges(model.edges(:,3) == id & model.edges(:,4) == port,1);
-      if (! isscalar (source)), yes = false; return; endif
-      if (locate && strcmp (types{source}, 'Inport') && isfield (model,'inputs') ...
-          && model.blocks(source).value <= numel (model.inputs))
-        signal = model.inputs{model.blocks(source).value};
-        if (! strcmp (signal.method,'linear') || columns (signal.values) != 1 ...
-            || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+      ports = sum (strcmp ({child.blocks.type}, 'Inport'));
+      roles = {mode};
+      if (ob_is_combined_mode (mode)), roles = {'enabled',mode(9:end)}; endif
+      for k = 1:numel (roles)
+        source = model.edges(model.edges(:,3) == id & model.edges(:,4) == ports+k,1);
+        if (! isscalar (source)), yes = false; return; endif
+        if (locate && strcmp (types{source}, 'Inport') && isfield (model,'inputs') ...
+            && model.blocks(source).value <= numel (model.inputs))
+          signal = model.inputs{model.blocks(source).value};
+          if (! strcmp (signal.method,'linear') || columns (signal.values) != 1 ...
+              || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+            yes = false; return;
+          endif
+          events.times = [events.times; control_roots(signal,roles{k})];
+        elseif (locate && smooth_control (model, source, types))
+          events.sources(end+1) = source;
+        elseif ((triggered && k == numel (roles)) ...
+                || ! (sampled(source) || strcmp (types{source}, 'Constant')))
           yes = false; return;
         endif
-        events.times = [events.times; control_roots(signal,mode)];
-        if (triggered), continue; endif
-      elseif (locate && smooth_control (model, source, types))
-        events.sources(end+1) = source;
-        if (triggered), continue; endif
-      elseif (triggered || ! (sampled(source) || strcmp (types{source}, 'Constant')))
-        yes = false; return;
-      endif
+      endfor
+      if (triggered), continue; endif
     elseif (! strcmp (mode, 'virtual'))
       yes = false; return;
     endif
