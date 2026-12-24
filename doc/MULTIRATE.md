@@ -297,7 +297,7 @@ checks timestamps, analytical integrals, exponential decay and sample offsets.
 Automatic ode45 output times also apply to Enabled and Resettable
 Subsystems controlled directly by a Constant, periodic Unit Delay,
 Discrete Integrator or Rate Transition (including a Zero-Order Hold).
-Continuous controls keep their existing timing policy.
+Direct linear controls can also schedule events as described below.
 
 When an enabled subsystem switches off, the solver removes its states
 from the active vector. The solver keeps advancing time even when every
@@ -319,6 +319,24 @@ The [trigger timing comparison](../tests/audit/test_ob_trigger_mesh.m)
 checks rising, falling and either-edge triggers with a 500 ms period,
 both at zero offset and with the first sample delayed by 125 ms. A
 separate 250 ms enable clock suppresses two edges in the final case.
+
+### Linear control crossings
+
+With automatic ode45 times and local zero crossings enabled, a scalar
+linear input table can drive the control port of a top-level Triggered,
+Enabled or Resettable Subsystem directly. Use a continuous From Workspace
+source or a root Inport with strictly increasing timestamps. The scheduler
+locates zeros between knots and checks the selected direction. Arrival
+at zero and departure after a zero plateau can be separate events.
+
+For example, a signal rising from −1 at 0 s to 1 at 0.75 s captures
+the Clock value at 0.375 s. The [control comparison](../tests/audit/test_ob_control_roots.m)
+checks the event times, memory updates and integrated output. Octave
+brackets an interior crossing with samples on both sides. R2026b can
+save two or three closely spaced rows, so raw row counts may differ.
+Continuous input runs use the interpreter. Combined controls, computed
+control signals and tables with repeated times or a final switch to zero
+remain outside this control timing policy.
 
 ### Workspace inputs with ode45
 

@@ -1,4 +1,4 @@
-function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings)
+function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings, controls)
   % Advance to each discrete hit without imposing an output grid on ode45.
   runtime = ob_runtime_engine ('init', model, span(1), options);
   finish = span(end);
@@ -10,7 +10,10 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   spacing = min ([runtime.rates(runtime.explicit,1); nested(1:2:end)'; Inf]);
   margin = min (spacing/16, 8*eps(1)*max ([realmin() abs(span)]));
   jumps = jumps(jumps > span(1) & jumps < finish);
-  jumps = [jumps(:); Inf];
+  % Preserve departures at StartTime and arrivals at StopTime. A final
+  % arrival needs its left limit to rearm a previously fired trigger.
+  controls = controls(controls >= span(1) & controls <= finish);
+  jumps = [unique([jumps(:); controls(:)]); Inf];
   next_jump = 1;
   while (runtime.time < finish)
     hits = [runtime.next_hits runtime.nested_clocks.next];
@@ -24,10 +27,16 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
     located = jump <= target || close_hit;
     if (located)
       next_jump += 1;
-      % Bracket each repeated linear knot on both sides. Floating-point
+      % Bracket each input jump or control root on both sides. Floating-point
       % spacing differs across a power of two.
       before = jump - 64*eps (jump-eps (jump)/2);
       after = jump + 64*eps (jump);
+      % At zero, eps(0) is subnormal and can leave a linear input at
+      % zero even after a departure. Use the solver's time scale.
+      if (jump == 0)
+        after = eps (min (bound, finish-span(1)));
+        before = -after;
+      endif
       scheduled = target;
       if (close_hit)
         if (target < jump)

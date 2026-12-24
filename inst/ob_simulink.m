@@ -4868,10 +4868,14 @@ function varargout = simulate (systems, count, name, varargin)
   ode3 = ob_r2026b () && strcmp (params.Solver, 'FixedStepAuto') && ! options.zero_crossings && ob_has_continuous (model);
   if (! ode3), substitution_warning (params.Solver, options.solver, model); endif
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
-  mesh_bound = [];
+  mesh_bound = []; control_events = [];
   if (isempty (times))
-    if (ob_r2026b () && strcmp (params.Solver, 'ode45') && ! options.zero_crossings ...
-        && ob_has_continuous (model) && adaptive_mesh_model (model))
+    adaptive = ob_r2026b () && strcmp (params.Solver, 'ode45') ...
+               && ! options.zero_crossings && ob_has_continuous (model);
+    if (adaptive)
+      [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
+    endif
+    if (adaptive)
       times = config(1:2);
       mesh_bound = options.maxstep;
       if (! isfinite (mesh_bound)), mesh_bound = (config(2)-config(1))/50; endif
@@ -4903,7 +4907,7 @@ function varargout = simulate (systems, count, name, varargin)
     else
       model.step_endpoint = strcmp (options.solver, 'rk4') && ! ob_legacy_solver ();
     endif
-    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl);
+    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events);
     if (! isempty (rows))
       result.t = result.t(rows);
       result.values = result.values(rows,:);
@@ -5114,7 +5118,8 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function yes = adaptive_mesh_model (model)
+function [yes, events] = adaptive_mesh_model (model, locate = false)
+  events = [];
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
@@ -5138,23 +5143,34 @@ function yes = adaptive_mesh_model (model)
   for id = find (strcmp (types, 'Subsystem'))
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
-    if (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
+    triggered = ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'}));
+    if (triggered)
       % A resolved trigger clock schedules edge detection independently
       % of accepted solver steps. The body inherits event time, so its
       % delays need no periodic clocks of their own.
-      if (! isfield (model,'sample_times') || isempty (model.sample_times) ...
-          || model.sample_times(id,1) <= 0 ...
-          || ! strcmp (ob_execution_options (child, false).control, 'sampled'))
-        yes = false; return;
+      if (isfield (model,'sample_times') && ! isempty (model.sample_times) ...
+          && model.sample_times(id,1) > 0 ...
+          && strcmp (ob_execution_options (child, false).control, 'sampled'))
+        continue;
       endif
-      continue;
+      if (ob_is_combined_mode (mode)), yes = false; return; endif
     endif
-    if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
-      % The control port follows the data ports. Only a held control
-      % guarantees that the active paths cannot change inside a trial.
+    if (triggered || strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+      % A direct root input has a known table. Child Inports are supplied
+      % by their parent at runtime and cannot be interpreted as tables.
       port = 1 + sum (strcmp ({child.blocks.type}, 'Inport'));
       source = model.edges(model.edges(:,3) == id & model.edges(:,4) == port,1);
-      if (! isscalar (source) || ! (sampled(source) || strcmp (types{source}, 'Constant')))
+      if (! isscalar (source)), yes = false; return; endif
+      if (locate && strcmp (types{source}, 'Inport') && isfield (model,'inputs') ...
+          && model.blocks(source).value <= numel (model.inputs))
+        signal = model.inputs{model.blocks(source).value};
+        if (! strcmp (signal.method,'linear') || columns (signal.values) != 1 ...
+            || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+          yes = false; return;
+        endif
+        events = [events; control_roots(signal,mode)];
+        if (triggered), continue; endif
+      elseif (triggered || ! (sampled(source) || strcmp (types{source}, 'Constant')))
         yes = false; return;
       endif
     elseif (! strcmp (mode, 'virtual'))
@@ -5166,7 +5182,27 @@ function yes = adaptive_mesh_model (model)
   endfor
 endfunction
 
-function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings)
+function roots = control_roots (signal, mode)
+  % Solve each linear segment at zero without overflowing on large,
+  % opposite-signed samples. Select only the requested edge direction.
+  t = signal.t(:); v = double (signal.values(:));
+  a = v(1:end-1); b = v(2:end);
+  rise = (a < 0 & b >= 0) | (a == 0 & b > 0);
+  fall = (a > 0 & b <= 0) | (a == 0 & b < 0);
+  if (ob_is_resettable_mode (mode)), mode = mode(7:end); endif
+  if (strcmp (mode,'rising')), keep = rise;
+  elseif (strcmp (mode,'falling')), keep = fall;
+  else keep = rise | fall; endif
+  k = find (keep);
+  scale = max (abs (a(k)), abs (b(k)));
+  left = abs (a(k)) ./ scale; right = abs (b(k)) ./ scale;
+  roots = t(k) + (t(k+1)-t(k)) .* (left ./ (left+right));
+  % Preserve exact knots at the ends of zero plateaus.
+  roots(right == 0) = t(k(right == 0)+1);
+  roots = roots(:);
+endfunction
+
+function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events)
   if (ob_r2026b () && options.zero_crossings && ! strcmp (options.solver,'rk4'))
     for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
       child = model.blocks(id).value;
@@ -5219,8 +5255,8 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
         endif
       endfor
     endif
-    jumps = unique ([jumps; endings]);
-    result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings);
+    jumps = [jumps; endings];
+    result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
     if (isequal (options.accelerate,false)), return; endif
     if (! isempty (result.inputs))
       % C splits integration at every input knot. That is equivalent only
