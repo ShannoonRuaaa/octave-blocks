@@ -5138,6 +5138,17 @@ function yes = adaptive_mesh_model (model)
   for id = find (strcmp (types, 'Subsystem'))
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
+    if (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
+      % A resolved trigger clock schedules edge detection independently
+      % of accepted solver steps. The body inherits event time, so its
+      % delays need no periodic clocks of their own.
+      if (! isfield (model,'sample_times') || isempty (model.sample_times) ...
+          || model.sample_times(id,1) <= 0 ...
+          || ! strcmp (ob_execution_options (child, false).control, 'sampled'))
+        yes = false; return;
+      endif
+      continue;
+    endif
     if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
       % The control port follows the data ports. Only a held control
       % guarantees that the active paths cannot change inside a trial.

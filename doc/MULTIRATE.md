@@ -285,8 +285,8 @@ change the number of output rows. Use `SpecifiedOutputTimes` for a
 fixed set of timestamps.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
-discrete integrators and holds, including virtual subsystems. Triggered
-bodies, user functions, transport delays and
+discrete integrators and holds, including virtual subsystems. User
+functions, transport delays and
 explicit zero-crossing detection retain their existing timing policies.
 Accelerator mode first computes the timestamps in Octave, then runs
 the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
@@ -308,6 +308,17 @@ The [subsystem timing comparison](../tests/audit/test_ob_conditional_mesh.m)
 uses a 500 ms control signal and a 200 ms maximum step. It checks the
 inner state, the integral of the subsystem output, and the effect of a
 250 ms hold inside the body.
+
+Both **Triggered Subsystem** and **Enabled and Triggered Subsystem** support automatic
+ode45 timing when the trigger has a resolved periodic clock. Each tick
+checks for the selected edge. Only an accepted edge updates an inherited
+Unit Delay inside the body. The surrounding plant integrates the held
+output up to the event and receives the new value at the event.
+
+The [trigger timing comparison](../tests/audit/test_ob_trigger_mesh.m)
+checks rising, falling and either-edge triggers with a 500 ms period,
+both at zero offset and with the first sample delayed by 125 ms. A
+separate 250 ms enable clock suppresses two edges in the final case.
 
 ### Workspace inputs with ode45
 
