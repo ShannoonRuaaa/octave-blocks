@@ -191,17 +191,17 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   endif
   t = double (t(:)');
   if (ida_mesh)
-    % Automatic times are an internal request from the simulation API.
-    % Only smooth continuous graphs can reconstruct all values from
-    % the accepted states without a separate discrete clock history.
+    % Inherited delays need an output grid to define their clock.
     flat = ob_compile_model (model);
     kinds = {flat.blocks.type};
+    sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
     if (numel (t) != 2 || ! strcmp (options.solver,'ode15s') || options.zero_crossings ...
         || strcmp (options.accelerate,'engine') ...
         || ! any (strcmp (kinds,'Integrator')) ...
-        || ! all (ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
+        || (any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
+        || ! all (sampled | ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
                                    'Integrator','Scope','Inport','External Input','Outport'})))
-      unsupported ('automatic IDA logging requires a smooth continuous graph');
+      unsupported ('automatic IDA logging requires continuous arithmetic and explicit discrete clocks');
     endif
   endif
   if (ischar (options.accelerate) && strcmp (options.accelerate, 'engine'))
@@ -355,8 +355,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
   if (ida_mesh)
     t = event_log(1,:);
-    values = event_log(2:end,:);
-    ticks = zeros (0,numel (t));
+    count = nnz (entry.generated.sample_times(:,1) > 0);
+    values = event_log(2:end-count,:);
+    ticks = event_log(end-count+1:end,:);
   endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, records);
   info.assemble_time = toc (clock);
@@ -787,7 +788,9 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   if (isfield (generated, 'translated_functions')), translated = generated.translated_functions; endif
   compiled = ismember (plan.ids, translated);
   calls = struct ('ids', plan.ids, 'names', {plan.names});
-  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, isfield (plan,'ida_mesh'));
+  mesh = isfield (plan,'ida_mesh');
+  periodic = mesh && any (generated.sample_times(:,1) > 0);
+  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic);
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];
