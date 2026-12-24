@@ -1,8 +1,12 @@
-function [result, info] = ob_accelerate (model, t, options = struct (), retries = 8)
+function [result, info] = ob_accelerate (model, t, options = struct (), retries = 8, ida_mesh = false)
   % Run a model as compiled C, like Simulink's Accelerator mode.
   %
   %   result = ob_accelerate (model, t, options)
   %   [result, info] = ob_accelerate (...)
+  %   result = ob_accelerate (model, [start stop], options, 8, true)
+  %
+  % The fifth argument requests accepted ode15s steps for continuous
+  % arithmetic graphs. The default returns only the requested times.
   %
   % The model is exported with ob_codegen, a MEX gateway is appended, and
   % the source is compiled as mkoctfile --mex compiles it into a per-user
@@ -178,11 +182,28 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: retries must be a nonnegative integer');
   endif
   options = ob_solver_options (options);
+  if (! islogical (ida_mesh) || ! isscalar (ida_mesh))
+    error ('octave_blocks:accelerate_argument','ob_accelerate: ida_mesh must be a logical scalar');
+  endif
   if (! isvector (t) || ! isnumeric (t) || ! isreal (t) || isempty (t) ...
       || any (! isfinite (t(:))) || any (diff (t(:)) <= 0))
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
+  if (ida_mesh)
+    % Automatic times are an internal request from the simulation API.
+    % Only smooth continuous graphs can reconstruct all values from
+    % the accepted states without a separate discrete clock history.
+    flat = ob_compile_model (model);
+    kinds = {flat.blocks.type};
+    if (numel (t) != 2 || ! strcmp (options.solver,'ode15s') || options.zero_crossings ...
+        || strcmp (options.accelerate,'engine') ...
+        || ! any (strcmp (kinds,'Integrator')) ...
+        || ! all (ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
+                                   'Integrator','Scope','Inport','External Input','Outport'})))
+      unsupported ('automatic IDA logging requires a smooth continuous graph');
+    endif
+  endif
   if (ischar (options.accelerate) && strcmp (options.accelerate, 'engine'))
     [result, info] = run_engine (model, t, options, retries);
     return;
@@ -208,6 +229,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % and translations are part of the export key.
   [translations, names] = ob_accelerate_translations (model, options);
   fingerprint = export_fingerprint (model, options, t, cache, translations, names);
+  if (ida_mesh), fingerprint = ['ida_' fingerprint]; endif
   entry = [];
   % known: the memo entry's binary was just found, so the first pass of the
   % loop below need not look it up again.
@@ -219,6 +241,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   endif
   if (isempty (entry))
     plan = ob_accelerate_plan (model, options, translations);
+    if (ida_mesh), plan.ida_mesh = true; endif
     entry = generate (model, options, t, cache, 1, plan, []);
   else
     info.reused_export = true;
@@ -330,6 +353,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   endif
   records = [];
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
+  if (ida_mesh)
+    t = event_log(1,:);
+    values = event_log(2:end,:);
+    ticks = zeros (0,numel (t));
+  endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, records);
   info.assemble_time = toc (clock);
 endfunction
@@ -759,7 +787,7 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   if (isfield (generated, 'translated_functions')), translated = generated.translated_functions; endif
   compiled = ismember (plan.ids, translated);
   calls = struct ('ids', plan.ids, 'names', {plan.names});
-  gateway = ob_accelerate_gateway (! isempty (calls.ids), events);
+  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, isfield (plan,'ida_mesh'));
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];
