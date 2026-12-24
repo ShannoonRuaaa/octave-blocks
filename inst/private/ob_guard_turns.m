@@ -1,4 +1,36 @@
-function turns = ob_guard_turns (blocks, sources, steps, slots, guards, t, h, x, dense)
+function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, t, h, x, dense)
+  % A table is affine only between knots. Probe each knot and look
+  % for extrema of the combined expression inside each smooth piece.
+  if (isempty (tables))
+    turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,0,1);
+    return;
+  endif
+  knots = [];
+  for id = tables
+    times = blocks(id).value.t(:);
+    first = lookup (times,t)+1; last = lookup (times,t+h);
+    knots = [knots; times(first:last)];
+  endfor
+  cuts = unique ([t; knots; t+h]);
+  probes = cell (1,numel (cuts));
+  probes{1} = (cuts(2:end-1)-t)/h;
+  for j = 1:numel(cuts)-1
+    lo = (cuts(j)-t)/h; hi = (cuts(j+1)-t)/h;
+    if (hi <= lo), continue; endif
+    for id = tables
+      signal = blocks(id).value;
+      a = ob_input_value (signal,cuts(j));
+      b = ob_input_value (signal,cuts(j+1));
+      slope = (b-a)/(hi-lo);
+      blocks(id).coefficients = [a-lo*slope slope];
+    endfor
+    extra = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,lo,hi);
+    probes{j+1} = extra(:);
+  endfor
+  turns = reshape (unique (vertcat (probes{:})), 1, []);
+endfunction
+
+function turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,lo,hi)
   % Ascending powers of the normalized step coordinate z in [0,1].
   % Critical points partition a polynomial into monotone intervals.
   % They are probes only. The runtime checks the actual control signs.
@@ -9,6 +41,8 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, t, h, x,
     switch blocks(id).type
       case 'Time'
         a = [t h];
+      case 'External Input'
+        a = blocks(id).coefficients;
       case 'Integrator'
         row = slots(id);
         a = [x(row) dense(row,:)];
@@ -44,7 +78,7 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, t, h, x,
     last = find (abs (slope) > eps (max (abs (slope))), 1, 'last');
     z = roots (slope(last:-1:1));
     z = real (z(imag (z) == 0));
-    turns = [turns; z(z > 0 & z < 1)];
+    turns = [turns; z(z > lo & z < hi)];
   endfor
   turns = unique (turns(:))';
 endfunction

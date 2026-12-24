@@ -409,9 +409,19 @@ continues to advance.
 The [mixed-state comparison](../tests/audit/test_ob_mixed_state_roots.m)
 checks this calculation, a parent reset, two crossings within a step
 and a sum of three integrators across two conditional boundaries.
-The solver uses the same trial time for all active states. Arithmetic
-mixing local states with workspace tables and controls inside event-driven
-parents retain their existing timing policies.
+The solver uses the same trial time for all active states.
+
+An input can also come from a scalar, linearly interpolated workspace
+table with strictly increasing timestamps. For a trigger that combines
+tables and integrator states, ode45 checks the union of the tables'
+timestamps inside each step and searches for turning points between
+them. These checks do not force extra output rows at every timestamp.
+The [workspace and state comparison](../tests/audit/test_ob_table_state_roots.m)
+includes two tables whose dips cause crossings at 0.36, 0.40, 0.76
+and 0.80 s. Accelerator requests use the interpreter for these crossings.
+
+This mixed-state search excludes repeated timestamps, a switch to zero
+after the last sample and controls inside event-driven parents.
 
 ### Combined enable and trigger crossings
 

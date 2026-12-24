@@ -5201,8 +5201,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {
           yes = false; return;
         endif
         signal = model.inputs{input};
-        if (! strcmp (signal.method,'linear') || columns (signal.values) != 1 ...
-            || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+        if (! linear_control_table (signal))
           yes = false; return;
         endif
         events.times = [events.times; control_roots(signal,role)];
@@ -5224,6 +5223,11 @@ function yes = polynomial_product (block)
         && all (sum_signs (meta.Params.Inputs, '*/') == '*');
 endfunction
 
+function yes = linear_control_table (signal)
+  yes = strcmp (signal.method,'linear') && columns (signal.values) == 1 ...
+        && ! isfield (signal,'zero_after') && all (diff (signal.t) > 0);
+endfunction
+
 function yes = smooth_control (model, source, types, parents)
   % Stop at integrators. Their state is continuous even when the
   % derivative changes at a discrete hit.
@@ -5240,10 +5244,15 @@ function yes = smooth_control (model, source, types, parents)
       case 'Inport'
         % Follow a data dependency, not a separate event. The expression
         % in this body is the quantity that must cross zero.
-        if (isempty (parents)), yes = false; return; endif
+        port = model.blocks(id).value;
+        if (isempty (parents))
+          yes = isfield (model,'inputs') && port <= numel (model.inputs) ...
+                && linear_control_table (model.inputs{port});
+          if (! yes), return; endif
+          continue;
+        endif
         owner = parents{1};
         edges = owner.model.edges;
-        port = model.blocks(id).value;
         parent = edges(edges(:,3) == owner.id & edges(:,4) == port,1);
         if (! isscalar (parent)), yes = false; return; endif
         kinds = {owner.model.blocks.type};

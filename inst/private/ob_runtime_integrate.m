@@ -764,6 +764,7 @@ function callback = local_turns (model, plan, order, states, ids, group)
   endfor
   guards = bases(end)+group.ids;
   needed = false (1,numel (blocks)); needed(guards) = true;
+  tables = [];
   slots = zeros (size (needed)); offset = 0;
   for path = ids
     width = numel (get_state (states,path{1}));
@@ -782,6 +783,9 @@ function callback = local_turns (model, plan, order, states, ids, group)
         if (! slots(id)), return; endif
       case 'Time'
         continue;
+      case 'External Input'
+        tables(end+1) = id;
+        blocks(id).value = model.inputs{block.value};
       case 'Constant'
         if (! isscalar (block.value)), return; endif
       case {'Gain','Product','Sum','Inport','Outport','Function'}
@@ -793,7 +797,7 @@ function callback = local_turns (model, plan, order, states, ids, group)
     endswitch
   endfor
   steps = order(needed(order));
-  callback = @(t,h,x,d) ob_guard_turns (blocks, sources, steps, slots, guards, t,h,x,d);
+  callback = @(t,h,x,d) ob_guard_turns (blocks, sources, steps, slots, guards, tables, t,h,x,d);
 endfunction
 
 function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)
