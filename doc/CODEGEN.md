@@ -1255,7 +1255,7 @@ with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
 
-For flat continuous `ode15s` exports, a C host can collect accepted
+For flat and sampled conditional `ode15s` exports, a C host can collect accepted
 integration steps within a single `ob_model_step` call. For example,
 include the generated oscillator file in this program and link it with
 the flags above.
@@ -1285,8 +1285,22 @@ Return zero to continue or a nonzero value to abort with
 `OB_STEP_FAILED`. A failed step restores the model. The host must
 discard any partial output itself. Passing `NULL` for the callback
 disables observation. The [observer test](../tests/audit/test_ob_ida_observer.m)
-checks cancellation, retry and numerical agreement. Conditional and
-event-search exports use separate solver paths without this callback.
+checks cancellation, retry and numerical agreement.
+
+For sampled conditional models, the callback has a fixed width of
+`OB_CONTINUOUS_COUNT`. Root integrators come first, followed by each
+child in block order, applying the same rule recursively. An inactive
+integrator has a `NaN` entry. This keeps sibling columns stable through
+pauses and distinguishes an inactive state from a held block output.
+When all states are inactive, IDA takes no steps and sends no rows.
+At a reset hit the last row of the incoming segment contains the
+pre-reset state. The following segment starts from the reset state.
+
+The [conditional observer test](../tests/audit/test_ob_conditional_observer.m)
+checks three sibling ramps as one pauses and another resets. Generated
+event-search models still use a separate path without this callback.
+Automatic logging through the Simulink-style interface continues to
+use the interpreter for `ode15s`.
 
 IDA solves the explicit model equations as a residual `y' - f(t,y)` with
 a dense linear solver. Each smooth segment starts a fresh solver, releases

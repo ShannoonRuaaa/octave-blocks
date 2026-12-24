@@ -206,7 +206,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
   observe_ida = stiff && ! isempty (continuous);
   if (observe_ida)
-    add ('typedef int (*ob_ida_observer)(double time, const double *state, size_t count, void *user);');
+    observer = ob_c_ida_observer ();
+    add (observer.type);
   endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
        'typedef double (*ob_input_event)(double after, double before, void *user);', ...
@@ -216,7 +217,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  double value[OB_VALUE_COUNT];', '  double time;', '  int initialized;', ...
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
   if (observe_ida)
-    add ('  ob_ida_observer observe_ida;', '  void *observer_user;');
+    add (observer.fields);
   endif
   if (! isempty (resettable))
     % Previous sampled reset signal of each resettable Limited Integrator.
@@ -474,10 +475,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   add ('int ob_model_init(ob_model *model, double start_time) {', ...
        '  return ob_model_init_inputs(model, start_time, NULL, NULL, NULL);', '}');
   if (observe_ida)
-    add ('int ob_model_set_ida_observer(ob_model *model, ob_ida_observer observer, void *user) {', ...
-         '  if (!model || !model->initialized) return OB_BAD_ARGUMENT;', ...
-         '  model->observe_ida = observer; model->observer_user = user;', ...
-         '  return OB_OK;', '}');
+    add (observer.setter{:});
   endif
   if (adaptive && ! isempty (continuous))
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
