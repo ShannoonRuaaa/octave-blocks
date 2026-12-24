@@ -1,4 +1,4 @@
-function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false)
+function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [], boundary = [])
   % Resolve stateless paths within one diagram. A constant has no clock
   % constraint (Inf). NaN denotes missing, ambiguous or cyclic inputs.
   %
@@ -22,6 +22,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     inherited = [inherited, {'Abs', 'Saturate', 'DeadZone', 'MinMax', 'Switch', 'MultiPortSwitch'}];
   endif
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
+  if (infer_transfer)
+    % In flattened virtual bodies an Inport is a wired pass-through.
+    % A root input is an External Input and has no incoming wire.
+    arithmetic |= ismember (types, {'Inport','Outport','Scope','Saturation','Dead Zone','Switch'});
+  endif
   explicit = zeros (n, 2);
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), explicit = model.sample_times; endif
   for id = 1:n
@@ -49,6 +54,20 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       endif
     endif
   endfor
+  % Known clocks crossing a conditional boundary seed the same queue as
+  % explicit rates. Unknown boundary clocks must remain unresolved.
+  if (! isempty (boundary))
+    known = ! isnan (boundary(:,1));
+    clocks(known,:) = boundary(known,:);
+  endif
+  if (any (clock_parent))
+    % Only the timing graph changes. The execution graph retains each
+    % controller state's numerical input and feedback connections.
+    inherited_states = find (clock_parent > 0);
+    arithmetic(inherited_states) = true;
+    rows_to_replace = find (clock_parent(edges(:,3)) > 0);
+    edges(rows_to_replace,1) = clock_parent(edges(rows_to_replace,3))';
+  endif
   if (! any (arithmetic)), return; endif
   [sources, consumers] = ob_c_adjacency (n, edges(:, [1 3]));
   % Process each edge once, regardless of block creation order.
@@ -57,6 +76,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     % Abs uses a Function node with unbounded arity in the native format.
     % Its library contract is unary. Never infer through arbitrary Functions.
     [~, ~, remaining(id)] = ob_block_ports (model.blocks(id));
+    if (strcmp (types{id}, 'Inport')), remaining(id) = 1; endif
   endfor
   queue = zeros (1, n);
   ready = find (! isnan (clocks(:,1)));

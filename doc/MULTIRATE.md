@@ -240,15 +240,50 @@ Rate Transition, in this order of rules:
   outputs (the command API realizes an Integrator with `LimitOutput` or
   `ExternalReset` as a Limited Integrator) and From Workspace blocks with
   `SampleTime` 0. No other block counts as continuous.
-- Inference follows Gain, Sum and Product in the same diagram, even if you
-  add the downstream blocks first. Constants impose no timing constraint,
+- Inference follows Gain, Sum and Product through virtual subsystem
+  inputs and outputs, even if you add the downstream blocks first.
+  Each output keeps its own clock. Constants impose no timing constraint,
   matching discrete periods and offsets pass through unchanged, and a
   continuous input makes the arithmetic continuous.
 - Everything else is unresolved: different discrete clocks meeting in one
   block, constant-only paths, Step, Sine Wave and Ramp sources (realized
   as subsystems), root Inports, From Workspace blocks with an inherited
-  `SampleTime`, Function blocks, user subsystem boundaries and unresolved
+  `SampleTime`, arbitrary Function blocks, inputs inside triggered bodies and unresolved
   feedback. Specify the input rate explicitly for these.
+
+For sampled enabled subsystems, a downstream automatic transfer uses
+the clock of the data driving the selected output. The enable signal
+can run at a different rate. A triggered subsystem publishes on its
+trigger clock and holds its output between qualifying edges. With a
+0.125 s data period, a 0.25 s trigger and a deterministic transfer to
+0.125 s, the transfer delivers the preceding trigger-clock sample.
+See [the gated clock comparison](../tests/audit/test_ob_gated_clocks.m).
+
+Combined enabled and triggered subsystems also use the trigger clock for
+downstream transfers. The enable signal determines whether an edge can
+update the output. A sampled resettable subsystem retains the clock of
+each data output. The reset signal can restore a delay's initial state
+without changing its sample period. The [control clock comparison](../tests/audit/test_ob_control_clocks.m)
+checks these cases with a 0.25 s control and a 0.125 s receiving clock.
+
+An automatic Rate Transition **inside** an enabled or resettable
+subsystem can inherit the rate of an external source through the data
+port and through nested virtual blocks. The control clock does not
+replace the data clock. For example, a 0.75 s source still hits at
+1.5 s after enabling at 1 s. A deterministic transfer to 0.25 s first
+publishes its initial condition at that hit. See the
+[inner transfer tests](../tests/audit/test_ob_inner_clocks.m) for both
+directions and a reset between source hits.
+
+For example, a virtual subsystem can pass a 0.5 s signal through one
+port and scale a 0.75 s signal on another. A deterministic transfer
+from the second output to 0.25 s uses the previous 0.75 s sample.
+Changing the first signal to 1 s leaves the second path unchanged.
+In the R2026b profile a discrete PID with inherited sample time also
+uses its connected port's clock. A second automatic transfer after that
+controller inherits the same producer clock. For the clock query and
+simulation comparisons, see the paired MATLAB and Octave example
+is in [test_ob_virtual_clocks.m](../tests/audit/test_ob_virtual_clocks.m).
 
 The inferred rate selects the same Integrity/Deterministic mode as an
 explicit rate. `sim` and `get_model` refuse an `'auto'` block with
