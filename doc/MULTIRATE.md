@@ -227,8 +227,8 @@ from forward Euler can therefore introduce an algebraic loop.
 Use an explicit positive sample period or, in the R2026b profile, inherit
 a known discrete input clock. With a continuous Clock input and
 `ode4`, the integrator inherits the fixed step, including an automatic
-step. For continuous inputs without a known period or fixed grid,
-specify the sample time. The
+step. For adaptive solvers, see [variable-step timing](#variable-step-timing).
+The
 [six-method comparison](../tests/audit/test_ob_integrator_methods.m)
 checks sample hits, held outputs and compiled port clocks.
 
@@ -247,6 +247,32 @@ with those two periodic sources, it takes the faster task's clock
 discrete signal keeps that signal's own clock. The
 [automatic timing comparison](../tests/audit/test_ob_auto_integrator.m)
 checks output times, state values and compiled clocks.
+
+When the shortest period belongs to several tasks, the inherited
+clock uses the earliest offset among them. For example, the
+[equal-period comparison](../tests/audit/test_ob_equal_periods.m)
+checks that both orders of `[0.5 0.375]` and `[0.5 0.125]` select
+`[0.5 0.125]`. The first Forward Euler update becomes visible at
+0.625 s for this clock.
+
+### Variable-step timing
+
+In the R2026b profile, a Discrete-Time Integrator with `SampleTime = -1`
+driven by Clock uses the common grid of periodic hits when the model
+has discrete clocks. Otherwise the default period is the simulation span
+divided by 50, capped by an explicit `MaxStep`. A smaller solver step
+between hits leaves the sampled output unchanged.
+
+For example, a 3 s run with a 0.5 s Zero-Order Hold gives the integrator
+a 0.5 s period. With no continuous states and automatic `MaxStep`, the
+output grid starts at 0, 0.06, 0.12, …, 0.48 and restarts at 0.5 s.
+The first 0.5 s interval has nine logged samples before the next hit.
+Specifying output times bypasses this logging grid.
+
+The [variable-step comparison](../tests/audit/test_ob_variable_integrator.m)
+checks compiled periods, discrete timestamps and the integral of a
+held signal under `ode45` and `ode15s`. For continuous states it checks
+the values at each solver's output times. Adaptive meshes can differ.
 
 ### Discrete integrator limits
 
@@ -291,6 +317,33 @@ example, with initial state 3, period 0.5 s and input 2, a reset hit
 produces 3 for forward Euler, 4 for backward Euler and 3.5 for trapezoidal
 integration. See the [reset comparison](../tests/audit/test_ob_integrator_reset.m)
 for all six methods with explicit and inherited timing.
+
+With independent periodic data and reset inputs, an explicit integrator
+period determines when the block checks for edges. A pulse that starts
+and ends between two hits can go unnoticed. With inherited timing in
+the R2026b profile, a 0.5 s data period and a 0.75 s reset period give
+a common 0.25 s step. Moving the first data hit to 0.125 s reduces that
+step to 0.125 s. The [independent reset comparison](../tests/audit/test_ob_reset_rates.m)
+checks all six methods across rising, falling, either-edge and level resets,
+including sparse output requests.
+
+With a fixed-step solver in the R2026b profile, a continuous Step or
+continuous From Workspace reset signal makes an inherited integrator
+check the reset at every solver step. The transition time does not
+set the period. For example, a Step at 0.61 s is first seen at 0.625 s
+on a 0.125 s grid. An explicitly timed 0.5 s integrator sees it at 1 s.
+The [irregular reset comparison](../tests/audit/test_ob_irregular_reset.m)
+also checks short pulses from a workspace signal with interpolation off.
+
+For a Step with `SampleTime = -1`, the R2026b profile works backwards
+from the consumers. A 0.5 s reset consumer moves a 0.61 s transition
+to 1 s. Adding a 0.75 s Unit Delay on a parallel branch gives the Step
+a 0.25 s clock, so its output changes at 0.75 s. The explicit 0.5 s
+integrator still observes the reset at 1 s. Only the executable copy
+uses the aligned time. The [inherited Step comparison](../tests/audit/test_ob_inherited_step.m)
+checks the clocks and traces while adding and removing consumers.
+A delay with a positive offset passes that offset back to the Step.
+With only a root output connected, the Step uses the fixed solver step.
 
 ### External initial conditions
 
