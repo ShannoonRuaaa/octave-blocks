@@ -32,6 +32,7 @@ Signal routing and source builders
  ob_mux ob_demux ob_multiport_switch ob_pulse_generator ob_chirp
 Analysis
  ob_linearize ob_findop ob_bode ob_stepinfo
+ ob_import_control ob_export_control
 C export
  ob_codegen
 Examples

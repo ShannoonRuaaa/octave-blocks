@@ -117,6 +117,7 @@ This table describes the development branch. See [NEWS](NEWS) for changes since 
 | Additional blocks | PID and discrete-system builders, lookup tables, Transport Delay and Limited Integrator within the documented subsets |
 | Library builders | Backlash, Quantizer, MinMax, Saturation/Dead Zone Dynamic, Sign, Coulomb & Viscous Friction, Relational and Logical Operators, Mux/Demux, Multiport Switch, Pulse Generator, Chirp, second-order integrator and Rate Transition modes, built from exportable primitives; experimental sampled Discrete FIR and moving-average filters |
 | Analysis | `ob_linearize` (linmod), `ob_findop` (trim), `ob_bode` (frequency response and margins) and `ob_stepinfo` |
+| [GNU Octave Control](doc/LINEAR_SYSTEMS.md#control-package-interchange) | Import editable state-space and transfer-function diagrams with `ob_import_control`. Export to `ss` or `tf` with `ob_export_control`. Only conversion needs the optional `control` package. |
 | Programmatic modeling | Simulink-style construction, parameter and simulation commands (including `Dataset`-style outputs) with recorded reference comparisons |
 
 This is an independent project. Simulink `.slx`/`.mdl` file

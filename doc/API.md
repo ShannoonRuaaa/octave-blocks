@@ -149,8 +149,10 @@ release.
 | `ob_discrete_state_space` | stable | `inst/` |
 | `ob_discrete_transfer_function` | stable | `inst/` |
 | `ob_edges` | stable | `inst/` |
+| `ob_export_control` | candidate | `inst/` |
 | `ob_findop` | stable | `inst/` |
 | `ob_first_order_filter` | stable | `inst/` |
+| `ob_import_control` | candidate | `inst/` |
 | `ob_input_signal` | stable | `inst/` |
 | `ob_input_value` | stable | `inst/` |
 | `ob_linearize` | stable | `inst/` |
