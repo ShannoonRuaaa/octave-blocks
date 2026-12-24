@@ -4,6 +4,15 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   finish = span(end);
   runtime.event_memory.mesh_bound = bound;
   runtime.event_memory.adaptive = struct ('align_hits', true);
+  if (! isempty (controls.sources))
+    ids = [];
+    for source = unique (controls.sources)
+      match = cellfun (@(p) isequal (p, source), {runtime.signal_map.path});
+      ids(end+1) = runtime.signal_map(match).outputs;
+    endfor
+    runtime.event_memory.guard_ids = ids;
+  endif
+  controls = controls.times;
   stamps = {runtime.time};
   samples = {runtime.current};
   nested = [runtime.nested_clocks.rate];
@@ -64,13 +73,22 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
         runtime.event_memory.adaptive.horizon = scheduled;
         if (point == after), runtime.event_memory.adaptive.step = trial; endif
       endif
-      runtime = ob_runtime_engine ('step', runtime, point);
+      % A state crossing returns early so the rest of the interval
+      % starts with the updated controls and active integrators.
+      count = 0;
+      while (runtime.time < point)
+        runtime = ob_runtime_engine ('step', runtime, point);
+        stamps{end+1} = [runtime.event_memory.times; runtime.time];
+        samples{end+1} = [runtime.event_memory.values; runtime.current];
+        count += 1;
+        if (count > 1000)
+          error ('ob_run: adaptive control event limit exceeded; possible chattering');
+        endif
+      endwhile
       if (locate_end)
         runtime.event_memory.adaptive = rmfield (runtime.event_memory.adaptive, 'horizon');
         if (point == after), trial = runtime.event_memory.adaptive.trial; endif
       endif
-      stamps{end+1} = [runtime.event_memory.times; point];
-      samples{end+1} = [runtime.event_memory.values; runtime.current];
       if (located && point == points(1))
         if (! isempty (runtime.event_memory.times)), previous = runtime.event_memory.times(end); endif
         trial = min (runtime.event_memory.adaptive.trial, scheduled-previous);

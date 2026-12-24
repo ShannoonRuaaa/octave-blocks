@@ -140,6 +140,11 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
                                                                    states, begin, finish, options, program, plan, memory);
       accepted += count;
+      if (isfield (memory,'guard_ids') && times(end) < finish)
+        reached = times(end);
+        states = refresh_endpoint (model, edges, order, states, reached, plan);
+        return;
+      endif
       if (! isempty (delays))
         % Accepted interior solver points refine the delayed signal history.
         % Flat scalar double states unpack directly, as adaptive_rhs does.
@@ -637,8 +642,17 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       endif
       memory.paths = ids;
     endif
+    if (isfield (memory,'guard_ids'))
+      guards = memory.guard_ids;
+      memory.adaptive.guard = @(t,y) control_signs (model, edges, order, program, plan, ...
+                                                     t, states, ids, y, guards);
+    endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
+    if (isfield (memory,'guard_ids'))
+      memory.adaptive = rmfield (memory.adaptive, 'guard');
+      if (memory.adaptive.crossed), end_time = times(end); endif
+    endif
     % Evaluate accepted interior states without committing discrete updates.
     % The scheduler supplies the right limit at the segment endpoint.
     memory.times = times(2:end-1);
@@ -693,6 +707,12 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
+endfunction
+
+function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)
+  frame = unpack_states (y, states, ids);
+  values = evaluate (model, edges, order, program, plan, t, frame, false);
+  signs = sign ([values{guards}]);
 endfunction
 
 function yes = level_gate (model, edges, order, states, t, source)

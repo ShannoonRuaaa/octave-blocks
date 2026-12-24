@@ -334,9 +334,33 @@ the Clock value at 0.375 s. The [control comparison](../tests/audit/test_ob_cont
 checks the event times, memory updates and integrated output. Octave
 brackets an interior crossing with samples on both sides. R2026b can
 save two or three closely spaced rows, so raw row counts may differ.
-Continuous input runs use the interpreter. Combined controls, computed
-control signals and tables with repeated times or a final switch to zero
+Continuous input runs use the interpreter. Combined controls and
+tables with repeated times or a final switch to zero
 remain outside this control timing policy.
+
+### State-dependent controls
+
+With automatic ode45 output times and local zero crossings enabled, a
+top-level Triggered, Enabled or Resettable Subsystem can take a scalar
+control from an Integrator or Clock, including expressions built from
+these signals, constants, Gain, Sum and Product. The interpreter checks
+the signs of the controls at accepted steps. When a sign changes, it
+bisects the step using the solver's quartic interpolant, updates the
+subsystems at the crossing and recomputes the remaining trajectory.
+Accelerator requests report an interpreter fallback for these models.
+
+For example, start an integrator at −0.375 and feed it a constant 1
+plus the output of a triggered subsystem. Use the integrator as a
+rising trigger and pass 1 through the subsystem. At 0.375 s the slope
+changes from 1 to 2. The [state crossing comparison](../tests/audit/test_ob_state_roots.m)
+checks this feedback loop, a decaying state crossing a threshold, an
+oscillator and two controls sharing a model with a periodic hold.
+
+Use a MaxStep shorter than the time between crossings of each control.
+Two crossings inside one step can leave the endpoint signs unchanged,
+and a tangency may never change sign. Logged rows around a crossing
+can differ from R2026b. Nested and combined state-dependent controls
+remain outside this automatic timing policy.
 
 ### Workspace inputs with ode45
 

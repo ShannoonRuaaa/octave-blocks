@@ -5119,7 +5119,7 @@ function text = size_text (value)
 endfunction
 
 function [yes, events] = adaptive_mesh_model (model, locate = false)
-  events = [];
+  events = struct ('times', [], 'sources', []);
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
@@ -5168,7 +5168,10 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
             || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
           yes = false; return;
         endif
-        events = [events; control_roots(signal,mode)];
+        events.times = [events.times; control_roots(signal,mode)];
+        if (triggered), continue; endif
+      elseif (locate && smooth_control (model, source, types))
+        events.sources(end+1) = source;
         if (triggered), continue; endif
       elseif (triggered || ! (sampled(source) || strcmp (types{source}, 'Constant')))
         yes = false; return;
@@ -5180,6 +5183,29 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
       yes = false; return;
     endif
   endfor
+endfunction
+
+function yes = smooth_control (model, source, types)
+  % Stop at integrators. Their state is continuous even when the
+  % derivative changes at a discrete hit.
+  yes = false;
+  seen = false (size (types));
+  pending = source;
+  while (! isempty (pending))
+    id = pending(end); pending(end) = [];
+    if (seen(id)), continue; endif
+    seen(id) = true;
+    switch types{id}
+      case {'Time','Integrator'}
+        yes = true;
+      case 'Constant'
+        continue;
+      case {'Gain','Sum','Product'}
+        pending = [pending model.edges(model.edges(:,3) == id,1)'];
+      otherwise
+        yes = false; return;
+    endswitch
+  endwhile
 endfunction
 
 function roots = control_roots (signal, mode)
@@ -5258,6 +5284,10 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     jumps = [jumps; endings];
     result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
     if (isequal (options.accelerate,false)), return; endif
+    if (! isempty (control_events.sources))
+      note = 'Adaptive ode45 state crossings use the interpreter to preserve event states.';
+      return;
+    endif
     if (! isempty (result.inputs))
       % C splits integration at every input knot. That is equivalent only
       % when holds isolate the continuous dynamics from the input tables.
