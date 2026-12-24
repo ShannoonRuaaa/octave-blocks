@@ -1817,8 +1817,22 @@ function [type, value, extra] = realize (meta, name)
       endswitch
       type = 'Subsystem';
     case 'Chirp', type = 'Subsystem'; value = ob_chirp (E('f1'), E('T'), E('f2'));
-    case 'Mux', type = 'Subsystem'; value = ob_mux (E('Inputs'));
-    case 'Demux', type = 'Subsystem'; value = ob_demux (E('Outputs'));
+    case {'Mux', 'Demux'}
+      type = 'Subsystem';
+      if (strcmp (bt, 'Mux')), spec = E('Inputs'); else spec = E('Outputs'); endif
+      % While wiring, only the number of ports is known. Retain the
+      % evaluated specification so executable copies can resolve it after
+      % binding workspace data without evaluating the expression twice.
+      provisional = spec;
+      if (ob_r2026b () && isnumeric (spec) && isvector (spec) && ! isscalar (spec))
+        provisional(spec == -1) = 1;
+      endif
+      if (strcmp (bt, 'Mux'))
+        value = ob_mux (provisional);
+      else
+        value = ob_demux (provisional);
+      endif
+      if (ob_r2026b ()), extra.route_spec = double (spec(:)'); endif
     case 'SecondOrderIntegrator'
       fixed = {'ICSourceX', 'internal'; 'ICSourceDXDT', 'internal'; 'LimitX', 'off'; 'LimitDXDT', 'off'; ...
                'WrapX', 'off'; 'ExternalReset', 'none'; 'ShowOutput', 'both'};
@@ -2584,6 +2598,7 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'transfer_rate')), block.simulink.TransferRate = extra.transfer_rate; endif
   if (isfield (extra, 'pulse_times')), block.simulink.PulseTimes = extra.pulse_times; endif
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
+  if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
   old_inputs = []; old_outputs = [];
   try
     [old_inputs, old_outputs] = ob_block_ports (block);
@@ -2748,6 +2763,21 @@ function model = external_inputs (model, params, config, name)
   [model, signals] = bind_workspace_sources (model, config, name, false, false);
   inputs(ports + (1:numel (signals))) = signals;
   if (! isempty (inputs)), model.inputs = inputs; endif
+  if (ob_r2026b () && has_width_routes (model))
+    model = ob_expand_initial_outputs (model, [], true);
+  endif
+endfunction
+
+function yes = has_width_routes (model)
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    block = model.blocks(id);
+    if ((isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
+        || has_width_routes (block.value))
+      yes = true;
+      return;
+    endif
+  endfor
 endfunction
 
 function [model, signals, deferred] = bind_workspace_sources (model, config, name, enabled, triggered, resettable = false, resolve_rate = [], prefix = [])
@@ -3582,6 +3612,10 @@ function systems = set_param (systems, path, varargin)
 endfunction
 
 function value = get_param (systems, path, name)
+  if (any (strcmp (name, {'CompiledPortWidths','CompiledPortDimensions'})))
+    value = compiled_ports (systems, path, strcmp (name, 'CompiledPortDimensions'));
+    return;
+  endif
   if (iscell (path))
     value = cellfun (@(item) get_param (systems, item, name), path, 'UniformOutput', false);
     return;
@@ -3648,6 +3682,69 @@ function value = get_param (systems, path, name)
         error ('ob_simulink:UnknownParameter', 'get_param: %s block does not have a parameter named ''%s''', meta.BlockType, name);
       endif
   endswitch
+endfunction
+
+function value = compiled_ports (systems, paths, dimensions)
+  % Compile a fresh copy so workspace changes are visible without running
+  % a simulation or mutating the open diagram. Keep data and controls apart.
+  % Width inspection should not repeat the simulation warning per query.
+  warning ('off', 'ob_simulink:NonuniformDemux', 'local');
+  single_query = ! iscell (paths);
+  if (single_query), paths = {paths}; endif
+  value = targets = cell (size (paths));
+  indices = zeros (size (paths));
+  for k = 1:numel (paths)
+    [indices(k), levels, id] = resolve_port_or_block (systems, paths{k});
+    if (ischar (id))
+      error ('ob_simulink:UnsupportedFeature', 'Query the parent subsystem for control port dimensions');
+    endif
+    targets{k} = [levels id];
+  endfor
+  for index = unique (indices(:))'
+    entry = systems(index);
+    model = realize_model (entry.model);
+    config = run_settings (entry.params, model);
+    model = external_inputs (model, entry.params, config, entry.name);
+    slots = find (indices == index);
+    [unused, outputs, inputs] = ob_check_diagram (model, targets(slots));
+    for j = 1:numel (slots)
+      target = targets{slots(j)};
+      counts = port_counts (ob_model_at (entry.model, target(1:end-1)), target(end));
+      value{slots(j)} = port_info (counts, outputs{j}, inputs{j}, dimensions);
+    endfor
+  endfor
+  if (single_query), value = value{1}; endif
+endfunction
+
+function value = port_info (counts, outputs, inputs, dimensions)
+  value = struct ('Inport', [], 'Outport', [], 'Enable', [], 'Trigger', [], ...
+                  'State', [], 'LConn', [], 'RConn', [], 'Ifaction', [], ...
+                  'Reset', [], 'Event', []);
+  if (counts(1)), value.Inport = port_sizes (inputs(1:counts(1),:), dimensions); endif
+  if (counts(2)), value.Outport = port_sizes (outputs(1:counts(2),:), dimensions); endif
+  control = port_sizes ([1 1], dimensions);
+  if (counts(3)), value.Enable = control; endif
+  if (counts(4)), value.Trigger = control; endif
+  if (counts(9)), value.Reset = control; endif
+endfunction
+
+function sizes = port_sizes (shapes, dimensions)
+  % Simulink concatenates a rank followed by the extents of each port.
+  % Both Octave vector orientations represent a default 1-D signal.
+  widths = prod (shapes, 2)';
+  if (! dimensions), sizes = widths; return; endif
+  matrix = all (shapes > 1, 2);
+  sizes = zeros (1, 2 * rows (shapes) + sum (matrix));
+  offset = 0;
+  for k = 1:rows (shapes)
+    if (matrix(k))
+      sizes(offset + (1:3)) = [2 shapes(k,:)];
+      offset += 3;
+    else
+      sizes(offset + (1:2)) = [1 widths(k)];
+      offset += 2;
+    endif
+  endfor
 endfunction
 
 function value = port_counts (diagram, id)
@@ -4124,9 +4221,8 @@ endfunction
 function [found, switches] = routing_blocks (diagram, prefix, label, checks)
   % API Mux and Demux blocks in the virtual hierarchy (their flattened
   % signals are in ob_run's signal_map), with the output shapes their
-  % declared Inputs/Outputs imply.  Simulink infers Mux and Demux widths;
-  % the builders fix them, so a scalar or row vector where a column of
-  % another width is expected must be reported instead of broadcast.
+  % executable selection matrices imply after any width inference.
+  % Reject accidental broadcasting in the remaining runtime cases.
   % SWITCHES lists Multiport Switches to check against DiagnosticForDefault,
   % only when CHECKS (OctaveMultiportDiagnostics 'on') is true.
   found = struct ('path', {}, 'label', {}, 'kind', {}, 'expected', {});
@@ -4216,15 +4312,14 @@ function routing_shape_check (found, result, matches)
       if (strcmp (item.kind, 'Mux'))
         error ('ob_simulink:MuxWidth', ...
                ['ob_simulink: Mux ''%s'' output is %s where a %d-by-1 vector is expected: each input must be ' ...
-                'a scalar or a vector of the width declared in Inputs.  Simulink infers the widths; ' ...
-                'Octave Blocks does not, so a count (Inputs ''2'') takes scalar inputs and vector inputs need ' ...
-                'their widths, e.g. Inputs ''[2 1]'' with Constant ''[1;2]'''], ...
+                'a scalar or a vector of the expected width. Give explicit widths in Inputs ' ...
+                'such as ''[2 1]'' for a column ''[1;2]'' followed by a scalar.'], ...
                item.label, size_text (value), want(1));
       else
         error ('ob_simulink:DemuxWidth', ...
                ['ob_simulink: Demux ''%s'' output %d is %s where %s is expected: the input must be a ' ...
-                'vector of %d elements.  Simulink infers the input width; Octave Blocks takes it ' ...
-                'from Outputs (a count N splits an N-element column; give widths, e.g. ''[2 1]'', otherwise)'], ...
+                'vector of %d elements. Give explicit widths in Outputs such as ''[2 1]'' ' ...
+                'for a three-element column split into a pair and a scalar.'], ...
                item.label, k, size_text (value), size_text (zeros (want)), sum (cellfun (@(w) w(1), item.expected)));
       endif
     endfor

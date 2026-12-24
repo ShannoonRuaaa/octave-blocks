@@ -1,5 +1,7 @@
-function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes = [])
+function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes = [], infer_routes = false)
   % [MODEL, SHAPES] = ob_expand_initial_outputs (MODEL, INPUT_SHAPES)
+  % INFER_ROUTES resolves command-API Mux/Demux widths on an executable
+  % copy. Native builders retain the widths supplied at construction.
   % Expand every scalar InitialOutput of the conditional subsystems in MODEL
   % (at any depth) to its Outport's shape, found by static shape
   % propagation, as Simulink does at compile time and the C exporters do
@@ -21,7 +23,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   if (nargout >= 3), root_shapes = cell (1, numel (model.blocks)); endif
   out_ids = reshape (find (strcmp ({model.blocks.type}, 'Outport')), 1, []);
   shapes = cell (1, numel (out_ids));
-  if (nargout < 2 && ! scalar_conditional (model)), return; endif
+  if (! infer_routes && nargout < 2 && ! scalar_conditional (model)), return; endif
   in_ids = reshape (find (strcmp ({model.blocks.type}, 'Inport')), 1, []);
   if (isempty (input_shapes) && ! iscell (input_shapes))
     input_shapes = cell (1, numel (in_ids));
@@ -42,7 +44,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   valid = @(s) isnumeric (s) && numel (s) == 2 && all (s >= 1) && all (s == fix (s));
   input_shapes(! cellfun (valid, input_shapes)) = {[]};
   % Scalar data through scalar blocks leaves nothing to expand.
-  if (nargout < 2 && ! ob_conditional_may_widen (model, input_shapes)), return; endif
+  if (! infer_routes && nargout < 2 && ! ob_conditional_may_widen (model, input_shapes)), return; endif
   % Compile a copy with placeholder inputs; the shapes of unknown inputs are
   % tracked here, not taken from the placeholders.
   work = model;
@@ -65,6 +67,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
     sources{edges(k, 2)}(end+1) = edges(k, 1);
   endfor
   sizes = cell (1, n); ports = cell (1, n);
+  routing = struct ();
   for id = reshape (order, 1, [])
     block = flat.blocks(id);
     in = sizes(sources{id});
@@ -77,6 +80,34 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         if (block.value <= numel (input_shapes)), sizes{id} = input_shapes{block.value}; endif
       case {'Scope', 'Inport', 'Outport', 'Saturation', 'Dead Zone', 'Transport Delay'}
         if (! isempty (in)), sizes{id} = in{1}; endif
+        if (infer_routes && numel (paths{id}) > 1 && any (strcmp (types{id}, {'Inport','Outport'})))
+          % Virtual builders are inlined. Collect the actual incoming
+          % dimensions before their provisional selection matrices, then
+          % publish the resolved widths at the virtual output boundary.
+          path = paths{id}(1:end-1);
+          key = ['r' sprintf('_%d', path)];
+          port = block.value(1);
+          if (strcmp (types{id}, 'Inport'))
+            routing.(key).inputs{port} = sizes{id};
+          elseif (isfield (routing, key))
+            if (! isfield (routing.(key), 'outputs'))
+              [model, routing.(key).outputs] = resolve_route (model, path, routing.(key).inputs);
+            endif
+            if (! isempty (routing.(key).outputs))
+              sizes{id} = routing.(key).outputs{port};
+            endif
+          endif
+        endif
+      case 'Function'
+        if (infer_routes && ! isempty (in) && ! any (cellfun (@isempty, in)))
+          try
+            [unused, arity] = ob_c_function (block.name, numel (in));
+            if (arity == 1), sizes{id} = ob_c_unary_shape (block.name, in{1});
+            elseif (arity == 2 && numel (in) == 2), sizes{id} = broadcast (in{1}, in{2}); endif
+          catch err
+            if (! strcmp (err.identifier, 'ob_codegen:Unsupported')), rethrow (err); endif
+          end_try_catch
+        endif
       case 'Gain'
         if (! isempty (in) && isnumeric (block.value)), sizes{id} = product (size (block.value), in{1}); endif
       case 'Product'
@@ -94,7 +125,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         location = paths{id}(1:end-1);
         diagram = ob_model_at (model, location(1:end-1));
         body = diagram.blocks(location(end)).value;
-        [body, inner] = ob_expand_initial_outputs (body, sizes(data));
+        [body, inner] = ob_expand_initial_outputs (body, sizes(data), infer_routes);
         initial = ob_execution_options (body, false).initial_outputs;
         for port = 1:numel (initial)
           if (port <= numel (inner) && ! isempty (inner{port}) && isscalar (initial{port}) ...
@@ -111,7 +142,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         core = sources{id}(1);
         if (block.value <= numel (ports{core})), sizes{id} = ports{core}{block.value}; endif
       otherwise
-        % Function, Multiple Function, Function Output, Limited Integrator:
+        % Multiple Function, Function Output, Limited Integrator:
         % the shape is only known by evaluating the block.
     endswitch
   endfor
@@ -133,6 +164,59 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
       endif
     endfor
   endfor
+endfunction
+
+function [model, outputs] = resolve_route (model, path, inputs)
+  outputs = {};
+  parent = ob_model_at (model, path(1:end-1));
+  block = parent.blocks(path(end));
+  if (! isfield (block, 'simulink') || ! isfield (block.simulink, 'RouteSpec')), return; endif
+  spec = block.simulink.RouteSpec;
+  if (any (cellfun (@isempty, inputs)))
+    if (any (spec == -1))
+      error ('ob_simulink:RoutingShape', 'Cannot infer widths at %s from an unknown signal shape', block.name);
+    endif
+    return;
+  endif
+  if (any (cellfun (@(s) all (s > 1), inputs)))
+    error ('ob_simulink:RoutingShape', 'Block %s requires scalar or vector signals', block.name);
+  endif
+  widths = cellfun (@prod, inputs);
+  if (strcmp (block.simulink.Kind, 'Mux'))
+    if (! isscalar (spec) && any (spec != -1 & spec != widths))
+      error ('ob_simulink:MuxWidth', 'Mux %s expects widths %s, received %s', ...
+             block.name, mat2str (spec), mat2str (widths));
+    endif
+    body = ob_mux (numel (widths), widths);
+    outputs = {[sum(widths) 1]};
+  else
+    % Divide the remaining components among inherited ports. Earlier
+    % ports receive the extra components for a nonuniform split.
+    inherited = find (spec == -1);
+    n = numel (inherited);
+    uneven = isscalar (spec) && mod (widths, spec) != 0;
+    if (n > 0)
+      available = widths - sum (spec(spec > 0));
+      if (available < n)
+        error ('ob_simulink:DemuxWidth', 'Demux %s needs at least one component per inherited port', block.name);
+      endif
+      spec(inherited) = floor (available/n) + ((1:n) <= mod (available,n));
+      uneven = mod (available, n) != 0;
+    endif
+    if ((! isscalar (spec) && sum (spec) != widths) || (isscalar (spec) && spec > widths))
+      error ('ob_simulink:DemuxWidth', 'Demux %s cannot split width %d with Outputs %s', ...
+             block.name, widths, mat2str (spec));
+    endif
+    body = ob_demux (spec, widths);
+    gains = find (strcmp ({body.blocks.type}, 'Gain'));
+    outputs = arrayfun (@(g) [rows(body.blocks(g).value) 1], gains, 'uniformoutput', false);
+    if (uneven)
+      warning ('ob_simulink:NonuniformDemux', ...
+               'Demux %s distributes input width %d unevenly across outputs %s', ...
+               block.name, widths, mat2str (cellfun (@prod, outputs)));
+    endif
+  endif
+  model = ob_set_model_at (model, path, body);
 endfunction
 
 function shape = product (a, b)
