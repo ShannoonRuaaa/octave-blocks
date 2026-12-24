@@ -528,6 +528,17 @@ trigger clock and holds its output between qualifying edges. With a
 0.125 s, the transfer delivers the preceding trigger-clock sample.
 See [the gated clock comparison](../tests/audit/test_ob_gated_clocks.m).
 
+In the R2026b profile, a periodic trigger is checked at every source
+hit, even when output requests skip those times. A trigger nested
+inside another triggered body sees its input only when the parent
+executes. For example, if the parent fires at 0.25 s and 0.75 s,
+a pulse entirely between those events cannot advance an inner Unit
+Delay. With the default initial trigger state, the first parent
+execution records the inner signal without firing the inner trigger.
+The [nested event comparison](../tests/audit/test_ob_event_cascade.m)
+checks rising, falling and either-edge execution, including a parent
+that becomes enabled after several trigger hits.
+
 Combined enabled and triggered subsystems also use the trigger clock for
 downstream transfers. The enable signal determines whether an edge can
 update the output. A sampled resettable subsystem retains the clock of

@@ -158,6 +158,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_step();" 2>&1 | tee /tmp/ob-ci/inherited-step.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_trigger_step();" 2>&1 | tee /tmp/ob-ci/trigger-step.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_nested_trigger();" 2>&1 | tee /tmp/ob-ci/nested-trigger.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_cascade();" 2>&1 | tee /tmp/ob-ci/event-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_variable_integrator();" 2>&1 | tee /tmp/ob-ci/variable-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_equal_periods();" 2>&1 | tee /tmp/ob-ci/equal-periods.log

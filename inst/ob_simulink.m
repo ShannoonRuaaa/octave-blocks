@@ -3040,11 +3040,12 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
       if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
         model.blocks(id).value = inherit_state_rates (block.value, resolver, strict, [prefix id]);
       else
-        % An offset trigger's first hit initializes its edge history.
-        % Earlier output requests must not count as trigger samples.
+        % Evaluate the trigger at every sample of its source, even when
+        % no output is requested there. Only an edge runs the body.
+        % For offset clocks the first hit initializes the edge history.
         if (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
           rate = resolver ([prefix id], 1);
-          if (isfinite (rate(1)) && rate(1) > 0 && rate(2) > 0 ...
+          if (isfinite (rate(1)) && rate(1) > 0 ...
               && strcmp (ob_execution_options (block.value, false).control, 'sampled'))
             if (! isfield (model, 'sample_times')), model.sample_times = ob_sample_times (model); endif
             model.sample_times(id,:) = rate;
