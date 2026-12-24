@@ -151,6 +151,10 @@ Explore `ob_subsystem_example()`, `ob_multirate_example()`,
 `ob_continuous_control_example()` and `ob_linear_system_example()`.
 Open any model with `octave_blocks(model)`.
 
+Try [sampled feedback](doc/MULTIRATE.md#sampled-feedback) with a continuous
+plant, a discrete PID and separate sensor and actuator clocks. The examples
+include RC, RLC, DC motor and Luenberger observer subsystems.
+
 The sampled and control examples use the same orthogonal routing:
 
 ![Sampled model with separate Time, Rate Transition and Integrator signal routes](doc/images/rate-routing.png)

@@ -20,6 +20,95 @@ the irregular requested output times. Its delayed output is -1 initially,
 0 after the hit at 0.25, 0.25 after 0.5, and so on. Adding output timestamps does
 not change the trajectory of blocks whose periods are explicit.
 
+## Sampled feedback
+
+Open **Control and electronics → Sampled feedback demo** in the editor,
+or build the same diagram from Octave. The sensor samples every 50 ms.
+The PID runs every 100 ms. The actuator first updates at 50 ms and then
+every 200 ms. Between hits the RC circuit evolves under the held voltage.
+
+```octave
+pid = ob_pid_controller (1, .2, .01, 10, struct ('domain','discrete','Ts',.1));
+m = ob_hybrid_loop (ob_rc (1, 1), pid, [.05 0; .2 .05]);
+r = ob_run (m, 0:.01:4);
+plot (r.t, ob_scope_data (r, 8), r.t, ob_scope_data (r, 9));
+legend ('Capacitor voltage', 'Sensor reading');
+```
+
+The two rows specify sensor and actuator clocks in seconds. Scope 10
+shows the applied command. The optional fourth and fifth arguments are
+the constant reference and initial command, both column vectors. Sensor
+feedback starts at zero. A numeric controller applies a scalar or matrix
+gain to the error. For two channels, try this plant and unity feedback.
+
+```octave
+plant = ob_state_space (-eye(2), eye(2), eye(2), zeros(2));
+m = ob_hybrid_loop (plant, eye(2), [.1 0; .2 0], [1;2], [0;0]);
+report = ob_check_diagram (m);
+```
+
+The builder automatically checks fixed signal dimensions and rejects
+instantaneous algebraic loops. The editor menu also offers this check
+on demand. A sampled hold can feed through at a hit. Use a real delay
+only where the model calls for one. The check uses the C exporter's
+static shape rules and requires configured root inputs. Conditional
+subsystems and arbitrary host functions can exceed its coverage.
+Ordinary simulation retains its existing numerical loop solver.
+
+### Editable subsystem templates
+
+Choose a template from **Control and electronics** and enter the subsystem
+to inspect its gains and states. Use the builders for custom parameters.
+
+| Builder | Input and output | Initial state |
+| --- | --- | --- |
+| `ob_rc(R,C,v0)` | Source voltage to capacitor voltage | Voltage |
+| `ob_rlc(R,L,C,x0)` | Series circuit source voltage to capacitor voltage | Current, capacitor voltage |
+| `ob_dc_motor(R,L,J,b,Kt,Ke,x0)` | Armature voltage to angular speed in rad/s at zero load torque | Current, speed |
+| `ob_pid_controller(P,I,D,N,options)` | Error to control signal | Set via options |
+| `ob_luenberger_observer(A,B,C,D,L,x0,rate)` | Stacked column of controls and measurements to estimated states | State estimate |
+
+Use SI units and column vectors for states. For a continuous observer,
+omit the rate or use `[0 0]`. For a discrete predictor, supply discrete
+matrices, the predictor gain and a positive period with its offset.
+The following scalar example supplies two channels at one root port.
+
+```octave
+obs = ob_luenberger_observer (-1, 2, 1, .5, 3);
+obs.inputs = {ob_input_signal([0 1], [2 4; 2 4], [2 1])};
+estimate = ob_run (obs, 0:.01:1);
+disp (estimate.values{end,end});
+```
+
+### Feedback from estimated states
+
+Select **Control and electronics → Observer feedback demo** to control a
+series RLC circuit using only a voltage measurement. The sensor samples
+every 50 ms, the predictor updates every 100 ms and the actuator samples
+every 200 ms. The observer estimates both current and voltage. Scope 12
+records these estimates in that order.
+
+```octave
+m = ob_observer_feedback_example ();
+r = ob_run (m, 0:.05:8);
+z = ob_scope_data (r, 12);
+plot (r.t, ob_scope_data (r, 8), r.t, z(:,2));
+legend ('Capacitor voltage', 'Predicted voltage');
+```
+
+For a custom model, pass `'split'` as the eighth argument to
+`ob_luenberger_observer` and supply the resulting subsystem as the sixth
+argument to `ob_hybrid_loop`. Port 1 receives the held actuator command
+and port 2 receives the sampled measurement. The controller multiplies
+the state reference minus the estimate by its gain. Choose the reference
+for the desired equilibrium, accounting for steady-state error.
+
+A discrete predictor uses the command at its own hit for the whole
+prediction interval. An actuator change between predictor hits can
+introduce estimation error. Align actuator hits with predictor hits
+when using a zero-order-hold discretization, or use a continuous observer
+to account for each change in the held command.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and

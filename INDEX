@@ -19,6 +19,8 @@ Models and connections
 Subsystem and signal builders
  ob_subsystem_template ob_input_signal ob_input_value
  ob_state_space ob_transfer_function
+ ob_hybrid_loop ob_check_diagram ob_luenberger_observer
+ ob_rc ob_rlc ob_dc_motor
  ob_pid_controller ob_pid_controller_2dof ob_zero_pole ob_discrete_state_space
  ob_discrete_transfer_function ob_discrete_filter ob_discrete_zero_pole ob_c2d_state_space
  ob_transfer_fcn_first_order ob_transfer_fcn_lead_or_lag ob_transfer_fcn_real_zero
@@ -55,6 +57,7 @@ Examples
  ob_enabled_continuous_example ob_enabled_multirate_example
  ob_combined_control_example ob_combined_continuous_example
  ob_multirate_example ob_zero_crossing_example ob_gated_outputs_example
+ ob_observer_feedback_example
  ob_scalar_initial_example ob_staggered_enables_example ob_algebraic_example
  ob_two_channel_controller_example ob_tutorial
 Example signal functions

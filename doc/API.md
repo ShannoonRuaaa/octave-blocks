@@ -256,6 +256,12 @@ release.
 | `ob_simulink_sqrt` | experimental | `inst/` |
 | `ob_simulink` | stable | `inst/` |
 | `ob_state_space` | stable | `inst/` |
+| `ob_hybrid_loop` | experimental | `inst/` |
+| `ob_check_diagram` | experimental | `inst/` |
+| `ob_luenberger_observer` | experimental | `inst/` |
+| `ob_rc` | experimental | `inst/` |
+| `ob_rlc` | experimental | `inst/` |
+| `ob_dc_motor` | experimental | `inst/` |
 | `ob_stepinfo` | stable | `inst/` |
 | `ob_subsystem_template` | stable | `inst/` |
 | `ob_transfer_function` | stable | `inst/` |
@@ -280,6 +286,7 @@ release.
 | `ob_linear_system_example` | experimental | `inst/examples/` |
 | `ob_multioutput_example` | experimental | `inst/examples/` |
 | `ob_multirate_example` | experimental | `inst/examples/` |
+| `ob_observer_feedback_example` | experimental | `inst/examples/` |
 | `ob_oscillator` | experimental | `inst/examples/` |
 | `ob_scalar_initial_example` | experimental | `inst/examples/` |
 | `ob_staggered_enables_example` | experimental | `inst/examples/` |
