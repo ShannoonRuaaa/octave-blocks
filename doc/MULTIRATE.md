@@ -371,8 +371,47 @@ The extra search covers scalar expressions through degree 32 in the
 step coordinate. Other expressions retain endpoint checks. A tangency
 or poorly resolved state can still hide an event. Reduce MaxStep when
 validating short pulses. Logged rows around a crossing can differ from
-R2026b. Nested state-dependent controls remain outside this automatic
-timing policy.
+R2026b.
+
+### Nested state crossings
+
+The solver also watches local state expressions inside virtual,
+enabled and resettable bodies. A suspended parent freezes its inner
+integrators and removes their controls from the crossing search.
+When the parent resumes, the solver locates the next crossing using
+the child's current state and its own hold or reset settings.
+
+For example, a unit ramp starting at −0.625 reaches zero at 0.625 s.
+Disabling the parent from 0.5 to 1 s delays that crossing until
+1.125 s. The [nested comparison](../tests/audit/test_ob_nested_state_roots.m)
+also checks late initialization, held and reset descendants, and two
+crossings inside a child whose parent has its own continuous control.
+
+An inner control can also connect directly to a child Inport. The
+scheduler follows the numbered ports through virtual, enabled and
+resettable parents to the source of the control, including an outer
+integrator or a continuous linear workspace table.
+
+The [routed control comparison](../tests/audit/test_ob_routed_roots.m)
+includes two boundaries with reversed port order. If the outer state
+crosses zero at 0.625 s while a parent is paused from 0.5 to 1 s,
+an inner trigger can detect the changed sign at 1 s. A parent first
+enabled at 1 s instead initializes the trigger history at that time.
+The outer crossing can add a logged row while the body is paused.
+
+A child can also combine its own integrator state with an outer
+integrator or Clock signal supplied through an Inport. For example,
+consider a trigger when wall time plus active time reaches 2.25 s.
+It fires at 1.125 s if the child runs throughout. Pausing the child
+from 0.5 to 1 s delays the trigger to 1.375 s because the outer state
+continues to advance.
+
+The [mixed-state comparison](../tests/audit/test_ob_mixed_state_roots.m)
+checks this calculation, a parent reset, two crossings within a step
+and a sum of three integrators across two conditional boundaries.
+The solver uses the same trial time for all active states. Arithmetic
+mixing local states with workspace tables and controls inside event-driven
+parents retain their existing timing policies.
 
 ### Combined enable and trigger crossings
 

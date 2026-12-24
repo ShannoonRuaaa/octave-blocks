@@ -5118,8 +5118,8 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function [yes, events] = adaptive_mesh_model (model, locate = false)
-  events = struct ('times', [], 'sources', []);
+function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {})
+  events = struct ('times', [], 'sources', {{}}, 'inputs', {cell(0,2)});
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
@@ -5155,37 +5155,64 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
         continue;
       endif
     endif
+    % Each request identifies a port on this subsystem and the control
+    % it ultimately feeds. Data Inports can forward a request through
+    % several ancestors before the source clock or state is known.
+    requests = cell (0,2);
     if (triggered || strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
-      % A direct root input has a known table. Child Inports are supplied
-      % by their parent at runtime and cannot be interpreted as tables.
       ports = sum (strcmp ({child.blocks.type}, 'Inport'));
-      roles = {mode};
-      if (ob_is_combined_mode (mode)), roles = {'enabled',mode(9:end)}; endif
-      for k = 1:numel (roles)
-        source = model.edges(model.edges(:,3) == id & model.edges(:,4) == ports+k,1);
-        if (! isscalar (source)), yes = false; return; endif
-        if (locate && strcmp (types{source}, 'Inport') && isfield (model,'inputs') ...
-            && model.blocks(source).value <= numel (model.inputs))
-          signal = model.inputs{model.blocks(source).value};
-          if (! strcmp (signal.method,'linear') || columns (signal.values) != 1 ...
-              || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
-            yes = false; return;
-          endif
-          events.times = [events.times; control_roots(signal,roles{k})];
-        elseif (locate && smooth_control (model, source, types))
-          events.sources(end+1) = source;
-        elseif ((triggered && k == numel (roles)) ...
-                || ! (sampled(source) || strcmp (types{source}, 'Constant')))
-          yes = false; return;
-        endif
-      endfor
-      if (triggered), continue; endif
+      if (ob_is_combined_mode (mode))
+        requests = {ports+1,'enabled'; ports+2,mode(9:end)};
+      else
+        requests = {ports+1,mode};
+      endif
     elseif (! strcmp (mode, 'virtual'))
       yes = false; return;
     endif
-    if (! adaptive_mesh_model (child))
-      yes = false; return;
+    if (! triggered)
+      owner = struct ('model',model,'id',id);
+      [valid, inner] = adaptive_mesh_model (child, locate, [{owner} parents]);
+      if (! valid), yes = false; return; endif
+      requests = [requests; inner.inputs];
+      if (! isempty (inner.sources))
+        prefix = id;
+        if (! strcmp (mode,'virtual'))
+          % Zero marks a conditional core. Its compiled signal map exists
+          % only while the child is initialized, unlike a virtual body.
+          if (! ob_has_continuous (child)), yes = false; return; endif
+          prefix = [id 0];
+        endif
+        for path = inner.sources
+          events.sources{end+1} = [prefix path{1}];
+        endfor
+      endif
     endif
+    for k = 1:rows (requests)
+      port = requests{k,1}; role = requests{k,2};
+      source = model.edges(model.edges(:,3) == id & model.edges(:,4) == port,1);
+      if (! isscalar (source)), yes = false; return; endif
+      if (locate && strcmp (types{source}, 'Inport'))
+        input = model.blocks(source).value;
+        if (! isempty (parents))
+          events.inputs(end+1,:) = {input,role};
+          continue;
+        endif
+        if (! isfield (model,'inputs') || input > numel (model.inputs))
+          yes = false; return;
+        endif
+        signal = model.inputs{input};
+        if (! strcmp (signal.method,'linear') || columns (signal.values) != 1 ...
+            || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+          yes = false; return;
+        endif
+        events.times = [events.times; control_roots(signal,role)];
+      elseif (locate && smooth_control (model, source, types, parents))
+        events.sources{end+1} = source;
+      elseif (any (strcmp (role, {'rising','falling','either'})) ...
+              || ! (sampled(source) || strcmp (types{source}, 'Constant')))
+        yes = false; return;
+      endif
+    endfor
   endfor
 endfunction
 
@@ -5197,7 +5224,7 @@ function yes = polynomial_product (block)
         && all (sum_signs (meta.Params.Inputs, '*/') == '*');
 endfunction
 
-function yes = smooth_control (model, source, types)
+function yes = smooth_control (model, source, types, parents)
   % Stop at integrators. Their state is continuous even when the
   % derivative changes at a discrete hit.
   yes = false;
@@ -5209,6 +5236,21 @@ function yes = smooth_control (model, source, types)
     seen(id) = true;
     switch types{id}
       case {'Time','Integrator'}
+        yes = true;
+      case 'Inport'
+        % Follow a data dependency, not a separate event. The expression
+        % in this body is the quantity that must cross zero.
+        if (isempty (parents)), yes = false; return; endif
+        owner = parents{1};
+        edges = owner.model.edges;
+        port = model.blocks(id).value;
+        parent = edges(edges(:,3) == owner.id & edges(:,4) == port,1);
+        if (! isscalar (parent)), yes = false; return; endif
+        kinds = {owner.model.blocks.type};
+        if (strcmp (kinds{parent}, 'Constant')), continue; endif
+        if (! smooth_control (owner.model, parent, kinds, parents(2:end)))
+          yes = false; return;
+        endif
         yes = true;
       case 'Constant'
         continue;
