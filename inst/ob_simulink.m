@@ -5126,8 +5126,7 @@ function yes = adaptive_mesh_model (model)
   if (isfield (model,'inputs'))
     for k = 1:numel (model.inputs)
       signal = model.inputs{k};
-      if (! isfield (signal,'t') || isfield (signal,'repeat_step') ...
-          || isfield (signal,'zero_after'))
+      if (! isfield (signal,'t'))
         yes = false; return;
       endif
     endfor
@@ -5183,7 +5182,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   model = ob_expand_initial_outputs (model);
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
-    jumps = [];
+    jumps = []; endings = [];
     if (! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
       for id = from_workspace_ids (model)
         source = model.blocks(id);
@@ -5192,9 +5191,13 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
         if (strcmp (signal.method,'linear'))
           jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
         endif
+        if (isfield (signal,'zero_after') && signal.zero_after)
+          endings(end+1,1) = signal.t(end);
+        endif
       endfor
     endif
-    result = ob_simulink_mesh45 (model, times, planning, mesh_bound, unique (jumps));
+    jumps = unique ([jumps; endings]);
+    result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings);
     if (isequal (options.accelerate,false)), return; endif
     if (! isempty (result.inputs))
       % C splits integration at every input knot. That is equivalent only

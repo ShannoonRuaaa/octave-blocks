@@ -1,4 +1,4 @@
-function result = ob_simulink_mesh45 (model, span, options, bound, jumps)
+function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings)
   % Advance to each discrete hit without imposing an output grid on ode45.
   runtime = ob_runtime_engine ('init', model, span(1), options);
   finish = span(end);
@@ -45,7 +45,19 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps)
     endif
     for point = points
       previous = runtime.time;
+      % A final switch to zero is located inside an accepted trial.
+      % Keep speculative stages on this side of the next scheduled hit.
+      locate_end = located && ! close_hit && any (endings == jump) ...
+                   && (point == before || (point == after && previous == jump));
+      if (locate_end)
+        runtime.event_memory.adaptive.horizon = scheduled;
+        if (point == after), runtime.event_memory.adaptive.step = trial; endif
+      endif
       runtime = ob_runtime_engine ('step', runtime, point);
+      if (locate_end)
+        runtime.event_memory.adaptive = rmfield (runtime.event_memory.adaptive, 'horizon');
+        if (point == after), trial = runtime.event_memory.adaptive.trial; endif
+      endif
       stamps{end+1} = [runtime.event_memory.times; point];
       samples{end+1} = [runtime.event_memory.values; runtime.current];
       if (located && point == points(1))

@@ -297,8 +297,20 @@ checks timestamps, analytical integrals, exponential decay and sample offsets.
 With automatic output times in the R2026b profile, a sampled From
 Workspace block updates on its declared clock. Table entries between
 hits do not add output rows. A continuous From Workspace block or
-root Inport supplies values at solver stages. This applies to tables
-without cyclic repetition or a final switch to zero.
+root Inport supplies values at solver stages.
+
+For **Cyclic repetition**, supply a structure with empty `time`, disable
+interpolation and set a discrete sample time. Each hit advances one row.
+For **Setting to zero**, a timed table keeps its last value at the final
+timestamp. A sampled block switches to zero on the first hit strictly
+afterward. Untimed rows follow the sample clock, including its offset.
+
+With local zero crossings enabled, a continuous root From Workspace block
+brackets the switch to zero with samples on both sides. The solver uses
+quartic interpolation within the accepted step to estimate the state at
+the boundary. The [workspace ending comparison](../tests/audit/test_ob_workspace_endings.m)
+checks both interpolation modes, offset clocks and cyclic sequences.
+
 When an input reaches the model without first passing through a sampled
 hold, accelerator mode reports an interpreter fallback to preserve the
 solver's sampling behavior.
