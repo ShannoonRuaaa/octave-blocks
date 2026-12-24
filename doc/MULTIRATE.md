@@ -285,12 +285,30 @@ change the number of output rows. Use `SpecifiedOutputTimes` for a
 fixed set of timestamps.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
-discrete integrators and holds, including virtual subsystems. External
-inputs, conditional bodies, user functions, transport delays and
+discrete integrators and holds, including virtual subsystems. Conditional
+bodies, user functions, transport delays and
 explicit zero-crossing detection retain their existing timing policies.
 Accelerator mode first computes the timestamps in Octave, then runs
 the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
 checks timestamps, analytical integrals, exponential decay and sample offsets.
+
+### Workspace inputs with ode45
+
+With automatic output times in the R2026b profile, a sampled From
+Workspace block updates on its declared clock. Table entries between
+hits do not add output rows. A continuous From Workspace block or
+root Inport supplies values at solver stages. This applies to strictly
+increasing tables without cyclic repetition or a final switch to zero.
+When an input reaches the model without first passing through a sampled
+hold, accelerator mode reports an interpreter fallback to preserve the
+solver's sampling behavior.
+
+Solver stages can skip short pulses. In the [workspace comparison](../tests/audit/test_ob_workspace_mesh.m),
+both Simulink and the compatibility profile integrate a continuous
+staircase input to approximately 5.59539 at default tolerances with
+`MaxStep = 0.3`. Its exact integral is 5.34. For integration that
+respects every table breakpoint, use native `ob_run`. The comparison
+also checks the native result against the exact area.
 
 ### Discrete integrator limits
 

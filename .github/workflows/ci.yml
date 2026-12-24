@@ -162,6 +162,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_variable_integrator();" 2>&1 | tee /tmp/ob-ci/variable-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_hybrid_mesh();" 2>&1 | tee /tmp/ob-ci/hybrid-mesh.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_mesh();" 2>&1 | tee /tmp/ob-ci/workspace-mesh.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_equal_periods();" 2>&1 | tee /tmp/ob-ci/equal-periods.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_external_initial();" 2>&1 | tee /tmp/ob-ci/external-initial.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_initial_setting();" 2>&1 | tee /tmp/ob-ci/initial-setting.log

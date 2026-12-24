@@ -4871,7 +4871,7 @@ function varargout = simulate (systems, count, name, varargin)
   mesh_bound = [];
   if (isempty (times))
     if (ob_r2026b () && strcmp (params.Solver, 'ode45') && ! options.zero_crossings ...
-        && ob_has_continuous (model) && smooth_mesh_model (model))
+        && ob_has_continuous (model) && adaptive_mesh_model (model))
       times = config(1:2);
       mesh_bound = options.maxstep;
       if (! isfinite (mesh_bound)), mesh_bound = (config(2)-config(1))/50; endif
@@ -5114,14 +5114,23 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function yes = smooth_mesh_model (model)
-  % Only smooth flow between explicit hits. Other sources of boundaries
-  % (including user functions and conditional bodies) have separate policies.
+function yes = adaptive_mesh_model (model)
+  % Explicit clocks and ordinary workspace tables can be evaluated at
+  % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
   yes = all (ismember (types, {'Time','Constant','Integrator','Gain','Sum','Product', ...
              'Scope','Outport','Inport','Unit Delay','Discrete Integrator','Rate Transition','Subsystem'}));
-  if (! yes || (isfield (model,'inputs') && ! isempty (model.inputs)) || isfield (model,'unprotected_transfer'))
+  if (! yes || isfield (model,'unprotected_transfer'))
     yes = false; return;
+  endif
+  if (isfield (model,'inputs'))
+    for k = 1:numel (model.inputs)
+      signal = model.inputs{k};
+      if (! isfield (signal,'t') || isfield (signal,'repeat_step') ...
+          || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+        yes = false; return;
+      endif
+    endfor
   endif
   sampled = ismember (types, {'Unit Delay','Discrete Integrator','Rate Transition'});
   if (any (sampled) && (! isfield (model,'sample_times') || any (model.sample_times(sampled,1) <= 0)))
@@ -5129,7 +5138,7 @@ function yes = smooth_mesh_model (model)
   endif
   for id = find (strcmp (types, 'Subsystem'))
     child = model.blocks(id).value;
-    if (! strcmp (ob_execution_mode (child), 'virtual') || ! smooth_mesh_model (child))
+    if (! strcmp (ob_execution_mode (child), 'virtual') || ! adaptive_mesh_model (child))
       yes = false; return;
     endif
   endfor
@@ -5176,6 +5185,17 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     planning = options; planning.accelerate = false;
     result = ob_simulink_mesh45 (model, times, planning, mesh_bound);
     if (isequal (options.accelerate,false)), return; endif
+    if (! isempty (result.inputs))
+      % C splits integration at every input knot. That is equivalent only
+      % when holds isolate the continuous dynamics from the input tables.
+      flat = result.compiled_model;
+      types = {flat.blocks.type};
+      targets = flat.edges(strcmp (types(flat.edges(:,1)), 'External Input'),3);
+      if (any (! strcmp (types(targets), 'Rate Transition')))
+        note = 'Adaptive ode45 with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.';
+        return;
+      endif
+    endif
     % Compiled execution accepts an explicit vector of output times.
     times = result.t';
     clear result;
