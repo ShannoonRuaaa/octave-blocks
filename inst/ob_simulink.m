@@ -5201,7 +5201,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {
           yes = false; return;
         endif
         signal = model.inputs{input};
-        if (! linear_control_table (signal, model.blocks(source)))
+        if (! control_table (signal, model.blocks(source)))
           yes = false; return;
         endif
         events.times = [events.times; control_roots(signal,role)];
@@ -5223,11 +5223,12 @@ function yes = polynomial_product (block)
         && all (sum_signs (meta.Params.Inputs, '*/') == '*');
 endfunction
 
-function yes = linear_control_table (signal, block)
+function yes = control_table (signal, block)
   % The mesh scheduler brackets repeated times and final switches to
   % zero independently of the roots on each linear segment.
-  yes = strcmp (signal.method,'linear') && columns (signal.values) == 1;
-  if (yes && (isfield (signal,'zero_after') || any (diff (signal.t) == 0)))
+  held = strcmp (signal.method,'zoh');
+  yes = (held || strcmp (signal.method,'linear')) && columns (signal.values) == 1;
+  if (yes && (held || isfield (signal,'zero_after') || any (diff (signal.t) == 0)))
     meta = block_meta (block);
     yes = ! isempty (meta) && strcmp (meta_kind (meta),'FromWorkspace') ...
           && meta.WorkspaceRate(1) == 0;
@@ -5253,7 +5254,7 @@ function yes = smooth_control (model, source, types, parents)
         port = model.blocks(id).value;
         if (isempty (parents))
           yes = isfield (model,'inputs') && port <= numel (model.inputs) ...
-                && linear_control_table (model.inputs{port}, model.blocks(id));
+                && control_table (model.inputs{port}, model.blocks(id));
           if (! yes), return; endif
           continue;
         endif
@@ -5284,6 +5285,12 @@ function roots = control_roots (signal, mode)
   % Solve each linear segment at zero without overflowing on large,
   % opposite-signed samples. Select only the requested edge direction.
   t = signal.t(:); v = double (signal.values(:));
+  held = strcmp (signal.method,'zoh');
+  if (held)
+    % At a repeated timestamp only the final held row is observable.
+    last = [diff(t) != 0; true];
+    t = t(last); v = v(last);
+  endif
   a = v(1:end-1); b = v(2:end);
   rise = (a < 0 & b >= 0) | (a == 0 & b > 0);
   fall = (a > 0 & b <= 0) | (a == 0 & b < 0);
@@ -5292,6 +5299,10 @@ function roots = control_roots (signal, mode)
   elseif (strcmp (mode,'falling')), keep = fall;
   else keep = rise | fall; endif
   k = find (keep);
+  if (held)
+    roots = t(k+1);
+    return;
+  endif
   scale = max (abs (a(k)), abs (b(k)));
   left = abs (a(k)) ./ scale; right = abs (b(k)) ./ scale;
   roots = t(k) + (t(k+1)-t(k)) .* (left ./ (left+right));

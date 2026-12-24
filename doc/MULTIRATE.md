@@ -338,6 +338,21 @@ Continuous input runs use the interpreter. Continuous From Workspace
 blocks can also have repeated timestamps or switch to zero after the
 last sample. The scheduler checks both sides of each jump.
 
+### Held workspace controls
+
+Set **Sample time** to `0` and **Interpolate** to `off` on a scalar
+From Workspace block to hold each value until the next timestamp.
+A direct control changes sign at the new sample. For example,
+`[0 -1; .375 1; .625 -1]` gives a rising edge at 0.375 s and a
+falling edge at 0.625 s. The last row at a repeated time wins.
+
+When the control combines a held signal and a continuous state,
+ode45 checks the expression on each side of a sample change. A
+crossing can occur between samples even when the next held value
+restores the original sign. The [held control comparison](../tests/audit/test_ob_held_controls.m)
+checks a crossing at 0.4 s followed by a reversal at 0.43 s. It uses
+a smaller MATLAB step to resolve brief pulses independently.
+
 ### State-dependent controls
 
 With automatic ode45 output times and local zero crossings enabled, a
@@ -486,9 +501,10 @@ from 2 to 4 at 0.5 s. Adaptive output includes closely spaced samples
 on either side. A hold sampling exactly at 0.5 s reads 4. Keep the full
 precision of `tout` when inspecting the transition.
 
-With interpolation off, or with a table supplied through a root Inport,
-the solver reads the table at its trial stages without forcing these
-extra samples. The [repeated timestamp comparison](../tests/audit/test_ob_workspace_jumps.m)
+For ordinary data with interpolation off, or with a table supplied
+through a root Inport, the solver reads the table at its trial stages
+without forcing these extra samples. [Held controls](#held-workspace-controls)
+can still schedule subsystem events. The [repeated timestamp comparison](../tests/audit/test_ob_workspace_jumps.m)
 also checks a piecewise-linear integral and decimal clocks whose hits
 round to opposite sides of a jump.
 

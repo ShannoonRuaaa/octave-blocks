@@ -5,15 +5,22 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, 
     turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,0,1);
     return;
   endif
-  knots = [];
+  knots = []; incoming = [];
   for id = tables
     times = blocks(id).value.t(:);
     first = lookup (times,t)+1; last = lookup (times,t+h);
-    knots = [knots; times(first:last)];
+    inside = times(first:last);
+    knots = [knots; inside];
+    if (strcmp (blocks(id).value.method,'zoh'))
+      % A smooth root can precede a jump back to the original sign.
+      % Probe just before the jump as well as the new held value.
+      before = inside - 8*eps (max (abs (inside),abs (h)));
+      incoming = [incoming; before(before > t)];
+    endif
   endfor
   cuts = unique ([t; knots; t+h]);
   probes = cell (1,numel (cuts));
-  probes{1} = (cuts(2:end-1)-t)/h;
+  probes{1} = ([cuts(2:end-1); incoming]-t)/h;
   for j = 1:numel(cuts)-1
     lo = (cuts(j)-t)/h; hi = (cuts(j+1)-t)/h;
     if (hi <= lo), continue; endif
@@ -23,6 +30,10 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, 
       % at the end. The scheduler reads the exact sample at the jump.
       if (isfield (signal,'zero_after')), signal.flow_read = true; endif
       a = ob_input_value (signal,cuts(j));
+      if (strcmp (signal.method,'zoh'))
+        blocks(id).coefficients = a;
+        continue;
+      endif
       b = ob_input_value (signal,cuts(j+1),true);
       slope = (b-a)/(hi-lo);
       blocks(id).coefficients = [a-lo*slope slope];
