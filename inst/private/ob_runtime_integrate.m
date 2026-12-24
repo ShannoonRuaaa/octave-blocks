@@ -614,7 +614,18 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     flat_ids = [ids{:}];
   endif
   rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, end_time, flat_ids, program, plan);
-  if (isfield (model, 'simulink_level45'))
+  if (isfield (memory, 'mesh_bound'))
+    [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
+      options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
+    % Evaluate accepted interior states without committing discrete updates.
+    % The scheduler supplies the right limit at the segment endpoint.
+    memory.times = times(2:end-1);
+    memory.values = cell (numel (memory.times), numel (states));
+    for j = 1:numel (memory.times)
+      frame = unpack_states (solution(j+1,:)', states, ids);
+      memory.values(j,:) = evaluate (model, edges, order, program, plan, memory.times(j), frame, false);
+    endfor
+  elseif (isfield (model, 'simulink_level45'))
     control = struct ();
     if (isfield (memory, 'adaptive')), control = memory.adaptive; endif
     params = ob_runtime_parameters (model, ids{1});

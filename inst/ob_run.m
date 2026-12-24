@@ -171,18 +171,5 @@ function [result, info] = ob_run (model, t, options = struct ())
     values(sample, :) = runtime.current;
   endfor
   info.run_time += toc (clock);
-  result = struct ('t', t(:), 'values', {values}, 'order', runtime.order, ...
-                  'solver', options.solver, 'solver_options', options, ...
-                  'integration_steps', runtime.integration_steps);
-  result.flat_values = values;
-  result.signal_map = runtime.signal_map;
-  result.block_paths = runtime.block_paths;
-  result.compiled_model = runtime.model;
-  result.inputs = runtime.model.inputs;
-  result.sample_hits = runtime.sample_hits;
-  result.sample_times = runtime.rates;
-  result.events = runtime.events;
-  result.values = ob_root_values (values, runtime.signal_map, numel (model.blocks));
-  result.accelerated = false;
-  result.accelerate_fallback = fallback;
+  result = ob_runtime_result (runtime, t, values, options, fallback);
 endfunction

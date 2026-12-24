@@ -185,6 +185,13 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
   rejected = false;
   while (t < finish)
     h = min ([state.step, bound, finish-t]);
+    if (isfield (state, 'align_hits') && ! rejected && finish-t <= 1.1*h ...
+        && finish-t <= bound + min (bound/16, 8*eps (max (abs ([finish t])))))
+      % Avoid a short residual step just before a scheduled hit. The
+      % enlarged trial must still pass the local error test. Allow for
+      % roundoff when an integer number of MaxSteps reaches the hit.
+      h = finish-t;
+    endif
     if (! (t + h > t) || numel (times) > 1e6)
       error ('ob_run: adaptive command solver cannot advance at %.17g', t);
     endif

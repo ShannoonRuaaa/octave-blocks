@@ -4868,8 +4868,16 @@ function varargout = simulate (systems, count, name, varargin)
   ode3 = ob_r2026b () && strcmp (params.Solver, 'FixedStepAuto') && ! options.zero_crossings && ob_has_continuous (model);
   if (! ode3), substitution_warning (params.Solver, options.solver, model); endif
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
+  mesh_bound = [];
   if (isempty (times))
-    times = ob_time_grid (config(1), config(2), config(3));
+    if (ob_r2026b () && strcmp (params.Solver, 'ode45') && ! options.zero_crossings ...
+        && ob_has_continuous (model) && smooth_mesh_model (model))
+      times = config(1:2);
+      mesh_bound = options.maxstep;
+      if (! isfinite (mesh_bound)), mesh_bound = (config(2)-config(1))/50; endif
+    else
+      times = ob_time_grid (config(1), config(2), config(3));
+    endif
     if (inherited_clock && ! strcmp (options.solver, 'rk4') && ! ob_has_continuous (model))
       % A variable-step solver still logs intermediate major steps when
       % MaxStep is shorter than the discrete period. Each hit restarts
@@ -4895,7 +4903,7 @@ function varargout = simulate (systems, count, name, varargin)
     else
       model.step_endpoint = strcmp (options.solver, 'rk4') && ! ob_legacy_solver ();
     endif
-    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3);
+    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound);
     if (! isempty (rows))
       result.t = result.t(rows);
       result.values = result.values(rows,:);
@@ -5106,7 +5114,28 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function [result, accelerated, note] = run_model (model, times, options, mode, ode3)
+function yes = smooth_mesh_model (model)
+  % Only smooth flow between explicit hits. Other sources of boundaries
+  % (including user functions and conditional bodies) have separate policies.
+  types = {model.blocks.type};
+  yes = all (ismember (types, {'Time','Constant','Integrator','Gain','Sum','Product', ...
+             'Scope','Outport','Inport','Unit Delay','Discrete Integrator','Rate Transition','Subsystem'}));
+  if (! yes || (isfield (model,'inputs') && ! isempty (model.inputs)) || isfield (model,'unprotected_transfer'))
+    yes = false; return;
+  endif
+  sampled = ismember (types, {'Unit Delay','Discrete Integrator','Rate Transition'});
+  if (any (sampled) && (! isfield (model,'sample_times') || any (model.sample_times(sampled,1) <= 0)))
+    yes = false; return;
+  endif
+  for id = find (strcmp (types, 'Subsystem'))
+    child = model.blocks(id).value;
+    if (! strcmp (ob_execution_mode (child), 'virtual') || ! smooth_mesh_model (child))
+      yes = false; return;
+    endif
+  endfor
+endfunction
+
+function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound)
   if (ob_r2026b () && options.zero_crossings && ! strcmp (options.solver,'rk4'))
     for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
       child = model.blocks(id).value;
@@ -5143,6 +5172,14 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
   endif
   model = ob_expand_initial_outputs (model);
+  if (! isempty (mesh_bound))
+    planning = options; planning.accelerate = false;
+    result = ob_simulink_mesh45 (model, times, planning, mesh_bound);
+    if (isequal (options.accelerate,false)), return; endif
+    % Compiled execution accepts an explicit vector of output times.
+    times = result.t';
+    clear result;
+  endif
   if ((isfield (model, 'simulink_delay45') || isfield (model, 'simulink_level45')) ...
       && ! isequal (options.accelerate, false))
     note = 'Adaptive Simulink delay or level-reset history uses the interpreter.';

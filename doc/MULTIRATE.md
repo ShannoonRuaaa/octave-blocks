@@ -272,7 +272,25 @@ Specifying output times bypasses this logging grid.
 The [variable-step comparison](../tests/audit/test_ob_variable_integrator.m)
 checks compiled periods, discrete timestamps and the integral of a
 held signal under `ode45` and `ode15s`. For continuous states it checks
-the values at each solver's output times. Adaptive meshes can differ.
+the values at each solver's output times.
+
+### Adaptive output times
+
+With `Solver = ode45` in the R2026b profile, smooth continuous models
+with explicit discrete clocks log accepted integration steps and every
+scheduled hit. At a hit, the logged sample includes the discrete update.
+For example, a 3 s run with a 0.5 s integrator and `MaxStep = 0.4` can
+log at 0.5, 0.9 and 1 s. Changing the initial slope or tolerance can
+change the number of output rows. Use `SpecifiedOutputTimes` for a
+fixed set of timestamps.
+
+This applies to arithmetic, continuous Integrators, periodic delays,
+discrete integrators and holds, including virtual subsystems. External
+inputs, conditional bodies, user functions, transport delays and
+explicit zero-crossing detection retain their existing timing policies.
+Accelerator mode first computes the timestamps in Octave, then runs
+the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
+checks timestamps, analytical integrals, exponential decay and sample offsets.
 
 ### Discrete integrator limits
 
