@@ -646,11 +646,12 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       guards = memory.guard_ids;
       memory.adaptive.guard = @(t,y) control_signs (model, edges, order, program, plan, ...
                                                      t, states, ids, y, guards);
+      memory.adaptive.turns = guard_turns (model, plan, order, states, ids, guards);
     endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
     if (isfield (memory,'guard_ids'))
-      memory.adaptive = rmfield (memory.adaptive, 'guard');
+      memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
       if (memory.adaptive.crossed), end_time = times(end); endif
     endif
     % Evaluate accepted interior states without committing discrete updates.
@@ -707,6 +708,40 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
+endfunction
+
+function callback = guard_turns (model, plan, order, states, ids, guards)
+  % Extract only the scalar arithmetic feeding the watched ports. The
+  % active state vector can be repacked when a subsystem changes mode.
+  callback = [];
+  if (isempty (plan)), return; endif
+  needed = false (1,numel (states)); needed(guards) = true;
+  slots = zeros (size (needed)); offset = 0;
+  for path = ids
+    width = numel (get_state (states,path{1}));
+    if (isscalar (path{1}) && width == 1), slots(path{1}) = offset+1; endif
+    offset += width;
+  endfor
+  for id = fliplr (order(:)')
+    if (! needed(id)), continue; endif
+    block = model.blocks(id);
+    switch block.type
+      case 'Integrator'
+        if (! slots(id)), return; endif
+      case 'Time'
+        continue;
+      case 'Constant'
+        if (! isscalar (block.value)), return; endif
+      case {'Gain','Product','Sum','Inport','Outport','Function'}
+        if (strcmp (block.type,'Gain') && ! isscalar (block.value)), return; endif
+        if (strcmp (block.type,'Function') && ! strcmp (block.name,'times')), return; endif
+        needed(plan.sources{id}) = true;
+      otherwise
+        return;
+    endswitch
+  endfor
+  steps = order(needed(order));
+  callback = @(t,h,x,d) ob_guard_turns (model.blocks, plan.sources, steps, slots, guards, t,h,x,d);
 endfunction
 
 function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)

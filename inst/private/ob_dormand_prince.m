@@ -235,10 +235,24 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
         z = (stop-t)/h;
         y = x + h * (k * (dense * [z; z^2; z^3; z^4]));
       endif
-      if (watching && any (state.guard (stop,y) != initial_sign))
+      if (watching)
+        lo = t; hi = stop;
+        if (! isempty (state.turns))
+          for z = state.turns (t,h,x,h*(k*dense))
+            probe = t+h*z;
+            if (probe <= lo || probe >= stop), continue; endif
+            candidate = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+            if (any (state.guard (probe,candidate) != initial_sign))
+              hi = probe; y = candidate;
+              break;
+            endif
+            lo = probe;
+          endfor
+        endif
+      endif
+      if (watching && (hi < stop || any (state.guard (stop,y) != initial_sign)))
         % Bisect all controls together. Keep the first changed side so
         % the scheduler sees the new sign even for an inexact root.
-        lo = t; hi = stop;
         while (hi-lo > 8*eps (max (abs ([t stop]))))
           mid = lo + (hi-lo)/2;
           z = (mid-t)/h;

@@ -356,11 +356,24 @@ changes from 1 to 2. The [state crossing comparison](../tests/audit/test_ob_stat
 checks this feedback loop, a decaying state crossing a threshold, an
 oscillator and two controls sharing a model with a periodic hold.
 
-Use a MaxStep shorter than the time between crossings of each control.
-Two crossings inside one step can leave the endpoint signs unchanged,
-and a tangency may never change sign. Logged rows around a crossing
-can differ from R2026b. Nested and combined state-dependent controls
-remain outside this automatic timing policy.
+For scalar polynomial controls, the solver also checks turning points
+inside an accepted step. It propagates the quartic state interpolant
+through arithmetic blocks, uses Octave's `roots` to locate extrema and
+checks the actual control at each candidate. This catches a sign change
+followed by a return to the original sign before the step ends.
+
+The [interior crossing comparison](../tests/audit/test_ob_interior_roots.m)
+includes two to four crossings and a near miss. With MaxStep set to
+0.75 s, R2026b missed the pair at 0.36 and 0.39 s. The test uses a
+0.01 s MATLAB reference and checks Octave against the same analytical
+times at the larger bound.
+
+The extra search covers scalar expressions through degree 32 in the
+step coordinate. Other expressions retain endpoint checks. A tangency
+or poorly resolved state can still hide an event. Reduce MaxStep when
+validating short pulses. Logged rows around a crossing can differ from
+R2026b. Nested and combined state-dependent controls remain outside
+this automatic timing policy.
 
 ### Workspace inputs with ode45
 

@@ -5143,6 +5143,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
   for id = find (strcmp (types, 'Subsystem'))
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
+    if (polynomial_product (model.blocks(id))), continue; endif
     triggered = ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'}));
     if (triggered)
       % A resolved trigger clock schedules edge detection independently
@@ -5185,6 +5186,14 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
   endfor
 endfunction
 
+function yes = polynomial_product (block)
+  % The library's element-wise Product expands to a chain of times
+  % functions. Division and arbitrary virtual bodies are not polynomials.
+  meta = block_meta (block);
+  yes = ! isempty (meta) && strcmp (meta_kind (meta), 'Product') ...
+        && all (sum_signs (meta.Params.Inputs, '*/') == '*');
+endfunction
+
 function yes = smooth_control (model, source, types)
   % Stop at integrators. Their state is continuous even when the
   % derivative changes at a discrete hit.
@@ -5200,7 +5209,10 @@ function yes = smooth_control (model, source, types)
         yes = true;
       case 'Constant'
         continue;
-      case {'Gain','Sum','Product'}
+      case {'Gain','Sum','Product','Subsystem'}
+        if (strcmp (types{id},'Subsystem') && ! polynomial_product (model.blocks(id)))
+          yes = false; return;
+        endif
         pending = [pending model.edges(model.edges(:,3) == id,1)'];
       otherwise
         yes = false; return;
