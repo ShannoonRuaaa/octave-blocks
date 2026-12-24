@@ -623,13 +623,14 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   left_boundary = end_time;
   mesh = isfield (memory, 'mesh_bound');
   stiff_mesh = mesh && strcmp (options.solver,'ode15s');
+  flow_model = model;
   if (stiff_mesh)
     % Keep the final sample at its timestamp, then start the outgoing
     % flow at zero. The scheduler already split the interval there.
     for port = 1:numel (model.inputs)
       signal = model.inputs{port};
       if (isfield (signal,'zero_after') && start_time >= signal.t(end))
-        model.inputs{port}.flow_read = true;
+        flow_model.inputs{port}.flow_read = true;
       endif
     endfor
   endif
@@ -638,7 +639,7 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     % timestamp. Periodic holds still commit only at scheduler hits.
     left_boundary = Inf;
   endif
-  rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
+  rhs = @(time, y) adaptive_rhs (time, y, flow_model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
   if (mesh)
     if (isempty (ids))
       % A disabled plant can leave no active states. Advance the adaptive
@@ -700,7 +701,15 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     % IDA rejects endpoints separated by only a few ulps at a large
     % origin. Keep the solver, the physical RHS times and the jump intact.
     duration = end_time - start_time;
-    if (strcmp (options.solver, "ode15s") ...
+    if (stiff_mesh && isfield (memory,'guard_ids') && ! isempty (memory.guard_ids))
+      guards = memory.guard_ids;
+      guard = @(t,y) control_signs (model, edges, order, program, plan, ...
+                                    t, states, ids, y, guards);
+      turns = guard_turns (model, plan, order, states, ids, guards);
+      [times, solution, crossed] = ob_stiff_crossing (rhs, start_time, end_time, ...
+                                                    initial, settings, guard, turns);
+      if (crossed), end_time = times(end); endif
+    elseif (strcmp (options.solver, "ode15s") ...
         && duration <= 1024 * eps (1) * max (abs ([start_time end_time])))
       [elapsed, solution] = ode15s (@(s,y) rhs (start_time + s, y), [0 duration], initial, settings);
       times = start_time + elapsed;

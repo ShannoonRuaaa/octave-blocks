@@ -306,9 +306,25 @@ the states at each solver's own timestamps against the analytical
 solution. MATLAB and Octave can choose different step counts.
 
 Automatic stiff output uses the interpreter even in accelerator mode.
-Models requiring state crossing searches, scheduled control roots or
-cyclic workspace playback retain the previous output grid. Specified
+Models with cyclic workspace playback retain the previous output grid. Specified
 output times bypass automatic logging.
+
+### Stiff control crossings
+
+With local zero crossings enabled, the solver monitors scalar controls
+on triggered, enabled and resettable subsystems. It stops at the first
+accepted IDA step containing a detected sign change. A cubic Hermite
+interpolant uses the endpoint states and derivatives to locate the
+crossing. The scheduler commits the event and restarts integration
+from that state, so a feedback change affects the rest of the interval.
+
+The [state comparison](../tests/audit/test_ob_stiff_roots.m) checks
+exponential decay, oscillation, paired roots, activation, reset and
+feedback. The [input comparison](../tests/audit/test_ob_stiff_inputs.m)
+checks held and linear controls, including departures from zero plateaus.
+Turning points help detect multiple crossings in a single step. Accuracy
+depends on the state interpolant. Reduce `MaxStep` for fast transients
+and check convergence when events occur close together.
 
 ### Sampled subsystem controls
 

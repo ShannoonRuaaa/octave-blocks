@@ -4875,9 +4875,9 @@ function varargout = simulate (systems, count, name, varargin)
     if (adaptive)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
       if (adaptive && strcmp (params.Solver,'ode15s'))
-        % IDA can stop at scheduled boundaries. State-dependent roots
-        % require a separate locator from the Dormand-Prince interpolant.
-        adaptive = isempty (control_events.sources) && isempty (control_events.times);
+        % IDA checks the sign at accepted steps, including the incoming
+        % and outgoing sides of direct workspace controls.
+        control_events.sources = [control_events.sources control_events.direct];
         if (isfield (model,'inputs'))
           for input = model.inputs(:)'
             if (isfield (input{1},'repeat_step'))
@@ -5131,7 +5131,7 @@ function text = size_text (value)
 endfunction
 
 function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {})
-  events = struct ('times', [], 'sources', {{}}, 'inputs', {cell(0,2)});
+  events = struct ('times', [], 'sources', {{}}, 'direct', {{}}, 'inputs', {cell(0,2)});
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
@@ -5217,6 +5217,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {
           yes = false; return;
         endif
         events.times = [events.times; control_roots(signal,role)];
+        events.direct{end+1} = source;
       elseif (locate && smooth_control (model, source, types, parents))
         events.sources{end+1} = source;
       elseif (any (strcmp (role, {'rising','falling','either'})) ...
@@ -5363,7 +5364,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
     if (strcmp (options.solver,'ode15s'))
-      result = ob_simulink_mesh15s (model, times, planning, mesh_bound);
+      result = ob_simulink_mesh15s (model, times, planning, mesh_bound, control_events.sources);
       if (! isequal (options.accelerate,false))
         note = 'Adaptive ode15s output uses the interpreter to retain accepted IDA steps.';
       endif
