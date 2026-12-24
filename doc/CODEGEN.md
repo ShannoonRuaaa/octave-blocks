@@ -1354,6 +1354,14 @@ localization procedure from the unchanged segment origin.
 
 ## Adaptive ode45 export
 
+For automatic output times in accelerator mode, use
+`ob_accelerate (model, [0 2], options, 8, true)` with `solver` set to
+`ode45`. This selects the [command interface step policy](MULTIRATE.md#adaptive-output-times)
+and logs accepted steps in the compiled worker. The
+[accelerator check](../tests/audit/test_ob_ode45_accelerator.m) covers
+rejected trials, simultaneous and offset clocks, and cache separation.
+The regular export below uses Octave's standard step controller.
+
 ```octave
 options = struct ('solver', 'ode45', 'reltol', 1e-8, 'abstol', 1e-10);
 info = ob_codegen (ob_oscillator (), 'oscillator.c', [0 20 0.1], options);

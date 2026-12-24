@@ -5356,13 +5356,14 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   model = ob_expand_initial_outputs (model);
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
-    if (strcmp (options.solver,'ode15s'))
+    stiff = strcmp (options.solver,'ode15s');
+    if (stiff || isempty (control_events.sources))
       if (! isequal (options.accelerate,false))
         compiled = options;
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
         try
-          if (isfield (model,'sample_times') && any (model.sample_times(:,2) > 0))
+          if (stiff && isfield (model,'sample_times') && any (model.sample_times(:,2) > 0))
             error ('octave_blocks:accelerate_unsupported','Automatic offset-clock output retains interpreter timing.');
           endif
           result = ob_accelerate (model, times, compiled, 8, true);
@@ -5374,9 +5375,11 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
                                                'octave_blocks:accelerate_capacity'})))
             rethrow (err);
           endif
-          note = sprintf ('Adaptive ode15s output uses the interpreter. %s',err.message);
+          if (stiff), note = sprintf ('Adaptive ode15s output uses the interpreter. %s',err.message); endif
         end_try_catch
       endif
+    endif
+    if (stiff)
       result = ob_simulink_mesh15s (model, times, planning, mesh_bound, control_events.sources);
       return;
     endif

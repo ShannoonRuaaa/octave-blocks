@@ -208,7 +208,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
   % The fixed-output accelerator shares the uninstrumented ode45
   % kernel with the precompiled engine. Only logging hosts need callbacks.
-  observe = adaptive && ! isempty (continuous) && (stiff || build.ode45_observer);
+  observe = adaptive && ! isempty (continuous) && (stiff || build.ode45_observer || build.command_mesh);
   if (observe)
     observer = ob_c_step_observer (stiff);
     add (observer.type);
@@ -222,6 +222,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
   if (observe)
     add (observer.fields);
+    if (build.command_mesh)
+      if (stiff || ! isempty (delays) || ! isempty (limited) || ! isempty (inputs))
+        error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
+      endif
+      add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
+    endif
   endif
   if (! isempty (resettable))
     % Previous sampled reset signal of each resettable Limited Integrator.
@@ -485,6 +491,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
     ode.observe_step = observe;
+    ode.command_mesh = build.command_mesh;
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -684,7 +691,8 @@ function build = build_options (build, config)
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], ...
                      'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', [], 'event_inventory', false, 'function_translations', []);
+                     'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
+                     'command_mesh', false);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});

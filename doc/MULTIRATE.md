@@ -288,8 +288,13 @@ This applies to arithmetic, continuous Integrators, periodic delays,
 discrete integrators and holds, including virtual subsystems. User
 functions, transport delays and
 explicit zero-crossing detection retain their existing timing policies.
-Accelerator mode first computes the timestamps in Octave, then runs
-the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
+Accelerator and rapid-accelerator modes can compute timestamps and
+signals together in C for these arithmetic models without external
+inputs. The proposed step size and error weights persist across clock
+hits. A hit updates held outputs before the row is returned. Check
+`out.result.compiled_mesh` for `ode45` to identify this path.
+Other models can still run at timestamps planned by Octave or use
+the interpreter. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
 checks timestamps, analytical integrals, exponential decay and sample offsets.
 
 ### Adaptive stiff output times
