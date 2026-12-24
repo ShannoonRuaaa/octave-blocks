@@ -1260,6 +1260,11 @@ integration steps within a single `ob_model_step` call. For example,
 include the generated oscillator file in this program and link it with
 the flags above. For `ode45`, replace `ob_model_set_ida_observer` with
 `ob_model_set_ode45_observer` and link with the math library alone.
+Flat `ode45` exports include the callback by default when the standalone
+runner is enabled. For an embedded host without the CSV runner, pass
+`struct ('standalone', false, 'ode45_observer', true)` as the fifth
+argument to `ob_codegen`. Fixed-output accelerator builds omit this
+callback so their inner loop stays identical to the precompiled engine.
 The [ode45 observer checks](../tests/audit/test_ob_ode45_observer.m)
 cover a smooth oscillator, two independently enabled ramps and four
 crossings in one host call. This interface observes generated C only.
