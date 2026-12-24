@@ -642,7 +642,8 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       endif
       memory.paths = ids;
     endif
-    if (isfield (memory,'guard_ids'))
+    watching = isfield (memory,'guard_ids') && ! isempty (memory.guard_ids);
+    if (watching)
       guards = memory.guard_ids;
       memory.adaptive.guard = @(t,y) control_signs (model, edges, order, program, plan, ...
                                                      t, states, ids, y, guards);
@@ -650,7 +651,7 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
-    if (isfield (memory,'guard_ids'))
+    if (watching)
       memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
       if (memory.adaptive.crossed), end_time = times(end); endif
     endif
@@ -710,16 +711,49 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   accepted = numel (times) - 1;
 endfunction
 
-function callback = guard_turns (model, plan, order, states, ids, guards)
+function callback = guard_turns (model, plan, order, states, ids, groups)
+  callbacks = {};
+  for group = groups
+    local = model; layout = plan; sequence = order; frame = states;
+    for core = group.prefix
+      child = frame{core}.child;
+      local = child.model; layout = runtime_plan (local);
+      sequence = child.order; frame = child.states;
+    endfor
+    f = local_turns (local, layout, sequence, states, ids, group);
+    if (! isempty (f)), callbacks{end+1} = f; endif
+  endfor
+  callback = [];
+  if (numel (callbacks) == 1)
+    callback = callbacks{1};
+  elseif (! isempty (callbacks))
+    callback = @(t,h,x,d) merged_turns (callbacks,t,h,x,d);
+  endif
+endfunction
+
+function turns = merged_turns (callbacks,t,h,x,d)
+  turns = [];
+  for f = callbacks
+    turns = [turns f{1}(t,h,x,d)];
+  endfor
+  % A 0-by-1 array would run the solver's column loop once with z=[].
+  turns = reshape (unique (turns), 1, []);
+endfunction
+
+function callback = local_turns (model, plan, order, states, ids, group)
   % Extract only the scalar arithmetic feeding the watched ports. The
   % active state vector can be repacked when a subsystem changes mode.
   callback = [];
   if (isempty (plan)), return; endif
-  needed = false (1,numel (states)); needed(guards) = true;
+  guards = group.ids;
+  needed = false (1,numel (model.blocks)); needed(guards) = true;
   slots = zeros (size (needed)); offset = 0;
   for path = ids
     width = numel (get_state (states,path{1}));
-    if (isscalar (path{1}) && width == 1), slots(path{1}) = offset+1; endif
+    if (width == 1 && numel (path{1}) == numel (group.prefix)+1 ...
+        && all (path{1}(1:end-1) == group.prefix))
+      slots(path{1}(end)) = offset+1;
+    endif
     offset += width;
   endfor
   for id = fliplr (order(:)')
@@ -747,7 +781,14 @@ endfunction
 function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)
   frame = unpack_states (y, states, ids);
   values = evaluate (model, edges, order, program, plan, t, frame, false);
-  signs = sign ([values{guards}]);
+  signs = [];
+  for group = guards
+    local = values;
+    for core = group.prefix
+      local = local{core}.child.current;
+    endfor
+    signs = [signs sign([local{group.ids}])];
+  endfor
 endfunction
 
 function yes = level_gate (model, edges, order, states, t, source)

@@ -4,14 +4,13 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   finish = span(end);
   runtime.event_memory.mesh_bound = bound;
   runtime.event_memory.adaptive = struct ('align_hits', true);
-  if (! isempty (controls.sources))
-    ids = [];
-    for source = unique (controls.sources)
-      match = cellfun (@(p) isequal (p, source), {runtime.signal_map.path});
-      ids(end+1) = runtime.signal_map(match).outputs;
-    endfor
-    runtime.event_memory.guard_ids = ids;
-  endif
+  paths = controls.sources;
+  % A root or virtual mapping is stable throughout the run. Only paths
+  % crossing a conditional boundary need the active child context.
+  dynamic = cellfun (@(p) any (p == 0), paths);
+  fixed = active_guards (runtime, paths(! dynamic));
+  paths = paths(dynamic);
+  if (! isempty (fixed)), runtime.event_memory.guard_ids = fixed; endif
   controls = controls.times;
   stamps = {runtime.time};
   samples = {runtime.current};
@@ -77,6 +76,9 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
       % starts with the updated controls and active integrators.
       count = 0;
       while (runtime.time < point)
+        if (! isempty (paths))
+          runtime.event_memory.guard_ids = [fixed active_guards(runtime, paths)];
+        endif
         runtime = ob_runtime_engine ('step', runtime, point);
         stamps{end+1} = [runtime.event_memory.times; runtime.time];
         samples{end+1} = [runtime.event_memory.values; runtime.current];
@@ -104,4 +106,31 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   times = vertcat (stamps{:});
   values = vertcat (samples{:});
   result = ob_runtime_result (runtime, times, values, options, []);
+endfunction
+
+function groups = active_guards (runtime, paths)
+  % Resolve virtual paths in the owning context. Revisit conditional
+  % boundaries after each hit, since the parent may reset or suspend.
+  groups = struct ('prefix', {}, 'ids', {});
+  for item = reshape (paths, 1, [])
+    path = item{1}; context = runtime; prefix = [];
+    while (any (path == 0))
+      split = find (path == 0, 1);
+      core = find (cellfun (@(p) isequal (p,path(1:split)), context.block_paths));
+      state = context.states{core};
+      if (! state.initialized || ! state.was_enabled), break; endif
+      context = state.child;
+      prefix(end+1) = core;
+      path = path(split+1:end);
+    endwhile
+    if (any (path == 0)), continue; endif
+    match = cellfun (@(p) isequal (p,path), {context.signal_map.path});
+    id = context.signal_map(match).outputs;
+    group = find (cellfun (@(p) isequal (p,prefix), {groups.prefix}), 1);
+    if (isempty (group))
+      groups(end+1) = struct ('prefix',prefix,'ids',id);
+    else
+      groups(group).ids = union (groups(group).ids,id);
+    endif
+  endfor
 endfunction

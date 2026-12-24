@@ -371,8 +371,24 @@ The extra search covers scalar expressions through degree 32 in the
 step coordinate. Other expressions retain endpoint checks. A tangency
 or poorly resolved state can still hide an event. Reduce MaxStep when
 validating short pulses. Logged rows around a crossing can differ from
-R2026b. Nested state-dependent controls remain outside this automatic
-timing policy.
+R2026b.
+
+### Nested state crossings
+
+The solver also watches local state expressions inside virtual,
+enabled and resettable bodies. A suspended parent freezes its inner
+integrators and removes their controls from the crossing search.
+When the parent resumes, the solver locates the next crossing using
+the child's current state and its own hold or reset settings.
+
+For example, a unit ramp starting at −0.625 reaches zero at 0.625 s.
+Disabling the parent from 0.5 to 1 s delays that crossing until
+1.125 s. The [nested comparison](../tests/audit/test_ob_nested_state_roots.m)
+also checks late initialization, held and reset descendants, and two
+crossings inside a child whose parent has its own continuous control.
+This requires a locally resolvable control expression. Controls routed
+through child Inports and event-driven parents retain their existing
+timing policies.
 
 ### Combined enable and trigger crossings
 

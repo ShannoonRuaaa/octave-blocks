@@ -5119,7 +5119,7 @@ function text = size_text (value)
 endfunction
 
 function [yes, events] = adaptive_mesh_model (model, locate = false)
-  events = struct ('times', [], 'sources', []);
+  events = struct ('times', [], 'sources', {{}});
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
@@ -5173,7 +5173,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
           endif
           events.times = [events.times; control_roots(signal,roles{k})];
         elseif (locate && smooth_control (model, source, types))
-          events.sources(end+1) = source;
+          events.sources{end+1} = source;
         elseif ((triggered && k == numel (roles)) ...
                 || ! (sampled(source) || strcmp (types{source}, 'Constant')))
           yes = false; return;
@@ -5183,8 +5183,21 @@ function [yes, events] = adaptive_mesh_model (model, locate = false)
     elseif (! strcmp (mode, 'virtual'))
       yes = false; return;
     endif
-    if (! adaptive_mesh_model (child))
+    [valid, inner] = adaptive_mesh_model (child, locate);
+    if (! valid || ! isempty (inner.times))
       yes = false; return;
+    endif
+    if (! isempty (inner.sources))
+      prefix = id;
+      if (! strcmp (mode,'virtual'))
+        % Zero marks a conditional core. Its compiled signal map exists
+        % only while the child is initialized, unlike a virtual body.
+        if (! ob_has_continuous (child)), yes = false; return; endif
+        prefix = [id 0];
+      endif
+      for path = inner.sources
+        events.sources{end+1} = [prefix path{1}];
+      endfor
     endif
   endfor
 endfunction
