@@ -184,6 +184,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
   endif
   rejected = false;
   while (t < finish)
+    if (isfield (state, 'align_hits')), state.trial = min (state.step, bound); endif
     h = min ([state.step, bound, finish-t]);
     if (isfield (state, 'align_hits') && ! rejected && finish-t <= 1.1*h ...
         && finish-t <= bound + min (bound/16, 8*eps (max (abs ([finish t])))))
@@ -224,6 +225,13 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     state.scale = scale;
     if (rejected), state.step = h;
     else state.step = h * min (5, factor); endif
+    if (isfield (state, 'recovery'))
+      % After a located jump the first two trials use the saved size.
+      % Double the cap thereafter until the normal step bound takes over.
+      state.step = min (state.step, state.recovery);
+      state.recovery *= 2;
+      if (state.recovery >= bound), state = rmfield (state, 'recovery'); endif
+    endif
     rejected = false;
   endwhile
 endfunction

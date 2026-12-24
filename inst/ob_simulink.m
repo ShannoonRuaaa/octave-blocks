@@ -4903,7 +4903,7 @@ function varargout = simulate (systems, count, name, varargin)
     else
       model.step_endpoint = strcmp (options.solver, 'rk4') && ! ob_legacy_solver ();
     endif
-    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound);
+    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl);
     if (! isempty (rows))
       result.t = result.t(rows);
       result.values = result.values(rows,:);
@@ -5127,7 +5127,7 @@ function yes = adaptive_mesh_model (model)
     for k = 1:numel (model.inputs)
       signal = model.inputs{k};
       if (! isfield (signal,'t') || isfield (signal,'repeat_step') ...
-          || isfield (signal,'zero_after') || any (diff (signal.t) <= 0))
+          || isfield (signal,'zero_after'))
         yes = false; return;
       endif
     endfor
@@ -5144,7 +5144,7 @@ function yes = adaptive_mesh_model (model)
   endfor
 endfunction
 
-function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound)
+function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings)
   if (ob_r2026b () && options.zero_crossings && ! strcmp (options.solver,'rk4'))
     for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
       child = model.blocks(id).value;
@@ -5183,7 +5183,18 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   model = ob_expand_initial_outputs (model);
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
-    result = ob_simulink_mesh45 (model, times, planning, mesh_bound);
+    jumps = [];
+    if (! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
+      for id = from_workspace_ids (model)
+        source = model.blocks(id);
+        if (source.simulink.WorkspaceRate(1) != 0), continue; endif
+        signal = model.inputs{source.value};
+        if (strcmp (signal.method,'linear'))
+          jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
+        endif
+      endfor
+    endif
+    result = ob_simulink_mesh45 (model, times, planning, mesh_bound, unique (jumps));
     if (isequal (options.accelerate,false)), return; endif
     if (! isempty (result.inputs))
       % C splits integration at every input knot. That is equivalent only
@@ -5191,7 +5202,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
       flat = result.compiled_model;
       types = {flat.blocks.type};
       targets = flat.edges(strcmp (types(flat.edges(:,1)), 'External Input'),3);
-      if (any (! strcmp (types(targets), 'Rate Transition')))
+      if (! isempty (jumps) || any (! strcmp (types(targets), 'Rate Transition')))
         note = 'Adaptive ode45 with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.';
         return;
       endif

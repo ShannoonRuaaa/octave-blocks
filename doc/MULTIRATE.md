@@ -297,8 +297,8 @@ checks timestamps, analytical integrals, exponential decay and sample offsets.
 With automatic output times in the R2026b profile, a sampled From
 Workspace block updates on its declared clock. Table entries between
 hits do not add output rows. A continuous From Workspace block or
-root Inport supplies values at solver stages. This applies to strictly
-increasing tables without cyclic repetition or a final switch to zero.
+root Inport supplies values at solver stages. This applies to tables
+without cyclic repetition or a final switch to zero.
 When an input reaches the model without first passing through a sampled
 hold, accelerator mode reports an interpreter fallback to preserve the
 solver's sampling behavior.
@@ -309,6 +309,21 @@ staircase input to approximately 5.59539 at default tolerances with
 `MaxStep = 0.3`. Its exact integral is 5.34. For integration that
 respects every table breakpoint, use native `ob_run`. The comparison
 also checks the native result against the exact area.
+
+### Repeated workspace timestamps
+
+With default zero-crossing settings, a continuous, linearly interpolated
+From Workspace block at the model root treats two rows at the same
+interior time as a jump. For example, `[0 2; 0.5 2; 0.5 4; 2 4]` changes
+from 2 to 4 at 0.5 s. Adaptive output includes closely spaced samples
+on either side. A hold sampling exactly at 0.5 s reads 4. Keep the full
+precision of `tout` when inspecting the transition.
+
+With interpolation off, or with a table supplied through a root Inport,
+the solver reads the table at its trial stages without forcing these
+extra samples. The [repeated timestamp comparison](../tests/audit/test_ob_workspace_jumps.m)
+also checks a piecewise-linear integral and decimal clocks whose hits
+round to opposite sides of a jump.
 
 ### Discrete integrator limits
 
