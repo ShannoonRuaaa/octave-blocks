@@ -272,7 +272,70 @@ Specifying output times bypasses this logging grid.
 The [variable-step comparison](../tests/audit/test_ob_variable_integrator.m)
 checks compiled periods, discrete timestamps and the integral of a
 held signal under `ode45` and `ode15s`. For continuous states it checks
-the values at each solver's output times. Adaptive meshes can differ.
+the values at each solver's output times.
+
+### Adaptive output times
+
+With `Solver = ode45` in the R2026b profile, smooth continuous models
+with explicit discrete clocks log accepted integration steps and every
+scheduled hit. At a hit, the logged sample includes the discrete update.
+For example, a 3 s run with a 0.5 s integrator and `MaxStep = 0.4` can
+log at 0.5, 0.9 and 1 s. Changing the initial slope or tolerance can
+change the number of output rows. Use `SpecifiedOutputTimes` for a
+fixed set of timestamps.
+
+This applies to arithmetic, continuous Integrators, periodic delays,
+discrete integrators and holds, including virtual subsystems. Conditional
+bodies, user functions, transport delays and
+explicit zero-crossing detection retain their existing timing policies.
+Accelerator mode first computes the timestamps in Octave, then runs
+the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
+checks timestamps, analytical integrals, exponential decay and sample offsets.
+
+### Workspace inputs with ode45
+
+With automatic output times in the R2026b profile, a sampled From
+Workspace block updates on its declared clock. Table entries between
+hits do not add output rows. A continuous From Workspace block or
+root Inport supplies values at solver stages.
+
+For **Cyclic repetition**, supply a structure with empty `time`, disable
+interpolation and set a discrete sample time. Each hit advances one row.
+For **Setting to zero**, a timed table keeps its last value at the final
+timestamp. A sampled block switches to zero on the first hit strictly
+afterward. Untimed rows follow the sample clock, including its offset.
+
+With local zero crossings enabled, a continuous root From Workspace block
+brackets the switch to zero with samples on both sides. The solver uses
+quartic interpolation within the accepted step to estimate the state at
+the boundary. The [workspace ending comparison](../tests/audit/test_ob_workspace_endings.m)
+checks both interpolation modes, offset clocks and cyclic sequences.
+
+When an input reaches the model without first passing through a sampled
+hold, accelerator mode reports an interpreter fallback to preserve the
+solver's sampling behavior.
+
+Solver stages can skip short pulses. In the [workspace comparison](../tests/audit/test_ob_workspace_mesh.m),
+both Simulink and the compatibility profile integrate a continuous
+staircase input to approximately 5.59539 at default tolerances with
+`MaxStep = 0.3`. Its exact integral is 5.34. For integration that
+respects every table breakpoint, use native `ob_run`. The comparison
+also checks the native result against the exact area.
+
+### Repeated workspace timestamps
+
+With default zero-crossing settings, a continuous, linearly interpolated
+From Workspace block at the model root treats two rows at the same
+interior time as a jump. For example, `[0 2; 0.5 2; 0.5 4; 2 4]` changes
+from 2 to 4 at 0.5 s. Adaptive output includes closely spaced samples
+on either side. A hold sampling exactly at 0.5 s reads 4. Keep the full
+precision of `tout` when inspecting the transition.
+
+With interpolation off, or with a table supplied through a root Inport,
+the solver reads the table at its trial stages without forcing these
+extra samples. The [repeated timestamp comparison](../tests/audit/test_ob_workspace_jumps.m)
+also checks a piecewise-linear integral and decimal clocks whose hits
+round to opposite sides of a jump.
 
 ### Discrete integrator limits
 

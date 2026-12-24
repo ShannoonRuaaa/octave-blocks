@@ -1,0 +1,78 @@
+function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings)
+  % Advance to each discrete hit without imposing an output grid on ode45.
+  runtime = ob_runtime_engine ('init', model, span(1), options);
+  finish = span(end);
+  runtime.event_memory.mesh_bound = bound;
+  runtime.event_memory.adaptive = struct ('align_hits', true);
+  stamps = {runtime.time};
+  samples = {runtime.current};
+  spacing = min ([runtime.rates(runtime.explicit,1); Inf]);
+  margin = min (spacing/16, 8*eps(1)*max ([realmin() abs(span)]));
+  jumps = jumps(jumps > span(1) & jumps < finish);
+  jumps = [jumps(:); Inf];
+  next_jump = 1;
+  while (runtime.time < finish)
+    target = min ([runtime.next_hits finish]);
+    if (finish-target <= margin), target = finish; endif
+    jump = jumps(next_jump);
+    % Preserve which side the clock is on when decimal tick arithmetic
+    % places it just before or after a repeated timestamp.
+    close_hit = target < finish && abs (jump-target) <= ...
+        min (spacing/16, 8*eps(1)*max ([realmin() abs(span(1)) abs(target)]));
+    located = jump <= target || close_hit;
+    if (located)
+      next_jump += 1;
+      % Bracket each repeated linear knot on both sides. Floating-point
+      % spacing differs across a power of two.
+      before = jump - 64*eps (jump-eps (jump)/2);
+      after = jump + 64*eps (jump);
+      scheduled = target;
+      if (close_hit)
+        if (target < jump)
+          points = [target target+64*eps(target)];
+        elseif (target > jump)
+          points = [target-32*eps(target) target];
+        else
+          points = [before jump after];
+        endif
+        target = min ([runtime.next_hits(runtime.next_hits > scheduled) finish scheduled+spacing]);
+      else
+        points = [before jump after];
+      endif
+      points = points(points > runtime.time & points < min (target,jumps(next_jump)));
+    else
+      points = target;
+    endif
+    for point = points
+      previous = runtime.time;
+      % A final switch to zero is located inside an accepted trial.
+      % Keep speculative stages on this side of the next scheduled hit.
+      locate_end = located && ! close_hit && any (endings == jump) ...
+                   && (point == before || (point == after && previous == jump));
+      if (locate_end)
+        runtime.event_memory.adaptive.horizon = scheduled;
+        if (point == after), runtime.event_memory.adaptive.step = trial; endif
+      endif
+      runtime = ob_runtime_engine ('step', runtime, point);
+      if (locate_end)
+        runtime.event_memory.adaptive = rmfield (runtime.event_memory.adaptive, 'horizon');
+        if (point == after), trial = runtime.event_memory.adaptive.trial; endif
+      endif
+      stamps{end+1} = [runtime.event_memory.times; point];
+      samples{end+1} = [runtime.event_memory.values; runtime.current];
+      if (located && point == points(1))
+        if (! isempty (runtime.event_memory.times)), previous = runtime.event_memory.times(end); endif
+        trial = min (runtime.event_memory.adaptive.trial, scheduled-previous);
+      endif
+    endfor
+    if (located && ! isempty (points))
+      % Bracketing steps should not force the solver to restart at a
+      % machine-precision step size after the discontinuity.
+      runtime.event_memory.adaptive.step = trial;
+      runtime.event_memory.adaptive.recovery = trial;
+    endif
+  endwhile
+  times = vertcat (stamps{:});
+  values = vertcat (samples{:});
+  result = ob_runtime_result (runtime, times, values, options, []);
+endfunction

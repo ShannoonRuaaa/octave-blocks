@@ -183,8 +183,18 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     if (slope > 0), state.step = min (bound, 0.8 * rel^0.2 / slope); endif
   endif
   rejected = false;
+  horizon = finish;
+  if (isfield (state, 'horizon')), horizon = state.horizon; endif
   while (t < finish)
-    h = min ([state.step, bound, finish-t]);
+    if (isfield (state, 'align_hits')), state.trial = min (state.step, bound); endif
+    h = min ([state.step, bound, horizon-t]);
+    if (isfield (state, 'align_hits') && ! rejected && horizon-t <= 1.1*h ...
+        && horizon-t <= bound + min (bound/16, 8*eps (max (abs ([horizon t])))))
+      % Avoid a short residual step just before a scheduled hit. The
+      % enlarged trial must still pass the local error test. Allow for
+      % roundoff when an integer number of MaxSteps reaches the hit.
+      h = horizon-t;
+    endif
     if (! (t + h > t) || numel (times) > 1e6)
       error ('ob_run: adaptive command solver cannot advance at %.17g', t);
     endif
@@ -205,6 +215,23 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       rejected = true;
       continue;
     endif
+    if (horizon > finish && t+h > finish)
+      % Quartic Dormand-Prince continuous extension. Discard the unused
+      % part of the trial and its endpoint slope at the located event.
+      persistent dense = [1 -183/64 37/12 -145/128;
+                          0 0 0 0;
+                          0 1500/371 -1000/159 1000/371;
+                          0 -125/32 125/12 -375/64;
+                          0 9477/3392 -729/106 25515/6784;
+                          0 -11/7 11/3 -55/28;
+                          0 3/2 -4 5/2];
+      z = (finish-t)/h;
+      y = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+      times(end+1,1) = finish; solution(end+1,:) = y';
+      state.scale = max (state.scale, abs (y));
+      state.trial = h;
+      return;
+    endif
     if (isfield (state, 'gate') && (state.gate (t) || state.gate (t+h)))
       % A level reset acts at the first accepted point on entry and
       % release. A reset invalidates the cached endpoint derivative.
@@ -217,6 +244,13 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     state.scale = scale;
     if (rejected), state.step = h;
     else state.step = h * min (5, factor); endif
+    if (isfield (state, 'recovery'))
+      % After a located jump the first two trials use the saved size.
+      % Double the cap thereafter until the normal step bound takes over.
+      state.step = min (state.step, state.recovery);
+      state.recovery *= 2;
+      if (state.recovery >= bound), state = rmfield (state, 'recovery'); endif
+    endif
     rejected = false;
   endwhile
 endfunction
