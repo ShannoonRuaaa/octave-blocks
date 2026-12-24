@@ -289,8 +289,9 @@ discrete integrators and holds, including virtual subsystems. User
 functions, transport delays and
 explicit zero-crossing detection retain their existing timing policies.
 Accelerator and rapid-accelerator modes can compute timestamps and
-signals together in C for these arithmetic models without external
-inputs. The proposed step size and error weights persist across clock
+signals together in C for these arithmetic models, including
+[sampled workspace inputs](#workspace-inputs-with-ode45).
+The proposed step size and error weights persist across clock
 hits. A hit updates held outputs before the row is returned. Check
 `out.result.compiled_mesh` for `ode45` to identify this path.
 Other models can still run at timestamps planned by Octave or use
@@ -562,9 +563,19 @@ quartic interpolation within the accepted step to estimate the state at
 the boundary. The [workspace ending comparison](../tests/audit/test_ob_workspace_endings.m)
 checks both interpolation modes, offset clocks and cyclic sequences.
 
-With automatic `ode45` times, an input reaching the model without a
-sampled hold causes accelerator mode to use the interpreter to preserve
-the solver's sampling behavior.
+In accelerator and rapid-accelerator modes, sampled workspace inputs
+can run in the compiled worker with automatic `ode45` times. The worker
+reads the table on the sample clock and preserves the held value
+between hits. An input reaching the model without a sampled hold still
+uses the interpreter through `sim`.
+
+For direct compiled evaluation of continuous tables, call
+`ob_accelerate (model, [start stop], options, 8, true)` with `ode45`.
+This evaluates each trial stage at its own time. Continuous linear
+tables with repeated timestamps and continuous inputs that switch to
+zero before the end of the run require jump location and are rejected.
+The [compiled workspace comparison](../tests/audit/test_ob_workspace_accelerator.m)
+checks both interpolation methods, offset sampling and coincident jumps.
 
 Solver stages can skip short pulses. In the [workspace comparison](../tests/audit/test_ob_workspace_mesh.m),
 both Simulink and the compatibility profile integrate a continuous

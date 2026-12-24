@@ -186,6 +186,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_combined_roots();" 2>&1 | tee /tmp/ob-ci/combined-roots.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_interior_roots();" 2>&1 | tee /tmp/ob-ci/interior-roots.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_mesh();" 2>&1 | tee /tmp/ob-ci/workspace-mesh.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_accelerator();" 2>&1 | tee /tmp/ob-ci/workspace-accelerator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_jumps();" 2>&1 | tee /tmp/ob-ci/workspace-jumps.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_endings();" 2>&1 | tee /tmp/ob-ci/workspace-endings.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_equal_periods();" 2>&1 | tee /tmp/ob-ci/equal-periods.log

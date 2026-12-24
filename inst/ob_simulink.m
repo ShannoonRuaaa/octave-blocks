@@ -5317,6 +5317,15 @@ function roots = control_roots (signal, mode)
   roots = roots(:);
 endfunction
 
+function held = sampled_workspace (model, compiled = false)
+  held = true;
+  if (! isfield (model,'inputs') || isempty (model.inputs)), return; endif
+  if (! compiled), model = ob_compile_model (model); endif
+  types = {model.blocks.type};
+  targets = model.edges(strcmp (types(model.edges(:,1)), 'External Input'),3);
+  held = all (strcmp (types(targets), 'Rate Transition'));
+endfunction
+
 function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events)
   if (ob_r2026b () && options.zero_crossings && ! strcmp (options.solver,'rk4'))
     for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
@@ -5357,8 +5366,23 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
     stiff = strcmp (options.solver,'ode15s');
-    if (stiff || isempty (control_events.sources))
-      if (! isequal (options.accelerate,false))
+    jumps = []; endings = [];
+    if (! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
+      for id = from_workspace_ids (model)
+        source = model.blocks(id);
+        if (source.simulink.WorkspaceRate(1) != 0), continue; endif
+        signal = model.inputs{source.value};
+        if (strcmp (signal.method,'linear'))
+          jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
+        endif
+        if (isfield (signal,'zero_after') && signal.zero_after)
+          endings(end+1,1) = signal.t(end);
+        endif
+      endfor
+    endif
+    jumps = [jumps; endings];
+    if (! isequal (options.accelerate,false))
+      if (stiff || (isempty (control_events.sources) && isempty (jumps) && sampled_workspace (model)))
         compiled = options;
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
@@ -5383,21 +5407,6 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
       result = ob_simulink_mesh15s (model, times, planning, mesh_bound, control_events.sources);
       return;
     endif
-    jumps = []; endings = [];
-    if (! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
-      for id = from_workspace_ids (model)
-        source = model.blocks(id);
-        if (source.simulink.WorkspaceRate(1) != 0), continue; endif
-        signal = model.inputs{source.value};
-        if (strcmp (signal.method,'linear'))
-          jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
-        endif
-        if (isfield (signal,'zero_after') && signal.zero_after)
-          endings(end+1,1) = signal.t(end);
-        endif
-      endfor
-    endif
-    jumps = [jumps; endings];
     result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
     if (isequal (options.accelerate,false)), return; endif
     if (! isempty (control_events.sources))
@@ -5405,12 +5414,8 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
       return;
     endif
     if (! isempty (result.inputs))
-      % C splits integration at every input knot. That is equivalent only
-      % when holds isolate the continuous dynamics from the input tables.
-      flat = result.compiled_model;
-      types = {flat.blocks.type};
-      targets = flat.edges(strcmp (types(flat.edges(:,1)), 'External Input'),3);
-      if (! isempty (jumps) || any (! strcmp (types(targets), 'Rate Transition')))
+      % The fallback C runner splits integration at every input knot.
+      if (! isempty (jumps) || ! sampled_workspace (result.compiled_model, true))
         note = 'Adaptive ode45 with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.';
         return;
       endif

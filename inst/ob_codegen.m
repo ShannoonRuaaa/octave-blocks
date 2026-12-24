@@ -223,7 +223,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (observe)
     add (observer.fields);
     if (build.command_mesh)
-      if (stiff || ! isempty (delays) || ! isempty (limited) || ! isempty (inputs))
+      if (stiff || ! isempty (delays) || ! isempty (limited))
         error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
       endif
       add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
@@ -285,7 +285,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '        out[r + c*ar] = value;', '      }', '    }', '  }', '}');
   endif
   % Delay intervals split at input knots even without continuous states.
-  lines = [lines ob_c_input_lines(inputs, ! isempty(continuous) || ! isempty(delays), ode4)];
+  split_inputs = ! build.command_mesh && (! isempty (continuous) || ! isempty (delays));
+  lines = [lines ob_c_input_lines(inputs, split_inputs, ode4)];
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('support', delay)]; endif
   add ('static int ob_eval(const ob_model *model, double time, const double *state, double *v, int side, const unsigned char *hit, double *sampled_state) {', ...
        '  const int left = side > 0;', ...
@@ -575,7 +576,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         event = c_number (flat.blocks(id).value(1));
         add (sprintf ('    if (%s > start && %s < end) end = %s;', event, event, event));
       endfor
-      if (! isempty (inputs))
+      if (split_inputs && ! isempty (inputs))
         add ('    status = ob_next_input_boundary(&work, start, &end);', ...
              '    if (status != OB_OK) return status;');
       endif
