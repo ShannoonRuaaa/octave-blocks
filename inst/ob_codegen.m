@@ -36,6 +36,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   record_times  host step times used to size Transport Delay histories
   %                 (default: the config output grid)
   %   standalone    false omits the OB_STANDALONE CSV runner (default true)
+  %   ode45_observer  include the accepted-step callback in flat ode45
+  %                 exports (defaults to the standalone setting)
   %   count_steps   true adds ob_model.integration_steps, the number of integration
   %                 steps taken, as ob_run reports it (default false)
   %   capacity_scale  power-of-two factor applied to every Transport Delay
@@ -204,9 +206,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (translated.ids)), lines = [lines translation_helpers(translated.expressions)]; endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('declarations', delay)]; endif
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
-  observe_ida = stiff && ! isempty (continuous);
-  if (observe_ida)
-    observer = ob_c_ida_observer ();
+  % The fixed-output accelerator shares the uninstrumented ode45
+  % kernel with the precompiled engine. Only logging hosts need callbacks.
+  observe = adaptive && ! isempty (continuous) && (stiff || build.ode45_observer);
+  if (observe)
+    observer = ob_c_step_observer (stiff);
     add (observer.type);
   endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
@@ -216,7 +220,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  double tick[OB_BLOCK_COUNT];', '  double start_time;', ...
        '  double value[OB_VALUE_COUNT];', '  double time;', '  int initialized;', ...
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
-  if (observe_ida)
+  if (observe)
     add (observer.fields);
   endif
   if (! isempty (resettable))
@@ -474,13 +478,14 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   add ('int ob_model_init(ob_model *model, double start_time) {', ...
        '  return ob_model_init_inputs(model, start_time, NULL, NULL, NULL);', '}');
-  if (observe_ida)
+  if (observe)
     add (observer.setter{:});
   endif
   if (adaptive && ! isempty (continuous))
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
-    if (stiff), ode.observe_ida = true; lines = [lines ob_c_ida_lines(ode)];
+    ode.observe_step = observe;
+    if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
     add ('static int ob_rhs(const ob_model *model, double time, const double *state, double *dy, int left) {', ...
@@ -677,7 +682,8 @@ function build = build_options (build, config)
   if (! isstruct (build) || ! isscalar (build))
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
-  defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
+  defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], ...
+                     'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
@@ -694,6 +700,11 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: record_times must be finite real times');
   endif
   build.standalone = logical (build.standalone);
+  if (isempty (build.ode45_observer))
+    build.ode45_observer = build.standalone;
+  elseif (! islogical (build.ode45_observer) || ! isscalar (build.ode45_observer))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: ode45_observer must be a logical scalar');
+  endif
   build.count_steps = logical (build.count_steps);
   scale = build.capacity_scale;
   if (! isnumeric (scale) || ! isscalar (scale) || ! isreal (scale) || ! (scale >= 1) ...
