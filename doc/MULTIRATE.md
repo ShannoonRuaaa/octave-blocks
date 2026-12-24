@@ -191,6 +191,69 @@ until 0.375 s. Over the following half second it contributes 2.
 The [hybrid delay comparison](../tests/audit/test_ob_offset_delays.m)
 checks the integral and the sampled outputs on dense and sparse grids.
 
+### Discrete-time integrator clocks
+
+In the R2026b command profile, a forward Euler Discrete-Time Integrator
+with `SampleTime = -1` inherits a known discrete input period and offset.
+The period determines both when the state advances and the factor
+multiplying its input. For example, if a Zero-Order Hold samples every
+0.5 s, the next state is `x + 0.5*u` even when the solver steps every
+0.125 s. With a positive offset, the block emits zero until the first
+hit and then exposes its initial condition. This also applies to
+explicitly specified positive offsets.
+
+The [integrator comparison](../tests/audit/test_ob_integrator_clocks.m)
+checks a continuous ramp, a sampled ramp, the integral of the held
+output and a sampled feedback loop with input `u - x`.
+
+### Integration and accumulation methods
+
+Set `IntegratorMethod` to a method such as `Integration: Trapezoidal` or
+`Accumulation: Backward Euler`. Integration scales the sampled input by
+the sample period. Accumulation uses a scale of one. Call the resulting
+increment `d`. At a sample hit the block computes the output below and
+then advances the stored state to `x + d`.
+
+| Method | Output at a hit |
+| --- | --- |
+| Forward Euler (default) | `x` |
+| Backward Euler | `x + d` |
+| Trapezoidal | `x + d/2` |
+
+With the default initialization, the first hit uses the specified initial
+condition for `x`. The latter two methods have direct feedthrough. Switching
+from forward Euler can therefore introduce an algebraic loop.
+
+Use an explicit positive sample period or, in the R2026b profile, inherit
+a known discrete input clock. A continuous Clock input can also inherit
+an explicit `ode4` fixed step. For other continuous inputs without a
+known period, specify the sample time. The
+[six-method comparison](../tests/audit/test_ob_integrator_methods.m)
+checks sample hits, held outputs and compiled port clocks.
+
+### Discrete integrator limits
+
+Set `LimitOutput` to `on` to bound both the stored state and the visible
+output. The parameters `LowerSaturationLimit` and `UpperSaturationLimit` default
+to `-inf` and `inf`. Leave one side infinite for a one-sided limit. The
+lower bound must be smaller than the upper bound and the initial condition
+must lie within the interval.
+
+For example, with bounds of ±1, state 0.8 and increment 0.3, trapezoidal
+integration emits 0.95 and saves 1 for the next hit. A negative increment
+then moves the state away from the limit immediately. The
+[saturation comparison](../tests/audit/test_ob_integrator_limits.m) checks
+recovery with explicit and inherited sample times.
+
+Use column vectors to set independent limits for each channel. For
+example, `LowerSaturationLimit = [-0.5; -Inf]` and
+`UpperSaturationLimit = [Inf; 0.5]` bound the first channel from below
+and the second from above. A scalar initial condition expands to both
+channels. Nonscalar parameters must have matching dimensions, and every
+channel must start within its own bounds. The R2026b profile also sizes
+a Zero-Order Hold from its input when the shape is statically known.
+See the [two-channel comparison](../tests/audit/test_ob_integrator_channels.m).
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
