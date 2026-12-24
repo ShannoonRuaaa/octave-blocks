@@ -1255,7 +1255,7 @@ with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
 
-For flat and sampled conditional `ode15s` exports, a C host can collect accepted
+For continuous `ode15s` exports, a C host can collect accepted
 integration steps within a single `ob_model_step` call. For example,
 include the generated oscillator file in this program and link it with
 the flags above.
@@ -1287,7 +1287,7 @@ discard any partial output itself. Passing `NULL` for the callback
 disables observation. The [observer test](../tests/audit/test_ob_ida_observer.m)
 checks cancellation, retry and numerical agreement.
 
-For sampled conditional models, the callback has a fixed width of
+For conditional and event-search models, the callback has a fixed width of
 `OB_CONTINUOUS_COUNT`. Root integrators come first, followed by each
 child in block order, applying the same rule recursively. An inactive
 integrator has a `NaN` entry. This keeps sibling columns stable through
@@ -1297,8 +1297,19 @@ At a reset hit the last row of the incoming segment contains the
 pre-reset state. The following segment starts from the reset state.
 
 The [conditional observer test](../tests/audit/test_ob_conditional_observer.m)
-checks three sibling ramps as one pauses and another resets. Generated
-event-search models still use a separate path without this callback.
+checks three sibling ramps as one pauses and another resets.
+
+With zero-crossing searches enabled, the generated solver first locates
+the next event or scheduled endpoint. When an observer is registered,
+it integrates the selected interval again with the same starting state
+and mode to report accepted steps in chronological order. This costs
+one additional solve per active interval. Input providers must return
+consistent values on repeated calls. Search trials and bisection probes
+produce no rows. Replay leaves the model's integration count unchanged.
+The [event observer test](../tests/audit/test_ob_event_observer.m)
+checks both crossings within a single host step, the state at each
+reported time, and cancellation between crossings.
+
 Automatic logging through the Simulink-style interface continues to
 use the interpreter for `ode15s`.
 

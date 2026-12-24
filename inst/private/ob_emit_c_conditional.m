@@ -48,7 +48,7 @@ function lines = ob_emit_c_conditional (root, times)
       '  else for(size_t c=0;c<bc;++c)for(size_t r=0;r<ar;++r){double x=0.0;', ...
       '    for(size_t k=0;k<ac;++k){x+=a[r+k*ar]*b[k+c*br];} o[r+c*ar]=x;}', '}');
   endif
-  observe_ida = stiff && ! event_mode && root.has_continuous;
+  observe_ida = stiff && root.has_continuous;
   if (observe_ida)
     observer = ob_c_ida_observer ();
     add (observer.type);
@@ -853,17 +853,6 @@ function lines = ob_emit_c_conditional (root, times)
       '  (void)base; ob_model stage=*model; ob_unpack_active(&stage,y);', ...
       '  return ob_shared_rhs(&stage,time>=end?end:time,dy,time>=end);}'};
     if (stiff)
-      % A suspended sibling must not shift the remaining state columns.
-      add ('static int ob_observe_active(const ob_model *m,double time,const double *x){', ...
-           '  double row[OB_CONTINUOUS_COUNT];', ...
-           '  for(size_t i=0;i<OB_CONTINUOUS_COUNT;i++)row[i]=NAN;');
-      offset = 0;
-      for e = entries
-        add (sprintf ('  if(%s){memcpy(row+%d,x,%d*sizeof(double));x+=%d;}', ...
-                      e.guard,offset,e.size,e.size));
-        offset += e.size;
-      endfor
-      add ('  return m->observe_ida(time,row,OB_CONTINUOUS_COUNT,m->observer_user);}');
       ode.observe_ida = true;
       lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
