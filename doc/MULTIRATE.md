@@ -386,9 +386,20 @@ Disabling the parent from 0.5 to 1 s delays that crossing until
 1.125 s. The [nested comparison](../tests/audit/test_ob_nested_state_roots.m)
 also checks late initialization, held and reset descendants, and two
 crossings inside a child whose parent has its own continuous control.
-This requires a locally resolvable control expression. Controls routed
-through child Inports and event-driven parents retain their existing
-timing policies.
+
+An inner control can also connect directly to a child Inport. The
+scheduler follows the numbered ports through virtual, enabled and
+resettable parents to the source of the control, including an outer
+integrator or a continuous linear workspace table.
+
+The [routed control comparison](../tests/audit/test_ob_routed_roots.m)
+includes two boundaries with reversed port order. If the outer state
+crosses zero at 0.625 s while a parent is paused from 0.5 to 1 s,
+an inner trigger can detect the changed sign at 1 s. A parent first
+enabled at 1 s instead initializes the trigger history at that time.
+The outer crossing can add a logged row while the body is paused.
+Expressions combining child Inports with local states and controls
+inside event-driven parents retain their existing timing policies.
 
 ### Combined enable and trigger crossings
 
