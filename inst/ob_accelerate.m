@@ -7,8 +7,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %
   % The fifth argument requests accepted ode45 or ode15s steps for
   % continuous arithmetic graphs with optional explicit sample clocks.
-  % The ode45 path uses the command interface's step controller and
-  % excludes workspace inputs. The default returns only requested times.
+  % The ode45 path samples workspace tables at solver stages. Continuous
+  % jumps needing location require the interpreter. The default returns
+  % only requested times.
   %
   % The model is exported with ob_codegen, a MEX gateway is appended, and
   % the source is compiled as mkoctfile --mex compiles it into a per-user
@@ -206,9 +207,15 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
     if (strcmp (options.solver,'ode45'))
-      if (any (ismember (kinds,{'Inport','External Input'})))
-        unsupported ('automatic ode45 logging requires a graph without workspace inputs');
-      endif
+      for id = find (strcmp (kinds,'External Input'))
+        targets = flat.edges(flat.edges(:,1)==id,3);
+        if (all (strcmp (kinds(targets),'Rate Transition'))), continue; endif
+        signal = flat.inputs{flat.blocks(id).value};
+        if ((strcmp (signal.method,'linear') && any (diff (signal.t)==0)) ...
+            || (isfield (signal,'zero_after') && signal.zero_after && signal.t(end)<t(end)))
+          unsupported ('continuous workspace jump location requires the interpreter');
+        endif
+      endfor
       if (! isfinite (options.maxstep)), options.maxstep = diff (t)/50; endif
     endif
   endif

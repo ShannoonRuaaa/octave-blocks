@@ -1352,7 +1352,9 @@ localization procedure from the unchanged segment origin.
 For automatic output times in accelerator mode, use
 `ob_accelerate (model, [0 2], options, 8, true)` with `solver` set to
 `ode45`. This selects the [command interface step policy](MULTIRATE.md#adaptive-output-times)
-and logs accepted steps in the compiled worker. The
+and logs accepted steps in the compiled worker. With [workspace
+tables](MULTIRATE.md#workspace-inputs-with-ode45), the worker samples
+the input at trial stages without forcing a step at every table row. The
 [accelerator check](../tests/audit/test_ob_ode45_accelerator.m) covers
 rejected trials, simultaneous and offset clocks, and cache separation.
 The regular export below uses Octave's standard step controller.
