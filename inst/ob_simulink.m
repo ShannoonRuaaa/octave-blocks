@@ -2907,6 +2907,10 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
       needs_clock |= child_clock;
     elseif (! isempty (meta))
       model = realize_block (model, id);
+      if (strcmp (meta_kind (meta), 'Step') && ob_r2026b () && ! continuous_step_source (model.blocks(id)))
+        needs_clock = true;
+        model.blocks(id).simulink.ContinuousInputStep = 0;
+      endif
       if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ob_r2026b ())
         needs_clock |= model.blocks(id).simulink.InheritState;
         model.blocks(id).simulink.ContinuousInputStep = 0;
@@ -2938,7 +2942,7 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
       step = min (step, options.maxstep);
     endif
     if (isempty (fastest) || fastest(1) == 0), fastest = [step 0]; endif
-    model = seed_integrator_steps (model, step, fastest);
+    model = seed_inherited_clocks (model, step, fastest);
   endif
   if (resolve_clocks && root)
     if (ob_r2026b ())
@@ -2949,7 +2953,7 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
   model = conditional_outputs (model, strict);
 endfunction
 
-function model = seed_integrator_steps (model, step, fastest)
+function model = seed_inherited_clocks (model, step, fastest)
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
     if (isfield (block, 'simulink') && isfield (block.simulink, 'ContinuousInputStep'))
@@ -2958,7 +2962,7 @@ function model = seed_integrator_steps (model, step, fastest)
     elseif (strcmp (block.type, 'Subsystem'))
       meta = block_meta (block);
       if (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem'))
-        model.blocks(id).value = seed_integrator_steps (block.value, step, fastest);
+        model.blocks(id).value = seed_inherited_clocks (block.value, step, fastest);
       endif
     endif
   endfor
@@ -2969,7 +2973,16 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
   % transfers are lowered. Event-driven subsystems advance on triggers.
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
-    if (isfield (block, 'simulink') && isfield (block.simulink, 'InheritState') ...
+    if (strcmp (block.type, 'Step') && isfield (block, 'simulink') ...
+        && isfield (block.simulink, 'ContinuousStep') && ! block.simulink.ContinuousStep)
+      rate = resolver ([prefix id], 1);
+      if (isfinite (rate(1)) && rate(1) > 0 && block.value(1) > 0)
+        % A Step changes only once. Align that edge on the executable
+        % copy so sparse outputs and exported code see the same hold.
+        [~, hit] = ob_clock_rebase (rate, true, 0, block.value(1));
+        model.blocks(id).value(1) = hit;
+      endif
+    elseif (isfield (block, 'simulink') && isfield (block.simulink, 'InheritState') ...
         && block.simulink.InheritState)
       rate = resolver ([prefix id], 1);
       if (strcmp (meta_kind (block.simulink), 'DiscreteIntegrator'))
@@ -3053,6 +3066,7 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
   [flat, map, paths] = ob_compile_model (model, true);
   clock_parent = zeros (1, numel (paths));
   boundary = NaN (numel (paths), 2);
+  inherited_steps = false (1, numel (paths));
   % Execution strips library metadata. Recover the clock declarations
   % for workspace sources and the supported stateless library operations.
   for k = 1:numel (paths)
@@ -3061,10 +3075,13 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
     parent = ob_model_at (model, p(1:end-1));
     block = parent.blocks(p(end));
     if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
-    % A continuous Step can drive inherited data and reset ports. Its
-    % transition time is not a sample period. Leave inherited Steps alone.
-    if (! isempty (merge_rates) && strcmp (block.type, 'Step') && continuous_step_source (block))
-      boundary(k,:) = [0 0];
+    if (! isempty (merge_rates) && strcmp (block.type, 'Step') ...
+        && isfield (block, 'simulink') && isfield (block.simulink, 'ContinuousStep'))
+      % First propagate the other inputs without a clock constraint
+      % from a back-inherited source. A continuous Step fixes its clock.
+      inherited_steps(k) = ! block.simulink.ContinuousStep;
+      if (inherited_steps(k)), boundary(k,:) = [Inf 0];
+      else boundary(k,:) = [0 0]; endif
     endif
     if (numel (p) > 1 && strcmp (block.type, 'Unit Delay') && ! isempty (merge_rates))
       container = ob_model_at (model, p(1:end-2));
@@ -3095,6 +3112,14 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
     endif
   endfor
   rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
+  if (any (inherited_steps))
+    consumers = ob_c_adjacency (numel (paths), flat.edges(:,[3 1]));
+    for k = find (inherited_steps)
+      fallback = flat.blocks(k).simulink.ContinuousInputStep;
+      boundary(k,:) = downstream_clock (flat, consumers, k, fallback, rates);
+    endfor
+    rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
+  endif
 endfunction
 
 function resolve = virtual_clock_resolver (model, merge_rates = [], strict = false)
@@ -3383,11 +3408,11 @@ function resolve_rate = workspace_clock_resolver (diagram, step)
     if (isempty (source))
       error ('ob_simulink:InvalidParameter', 'sim: cannot locate workspace source %s', mat2str (path));
     endif
-    rate = workspace_consumer_rate (flat, consumers, source, step);
+    rate = downstream_clock (flat, consumers, source, step);
   endfunction
 endfunction
 
-function rate = workspace_consumer_rate (model, consumers, source, step)
+function rate = downstream_clock (model, consumers, source, step, inferred = [])
   % Back-propagate a consumer clock through stateless operations.
   % A sink alone imposes no clock. Stop at state and rate boundaries.
   rates = model.sample_times;
@@ -3401,6 +3426,10 @@ function rate = workspace_consumer_rate (model, consumers, source, step)
     kind = model.blocks(id).type;
     if (rates(id, 1) > 0)
       candidates(end+1, :) = rates(id, :);
+    elseif (! isempty (inferred) && isfinite (inferred(id,1)) ...
+            && any (strcmp (kind, {'Sum','Product','Unit Delay','Discrete Integrator'})))
+      % A sibling input can already determine an inherited state's rate.
+      candidates(end+1, :) = inferred(id,:);
     elseif (any (strcmp (kind, {'Integrator', 'Limited Integrator', 'Transport Delay'})))
       candidates(end+1, :) = [0 0];
     elseif (! any (strcmp (kind, {'Conditional Subsystem', 'Unit Delay', 'Discrete Integrator', 'Rate Transition'})))
@@ -4733,7 +4762,7 @@ function varargout = simulate (systems, count, name, varargin)
             'The [t, x, y] form needs ReturnWorkspaceOutputs ''off'' and no name/value pairs.'], count);
   endif
   started = clock (); total = tic ();
-  [model, inherited_integrator] = realize_model (systems(index).model, true, true, true, params);
+  [model, inherited_clock] = realize_model (systems(index).model, true, true, true, params);
   [config, options] = run_settings (params, model);
   if (isempty (times) && ! strcmp (options.solver, 'rk4') ...
       && strcmpi (params.OutputOption, 'SpecifiedOutputTimes'))
@@ -4777,7 +4806,7 @@ function varargout = simulate (systems, count, name, varargin)
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
   if (isempty (times))
     times = ob_time_grid (config(1), config(2), config(3));
-    if (inherited_integrator && ! strcmp (options.solver, 'rk4') && ! ob_has_continuous (model))
+    if (inherited_clock && ! strcmp (options.solver, 'rk4') && ! ob_has_continuous (model))
       % A variable-step solver still logs intermediate major steps when
       % MaxStep is shorter than the discrete period. Each hit restarts
       % the output grid. Explicitly requested output times bypass this.

@@ -335,6 +335,16 @@ on a 0.125 s grid. An explicitly timed 0.5 s integrator sees it at 1 s.
 The [irregular reset comparison](../tests/audit/test_ob_irregular_reset.m)
 also checks short pulses from a workspace signal with interpolation off.
 
+For a Step with `SampleTime = -1`, the R2026b profile works backwards
+from the consumers. A 0.5 s reset consumer moves a 0.61 s transition
+to 1 s. Adding a 0.75 s Unit Delay on a parallel branch gives the Step
+a 0.25 s clock, so its output changes at 0.75 s. The explicit 0.5 s
+integrator still observes the reset at 1 s. Only the executable copy
+uses the aligned time. The [inherited Step comparison](../tests/audit/test_ob_inherited_step.m)
+checks the clocks and traces while adding and removing consumers.
+A delay with a positive offset passes that offset back to the Step.
+With only a root output connected, the Step uses the fixed solver step.
+
 ### External initial conditions
 
 Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.
