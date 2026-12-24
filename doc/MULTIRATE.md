@@ -345,6 +345,22 @@ checks the clocks and traces while adding and removing consumers.
 A delay with a positive offset passes that offset back to the Step.
 With only a root output connected, the Step uses the fixed solver step.
 
+An inherited Step feeding the data input of a Triggered or Enabled and
+Triggered Subsystem takes the trigger clock into account. For example,
+a 0.75 s trigger and a parallel 0.5 s delay give the source a 0.25 s
+period. With a single trigger at `[0.5 0.125]`, the source holds zero
+until 0.125 s, even with a nonzero initial value. At that first hit the
+default trigger records its input. A later rising edge executes the
+body. The [trigger comparison](../tests/audit/test_ob_trigger_step.m)
+checks both subsystem types, including a downstream discrete integrator.
+
+When the trigger is inside an Enabled or Resettable Subsystem, the
+inner trigger period and offset can propagate back through the outer
+data input to an inherited Step. The outer Enable or Reset signal has
+its own clock. Adding a data input after wiring these controls preserves
+the control connections. The [nested trigger comparison](../tests/audit/test_ob_nested_trigger.m)
+checks both outer subsystem types with a separate input for the trigger.
+
 ### External initial conditions
 
 Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.
@@ -511,6 +527,17 @@ trigger clock and holds its output between qualifying edges. With a
 0.125 s data period, a 0.25 s trigger and a deterministic transfer to
 0.125 s, the transfer delivers the preceding trigger-clock sample.
 See [the gated clock comparison](../tests/audit/test_ob_gated_clocks.m).
+
+In the R2026b profile, a periodic trigger is checked at every source
+hit, even when output requests skip those times. A trigger nested
+inside another triggered body sees its input only when the parent
+executes. For example, if the parent fires at 0.25 s and 0.75 s,
+a pulse entirely between those events cannot advance an inner Unit
+Delay. With the default initial trigger state, the first parent
+execution records the inner signal without firing the inner trigger.
+The [nested event comparison](../tests/audit/test_ob_event_cascade.m)
+checks rising, falling and either-edge execution, including a parent
+that becomes enabled after several trigger hits.
 
 Combined enabled and triggered subsystems also use the trigger clock for
 downstream transfers. The enable signal determines whether an edge can
