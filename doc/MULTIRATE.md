@@ -225,11 +225,28 @@ condition for `x`. The latter two methods have direct feedthrough. Switching
 from forward Euler can therefore introduce an algebraic loop.
 
 Use an explicit positive sample period or, in the R2026b profile, inherit
-a known discrete input clock. A continuous Clock input can also inherit
-an explicit `ode4` fixed step. For other continuous inputs without a
-known period, specify the sample time. The
+a known discrete input clock. With a continuous Clock input and
+`ode4`, the integrator inherits the fixed step, including an automatic
+step. For continuous inputs without a known period or fixed grid,
+specify the sample time. The
 [six-method comparison](../tests/audit/test_ob_integrator_methods.m)
 checks sample hits, held outputs and compiled port clocks.
+
+### Automatic fixed-step timing
+
+In the R2026b profile, `FixedStep = auto` uses the common grid of
+periodic hits in the model. Without periodic hits, the default grid
+divides the simulation span into 50 intervals. For example, 0.5 s and
+0.75 s periods give a 0.25 s step. Adding a 0.125 s offset to the first
+clock reduces the step to 0.125 s.
+
+An inherited discrete integrator driven by a Constant uses the base
+step when a continuous Clock is present. In a purely discrete model
+with those two periodic sources, it takes the faster task's clock
+`[0.5 0.125]`, including its offset. An integrator driven directly by a
+discrete signal keeps that signal's own clock. The
+[automatic timing comparison](../tests/audit/test_ob_auto_integrator.m)
+checks output times, state values and compiled clocks.
 
 ### Discrete integrator limits
 
@@ -253,6 +270,67 @@ channels. Nonscalar parameters must have matching dimensions, and every
 channel must start within its own bounds. The R2026b profile also sizes
 a Zero-Order Hold from its input when the shape is statically known.
 See the [two-channel comparison](../tests/audit/test_ob_integrator_channels.m).
+
+### Discrete integrator reset
+
+Set `ExternalReset` to add a second input to a Discrete-Time Integrator.
+Connect the data signal to port 1 and a scalar reset signal to port 2.
+The integrator checks reset at its sample hits. The comparison uses
+positive versus nonpositive values for edges and nonzero values for level.
+
+| Setting | When the state returns to its initial condition |
+| --- | --- |
+| `none` | No reset port (default) |
+| `rising` | The previous sample was nonpositive and the current one is positive |
+| `falling` | The previous sample was positive and the current one is nonpositive |
+| `either` | Either of these changes |
+| `level` | The current or previous sample is nonzero, including the first zero after release |
+
+Reset precedes both the output calculation and the state update. For
+example, with initial state 3, period 0.5 s and input 2, a reset hit
+produces 3 for forward Euler, 4 for backward Euler and 3.5 for trapezoidal
+integration. See the [reset comparison](../tests/audit/test_ob_integrator_reset.m)
+for all six methods with explicit and inherited timing.
+
+### External initial conditions
+
+Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.
+The last input supplies the initial value. Use port 2 without reset or
+port 3 when port 2 carries the reset signal. The default `internal`
+setting reads the `InitialCondition` parameter.
+
+The block samples the external value at its first hit and at each reset.
+Changes between these events do not overwrite the stored state. With
+sample time `[0.5 0.125]` and an initial signal of `3 + t`, the first
+state is 3.125. A rising reset at 1.25 s loads 4.625 at the next hit,
+1.625 s. With limits enabled, the block clips the sampled initial value
+before computing the output and advancing the state.
+
+The [external initialization comparison](../tests/audit/test_ob_external_initial.m)
+covers scalar and two-channel signals, offsets, saturation and reset.
+
+### Initial state or initial output
+
+`InitialConditionSetting` determines how a Discrete-Time Integrator uses
+the initial value at startup and on reset. The library block defaults to
+`Auto`, which initializes the state. The `built-in/DiscreteIntegrator`
+block defaults to `Output`. With `Output`, the block emits
+the initial value exactly after any limits apply. The source can be
+internal or external.
+
+For an initial value of 4, input of 2 and integration period of 0.5 s,
+the increment is 1. The following values apply at the initialization hit.
+
+| Method | Auto output | Output setting | State saved with Output |
+| --- | ---: | ---: | ---: |
+| Forward Euler | 4 | 4 | 5 |
+| Backward Euler | 5 | 4 | 4 |
+| Trapezoidal | 4.5 | 4 | 4.5 |
+
+Subsequent hits use the ordinary update until the next reset.
+The [initialization comparison](../tests/audit/test_ob_initial_setting.m)
+also covers accumulation, inherited sampling and a positive offset.
+The legacy `Compatibility` setting cannot be selected for new blocks.
 
 ## Periods, offsets, and hits
 

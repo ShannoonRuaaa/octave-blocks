@@ -128,7 +128,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       inputs = clocks(sources{id}, :);
       inputs = inputs(! isinf (inputs(:,1)), :);
       if (isempty (inputs))
-        clocks(id,:) = [Inf 0];
+        if (state_nodes(id) && continuous_step(id) > 0)
+          clocks(id,:) = model.blocks(id).simulink.ConstantInputRate;
+        else
+          clocks(id,:) = [Inf 0];
+        endif
       elseif (any (inputs(:,1) == 0))
         clocks(id,:) = [continuous_step(id) 0];
       elseif (all (all (inputs == inputs(1,:))))

@@ -152,6 +152,10 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_methods();" 2>&1 | tee /tmp/ob-ci/integrator-methods.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_limits();" 2>&1 | tee /tmp/ob-ci/integrator-limits.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_channels();" 2>&1 | tee /tmp/ob-ci/integrator-channels.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_reset();" 2>&1 | tee /tmp/ob-ci/integrator-reset.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_external_initial();" 2>&1 | tee /tmp/ob-ci/external-initial.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_initial_setting();" 2>&1 | tee /tmp/ob-ci/initial-setting.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail

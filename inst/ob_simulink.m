@@ -723,6 +723,9 @@ function meta = library_block (source)
           'simulink/Commonly Used Blocks/Discrete-Time Integrator', 'built-in/DiscreteIntegrator'}
       kind = 'DiscreteIntegrator'; params = P('InitialCondition', '0', 'SampleTime', '-1');
       params.IntegratorMethod = 'Integration: Forward Euler';
+      params.InitialConditionSource = 'internal';
+      params.InitialConditionSetting = 'Auto';
+      params.ExternalReset = 'none';
       params.LimitOutput = 'off';
       params.LowerSaturationLimit = '-inf';
       params.UpperSaturationLimit = 'inf';
@@ -1078,7 +1081,10 @@ function params = builtin_defaults (path, params)
       params.Table = '[4 5 6;16 19 20;10 18 23]';
     case 'built-in/Fcn'
       params.Expr = 'sin(u[1])';
-    case {'built-in/ZeroOrderHold', 'built-in/UnitDelay', 'built-in/DiscreteIntegrator', 'built-in/DiscreteStateSpace'}
+    case 'built-in/DiscreteIntegrator'
+      params.SampleTime = '1';
+      params.InitialConditionSetting = 'Output';
+    case {'built-in/ZeroOrderHold', 'built-in/UnitDelay', 'built-in/DiscreteStateSpace'}
       params.SampleTime = '1';
     case 'built-in/Step'
       params.SampleTime = '-1';
@@ -1539,9 +1545,21 @@ function [type, value, extra] = realize (meta, name)
       elseif (n == 1), type = 'Unit Delay'; value = x0; extra.rate = rate;
       else type = 'Subsystem'; value = sampled_chain (n, x0, rate); endif
     case 'DiscreteIntegrator'
-      type = 'Discrete Integrator'; value = E('InitialCondition');
+      type = 'Discrete Integrator';
+      external = strcmp (p.InitialConditionSource, 'external');
+      if (! any (strcmp (p.InitialConditionSetting, {'Auto','Output'})))
+        error ('ob_simulink:InvalidParameter', 'InitialConditionSetting must be Auto or Output');
+      endif
+      if (! external && ! strcmp (p.InitialConditionSource, 'internal'))
+        error ('ob_simulink:InvalidParameter', 'InitialConditionSource must be internal or external');
+      endif
+      if (external), value = 0; else value = E('InitialCondition'); endif
       timing = E('SampleTime'); rate = sample_rate (timing);
-      advanced = is_true (p.LimitOutput) || ! strcmp (p.IntegratorMethod, 'Integration: Forward Euler');
+      reset = ! strcmp (p.ExternalReset, 'none');
+      if (reset && ! any (strcmp (p.ExternalReset, {'rising','falling','either','level'})))
+        error ('ob_simulink:InvalidParameter', 'Unknown discrete integrator ExternalReset: %s', p.ExternalReset);
+      endif
+      advanced = external || reset || is_true (p.LimitOutput) || ! strcmp (p.IntegratorMethod, 'Integration: Forward Euler');
       if (advanced && ! any (strcmp (p.IntegratorMethod, integrator_methods ())))
         error ('ob_simulink:InvalidParameter', 'Unknown IntegratorMethod: %s', p.IntegratorMethod);
       endif
@@ -1554,6 +1572,22 @@ function [type, value, extra] = realize (meta, name)
       if (ob_r2026b ()), extra.inherit_state = timing(1) == -1; endif
       if (advanced && rate(1) > 0)
         type = 'Subsystem'; value = integrator_body (value, rate, p);
+      elseif (reset || external)
+        % Before timing is known, expose all ports to the clock graph.
+        % The executable pass replaces this dependency graph at the resolved rate.
+        initial = value;
+        type = 'Subsystem';
+        value = ob_builder_block ();
+        value = ob_builder_block (value, 'Inport', 1, 'u', .1, .3);
+        source = 1;
+        for port = 2:(1+reset+external)
+          label = 'Initial';
+          if (port == 2 && reset), label = 'Reset'; endif
+          [value, input] = ob_builder_block (value, 'Inport', port, label, .1, .25*port);
+          [value, source] = ob_builder_block (value, 'Sum', [], sprintf ('Clock%d', port), .15*port, .5, [source input]);
+        endfor
+        [value, state] = ob_builder_block (value, 'Unit Delay', initial, 'State', .6, .5, source);
+        value = ob_builder_block (value, 'Outport', 1, 'y', .9, .5, state);
       elseif (ob_r2026b () && rate(2) > 0)
         value = sampled_chain (1, value, rate, true, type);
         type = 'Subsystem';
@@ -2231,6 +2265,10 @@ function [x0, lo, hi] = integrator_limits (x0, params)
     if (! isscalar (value)), shape = size (value); endif
   endfor
   if (isscalar (x0) && ! isempty (shape)), x0 = repmat (x0, shape); endif
+  if (strcmp (params.InitialConditionSource, 'external'))
+    % This placeholder is replaced by the sampled input on the first hit.
+    x0 = min (hi, max (lo, x0));
+  endif
   if (any (lo(:) >= hi(:)) || any (! isfinite (x0(:))) || any (x0(:) < lo(:) | x0(:) > hi(:)))
     error ('ob_simulink:InvalidParameter', 'Each discrete integrator channel requires ordered limits containing its initial condition');
   endif
@@ -2242,6 +2280,9 @@ endfunction
 
 function body = integrator_body (x0, rate, params)
   method = params.IntegratorMethod;
+  external = strcmp (params.InitialConditionSource, 'external');
+  reset = ! strcmp (params.ExternalReset, 'none');
+  lo = -Inf; hi = Inf;
   limited = is_true (params.LimitOutput);
   if (limited), [x0, lo, hi] = integrator_limits (x0, params); endif
   % Auto initialization uses x0 as the state. The current input also
@@ -2261,9 +2302,18 @@ function body = integrator_body (x0, rate, params)
   hold_id = find (strcmp ({body.blocks.type}, 'Rate Transition'));
   if (! isempty (hold_id))
     body.blocks(hold_id).value = zeros (size (x0));
-  elseif (rate(2) > 0)
+  elseif (rate(2) > 0 || reset || external)
     port = find (strcmp ({body.blocks.type}, 'Outport'));
     body = ob_hold_builder_output (body, port, zeros (size (x0)), rate);
+    hold_id = numel (body.blocks);
+  endif
+  if (external), body.external_initial_storage = [state hold_id]; endif
+  output_initial = direct != 0 && strcmp (params.InitialConditionSetting, 'Output');
+  if (reset || external || output_initial)
+    [body, load_initial, selected] = reset_integrator_state (body, state, rate, params.ExternalReset, external, lo, hi, output_initial);
+    if (output_initial)
+      body = initialize_integrator_output (body, state, hold_id, load_initial, selected, step-direct);
+    endif
   endif
   if (limited)
     if (any (isfinite (lo(:))) || any (isfinite (hi(:))))
@@ -2277,8 +2327,78 @@ function body = integrator_body (x0, rate, params)
   endif
 endfunction
 
-function body = limit_integrator_input (body, target, lo, hi, label)
-  row = find (body.edges(:,3) == target);
+function body = initialize_integrator_output (body, state, hold_id, load_initial, selected, carry)
+  % On the first hit and resets, bypass the direct term completely.
+  % The next state retains only the part of the input not used by the
+  % direct term. Avoid subtracting two large increments to recover x0.
+  output_row = find (body.edges(:,3) == hold_id);
+  state_row = find (body.edges(:,3) == state);
+  [body, output] = ob_builder_block (body, 'Switch', .5, 'Initial output', .8, .3, ...
+                                    [selected load_initial body.edges(output_row,1)]);
+  body.edges(output_row,1) = output;
+  next = selected;
+  if (carry != 0)
+    input = find (strcmp ({body.blocks.type}, 'Inport') & cellfun (@(v) isequal (v, 1), {body.blocks.value}));
+    [body, inc] = ob_builder_block (body, 'Gain', carry, 'Initial increment', .2, .45, input);
+    [body, next] = ob_builder_block (body, 'Sum', [], 'Initial update', .35, .45, [selected inc]);
+  endif
+  [body, update] = ob_builder_block (body, 'Switch', .5, 'Next state', .5, .45, ...
+                                    [next load_initial body.edges(state_row,1)]);
+  body.edges(state_row,1) = update;
+  body.sample_times(update,:) = [0 0];
+endfunction
+
+function [body, reset, selected] = reset_integrator_state (body, state, rate, mode, external, lo, hi, output_initial)
+  % Select the initial state before both the output and update equations.
+  % Sampling the output prevents a reset change between hits leaking out.
+  uses = find (body.edges(:,1) == state);
+  reset = [];
+  if (! strcmp (mode, 'none'))
+    [body, reset] = integrator_reset_signal (body, rate, mode);
+  endif
+  if (external)
+    % Port order is data, optional reset, then initial condition. A sampled
+    % flag stays high until the first hit, including a nonzero offset.
+    port = 2 + ! isempty (reset);
+    [body, initial] = ob_builder_block (body, 'Inport', port, 'Initial', .1, .13);
+  else
+    [body, initial] = ob_builder_block (body, 'Constant', body.blocks(state).value, 'Initial', .75, .92);
+  endif
+  if (external || output_initial)
+    [body, zero] = ob_builder_block (body, 'Constant', 0, 'Zero', .25, .13);
+    [body, first] = ob_builder_block (body, 'Unit Delay', 1, 'First hit', .42, .13, zero);
+    body.sample_times(first,:) = rate;
+    if (isempty (reset)), reset = first;
+    else
+      [body, reset] = ob_builder_block (body, 'Sum', [], 'Load initial', .57, .13, [first reset]);
+    endif
+  endif
+  [body, selected] = ob_builder_block (body, 'Switch', .5, 'Select state', .68, .78, [initial reset state]);
+  body.edges(uses,1) = selected;
+  body.sample_times(selected,:) = [0 0];
+  if (external && (any (isfinite (lo(:))) || any (isfinite (hi(:)))))
+    body = limit_integrator_input (body, selected, lo, hi, 'Initial limit', 1);
+  endif
+endfunction
+
+function [body, reset] = integrator_reset_signal (body, rate, mode)
+  [body, gate] = ob_builder_block (body, 'Inport', 2, 'Reset', .1, .92);
+  comparison = '>';
+  if (strcmp (mode, 'level')), comparison = '~='; endif
+  [body, active] = ob_builder_block (body, 'Subsystem', ob_compare_to_zero (comparison), 'Active', .25, .92, gate);
+  [body, prior] = ob_builder_block (body, 'Unit Delay', 0, 'Previous reset', .4, .92, active);
+  switch (mode)
+    case 'rising', detector = ob_relational_operator ('>');
+    case 'falling', detector = ob_relational_operator ('<');
+    case 'either', detector = ob_relational_operator ('~=');
+    case 'level', detector = ob_logical_operator ('OR', 2);
+  endswitch
+  [body, reset] = ob_builder_block (body, 'Subsystem', detector, 'Reset now', .55, .92, [active prior]);
+  body.sample_times(prior,:) = rate;
+endfunction
+
+function body = limit_integrator_input (body, target, lo, hi, label, port = 1)
+  row = find (body.edges(:,3) == target & body.edges(:,4) == port);
   source = body.edges(row,1);
   if (isscalar (lo) && isscalar (hi) && isfinite (lo) && isfinite (hi))
     kind = 'Saturation'; value = [lo hi];
@@ -2662,6 +2782,15 @@ function meta = add_new_params (meta)
   if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'IntegratorMethod'))
     meta.Params.IntegratorMethod = 'Integration: Forward Euler';
   endif
+  if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'ExternalReset'))
+    meta.Params.ExternalReset = 'none';
+  endif
+  if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'InitialConditionSource'))
+    meta.Params.InitialConditionSource = 'internal';
+  endif
+  if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'InitialConditionSetting'))
+    meta.Params.InitialConditionSetting = 'Auto';
+  endif
   if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ! isfield (meta.Params, 'LimitOutput'))
     meta.Params.LimitOutput = 'off';
     meta.Params.LowerSaturationLimit = '-inf';
@@ -2758,7 +2887,8 @@ function model = realize_entry (entry, strict = true, resolve_clocks = true)
   model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
 endfunction
 
-function model = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
+function [model, needs_clock] = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
+  needs_clock = false;
   if (isfield (model,'simulink_ports'))
     for port = model.simulink_ports
       if (strcmp (port.BlockType,'TriggerPort') && strcmpi (port.Params.TriggerType, 'function-call'))
@@ -2770,17 +2900,14 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
-      model.blocks(id).value = realize_model (model.blocks(id).value, strict, false, resolve_clocks, params);
+      [model.blocks(id).value, child_clock] = realize_model (model.blocks(id).value, strict, false, resolve_clocks, params);
+      needs_clock |= child_clock;
     elseif (! isempty (meta))
       model = realize_block (model, id);
       if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ob_r2026b ())
-        % Seed at the state node so downstream ports inherit the same
-        % solver clock even when its input is continuous.
-        fallback = 0;
-        if (! isempty (params) && strcmpi (params.Solver, 'ode4') && ! strcmpi (params.FixedStep, 'auto'))
-          fallback = evaluate (params.FixedStep, 'model', 'FixedStep');
-        endif
-        model.blocks(id).simulink.ContinuousInputStep = fallback;
+        needs_clock |= model.blocks(id).simulink.InheritState;
+        model.blocks(id).simulink.ContinuousInputStep = 0;
+        model.blocks(id).simulink.ConstantInputRate = [0 0];
       endif
     endif
   endfor
@@ -2793,6 +2920,14 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
+  if (root && needs_clock && ! isempty (params) && any (strcmp (params.Solver, {'ode4','FixedStepAuto'})))
+    % Only the fully realized hierarchy includes clocks from later siblings
+    % and outer diagrams. Use the same automatic grid as simulation.
+    config = run_settings (params, model);
+    [~, fastest] = discrete_times (model);
+    if (isempty (fastest) || fastest(1) == 0), fastest = [config(3) 0]; endif
+    model = seed_integrator_steps (model, config(3), fastest);
+  endif
   if (resolve_clocks && root)
     if (ob_r2026b ())
       model = inherit_state_rates (model, virtual_clock_resolver (model, @common_clock, strict), strict);
@@ -2800,6 +2935,21 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
     model = resolve_hierarchy_rates (model, strict);
   endif
   model = conditional_outputs (model, strict);
+endfunction
+
+function model = seed_integrator_steps (model, step, fastest)
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (isfield (block, 'simulink') && isfield (block.simulink, 'ContinuousInputStep'))
+      model.blocks(id).simulink.ContinuousInputStep = step;
+      model.blocks(id).simulink.ConstantInputRate = fastest;
+    elseif (strcmp (block.type, 'Subsystem'))
+      meta = block_meta (block);
+      if (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem'))
+        model.blocks(id).value = seed_integrator_steps (block.value, step, fastest);
+      endif
+    endif
+  endfor
 endfunction
 
 function model = inherit_state_rates (model, resolver, strict, prefix = [])
@@ -2810,13 +2960,22 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
     if (isfield (block, 'simulink') && isfield (block.simulink, 'InheritState') ...
         && block.simulink.InheritState)
       rate = resolver ([prefix id], 1);
-      if (strcmp (block.type, 'Discrete Integrator'))
+      if (strcmp (meta_kind (block.simulink), 'DiscreteIntegrator'))
         method = block.simulink.Params.IntegratorMethod;
-        if (is_true (block.simulink.Params.LimitOutput) || ! strcmp (method, 'Integration: Forward Euler'))
+        reset = ! strcmp (block.simulink.Params.ExternalReset, 'none');
+        external = strcmp (block.simulink.Params.InitialConditionSource, 'external');
+        if (external || reset || is_true (block.simulink.Params.LimitOutput) || ! strcmp (method, 'Integration: Forward Euler'))
           if (isfinite (rate(1)) && rate(1) > 0)
+            initial = block.value;
+            if (reset || external)
+              state = find (strcmp ({initial.blocks.type}, 'Unit Delay'));
+              initial = initial.blocks(state).value;
+            endif
             model.blocks(id).type = 'Subsystem';
-            model.blocks(id).value = integrator_body (block.value, rate, block.simulink.Params);
-          elseif (strict)
+            model.blocks(id).value = integrator_body (initial, rate, block.simulink.Params);
+          elseif (strict || ((reset || external) && sum (ob_edges (model)(:,3) == id) == 1+reset+external))
+            % An incomplete diagram may still be wired. Never persist the
+            % timing-only body as an executable integrator.
             error ('ob_simulink:UnresolvedClock', '%s requires a known discrete input clock or an explicit sample period', method);
           endif
           continue;
@@ -2846,7 +3005,9 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
         for item = library_blocks (block.value, '', 'DiscreteIntegrator')
           info = item{1}{2};
           if (isfield (info,'InheritState') && info.InheritState ...
-              && (is_true (info.Params.LimitOutput) || ! strcmp (info.Params.IntegratorMethod, 'Integration: Forward Euler')))
+              && (strcmp (info.Params.InitialConditionSource, 'external') ...
+                  || ! strcmp (info.Params.ExternalReset, 'none') || is_true (info.Params.LimitOutput) ...
+                  || ! strcmp (info.Params.IntegratorMethod, 'Integration: Forward Euler')))
             error ('ob_simulink:UnsupportedFeature', 'Event-driven integrators require an explicit period for %s', info.Params.IntegratorMethod);
           endif
         endfor
@@ -2894,6 +3055,10 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
       if (! isempty (meta) && isfield (meta, 'InheritState') && meta.InheritState)
         % Propagate through every stage before resolving the outer port.
         flat.blocks(k).simulink.InheritState = true;
+        if (isfield (meta, 'ContinuousInputStep'))
+          flat.blocks(k).simulink.ContinuousInputStep = meta.ContinuousInputStep;
+          flat.blocks(k).simulink.ConstantInputRate = meta.ConstantInputRate;
+        endif
       endif
     endif
     if (strcmp (flat.blocks(k).type, 'External Input') && ! isempty (input_rates))
@@ -3081,7 +3246,8 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if ((isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
+    if (isfield (block.value, 'external_initial_storage') ...
+        || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
       return;
@@ -3832,7 +3998,11 @@ function value = canonical_enum (kind, field, value)
       table = struct ('DataPortOrder', {{'One-based contiguous', 'Zero-based contiguous', 'Specify indices'}}, ...
                       'DataPortForDefault', {{'Last data port', 'Additional data port'}}, ...
                       'DiagnosticForDefault', {{'None', 'Warning', 'Error'}});
-    case 'DiscreteIntegrator', table = struct ('IntegratorMethod', {integrator_methods()}, 'LimitOutput', {on_off});
+    case 'DiscreteIntegrator'
+      table = struct ('IntegratorMethod', {integrator_methods()}, 'LimitOutput', {on_off}, ...
+                      'InitialConditionSource', {{'internal','external'}}, ...
+                      'InitialConditionSetting', {{'Auto','Output'}}, ...
+                      'ExternalReset', {{'none','rising','falling','either','level'}});
     case 'Signum', table = struct ('ZeroCross', {on_off});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
@@ -4431,15 +4601,23 @@ function step = common_step (values)
   step = str2double (sprintf ('%.15g', step));      % drop rounding residue
 endfunction
 
-function values = discrete_times (model)
+function [values, fastest] = discrete_times (model)
   values = [];
+  candidates = zeros (0,2);
+  % A continuous source or state makes the solver step the base task.
+  % Zero is a candidate for inheritance only, never a periodic hit.
+  if (nargout > 1 && any (ismember ({model.blocks.type}, {'Time','Integrator','Limited Integrator'})))
+    candidates = [0 0];
+  endif
   for id = from_workspace_ids (model)
     rate = model.blocks(id).simulink.WorkspaceRate;
     values = [values rate(rate > 0)];
+    if (nargout > 1 && rate(1) >= 0), candidates(end+1,:) = rate; endif
   endfor
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times))
     rates = model.sample_times;
     values = [values rates(rates(:, 1) > 0, 1)' rates(rates(:, 2) > 0, 2)'];
+    if (nargout > 1), candidates = [candidates; rates(rates(:,1) > 0,:)]; endif
   endif
   for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
     % A Rate Limiter is inherited or continuous in Simulink, so its
@@ -4449,9 +4627,22 @@ function values = discrete_times (model)
     if (isfield (meta, 'TransferRate'))
       % A deterministic slow-to-fast builder contains only a slow delay.
       values = [values meta.TransferRate(meta.TransferRate > 0)];
+      if (nargout > 1 && meta.TransferRate(1) > 0), candidates(end+1,:) = meta.TransferRate; endif
     endif
-    values = [values discrete_times(model.blocks(id).value)];
+    if (nargout > 1)
+      [child, rate] = discrete_times (model.blocks(id).value);
+      if (! isempty (rate)), candidates(end+1,:) = rate; endif
+    else
+      child = discrete_times (model.blocks(id).value);
+    endif
+    values = [values child];
   endfor
+  if (nargout > 1)
+    % Constant input inherits an actual task, including its offset, rather
+    % than the solver grid that combines every task's hits.
+    [~, first] = min (candidates(:,1));
+    fastest = candidates(first,:);
+  endif
 endfunction
 
 function a = float_gcd (a, b)
