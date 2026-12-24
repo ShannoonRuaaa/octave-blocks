@@ -5201,7 +5201,7 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {
           yes = false; return;
         endif
         signal = model.inputs{input};
-        if (! linear_control_table (signal))
+        if (! linear_control_table (signal, model.blocks(source)))
           yes = false; return;
         endif
         events.times = [events.times; control_roots(signal,role)];
@@ -5223,9 +5223,15 @@ function yes = polynomial_product (block)
         && all (sum_signs (meta.Params.Inputs, '*/') == '*');
 endfunction
 
-function yes = linear_control_table (signal)
-  yes = strcmp (signal.method,'linear') && columns (signal.values) == 1 ...
-        && ! isfield (signal,'zero_after') && all (diff (signal.t) > 0);
+function yes = linear_control_table (signal, block)
+  % The mesh scheduler brackets repeated times and final switches to
+  % zero independently of the roots on each linear segment.
+  yes = strcmp (signal.method,'linear') && columns (signal.values) == 1;
+  if (yes && (isfield (signal,'zero_after') || any (diff (signal.t) == 0)))
+    meta = block_meta (block);
+    yes = ! isempty (meta) && strcmp (meta_kind (meta),'FromWorkspace') ...
+          && meta.WorkspaceRate(1) == 0;
+  endif
 endfunction
 
 function yes = smooth_control (model, source, types, parents)
@@ -5247,7 +5253,7 @@ function yes = smooth_control (model, source, types, parents)
         port = model.blocks(id).value;
         if (isempty (parents))
           yes = isfield (model,'inputs') && port <= numel (model.inputs) ...
-                && linear_control_table (model.inputs{port});
+                && linear_control_table (model.inputs{port}, model.blocks(id));
           if (! yes), return; endif
           continue;
         endif

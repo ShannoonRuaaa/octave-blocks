@@ -334,8 +334,9 @@ the Clock value at 0.375 s. The [control comparison](../tests/audit/test_ob_cont
 checks the event times, memory updates and integrated output. Octave
 brackets an interior crossing with samples on both sides. R2026b can
 save two or three closely spaced rows, so raw row counts may differ.
-Continuous input runs use the interpreter. Tables with repeated times or a final switch to zero
-remain outside this control timing policy.
+Continuous input runs use the interpreter. Continuous From Workspace
+blocks can also have repeated timestamps or switch to zero after the
+last sample. The scheduler checks both sides of each jump.
 
 ### State-dependent controls
 
@@ -412,7 +413,7 @@ and a sum of three integrators across two conditional boundaries.
 The solver uses the same trial time for all active states.
 
 An input can also come from a scalar, linearly interpolated workspace
-table with strictly increasing timestamps. For a trigger that combines
+table. For a trigger that combines
 tables and integrator states, ode45 checks the union of the tables'
 timestamps inside each step and searches for turning points between
 them. These checks do not force extra output rows at every timestamp.
@@ -420,8 +421,14 @@ The [workspace and state comparison](../tests/audit/test_ob_table_state_roots.m)
 includes two tables whose dips cause crossings at 0.36, 0.40, 0.76
 and 0.80 s. Accelerator requests use the interpreter for these crossings.
 
-This mixed-state search excludes repeated timestamps, a switch to zero
-after the last sample and controls inside event-driven parents.
+For a continuous From Workspace block, a repeated timestamp ends one
+segment with the first value and starts the next with the last value.
+With **Setting to zero**, the last sample applies at its timestamp and
+zero applies immediately afterward. The [jump comparison](../tests/audit/test_ob_jump_controls.m)
+checks two jumps followed by a smooth crossing, the final switch to
+zero and the integrated output. Root Inports still require strictly
+increasing timestamps for this search. Controls inside event-driven
+parents retain their existing timing policy.
 
 ### Combined enable and trigger crossings
 

@@ -19,8 +19,11 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, 
     if (hi <= lo), continue; endif
     for id = tables
       signal = blocks(id).value;
+      % Use the outgoing value at the start and the incoming value
+      % at the end. The scheduler reads the exact sample at the jump.
+      if (isfield (signal,'zero_after')), signal.flow_read = true; endif
       a = ob_input_value (signal,cuts(j));
-      b = ob_input_value (signal,cuts(j+1));
+      b = ob_input_value (signal,cuts(j+1),true);
       slope = (b-a)/(hi-lo);
       blocks(id).coefficients = [a-lo*slope slope];
     endfor
