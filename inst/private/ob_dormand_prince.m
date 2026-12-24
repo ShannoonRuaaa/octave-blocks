@@ -172,7 +172,7 @@ endfunction
 function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, absolute, bound, state, a, b, c)
   % Retarded equations use linear history at accepted steps. The initial
   % step follows the scaled slope. Rejected steps must never enter history.
-  persistent e = [71/57600; 0; -71/16695; 71/1920; -17253/339200; 22/525; -1/40];
+  persistent e = [71/57600, 0, -71/16695, 71/1920, -17253/339200, 22/525, -1/40];
   times = t; solution = x';
   k = zeros (numel (x), 7);
   k(:,1) = rhs (t, x);
@@ -203,13 +203,17 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     if (! (t + h > t) || numel (times) > 1e6)
       error ('ob_run: adaptive command solver cannot advance at %.17g', t);
     endif
+    % Accumulate in stage order like the compiled command solver.
+    % BLAS dot kernels may fuse products or reorder sums depending on
+    % the CPU, changing the next trial time after cancellation.
     for s = 2:6
-      k(:,s) = rhs (t + b(s)*h, x + h*(k(:,1:s-1)*a(s,1:s-1)'));
+      increment = sum (k(:,1:s-1) .* a(s,1:s-1), 2);
+      k(:,s) = rhs (t + b(s)*h, x + h*increment);
     endfor
-    y = x + h*(k(:,1:6)*c');
+    y = x + h*sum (k(:,1:6) .* c, 2);
     k(:,7) = rhs (t+h, y);
     scale = max (state.scale, abs (y));
-    err = max (abs (h*(k*e)) ./ scale) / rel;
+    err = max (abs (h*sum (k .* e, 2)) ./ scale) / rel;
     if (! isfinite (err) || any (! isfinite (y)))
       error ('ob_run: nonfinite adaptive command solver stage at %.17g', t);
     endif
