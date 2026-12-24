@@ -33,7 +33,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     if (ischar (plan)), plan = runtime_plan (model); endif
     if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
     else delays = plan.delay_blocks; endif
-    if (isempty (ids) && ! event_mode && isempty (delays))
+    if (isempty (ids) && ! event_mode && isempty (delays) && ! isfield (memory,'mesh_bound'))
       states = refresh_endpoint (model, edges, order, states, end_time, plan);
       return;
     endif
@@ -134,12 +134,17 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       initial = evaluate (model, edges, order, program, plan, begin, states, false);
       states = record_delays (model, delays, states, initial, begin, 'right', plan);
     endif
-    if (isempty (ids))
+    if (isempty (ids) && ! isfield (memory,'mesh_bound'))
       % Only delay histories advance; no state is integrated.
     elseif (! strcmp (options.solver, "rk4"))
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
                                                                    states, begin, finish, options, program, plan, memory);
       accepted += count;
+      if (isfield (memory,'guard_ids') && times(end) < finish)
+        reached = times(end);
+        states = refresh_endpoint (model, edges, order, states, reached, plan);
+        return;
+      endif
       if (! isempty (delays))
         % Accepted interior solver points refine the delayed signal history.
         % Flat scalar double states unpack directly, as adaptive_rhs does.
@@ -623,8 +628,32 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   endif
   rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
   if (isfield (memory, 'mesh_bound'))
+    if (isempty (ids))
+      % A disabled plant can leave no active states. Advance the adaptive
+      % clock with zero slope, without committing any dormant child state.
+      initial = 0;
+      rhs = @(time, y) 0;
+    endif
+    if (isempty (plan) || plan.conditional)
+      if (isfield (memory,'paths') && ! isequal (memory.paths, ids))
+        % The packed vector can change length or refer to a different body.
+        % Keep the proposed step but rebuild the error weights for this set.
+        memory.adaptive.scale = max (abs (initial), options.abstol / options.reltol);
+      endif
+      memory.paths = ids;
+    endif
+    if (isfield (memory,'guard_ids'))
+      guards = memory.guard_ids;
+      memory.adaptive.guard = @(t,y) control_signs (model, edges, order, program, plan, ...
+                                                     t, states, ids, y, guards);
+      memory.adaptive.turns = guard_turns (model, plan, order, states, ids, guards);
+    endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
+    if (isfield (memory,'guard_ids'))
+      memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
+      if (memory.adaptive.crossed), end_time = times(end); endif
+    endif
     % Evaluate accepted interior states without committing discrete updates.
     % The scheduler supplies the right limit at the segment endpoint.
     memory.times = times(2:end-1);
@@ -679,6 +708,46 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
+endfunction
+
+function callback = guard_turns (model, plan, order, states, ids, guards)
+  % Extract only the scalar arithmetic feeding the watched ports. The
+  % active state vector can be repacked when a subsystem changes mode.
+  callback = [];
+  if (isempty (plan)), return; endif
+  needed = false (1,numel (states)); needed(guards) = true;
+  slots = zeros (size (needed)); offset = 0;
+  for path = ids
+    width = numel (get_state (states,path{1}));
+    if (isscalar (path{1}) && width == 1), slots(path{1}) = offset+1; endif
+    offset += width;
+  endfor
+  for id = fliplr (order(:)')
+    if (! needed(id)), continue; endif
+    block = model.blocks(id);
+    switch block.type
+      case 'Integrator'
+        if (! slots(id)), return; endif
+      case 'Time'
+        continue;
+      case 'Constant'
+        if (! isscalar (block.value)), return; endif
+      case {'Gain','Product','Sum','Inport','Outport','Function'}
+        if (strcmp (block.type,'Gain') && ! isscalar (block.value)), return; endif
+        if (strcmp (block.type,'Function') && ! strcmp (block.name,'times')), return; endif
+        needed(plan.sources{id}) = true;
+      otherwise
+        return;
+    endswitch
+  endfor
+  steps = order(needed(order));
+  callback = @(t,h,x,d) ob_guard_turns (model.blocks, plan.sources, steps, slots, guards, t,h,x,d);
+endfunction
+
+function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)
+  frame = unpack_states (y, states, ids);
+  values = evaluate (model, edges, order, program, plan, t, frame, false);
+  signs = sign ([values{guards}]);
 endfunction
 
 function yes = level_gate (model, edges, order, states, t, source)

@@ -185,6 +185,11 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
   rejected = false;
   horizon = finish;
   if (isfield (state, 'horizon')), horizon = state.horizon; endif
+  watching = isfield (state,'guard');
+  if (watching)
+    state.crossed = false;
+    initial_sign = state.guard (t,x);
+  endif
   while (t < finish)
     if (isfield (state, 'align_hits')), state.trial = min (state.step, bound); endif
     h = min ([state.step, bound, horizon-t]);
@@ -215,7 +220,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       rejected = true;
       continue;
     endif
-    if (horizon > finish && t+h > finish)
+    if (watching || (horizon > finish && t+h > finish))
       % Quartic Dormand-Prince continuous extension. Discard the unused
       % part of the trial and its endpoint slope at the located event.
       persistent dense = [1 -183/64 37/12 -145/128;
@@ -225,12 +230,49 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
                           0 9477/3392 -729/106 25515/6784;
                           0 -11/7 11/3 -55/28;
                           0 3/2 -4 5/2];
-      z = (finish-t)/h;
-      y = x + h * (k * (dense * [z; z^2; z^3; z^4]));
-      times(end+1,1) = finish; solution(end+1,:) = y';
-      state.scale = max (state.scale, abs (y));
-      state.trial = h;
-      return;
+      stop = min (finish,t+h);
+      if (stop < t+h)
+        z = (stop-t)/h;
+        y = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+      endif
+      if (watching)
+        lo = t; hi = stop;
+        if (! isempty (state.turns))
+          for z = state.turns (t,h,x,h*(k*dense))
+            probe = t+h*z;
+            if (probe <= lo || probe >= stop), continue; endif
+            candidate = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+            if (any (state.guard (probe,candidate) != initial_sign))
+              hi = probe; y = candidate;
+              break;
+            endif
+            lo = probe;
+          endfor
+        endif
+      endif
+      if (watching && (hi < stop || any (state.guard (stop,y) != initial_sign)))
+        % Bisect all controls together. Keep the first changed side so
+        % the scheduler sees the new sign even for an inexact root.
+        while (hi-lo > 8*eps (max (abs ([t stop]))))
+          mid = lo + (hi-lo)/2;
+          z = (mid-t)/h;
+          candidate = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+          if (any (state.guard (mid,candidate) != initial_sign))
+            hi = mid; y = candidate;
+          else
+            lo = mid;
+          endif
+        endwhile
+        stop = hi;
+        state.crossed = true;
+        state.step = h;
+      endif
+      if (stop < t+h || (watching && state.crossed))
+        times(end+1,1) = stop; solution(end+1,:) = y';
+        state.scale = max (state.scale, abs (y));
+        state.trial = h;
+        return;
+      endif
     endif
     if (isfield (state, 'gate') && (state.gate (t) || state.gate (t+h)))
       % A level reset acts at the first accepted point on entry and

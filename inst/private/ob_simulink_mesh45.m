@@ -1,18 +1,32 @@
-function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings)
+function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings, controls)
   % Advance to each discrete hit without imposing an output grid on ode45.
   runtime = ob_runtime_engine ('init', model, span(1), options);
   finish = span(end);
   runtime.event_memory.mesh_bound = bound;
   runtime.event_memory.adaptive = struct ('align_hits', true);
+  if (! isempty (controls.sources))
+    ids = [];
+    for source = unique (controls.sources)
+      match = cellfun (@(p) isequal (p, source), {runtime.signal_map.path});
+      ids(end+1) = runtime.signal_map(match).outputs;
+    endfor
+    runtime.event_memory.guard_ids = ids;
+  endif
+  controls = controls.times;
   stamps = {runtime.time};
   samples = {runtime.current};
-  spacing = min ([runtime.rates(runtime.explicit,1); Inf]);
+  nested = [runtime.nested_clocks.rate];
+  spacing = min ([runtime.rates(runtime.explicit,1); nested(1:2:end)'; Inf]);
   margin = min (spacing/16, 8*eps(1)*max ([realmin() abs(span)]));
   jumps = jumps(jumps > span(1) & jumps < finish);
-  jumps = [jumps(:); Inf];
+  % Preserve departures at StartTime and arrivals at StopTime. A final
+  % arrival needs its left limit to rearm a previously fired trigger.
+  controls = controls(controls >= span(1) & controls <= finish);
+  jumps = [unique([jumps(:); controls(:)]); Inf];
   next_jump = 1;
   while (runtime.time < finish)
-    target = min ([runtime.next_hits finish]);
+    hits = [runtime.next_hits runtime.nested_clocks.next];
+    target = min ([hits finish]);
     if (finish-target <= margin), target = finish; endif
     jump = jumps(next_jump);
     % Preserve which side the clock is on when decimal tick arithmetic
@@ -22,10 +36,16 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
     located = jump <= target || close_hit;
     if (located)
       next_jump += 1;
-      % Bracket each repeated linear knot on both sides. Floating-point
+      % Bracket each input jump or control root on both sides. Floating-point
       % spacing differs across a power of two.
       before = jump - 64*eps (jump-eps (jump)/2);
       after = jump + 64*eps (jump);
+      % At zero, eps(0) is subnormal and can leave a linear input at
+      % zero even after a departure. Use the solver's time scale.
+      if (jump == 0)
+        after = eps (min (bound, finish-span(1)));
+        before = -after;
+      endif
       scheduled = target;
       if (close_hit)
         if (target < jump)
@@ -35,7 +55,7 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
         else
           points = [before jump after];
         endif
-        target = min ([runtime.next_hits(runtime.next_hits > scheduled) finish scheduled+spacing]);
+        target = min ([hits(hits > scheduled) finish scheduled+spacing]);
       else
         points = [before jump after];
       endif
@@ -53,13 +73,22 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
         runtime.event_memory.adaptive.horizon = scheduled;
         if (point == after), runtime.event_memory.adaptive.step = trial; endif
       endif
-      runtime = ob_runtime_engine ('step', runtime, point);
+      % A state crossing returns early so the rest of the interval
+      % starts with the updated controls and active integrators.
+      count = 0;
+      while (runtime.time < point)
+        runtime = ob_runtime_engine ('step', runtime, point);
+        stamps{end+1} = [runtime.event_memory.times; runtime.time];
+        samples{end+1} = [runtime.event_memory.values; runtime.current];
+        count += 1;
+        if (count > 1000)
+          error ('ob_run: adaptive control event limit exceeded; possible chattering');
+        endif
+      endwhile
       if (locate_end)
         runtime.event_memory.adaptive = rmfield (runtime.event_memory.adaptive, 'horizon');
         if (point == after), trial = runtime.event_memory.adaptive.trial; endif
       endif
-      stamps{end+1} = [runtime.event_memory.times; point];
-      samples{end+1} = [runtime.event_memory.values; runtime.current];
       if (located && point == points(1))
         if (! isempty (runtime.event_memory.times)), previous = runtime.event_memory.times(end); endif
         trial = min (runtime.event_memory.adaptive.trial, scheduled-previous);

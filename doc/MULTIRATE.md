@@ -285,12 +285,111 @@ change the number of output rows. Use `SpecifiedOutputTimes` for a
 fixed set of timestamps.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
-discrete integrators and holds, including virtual subsystems. Conditional
-bodies, user functions, transport delays and
+discrete integrators and holds, including virtual subsystems. User
+functions, transport delays and
 explicit zero-crossing detection retain their existing timing policies.
 Accelerator mode first computes the timestamps in Octave, then runs
 the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
 checks timestamps, analytical integrals, exponential decay and sample offsets.
+
+### Sampled subsystem controls
+
+Automatic ode45 output times also apply to Enabled and Resettable
+Subsystems controlled directly by a Constant, periodic Unit Delay,
+Discrete Integrator or Rate Transition (including a Zero-Order Hold).
+Direct linear controls can also schedule events as described below.
+
+When an enabled subsystem switches off, the solver removes its states
+from the active vector. The solver keeps advancing time even when every
+integrator is inactive. A faster clock inside the body still schedules
+output times, while the disabled states stay frozen.
+
+The [subsystem timing comparison](../tests/audit/test_ob_conditional_mesh.m)
+uses a 500 ms control signal and a 200 ms maximum step. It checks the
+inner state, the integral of the subsystem output, and the effect of a
+250 ms hold inside the body.
+
+Both **Triggered Subsystem** and **Enabled and Triggered Subsystem** support automatic
+ode45 timing when the trigger has a resolved periodic clock. Each tick
+checks for the selected edge. Only an accepted edge updates an inherited
+Unit Delay inside the body. The surrounding plant integrates the held
+output up to the event and receives the new value at the event.
+
+The [trigger timing comparison](../tests/audit/test_ob_trigger_mesh.m)
+checks rising, falling and either-edge triggers with a 500 ms period,
+both at zero offset and with the first sample delayed by 125 ms. A
+separate 250 ms enable clock suppresses two edges in the final case.
+
+### Linear control crossings
+
+With automatic ode45 times and local zero crossings enabled, a scalar
+linear input table can drive the control port of a top-level Triggered,
+Enabled or Resettable Subsystem directly. Use a continuous From Workspace
+source or a root Inport with strictly increasing timestamps. The scheduler
+locates zeros between knots and checks the selected direction. Arrival
+at zero and departure after a zero plateau can be separate events.
+
+For example, a signal rising from −1 at 0 s to 1 at 0.75 s captures
+the Clock value at 0.375 s. The [control comparison](../tests/audit/test_ob_control_roots.m)
+checks the event times, memory updates and integrated output. Octave
+brackets an interior crossing with samples on both sides. R2026b can
+save two or three closely spaced rows, so raw row counts may differ.
+Continuous input runs use the interpreter. Tables with repeated times or a final switch to zero
+remain outside this control timing policy.
+
+### State-dependent controls
+
+With automatic ode45 output times and local zero crossings enabled, a
+top-level Triggered, Enabled or Resettable Subsystem can take a scalar
+control from an Integrator or Clock, including expressions built from
+these signals, constants, Gain, Sum and Product. The interpreter checks
+the signs of the controls at accepted steps. When a sign changes, it
+bisects the step using the solver's quartic interpolant, updates the
+subsystems at the crossing and recomputes the remaining trajectory.
+Accelerator requests report an interpreter fallback for these models.
+
+For example, start an integrator at −0.375 and feed it a constant 1
+plus the output of a triggered subsystem. Use the integrator as a
+rising trigger and pass 1 through the subsystem. At 0.375 s the slope
+changes from 1 to 2. The [state crossing comparison](../tests/audit/test_ob_state_roots.m)
+checks this feedback loop, a decaying state crossing a threshold, an
+oscillator and two controls sharing a model with a periodic hold.
+
+For scalar polynomial controls, the solver also checks turning points
+inside an accepted step. It propagates the quartic state interpolant
+through arithmetic blocks, uses Octave's `roots` to locate extrema and
+checks the actual control at each candidate. This catches a sign change
+followed by a return to the original sign before the step ends.
+
+The [interior crossing comparison](../tests/audit/test_ob_interior_roots.m)
+includes two to four crossings and a near miss. With MaxStep set to
+0.75 s, R2026b missed the pair at 0.36 and 0.39 s. The test uses a
+0.01 s MATLAB reference and checks Octave against the same analytical
+times at the larger bound.
+
+The extra search covers scalar expressions through degree 32 in the
+step coordinate. Other expressions retain endpoint checks. A tangency
+or poorly resolved state can still hide an event. Reduce MaxStep when
+validating short pulses. Logged rows around a crossing can differ from
+R2026b. Nested state-dependent controls remain outside this automatic
+timing policy.
+
+### Combined enable and trigger crossings
+
+For a top-level **Enabled and Triggered Subsystem** with a continuous
+trigger, automatic ode45 timing considers both control ports. Each
+can use a linear input table or a supported state expression. The
+enable can also be constant or sampled. An edge executes the body only
+when Enable is positive. An edge arriving at an exactly zero Enable
+can therefore be skipped even when both signals are about to rise.
+
+A periodic trigger checks Enable on its own clock. For example, if
+Enable falls at 0.625 s and the Outport resets when disabled, a
+continuous trigger lets the output reset at 0.625 s. A trigger sampled
+every 0.5 s from time zero delays that reset until 1 s. The
+[combined control comparison](../tests/audit/test_ob_combined_roots.m)
+checks simultaneous changes, all three edge selections, and independent
+hold and reset settings for the output and an inherited Unit Delay.
 
 ### Workspace inputs with ode45
 
