@@ -36,6 +36,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   record_times  host step times used to size Transport Delay histories
   %                 (default: the config output grid)
   %   standalone    false omits the OB_STANDALONE CSV runner (default true)
+  %   ode45_observer  include the accepted-step callback in flat ode45
+  %                 exports (defaults to the standalone setting)
   %   count_steps   true adds ob_model.integration_steps, the number of integration
   %                 steps taken, as ob_run reports it (default false)
   %   capacity_scale  power-of-two factor applied to every Transport Delay
@@ -204,7 +206,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (translated.ids)), lines = [lines translation_helpers(translated.expressions)]; endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('declarations', delay)]; endif
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
-  observe = adaptive && ! isempty (continuous);
+  % The fixed-output accelerator shares the uninstrumented ode45
+  % kernel with the precompiled engine. Only logging hosts need callbacks.
+  observe = adaptive && ! isempty (continuous) && (stiff || build.ode45_observer);
   if (observe)
     observer = ob_c_step_observer (stiff);
     add (observer.type);
@@ -480,7 +484,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (adaptive && ! isempty (continuous))
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
-    ode.observe_step = true;
+    ode.observe_step = observe;
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -678,7 +682,8 @@ function build = build_options (build, config)
   if (! isstruct (build) || ! isscalar (build))
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
-  defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
+  defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], ...
+                     'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
@@ -695,6 +700,11 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: record_times must be finite real times');
   endif
   build.standalone = logical (build.standalone);
+  if (isempty (build.ode45_observer))
+    build.ode45_observer = build.standalone;
+  elseif (! islogical (build.ode45_observer) || ! isscalar (build.ode45_observer))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: ode45_observer must be a logical scalar');
+  endif
   build.count_steps = logical (build.count_steps);
   scale = build.capacity_scale;
   if (! isnumeric (scale) || ! isscalar (scale) || ! isreal (scale) || ! (scale >= 1) ...
