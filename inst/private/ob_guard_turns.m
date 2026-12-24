@@ -1,4 +1,50 @@
-function turns = ob_guard_turns (blocks, sources, steps, slots, guards, t, h, x, dense)
+function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, t, h, x, dense)
+  % A table is affine only between knots. Probe each knot and look
+  % for extrema of the combined expression inside each smooth piece.
+  if (isempty (tables))
+    turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,0,1);
+    return;
+  endif
+  knots = []; incoming = [];
+  for id = tables
+    times = blocks(id).value.t(:);
+    first = lookup (times,t)+1; last = lookup (times,t+h);
+    inside = times(first:last);
+    knots = [knots; inside];
+    if (strcmp (blocks(id).value.method,'zoh'))
+      % A smooth root can precede a jump back to the original sign.
+      % Probe just before the jump as well as the new held value.
+      before = inside - 8*eps (max (abs (inside),abs (h)));
+      incoming = [incoming; before(before > t)];
+    endif
+  endfor
+  cuts = unique ([t; knots; t+h]);
+  probes = cell (1,numel (cuts));
+  probes{1} = ([cuts(2:end-1); incoming]-t)/h;
+  for j = 1:numel(cuts)-1
+    lo = (cuts(j)-t)/h; hi = (cuts(j+1)-t)/h;
+    if (hi <= lo), continue; endif
+    for id = tables
+      signal = blocks(id).value;
+      % Use the outgoing value at the start and the incoming value
+      % at the end. The scheduler reads the exact sample at the jump.
+      if (isfield (signal,'zero_after')), signal.flow_read = true; endif
+      a = ob_input_value (signal,cuts(j));
+      if (strcmp (signal.method,'zoh'))
+        blocks(id).coefficients = a;
+        continue;
+      endif
+      b = ob_input_value (signal,cuts(j+1),true);
+      slope = (b-a)/(hi-lo);
+      blocks(id).coefficients = [a-lo*slope slope];
+    endfor
+    extra = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,lo,hi);
+    probes{j+1} = extra(:);
+  endfor
+  turns = reshape (unique (vertcat (probes{:})), 1, []);
+endfunction
+
+function turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,lo,hi)
   % Ascending powers of the normalized step coordinate z in [0,1].
   % Critical points partition a polynomial into monotone intervals.
   % They are probes only. The runtime checks the actual control signs.
@@ -9,6 +55,8 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, t, h, x,
     switch blocks(id).type
       case 'Time'
         a = [t h];
+      case 'External Input'
+        a = blocks(id).coefficients;
       case 'Integrator'
         row = slots(id);
         a = [x(row) dense(row,:)];
@@ -44,7 +92,7 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, t, h, x,
     last = find (abs (slope) > eps (max (abs (slope))), 1, 'last');
     z = roots (slope(last:-1:1));
     z = real (z(imag (z) == 0));
-    turns = [turns; z(z > 0 & z < 1)];
+    turns = [turns; z(z > lo & z < hi)];
   endfor
   turns = unique (turns(:))';
 endfunction

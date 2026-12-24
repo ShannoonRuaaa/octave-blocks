@@ -159,6 +159,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_trigger_step();" 2>&1 | tee /tmp/ob-ci/trigger-step.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_nested_trigger();" 2>&1 | tee /tmp/ob-ci/nested-trigger.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_cascade();" 2>&1 | tee /tmp/ob-ci/event-cascade.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_adaptive_cascade();" 2>&1 | tee /tmp/ob-ci/adaptive-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_variable_integrator();" 2>&1 | tee /tmp/ob-ci/variable-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_hybrid_mesh();" 2>&1 | tee /tmp/ob-ci/hybrid-mesh.log
@@ -169,6 +170,9 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_nested_state_roots();" 2>&1 | tee /tmp/ob-ci/nested-state-roots.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_routed_roots();" 2>&1 | tee /tmp/ob-ci/routed-roots.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_mixed_state_roots();" 2>&1 | tee /tmp/ob-ci/mixed-state-roots.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_table_state_roots();" 2>&1 | tee /tmp/ob-ci/table-state-roots.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_jump_controls();" 2>&1 | tee /tmp/ob-ci/jump-controls.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_held_controls();" 2>&1 | tee /tmp/ob-ci/held-controls.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_combined_roots();" 2>&1 | tee /tmp/ob-ci/combined-roots.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_interior_roots();" 2>&1 | tee /tmp/ob-ci/interior-roots.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_mesh();" 2>&1 | tee /tmp/ob-ci/workspace-mesh.log

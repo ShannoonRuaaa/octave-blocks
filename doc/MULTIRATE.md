@@ -334,8 +334,24 @@ the Clock value at 0.375 s. The [control comparison](../tests/audit/test_ob_cont
 checks the event times, memory updates and integrated output. Octave
 brackets an interior crossing with samples on both sides. R2026b can
 save two or three closely spaced rows, so raw row counts may differ.
-Continuous input runs use the interpreter. Tables with repeated times or a final switch to zero
-remain outside this control timing policy.
+Continuous input runs use the interpreter. Continuous From Workspace
+blocks can also have repeated timestamps or switch to zero after the
+last sample. The scheduler checks both sides of each jump.
+
+### Held workspace controls
+
+Set **Sample time** to `0` and **Interpolate** to `off` on a scalar
+From Workspace block to hold each value until the next timestamp.
+A direct control changes sign at the new sample. For example,
+`[0 -1; .375 1; .625 -1]` gives a rising edge at 0.375 s and a
+falling edge at 0.625 s. The last row at a repeated time wins.
+
+When the control combines a held signal and a continuous state,
+ode45 checks the expression on each side of a sample change. A
+crossing can occur between samples even when the next held value
+restores the original sign. The [held control comparison](../tests/audit/test_ob_held_controls.m)
+checks a crossing at 0.4 s followed by a reversal at 0.43 s. It uses
+a smaller MATLAB step to resolve brief pulses independently.
 
 ### State-dependent controls
 
@@ -409,9 +425,40 @@ continues to advance.
 The [mixed-state comparison](../tests/audit/test_ob_mixed_state_roots.m)
 checks this calculation, a parent reset, two crossings within a step
 and a sum of three integrators across two conditional boundaries.
-The solver uses the same trial time for all active states. Arithmetic
-mixing local states with workspace tables and controls inside event-driven
-parents retain their existing timing policies.
+The solver uses the same trial time for all active states.
+
+An input can also come from a scalar, linearly interpolated workspace
+table. For a trigger that combines
+tables and integrator states, ode45 checks the union of the tables'
+timestamps inside each step and searches for turning points between
+them. These checks do not force extra output rows at every timestamp.
+The [workspace and state comparison](../tests/audit/test_ob_table_state_roots.m)
+includes two tables whose dips cause crossings at 0.36, 0.40, 0.76
+and 0.80 s. Accelerator requests use the interpreter for these crossings.
+
+For a continuous From Workspace block, a repeated timestamp ends one
+segment with the first value and starts the next with the last value.
+With **Setting to zero**, the last sample applies at its timestamp and
+zero applies immediately afterward. The [jump comparison](../tests/audit/test_ob_jump_controls.m)
+checks two jumps followed by a smooth crossing, the final switch to
+zero and the integrated output. Root Inports still require strictly
+increasing timestamps for this search.
+
+### Triggers inside event-driven parents
+
+With adaptive ode45, a triggered child samples its control only when
+the parent executes. A pulse entirely between parent executions has
+no effect. A parent that first executes at 1.75 s records the child's
+initial trigger level then. If that level is high, a falling edge at
+2.25 s can fire the child and a rising edge at 2.75 s can fire it again.
+
+The [adaptive comparison](../tests/audit/test_ob_adaptive_cascade.m)
+checks triggered and enabled-and-triggered parents, late enabling and
+a parent trigger combining an integrator and a linear workspace input.
+Separate Unit Delays track the parent and child executions. An integrator
+outside the parent checks how long each child output was held.
+The child inherits the parent event clock. Continuous integrators
+inside triggered bodies remain unsupported.
 
 ### Combined enable and trigger crossings
 
@@ -469,9 +516,10 @@ from 2 to 4 at 0.5 s. Adaptive output includes closely spaced samples
 on either side. A hold sampling exactly at 0.5 s reads 4. Keep the full
 precision of `tout` when inspecting the transition.
 
-With interpolation off, or with a table supplied through a root Inport,
-the solver reads the table at its trial stages without forcing these
-extra samples. The [repeated timestamp comparison](../tests/audit/test_ob_workspace_jumps.m)
+For ordinary data with interpolation off, or with a table supplied
+through a root Inport, the solver reads the table at its trial stages
+without forcing these extra samples. [Held controls](#held-workspace-controls)
+can still schedule subsystem events. The [repeated timestamp comparison](../tests/audit/test_ob_workspace_jumps.m)
 also checks a piecewise-linear integral and decimal clocks whose hits
 round to opposite sides of a jump.
 
