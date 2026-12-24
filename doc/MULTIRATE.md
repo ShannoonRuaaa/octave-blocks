@@ -132,6 +132,65 @@ introduce estimation error. Align actuator hits with predictor hits
 when using a zero-order-hold discretization, or use a continuous observer
 to account for each change in the held command.
 
+## Mixed-rate arithmetic
+
+In the R2026b command profile, a Unit Delay with `SampleTime = -1`
+inherits a known discrete input clock. Sum and Product use the greatest
+common divisor of zero-offset input periods. For example, inputs sampled
+every 0.5 s and 0.75 s give an inherited period of 0.25 s. With a solver
+step of 0.125 s, the delay holds its initial condition for the first two
+samples and publishes the value computed at time zero at 0.25 s.
+
+The resolved delay period travels with the executable model returned by
+`ob_simulink ('get_model', name)`. Changing output times leaves those
+hits intact. See [the mixed-rate comparison](../tests/audit/test_ob_mixed_clocks.m)
+for the MATLAB, Octave and generated C checks.
+
+For inputs with a shared offset smaller than the common period, the
+result keeps that offset. With clocks `[0.5 0.125]` and `[0.75 0.125]`,
+the result clock is `[0.25 0.125]`. The inherited delay emits zero before
+0.125 s, its initial condition at 0.125 s and the first sample at 0.375 s.
+If offsets differ or the shared offset reaches or exceeds the common
+period, the result starts at zero time. Its period is the greatest common
+divisor of all periods and positive offsets. See the
+[six offset cases](../tests/audit/test_ob_offset_arithmetic.m).
+
+### Feedback with an inherited Unit Delay
+
+When a sampled signal drives a Sum inside a feedback loop, an inherited
+Unit Delay in the loop follows that signal's clock. For example, sum
+the 0.5 s and 0.75 s inputs first, then add half the previous state.
+The state updates every 0.25 s. A second accumulator downstream can
+inherit the same period through a Gain. The
+[feedback comparison](../tests/audit/test_ob_feedback_clocks.m) checks
+both states, including the case where the two clocks share an offset.
+
+Feeding different rates into separate sums inside the same inherited
+loop raises an inconsistent sample times error. Combine the inputs
+before the loop or set the Unit Delay sample time explicitly. A loop
+without a known external discrete clock needs an explicit rate for
+independent scheduling. This inference does not solve instantaneous
+algebraic loops.
+
+A Rate Transition connected
+directly to mixed arithmetic still requires an explicit input period.
+Native mode retains output-schedule timing for inherited delays.
+
+### Explicit and inherited delay chains
+
+In the R2026b command profile, Unit Delay and positive-length Delay
+blocks emit zero before a positive first offset. At the first hit the
+port publishes its initial condition. A three-sample Delay publishes
+that condition for three hits, then publishes the first captured input
+on the fourth. A discrete sample time inherited from an upstream delay
+applies to every stage of the chain.
+
+For example, a Unit Delay with initial condition 4 and sample time
+`[0.5 0.375]` contributes zero to a downstream continuous Integrator
+until 0.375 s. Over the following half second it contributes 2.
+The [hybrid delay comparison](../tests/audit/test_ob_offset_delays.m)
+checks the integral and the sampled outputs on dense and sparse grids.
+
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
@@ -143,7 +202,7 @@ hit(k) = start_time + offset + k * period, k = 0, 1, 2, ...
 
 The scheduler computes times from integer ticks, rather than repeatedly adding
 the period. A model starting at 10 with period 0.3 and offset 0.1 has its first
-hit at 10.1, then 10.4, 10.7, and so on. Before the first hit, the block emits
+hit at 10.1, then 10.4, 10.7, and so on. Before the first hit, a native delay emits
 its initial condition. A `[0 0]` row has no independent clock and participates
 at requested output times instead. `[0 nonzero]`, negative periods, invalid
 offsets, nonfinite values, and metadata with the wrong number of rows are

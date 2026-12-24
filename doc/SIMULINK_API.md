@@ -207,6 +207,10 @@ disp (ports{2}.Inport);
 pair or a column cell array of distinct pairs for a multirate block.
 An inherited single-input discrete PID follows the clock at its input,
 including when the signal comes from a virtual subsystem output.
+In the R2026b profile, Sum and Product with synchronous discrete inputs
+report their [common clock](MULTIRATE.md#mixed-rate-arithmetic).
+An inherited Unit Delay or positive-length Delay follows that clock even
+on a finer solver grid. See [initial outputs and delay chains](MULTIRATE.md#explicit-and-inherited-delay-chains).
 For example, a sampled hold receiving a continuous Clock and emitting
 every 0.5 s reports `{[0 0]; [.5 0]}`. Query a virtual subsystem for
 the clocks inside it, or pass a cell array of block paths to inspect

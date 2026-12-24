@@ -1507,7 +1507,6 @@ function [type, value, extra] = realize (meta, name)
       type = 'Function'; value = []; extra.name = operator;
     case 'MATLABFcn', type = 'Function'; value = []; extra.name = function_name (p.MATLABFcn, bt);
     case 'Fcn', type = 'Function'; value = []; extra.name = function_name (p.Expr, bt);
-    case 'UnitDelay', type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = sample_rate (E('SampleTime'));
     case 'ZeroOrderHold'
       % A sampled hold of the input at an explicit rate. An inherited or
       % continuous SampleTime (Simulink's default -1) is refused by sim
@@ -1516,8 +1515,9 @@ function [type, value, extra] = realize (meta, name)
     case 'Memory'
       % A fixed solver's output schedule is the major-step clock.
       type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = [0 0];
-    case 'Delay'
-      n = E('DelayLength');
+    case {'UnitDelay','Delay'}
+      n = 1;
+      if (strcmp (bt, 'Delay')), n = E('DelayLength'); endif
       if (! ob_r2026b () && (! isnumeric (n) || ! isscalar (n) || ! isreal (n) ...
           || ! isfinite (n) || n < 1 || n != fix (n)))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a positive integer', name);
@@ -1525,9 +1525,13 @@ function [type, value, extra] = realize (meta, name)
       if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || ! isfinite (n) || n < 0 || n != fix (n))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a nonnegative integer', name);
       endif
-      x0 = E('InitialCondition'); rate = sample_rate (E('SampleTime'));
+      x0 = E('InitialCondition'); timing = E('SampleTime');
+      rate = sample_rate (timing);
+      if (ob_r2026b ()), extra.inherit_delay = n > 0 && timing(1) == -1; endif
       if (n == 0 && rate(1) > 0), type = 'Rate Transition'; value = 0; extra.rate = rate;
       elseif (n == 0), type = 'Gain'; value = 1;
+      elseif (ob_r2026b () && rate(2) > 0)
+        type = 'Subsystem'; value = delay_chain (n, x0, rate, true);
       elseif (n == 1), type = 'Unit Delay'; value = x0; extra.rate = rate;
       else type = 'Subsystem'; value = delay_chain (n, x0, rate); endif
     case 'DiscreteIntegrator'
@@ -2185,7 +2189,7 @@ function [period, offset] = discrete_rate (value)
   endif
 endfunction
 
-function model = delay_chain (n, x0, rate)
+function model = delay_chain (n, x0, rate, hold_output = false)
   % Virtual subsystem for a Simulink Delay of N samples: In1, a chain of N
   % Unit Delays (each starting at X0) at RATE, Out1.
   model = ob_builder_block ();
@@ -2194,10 +2198,16 @@ function model = delay_chain (n, x0, rate)
     [model, previous] = ob_builder_block (model, 'Unit Delay', x0, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
   endfor
+  if (hold_output)
+    % The delay state starts at x0, but the output port stays zero until
+    % the first sample hit. Use the same hold in Octave and generated C.
+    [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (x0)), ...
+                                          'Sample', 0.8, 0.5, previous);
+  endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)
     model.sample_times = zeros (numel (model.blocks), 2);
-    model.sample_times(2:n+1, :) = repmat (rate, n, 1);
+    model.sample_times(2:previous, :) = repmat (rate, previous-1, 1);
   endif
 endfunction
 
@@ -2599,6 +2609,7 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'pulse_times')), block.simulink.PulseTimes = extra.pulse_times; endif
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
+  if (isfield (extra, 'inherit_delay')), block.simulink.InheritDelay = extra.inherit_delay; endif
   old_inputs = []; old_outputs = [];
   try
     [old_inputs, old_outputs] = ob_block_ports (block);
@@ -2661,9 +2672,45 @@ function model = realize_model (model, strict = true, root = true, resolve_clock
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
   if (resolve_clocks && root)
+    if (ob_r2026b ())
+      model = inherit_delay_rates (model, virtual_clock_resolver (model, @common_clock, strict));
+    endif
     model = resolve_hierarchy_rates (model, strict);
   endif
   model = conditional_outputs (model, strict);
+endfunction
+
+function model = inherit_delay_rates (model, resolver, prefix = [])
+  % Resolve all inherited delays against a single immutable graph, before
+  % transfers are lowered. Event-driven subsystems advance on triggers.
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (isfield (block, 'simulink') && isfield (block.simulink, 'InheritDelay') ...
+        && block.simulink.InheritDelay)
+      rate = resolver ([prefix id], 1);
+      if (! isfinite (rate(1)) || rate(1) <= 0), continue; endif
+      if (strcmp (block.type, 'Subsystem'))
+        % The unclocked chain contains only In1, N states and Out1.
+        states = block.value.blocks(2:end-1);
+        model.blocks(id).value = delay_chain (numel (states), states(1).value, rate, rate(2) > 0);
+      elseif (rate(2) > 0)
+        model.blocks(id).type = 'Subsystem';
+        model.blocks(id).value = delay_chain (1, block.value, rate, true);
+      else
+        if (! isfield (model, 'sample_times') || isempty (model.sample_times))
+          model.sample_times = zeros (numel (model.blocks), 2);
+        endif
+        model.sample_times(id,:) = rate;
+      endif
+    elseif (strcmp (block.type, 'Subsystem'))
+      meta = block_meta (block);
+      if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
+      mode = ob_execution_mode (block.value);
+      if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
+        model.blocks(id).value = inherit_delay_rates (block.value, resolver, [prefix id]);
+      endif
+    endif
+  endfor
 endfunction
 
 function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [])
@@ -2687,7 +2734,7 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
   model = infer_transfer_rates (model, strict, resolver, prefix);
 endfunction
 
-function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (model, input_rates = [])
+function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (model, input_rates, merge_rates)
   [flat, map, paths] = ob_compile_model (model, true);
   clock_parent = zeros (1, numel (paths));
   boundary = NaN (numel (paths), 2);
@@ -2699,6 +2746,14 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
     parent = ob_model_at (model, p(1:end-1));
     block = parent.blocks(p(end));
     if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
+    if (numel (p) > 1 && strcmp (block.type, 'Unit Delay') && ! isempty (merge_rates))
+      container = ob_model_at (model, p(1:end-2));
+      meta = block_meta (container.blocks(p(end-1)));
+      if (! isempty (meta) && isfield (meta, 'InheritDelay') && meta.InheritDelay)
+        % Propagate through every stage before resolving the outer port.
+        flat.blocks(k).simulink.InheritDelay = true;
+      endif
+    endif
     if (strcmp (flat.blocks(k).type, 'External Input') && ! isempty (input_rates))
       boundary(k,:) = input_rates(block.value,:);
     endif
@@ -2715,10 +2770,10 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
       endif
     endif
   endfor
-  rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary);
+  rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
 endfunction
 
-function resolve = virtual_clock_resolver (model)
+function resolve = virtual_clock_resolver (model, merge_rates = [], strict = false)
   % Only compile the hierarchy when a local clock cannot be resolved.
   % Use the same virtual port mapping as simulation, preserving independent
   % clocks on separate outputs and the original declared transfer rates.
@@ -2729,8 +2784,11 @@ function resolve = virtual_clock_resolver (model)
     if (! attempted)
       attempted = true;
       try
-        graph = clock_graph (model);
-      catch
+        graph = clock_graph (model, [], merge_rates);
+      catch err
+        if (strict && strcmp (err.identifier, 'ob_simulink:InconsistentSampleTimes'))
+          rethrow (err);
+        endif
         % Incomplete diagrams can still be edited. The strict caller
         % reports its normal unresolved-rate diagnostic.
         return;
@@ -3019,7 +3077,13 @@ function rate = workspace_consumer_rate (model, consumers, source, step)
   endwhile
   if (isempty (candidates))
     rate = [step 0];
-  elseif (any (candidates(:, 1) == 0))
+  else
+    rate = common_clock (candidates);
+  endif
+endfunction
+
+function rate = common_clock (candidates)
+  if (any (candidates(:, 1) == 0))
     rate = [0 0];
   elseif (all (all (candidates == candidates(1, :))))
     rate = candidates(1, :);
@@ -3790,8 +3854,8 @@ function value = get_param (systems, path, name)
   endswitch
 endfunction
 
-function graph = clock_graph (model, inputs = [])
-  [rates, graph.map, flat, locations, parent, boundary] = virtual_clocks (model, inputs);
+function graph = clock_graph (model, inputs = [], merge_rates = [])
+  [rates, graph.map, flat, locations, parent, boundary] = virtual_clocks (model, inputs, merge_rates);
   edges = sortrows (flat.edges, [3 4]);
   [sources, consumers] = ob_c_adjacency (numel (locations), edges(:,[1 3]));
   graph.locations = locations;
@@ -3809,7 +3873,7 @@ function graph = clock_graph (model, inputs = [])
       mode = ob_execution_mode (body);
       src = sources{id};
       if (pending && any (isnan (rates(src,1))))
-        rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary);
+        rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates);
         pending = false;
       endif
       gate = rates(src(end),:);
@@ -3817,7 +3881,7 @@ function graph = clock_graph (model, inputs = [])
       proxies = consumers{id};
       if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
         % Reset edges affect state, not the sample times of data ports.
-        child.graph = clock_graph (body, rates(src(1:end-1),:));
+        child.graph = clock_graph (body, rates(src(1:end-1),:), merge_rates);
         for proxy = proxies'
           port = flat.blocks(proxy).value;
           boundary(proxy,:) = child.graph.outputs(port,:);
@@ -3833,7 +3897,7 @@ function graph = clock_graph (model, inputs = [])
       boundary(id,:) = gate;
       pending = true;
     endfor
-    if (pending), rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary); endif
+    if (pending), rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates); endif
   endif
   graph.rates = rates;
   graph.outputs = zeros (0,2);
@@ -3880,9 +3944,22 @@ function value = compiled_times (systems, paths)
     % Inspect the declared graph before automatic transfers become
     % implementation subsystems with their own internal delay blocks.
     model = realize_model (systems(index).model, true, true, false);
-    graph = clock_graph (model);
+    merge_rates = [];
+    if (ob_r2026b ()), merge_rates = @common_clock; endif
+    graph = clock_graph (model, [], merge_rates);
     for k = reshape (find (indices == index), 1, [])
-      clocks = block_clocks (graph, targets{k});
+      target = targets{k};
+      diagram = ob_model_at (model, target(1:end-1));
+      meta = [];
+      if (target(end) > 0), meta = block_meta (diagram.blocks(target(end))); endif
+      if (ob_r2026b () && ! isempty (meta) && any (strcmp (meta_kind (meta), {'Sum','Product','UnitDelay','Delay'})))
+        % These library blocks can expand to a virtual diagram. Report
+        % the output clock without including its internal Inport rate.
+        clocks = graph_output_rate (graph, target, 1);
+        if (isnan (clocks(1))), clocks = block_clocks (graph, target); endif
+      else
+        clocks = block_clocks (graph, target);
+      endif
       if (isempty (clocks) || any (isnan (clocks(:))))
         error ('ob_simulink:UnresolvedClock', 'Cannot determine compiled sample times for %s', paths{k});
       endif

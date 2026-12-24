@@ -1,4 +1,4 @@
-function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [], boundary = [])
+function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer = false, clock_parent = [], boundary = [], merge_rates = [])
   % Resolve stateless paths within one diagram. A constant has no clock
   % constraint (Inf). NaN denotes missing, ambiguous or cyclic inputs.
   %
@@ -22,6 +22,12 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     inherited = [inherited, {'Abs', 'Saturate', 'DeadZone', 'MinMax', 'Switch', 'MultiPortSwitch'}];
   endif
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
+  delays = false (1, n);
+  elementwise = false (1, n);
+  if (! isempty (merge_rates))
+    elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
+    arithmetic |= elementwise;
+  endif
   if (infer_transfer)
     % In flattened virtual bodies an Inport is a wired pass-through.
     % A root input is an External Input and has no incoming wire.
@@ -44,6 +50,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     endif
     if (isfield (block, 'simulink') && isstruct (block.simulink) && isscalar (block.simulink))
       meta = block.simulink;
+      if (! isempty (merge_rates) && isfield (meta, 'InheritDelay') && meta.InheritDelay ...
+          && explicit(id,1) == 0)
+        arithmetic(id) = true;
+        delays(id) = true;
+      endif
       if (isfield (meta, 'TransferRate') && meta.TransferRate(1) > 0)
         clocks(id,:) = meta.TransferRate;
       elseif (isfield (meta, 'WorkspaceRate'))
@@ -77,17 +88,39 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     % Its library contract is unary. Never infer through arbitrary Functions.
     [~, ~, remaining(id)] = ob_block_ports (model.blocks(id));
     if (strcmp (types{id}, 'Inport')), remaining(id) = 1; endif
+    if (elementwise(id)), remaining(id) = 2; endif
   endfor
   queue = zeros (1, n);
   ready = find (! isnan (clocks(:,1)));
   tail = numel (ready);
   queue(1:tail) = ready;
   head = 1;
-  while (head <= tail)
+  groups = {};
+  next = 0;
+  while (true)
+    if (head > tail)
+      % Drain all known clocks before inspecting cyclic dependencies.
+      % Resume the same queue after each cycle so its downstream paths
+      % can supply clocks to later cycles in topological order.
+      if (next == 0)
+        pending = arithmetic & isnan (clocks(:,1))';
+        if (! any (pending & delays)), break; endif
+        [groups, membership] = feedback_groups (n, edges, pending, delays);
+        next = 1;
+      endif
+      if (next > numel (groups)), break; endif
+      ids = groups{next};
+      next += 1;
+      rate = feedback_clock (ids, membership, sources, remaining, clocks, types, elementwise, merge_rates);
+      if (isempty (rate)), continue; endif
+      clocks(ids,:) = repmat (rate, numel (ids), 1);
+      queue(tail+(1:numel (ids))) = ids;
+      tail += numel (ids);
+    endif
     source = queue(head);
     head += 1;
     for id = consumers{source}'
-      if (! arithmetic(id)), continue; endif
+      if (! arithmetic(id) || ! isnan (clocks(id,1))), continue; endif
       remaining(id) -= 1;
       if (remaining(id) != 0), continue; endif
       inputs = clocks(sources{id}, :);
@@ -98,6 +131,11 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         clocks(id,:) = [0 0];
       elseif (all (all (inputs == inputs(1,:))))
         clocks(id,:) = inputs(1,:);
+      elseif (! isempty (merge_rates) ...
+              && (elementwise(id) || any (strcmp (types{id}, {'Sum','Product'}))))
+        % Synchronous discrete arithmetic runs on the common sample grid.
+        % Rate Transition auto inference keeps its stricter single-rate rule.
+        clocks(id,:) = merge_rates (inputs);
       else
         % Different discrete clocks: unresolved, so the output-rate hold.
         continue;
@@ -106,4 +144,48 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       queue(tail) = id;
     endfor
   endwhile
+endfunction
+
+function [groups, membership] = feedback_groups (n, edges, pending, delays)
+  % A structural diagonal makes dmperm's fine blocks the strongly
+  % connected components. Source rows give upstream components first.
+  links = edges(pending(edges(:,1)) & pending(edges(:,3)), [1 3]);
+  graph = sparse (links(:,1), links(:,2), true, n, n) | speye (n);
+  [order, ~, cuts] = dmperm (graph);
+  groups = {};
+  membership = zeros (1, n);
+  for k = find (diff (cuts) > 1)
+    ids = order(cuts(k):cuts(k+1)-1);
+    if (any (delays(ids)))
+      groups{end+1} = ids;
+      membership(ids) = k;
+    endif
+  endfor
+endfunction
+
+function rate = feedback_clock (ids, membership, sources, remaining, clocks, types, elementwise, merge_rates)
+  % Only a complete, externally clocked state loop can seed a rate.
+  % Constants impose no constraint. Unconnected and unknown inputs
+  % must not be mistaken for feedback from the same component.
+  rate = [];
+  anchors = zeros (numel (ids), 2);
+  count = 0;
+  for id = ids
+    src = sources{id};
+    internal = membership(src) == membership(id);
+    if (remaining(id) != sum (internal)), return; endif
+    inputs = clocks(src(! internal),:);
+    inputs = inputs(! isinf (inputs(:,1)),:);
+    if (isempty (inputs)), continue; endif
+    if (any (! isfinite (inputs(:,1)) | inputs(:,1) <= 0)), return; endif
+    if (! elementwise(id) && ! any (strcmp (types{id}, {'Sum','Product'}))), return; endif
+    count += 1;
+    anchors(count,:) = merge_rates (inputs);
+  endfor
+  if (! count), return; endif
+  if (any (any (anchors(1:count,:) != anchors(1,:))))
+    error ('ob_simulink:InconsistentSampleTimes', ...
+           'Inconsistent sample times in inherited feedback. Combine the inputs before the loop or specify the Unit Delay sample time.');
+  endif
+  rate = anchors(1,:);
 endfunction
