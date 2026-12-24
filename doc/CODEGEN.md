@@ -1310,8 +1310,20 @@ The [event observer test](../tests/audit/test_ob_event_observer.m)
 checks both crossings within a single host step, the state at each
 reported time, and cancellation between crossings.
 
-Automatic logging through the Simulink-style interface continues to
-use the interpreter for `ode15s`.
+The Simulink-style interface enables [compiled adaptive logging](MULTIRATE.md#adaptive-stiff-output-times)
+for supported continuous models. To request the same behavior directly,
+use a two-element span and set the fifth argument to true.
+
+```octave
+options = struct ('solver','ode15s','maxstep',.05);
+result = ob_accelerate (ob_oscillator (), [0 2], options, 8, true);
+plot (result.t, cell2mat (result.values(:,1)))
+```
+
+The gateway includes the initial state and evaluates every block at each
+accepted time. It stores one column per step in a growing buffer. Memory
+use scales with the number of steps times the total signal width. The
+default call still returns only the requested timestamps.
 
 IDA solves the explicit model equations as a residual `y' - f(t,y)` with
 a dense linear solver. Each smooth segment starts a fresh solver, releases

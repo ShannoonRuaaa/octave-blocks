@@ -306,7 +306,14 @@ checks a 2 ms time constant alongside a 1 s time constant. It compares
 the states at each solver's own timestamps against the analytical
 solution. MATLAB and Octave can choose different step counts.
 
-Automatic stiff output uses the interpreter even in accelerator mode.
+Accelerator and rapid-accelerator modes collect accepted `ode15s` steps
+in compiled C for continuous Integrator, Gain, Sum, Product, Clock and
+Constant graphs, including flattened virtual subsystems and continuous
+workspace inputs. The [compiled logging comparison](../tests/audit/test_ob_stiff_accelerator.m)
+checks timestamps, state values, derived outputs and workspace jumps.
+Models with periodic clocks or conditional subsystems still use the
+interpreter for automatic stiff output. Check
+`SimulationMetadata.Accelerated` to see which path ran.
 Specified output times bypass automatic logging.
 
 ### Cyclic playback with ode15s
@@ -545,9 +552,9 @@ quartic interpolation within the accepted step to estimate the state at
 the boundary. The [workspace ending comparison](../tests/audit/test_ob_workspace_endings.m)
 checks both interpolation modes, offset clocks and cyclic sequences.
 
-When an input reaches the model without first passing through a sampled
-hold, accelerator mode reports an interpreter fallback to preserve the
-solver's sampling behavior.
+With automatic `ode45` times, an input reaching the model without a
+sampled hold causes accelerator mode to use the interpreter to preserve
+the solver's sampling behavior.
 
 Solver stages can skip short pulses. In the [workspace comparison](../tests/audit/test_ob_workspace_mesh.m),
 both Simulink and the compatibility profile integrate a continuous

@@ -5357,10 +5357,24 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
     if (strcmp (options.solver,'ode15s'))
-      result = ob_simulink_mesh15s (model, times, planning, mesh_bound, control_events.sources);
       if (! isequal (options.accelerate,false))
-        note = 'Adaptive ode15s output uses the interpreter to retain accepted IDA steps.';
+        compiled = options;
+        compiled.maxstep = mesh_bound;
+        compiled.accelerate = true;
+        try
+          result = ob_accelerate (model, times, compiled, 8, true);
+          accelerated = true;
+          return;
+        catch err
+          if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                               'octave_blocks:accelerate_unavailable', ...
+                                               'octave_blocks:accelerate_capacity'})))
+            rethrow (err);
+          endif
+          note = sprintf ('Adaptive ode15s output uses the interpreter. %s',err.message);
+        end_try_catch
       endif
+      result = ob_simulink_mesh15s (model, times, planning, mesh_bound, control_events.sources);
       return;
     endif
     jumps = []; endings = [];
