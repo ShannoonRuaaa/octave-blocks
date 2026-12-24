@@ -4,8 +4,9 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   %
   % Only Clock (Time), Integrator and Limited Integrator outputs, and From
   % Workspace sources with SampleTime 0 (root Inports carrying WorkspaceRate
-  % metadata), count as continuous ([0 0]). Step, Sine Wave and Ramp
-  % (realized as subsystems), other root Inports and Function blocks stay
+  % metadata), count as continuous ([0 0]) by default. The R2026b virtual
+  % clock graph also seeds continuous Step sources through boundary.
+  % Other Steps, Sine Wave and Ramp, other root Inports and Function blocks stay
   % unresolved (NaN),
   % and so does every arithmetic block with such an input. ob_compile_model
   % then keeps the 1.0 output-rate hold for that block; classifying more

@@ -327,6 +327,14 @@ step to 0.125 s. The [independent reset comparison](../tests/audit/test_ob_reset
 checks all six methods across rising, falling, either-edge and level resets,
 including sparse output requests.
 
+With a fixed-step solver in the R2026b profile, a continuous Step or
+continuous From Workspace reset signal makes an inherited integrator
+check the reset at every solver step. The transition time does not
+set the period. For example, a Step at 0.61 s is first seen at 0.625 s
+on a 0.125 s grid. An explicitly timed 0.5 s integrator sees it at 1 s.
+The [irregular reset comparison](../tests/audit/test_ob_irregular_reset.m)
+also checks short pulses from a workspace signal with interpolation off.
+
 ### External initial conditions
 
 Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.

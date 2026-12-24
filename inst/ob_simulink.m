@@ -1451,6 +1451,7 @@ function [type, value, extra] = realize (meta, name)
     case 'Clock', type = 'Time'; value = [];
     case 'Ground', type = 'Constant'; value = 0;
     case 'Step'
+      ts = 0;
       if (isfield (p, 'SampleTime'))
         ts = E('SampleTime');
         if (! (isequal (ts, 0) || isequal (ts, -1)))
@@ -1458,6 +1459,7 @@ function [type, value, extra] = realize (meta, name)
                   'a discrete Step is not supported']);
         endif
       endif
+      extra.continuous_step = ts == 0;
       type = 'Step'; value = [E('Time') E('InitialValue') E('FinalValue')];
     case 'Sin'
       % y = Amplitude*sin(Frequency*t + Phase) + Bias from native blocks.
@@ -2842,6 +2844,7 @@ function diagram = realize_block (diagram, id)
   if (strcmp (meta_kind (meta), 'SubSystem')), return; endif
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
+  if (isfield (extra, 'continuous_step')), block.simulink.ContinuousStep = extra.continuous_step; endif
   if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
   if (isfield (extra, 'transfer_rate')), block.simulink.TransferRate = extra.transfer_rate; endif
   if (isfield (extra, 'pulse_times')), block.simulink.PulseTimes = extra.pulse_times; endif
@@ -3058,6 +3061,11 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
     parent = ob_model_at (model, p(1:end-1));
     block = parent.blocks(p(end));
     if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
+    % A continuous Step can drive inherited data and reset ports. Its
+    % transition time is not a sample period. Leave inherited Steps alone.
+    if (! isempty (merge_rates) && strcmp (block.type, 'Step') && continuous_step_source (block))
+      boundary(k,:) = [0 0];
+    endif
     if (numel (p) > 1 && strcmp (block.type, 'Unit Delay') && ! isempty (merge_rates))
       container = ob_model_at (model, p(1:end-2));
       meta = block_meta (container.blocks(p(end-1)));
@@ -4610,13 +4618,22 @@ function step = common_step (values)
   step = str2double (sprintf ('%.15g', step));      % drop rounding residue
 endfunction
 
+function yes = continuous_step_source (block)
+  yes = isfield (block, 'simulink') && isfield (block.simulink, 'ContinuousStep') ...
+        && block.simulink.ContinuousStep;
+endfunction
+
 function [values, fastest] = discrete_times (model)
   values = [];
   candidates = zeros (0,2);
   % A continuous source or state makes the solver step the base task.
   % Zero is a candidate for inheritance only, never a periodic hit.
-  if (nargout > 1 && any (ismember ({model.blocks.type}, {'Time','Integrator','Limited Integrator'})))
-    candidates = [0 0];
+  if (nargout > 1)
+    types = {model.blocks.type};
+    if (any (ismember (types, {'Time','Integrator','Limited Integrator'})) ...
+        || any (arrayfun (@continuous_step_source, model.blocks(strcmp (types, 'Step')))))
+      candidates = [0 0];
+    endif
   endif
   for id = from_workspace_ids (model)
     rate = model.blocks(id).simulink.WorkspaceRate;
