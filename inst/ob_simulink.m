@@ -5137,7 +5137,19 @@ function yes = adaptive_mesh_model (model)
   endif
   for id = find (strcmp (types, 'Subsystem'))
     child = model.blocks(id).value;
-    if (! strcmp (ob_execution_mode (child), 'virtual') || ! adaptive_mesh_model (child))
+    mode = ob_execution_mode (child);
+    if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+      % The control port follows the data ports. Only a held control
+      % guarantees that the active paths cannot change inside a trial.
+      port = 1 + sum (strcmp ({child.blocks.type}, 'Inport'));
+      source = model.edges(model.edges(:,3) == id & model.edges(:,4) == port,1);
+      if (! isscalar (source) || ! (sampled(source) || strcmp (types{source}, 'Constant')))
+        yes = false; return;
+      endif
+    elseif (! strcmp (mode, 'virtual'))
+      yes = false; return;
+    endif
+    if (! adaptive_mesh_model (child))
       yes = false; return;
     endif
   endfor

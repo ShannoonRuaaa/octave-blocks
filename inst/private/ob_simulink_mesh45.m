@@ -6,13 +6,15 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   runtime.event_memory.adaptive = struct ('align_hits', true);
   stamps = {runtime.time};
   samples = {runtime.current};
-  spacing = min ([runtime.rates(runtime.explicit,1); Inf]);
+  nested = [runtime.nested_clocks.rate];
+  spacing = min ([runtime.rates(runtime.explicit,1); nested(1:2:end)'; Inf]);
   margin = min (spacing/16, 8*eps(1)*max ([realmin() abs(span)]));
   jumps = jumps(jumps > span(1) & jumps < finish);
   jumps = [jumps(:); Inf];
   next_jump = 1;
   while (runtime.time < finish)
-    target = min ([runtime.next_hits finish]);
+    hits = [runtime.next_hits runtime.nested_clocks.next];
+    target = min ([hits finish]);
     if (finish-target <= margin), target = finish; endif
     jump = jumps(next_jump);
     % Preserve which side the clock is on when decimal tick arithmetic
@@ -35,7 +37,7 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
         else
           points = [before jump after];
         endif
-        target = min ([runtime.next_hits(runtime.next_hits > scheduled) finish scheduled+spacing]);
+        target = min ([hits(hits > scheduled) finish scheduled+spacing]);
       else
         points = [before jump after];
       endif

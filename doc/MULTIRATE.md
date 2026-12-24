@@ -285,12 +285,29 @@ change the number of output rows. Use `SpecifiedOutputTimes` for a
 fixed set of timestamps.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
-discrete integrators and holds, including virtual subsystems. Conditional
+discrete integrators and holds, including virtual subsystems. Triggered
 bodies, user functions, transport delays and
 explicit zero-crossing detection retain their existing timing policies.
 Accelerator mode first computes the timestamps in Octave, then runs
 the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
 checks timestamps, analytical integrals, exponential decay and sample offsets.
+
+### Sampled subsystem controls
+
+Automatic ode45 output times also apply to Enabled and Resettable
+Subsystems controlled directly by a Constant, periodic Unit Delay,
+Discrete Integrator or Rate Transition (including a Zero-Order Hold).
+Continuous controls keep their existing timing policy.
+
+When an enabled subsystem switches off, the solver removes its states
+from the active vector. The solver keeps advancing time even when every
+integrator is inactive. A faster clock inside the body still schedules
+output times, while the disabled states stay frozen.
+
+The [subsystem timing comparison](../tests/audit/test_ob_conditional_mesh.m)
+uses a 500 ms control signal and a 200 ms maximum step. It checks the
+inner state, the integral of the subsystem output, and the effect of a
+250 ms hold inside the body.
 
 ### Workspace inputs with ode45
 

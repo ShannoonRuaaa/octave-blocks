@@ -33,7 +33,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     if (ischar (plan)), plan = runtime_plan (model); endif
     if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
     else delays = plan.delay_blocks; endif
-    if (isempty (ids) && ! event_mode && isempty (delays))
+    if (isempty (ids) && ! event_mode && isempty (delays) && ! isfield (memory,'mesh_bound'))
       states = refresh_endpoint (model, edges, order, states, end_time, plan);
       return;
     endif
@@ -134,7 +134,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       initial = evaluate (model, edges, order, program, plan, begin, states, false);
       states = record_delays (model, delays, states, initial, begin, 'right', plan);
     endif
-    if (isempty (ids))
+    if (isempty (ids) && ! isfield (memory,'mesh_bound'))
       % Only delay histories advance; no state is integrated.
     elseif (! strcmp (options.solver, "rk4"))
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
@@ -623,6 +623,20 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   endif
   rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
   if (isfield (memory, 'mesh_bound'))
+    if (isempty (ids))
+      % A disabled plant can leave no active states. Advance the adaptive
+      % clock with zero slope, without committing any dormant child state.
+      initial = 0;
+      rhs = @(time, y) 0;
+    endif
+    if (isempty (plan) || plan.conditional)
+      if (isfield (memory,'paths') && ! isequal (memory.paths, ids))
+        % The packed vector can change length or refer to a different body.
+        % Keep the proposed step but rebuild the error weights for this set.
+        memory.adaptive.scale = max (abs (initial), options.abstol / options.reltol);
+      endif
+      memory.paths = ids;
+    endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
     % Evaluate accepted interior states without committing discrete updates.
