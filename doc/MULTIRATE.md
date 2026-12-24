@@ -354,6 +354,13 @@ default trigger records its input. A later rising edge executes the
 body. The [trigger comparison](../tests/audit/test_ob_trigger_step.m)
 checks both subsystem types, including a downstream discrete integrator.
 
+When the trigger is inside an Enabled or Resettable Subsystem, the
+inner trigger period and offset can propagate back through the outer
+data input to an inherited Step. The outer Enable or Reset signal has
+its own clock. Adding a data input after wiring these controls preserves
+the control connections. The [nested trigger comparison](../tests/audit/test_ob_nested_trigger.m)
+checks both outer subsystem types with a separate input for the trigger.
+
 ### External initial conditions
 
 Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.

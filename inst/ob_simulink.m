@@ -2763,7 +2763,12 @@ function [systems, path] = add_block (systems, source, destination, varargin)
       diagram.execution.outputs{end+1} = 'held';
     endif
   endif
-  systems(index).model = ob_set_model_at (model, levels, diagram);
+  model = ob_set_model_at (model, levels, diagram);
+  if (strcmp (kind, 'Inport') && ! isempty (levels) && isfield (diagram, 'simulink_ports'))
+    % Data inputs precede every control, including both combined controls.
+    model = shift_control_wires (model, levels, sum (strcmp ({diagram.blocks.type}, 'Inport')));
+  endif
+  systems(index).model = model;
 endfunction
 
 function meta = port_meta (kind)
@@ -3081,7 +3086,7 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
   model = infer_transfer_rates (model, strict, resolver, prefix);
 endfunction
 
-function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (model, input_rates, merge_rates)
+function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_clocks (model, input_rates, merge_rates)
   [flat, map, paths] = ob_compile_model (model, true);
   clock_parent = zeros (1, numel (paths));
   boundary = NaN (numel (paths), 2);
@@ -3131,23 +3136,47 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
     endif
   endfor
   rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
-  if (any (inherited_steps))
+  if (any (inherited_steps) || nargout > 6)
     edges = sortrows (flat.edges, [3 4]);
     [sources, consumers] = ob_c_adjacency (numel (paths), edges(:,[1 3]));
+    demands = cell (1, numel (paths));
     % A triggered body samples its data at the trigger clock. The last
     % input is the trigger, including when an enable precedes it.
     for id = find (strcmp ({flat.blocks.type}, 'Conditional Subsystem'))
-      mode = ob_execution_mode (flat.blocks(id).value);
-      if (! isempty (sources{id}) && (ob_is_combined_mode (mode) ...
-          || any (strcmp (mode, {'rising','falling','either'}))))
-        rates(id,:) = rates(sources{id}(end),:);
+      body = flat.blocks(id).value;
+      mode = ob_execution_mode (body);
+      src = sources{id};
+      if (isempty (src)), continue; endif
+      if (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
+        rates(id,:) = rates(src(end),:);
+      elseif (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+        % Only data ports carry requests back across this boundary.
+        % A separate trigger inside the body may clock each one.
+        data = src(1:end-1);
+        if (! any (isinf (rates(data,1)))), continue; endif
+        [~,~,~,~,~,~,child] = virtual_clocks (body, rates(data,:), merge_rates);
+        for port = find (isfinite (child(:,1)))'
+          sender = data(port);
+          demands{sender}(end+1,:) = child(port,:);
+        endfor
       endif
     endfor
+    if (nargout > 6)
+      requests = NaN (rows (input_rates), 2);
+      for k = find (strcmp ({flat.blocks.type}, 'External Input'))
+        port = flat.blocks(k).value;
+        if (isinf (input_rates(port,1)))
+          requests(port,:) = downstream_clock (flat, consumers, k, NaN, rates, demands);
+        endif
+      endfor
+    endif
     for k = find (inherited_steps)
       fallback = flat.blocks(k).simulink.ContinuousInputStep;
-      boundary(k,:) = downstream_clock (flat, consumers, k, fallback, rates);
+      boundary(k,:) = downstream_clock (flat, consumers, k, fallback, rates, demands);
     endfor
-    rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
+    if (any (inherited_steps))
+      rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
+    endif
   endif
 endfunction
 
@@ -3441,7 +3470,7 @@ function resolve_rate = workspace_clock_resolver (diagram, step)
   endfunction
 endfunction
 
-function rate = downstream_clock (model, consumers, source, step, inferred = [])
+function rate = downstream_clock (model, consumers, source, step, inferred = [], demands = {})
   % Back-propagate a consumer clock through stateless operations.
   % A sink alone imposes no clock. Stop at state and rate boundaries.
   rates = model.sample_times;
@@ -3462,6 +3491,7 @@ function rate = downstream_clock (model, consumers, source, step, inferred = [])
     elseif (any (strcmp (kind, {'Integrator', 'Limited Integrator', 'Transport Delay'})))
       candidates(end+1, :) = [0 0];
     elseif (! any (strcmp (kind, {'Conditional Subsystem', 'Unit Delay', 'Discrete Integrator', 'Rate Transition'})))
+      if (! isempty (demands)), candidates = [candidates; demands{id}]; endif
       pending = [pending consumers{id}'];
     endif
   endwhile
@@ -3860,13 +3890,17 @@ function model = add_control_port (model, levels, name, meta, options)
   if (strcmp (meta.BlockType, 'EnablePort') && had_trigger)
     % Enable takes the first control port; an existing trigger wire moves up.
     data_ports = sum (strcmp ({child.blocks.type}, 'Inport'));
-    parent = ob_model_at (model, levels(1:end-1));
-    edges = ob_edges (parent);
-    moved = edges(:, 3) == levels(end) & edges(:, 4) == data_ports + 1;
-    edges(moved, 4) = data_ports + 2;
-    parent.edges = edges;
-    model = ob_set_model_at (model, levels(1:end-1), parent);
+    model = shift_control_wires (model, levels, data_ports + 1);
   endif
+endfunction
+
+function model = shift_control_wires (model, levels, first)
+  parent = ob_model_at (model, levels(1:end-1));
+  edges = ob_edges (parent);
+  moved = edges(:,3) == levels(end) & edges(:,4) >= first;
+  edges(moved,4) += 1;
+  parent.edges = edges;
+  model = ob_set_model_at (model, levels(1:end-1), parent);
 endfunction
 
 function mode = control_mode (ports)
