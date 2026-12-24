@@ -5362,6 +5362,9 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
         try
+          if (isfield (model,'sample_times') && any (model.sample_times(:,2) > 0))
+            error ('octave_blocks:accelerate_unsupported','Automatic offset-clock output retains interpreter timing.');
+          endif
           result = ob_accelerate (model, times, compiled, 8, true);
           accelerated = true;
           return;

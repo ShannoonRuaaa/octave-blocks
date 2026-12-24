@@ -1311,7 +1311,8 @@ checks both crossings within a single host step, the state at each
 reported time, and cancellation between crossings.
 
 The Simulink-style interface enables [compiled adaptive logging](MULTIRATE.md#adaptive-stiff-output-times)
-for supported continuous models. To request the same behavior directly,
+for supported continuous and periodic models. The direct API also accepts
+explicit clocks with nonzero offsets. To request adaptive logging directly,
 use a two-element span and set the fifth argument to true.
 
 ```octave
@@ -1322,7 +1323,10 @@ plot (result.t, cell2mat (result.values(:,1)))
 
 The gateway includes the initial state and evaluates every block at each
 accepted time. It stores one column per step in a growing buffer. Memory
-use scales with the number of steps times the total signal width. The
+use scales with the number of steps times the total signal width plus
+one counter per explicit clock per step. The gateway advances to each
+clock boundary and replaces the endpoint with the committed values so
+that `result.sample_hits` and the signal history agree. The
 default call still returns only the requested timestamps.
 
 IDA solves the explicit model equations as a residual `y' - f(t,y)` with
