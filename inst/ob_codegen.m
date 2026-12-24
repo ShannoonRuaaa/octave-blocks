@@ -218,6 +218,12 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
   if (observe)
     add (observer.fields);
+    if (build.command_mesh)
+      if (stiff || ! isempty (delays) || ! isempty (limited) || ! isempty (inputs))
+        error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
+      endif
+      add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
+    endif
   endif
   if (! isempty (resettable))
     % Previous sampled reset signal of each resettable Limited Integrator.
@@ -481,6 +487,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
     ode.observe_step = true;
+    ode.command_mesh = build.command_mesh;
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -679,7 +686,8 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
   defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', [], 'event_inventory', false, 'function_translations', []);
+                     'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
+                     'command_mesh', false);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
