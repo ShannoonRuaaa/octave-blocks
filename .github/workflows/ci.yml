@@ -153,6 +153,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_limits();" 2>&1 | tee /tmp/ob-ci/integrator-limits.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_channels();" 2>&1 | tee /tmp/ob-ci/integrator-channels.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_reset();" 2>&1 | tee /tmp/ob-ci/integrator-reset.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_reset_rates();" 2>&1 | tee /tmp/ob-ci/reset-rates.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_variable_integrator();" 2>&1 | tee /tmp/ob-ci/variable-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_equal_periods();" 2>&1 | tee /tmp/ob-ci/equal-periods.log

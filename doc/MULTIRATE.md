@@ -318,6 +318,15 @@ produces 3 for forward Euler, 4 for backward Euler and 3.5 for trapezoidal
 integration. See the [reset comparison](../tests/audit/test_ob_integrator_reset.m)
 for all six methods with explicit and inherited timing.
 
+With independent periodic data and reset inputs, an explicit integrator
+period determines when the block checks for edges. A pulse that starts
+and ends between two hits can go unnoticed. With inherited timing in
+the R2026b profile, a 0.5 s data period and a 0.75 s reset period give
+a common 0.25 s step. Moving the first data hit to 0.125 s reduces that
+step to 0.125 s. The [independent reset comparison](../tests/audit/test_ob_reset_rates.m)
+checks all six methods across rising, falling, either-edge and level resets,
+including sparse output requests.
+
 ### External initial conditions
 
 Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.
