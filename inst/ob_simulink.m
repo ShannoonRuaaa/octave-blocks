@@ -2976,7 +2976,15 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
     if (strcmp (block.type, 'Step') && isfield (block, 'simulink') ...
         && isfield (block.simulink, 'ContinuousStep') && ! block.simulink.ContinuousStep)
       rate = resolver ([prefix id], 1);
-      if (isfinite (rate(1)) && rate(1) > 0 && block.value(1) > 0)
+      if (isfinite (rate(1)) && rate(1) > 0 && rate(2) > 0)
+        % Before the first offset hit the source publishes zero, even
+        % when the Step's configured initial value is nonzero.
+        body = ob_builder_block ();
+        body = ob_builder_block (body, 'Step', block.value, 'Change', .2, .5);
+        body = ob_builder_block (body, 'Outport', 1, 'Output', .9, .5, 1);
+        model.blocks(id).type = 'Subsystem';
+        model.blocks(id).value = ob_hold_builder_output (body, 2, 0, rate);
+      elseif (isfinite (rate(1)) && rate(1) > 0 && block.value(1) > 0)
         % A Step changes only once. Align that edge on the executable
         % copy so sparse outputs and exported code see the same hold.
         [~, hit] = ob_clock_rebase (rate, true, 0, block.value(1));
@@ -3026,7 +3034,18 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
       mode = ob_execution_mode (block.value);
       if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
         model.blocks(id).value = inherit_state_rates (block.value, resolver, strict, [prefix id]);
-      elseif (strict)
+      else
+        % An offset trigger's first hit initializes its edge history.
+        % Earlier output requests must not count as trigger samples.
+        if (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
+          rate = resolver ([prefix id], 1);
+          if (isfinite (rate(1)) && rate(1) > 0 && rate(2) > 0 ...
+              && strcmp (ob_execution_options (block.value, false).control, 'sampled'))
+            if (! isfield (model, 'sample_times')), model.sample_times = ob_sample_times (model); endif
+            model.sample_times(id,:) = rate;
+          endif
+        endif
+        if (! strict), continue; endif
         for item = library_blocks (block.value, '', 'DiscreteIntegrator')
           info = item{1}{2};
           if (isfield (info,'InheritState') && info.InheritState ...
@@ -3113,7 +3132,17 @@ function [rates, map, flat, paths, clock_parent, boundary] = virtual_clocks (mod
   endfor
   rates = ob_signal_clocks (flat, flat.edges, true, clock_parent, boundary, merge_rates);
   if (any (inherited_steps))
-    consumers = ob_c_adjacency (numel (paths), flat.edges(:,[3 1]));
+    edges = sortrows (flat.edges, [3 4]);
+    [sources, consumers] = ob_c_adjacency (numel (paths), edges(:,[1 3]));
+    % A triggered body samples its data at the trigger clock. The last
+    % input is the trigger, including when an enable precedes it.
+    for id = find (strcmp ({flat.blocks.type}, 'Conditional Subsystem'))
+      mode = ob_execution_mode (flat.blocks(id).value);
+      if (! isempty (sources{id}) && (ob_is_combined_mode (mode) ...
+          || any (strcmp (mode, {'rising','falling','either'}))))
+        rates(id,:) = rates(sources{id}(end),:);
+      endif
+    endfor
     for k = find (inherited_steps)
       fallback = flat.blocks(k).simulink.ContinuousInputStep;
       boundary(k,:) = downstream_clock (flat, consumers, k, fallback, rates);
@@ -3427,7 +3456,7 @@ function rate = downstream_clock (model, consumers, source, step, inferred = [])
     if (rates(id, 1) > 0)
       candidates(end+1, :) = rates(id, :);
     elseif (! isempty (inferred) && isfinite (inferred(id,1)) ...
-            && any (strcmp (kind, {'Sum','Product','Unit Delay','Discrete Integrator'})))
+            && any (strcmp (kind, {'Sum','Product','Unit Delay','Discrete Integrator','Conditional Subsystem'})))
       % A sibling input can already determine an inherited state's rate.
       candidates(end+1, :) = inferred(id,:);
     elseif (any (strcmp (kind, {'Integrator', 'Limited Integrator', 'Transport Delay'})))

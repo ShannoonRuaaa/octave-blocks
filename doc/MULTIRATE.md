@@ -345,6 +345,15 @@ checks the clocks and traces while adding and removing consumers.
 A delay with a positive offset passes that offset back to the Step.
 With only a root output connected, the Step uses the fixed solver step.
 
+An inherited Step feeding the data input of a Triggered or Enabled and
+Triggered Subsystem takes the trigger clock into account. For example,
+a 0.75 s trigger and a parallel 0.5 s delay give the source a 0.25 s
+period. With a single trigger at `[0.5 0.125]`, the source holds zero
+until 0.125 s, even with a nonzero initial value. At that first hit the
+default trigger records its input. A later rising edge executes the
+body. The [trigger comparison](../tests/audit/test_ob_trigger_step.m)
+checks both subsystem types, including a downstream discrete integrator.
+
 ### External initial conditions
 
 Set `InitialConditionSource` to `external` on a Discrete-Time Integrator.
