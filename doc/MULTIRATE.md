@@ -227,8 +227,8 @@ from forward Euler can therefore introduce an algebraic loop.
 Use an explicit positive sample period or, in the R2026b profile, inherit
 a known discrete input clock. With a continuous Clock input and
 `ode4`, the integrator inherits the fixed step, including an automatic
-step. For continuous inputs without a known period or fixed grid,
-specify the sample time. The
+step. For adaptive solvers, see [variable-step timing](#variable-step-timing).
+The
 [six-method comparison](../tests/audit/test_ob_integrator_methods.m)
 checks sample hits, held outputs and compiled port clocks.
 
@@ -247,6 +247,25 @@ with those two periodic sources, it takes the faster task's clock
 discrete signal keeps that signal's own clock. The
 [automatic timing comparison](../tests/audit/test_ob_auto_integrator.m)
 checks output times, state values and compiled clocks.
+
+### Variable-step timing
+
+In the R2026b profile, a Discrete-Time Integrator with `SampleTime = -1`
+driven by Clock uses the common grid of periodic hits when the model
+has discrete clocks. Otherwise the default period is the simulation span
+divided by 50, capped by an explicit `MaxStep`. A smaller solver step
+between hits leaves the sampled output unchanged.
+
+For example, a 3 s run with a 0.5 s Zero-Order Hold gives the integrator
+a 0.5 s period. With no continuous states and automatic `MaxStep`, the
+output grid starts at 0, 0.06, 0.12, …, 0.48 and restarts at 0.5 s.
+The first 0.5 s interval has nine logged samples before the next hit.
+Specifying output times bypasses this logging grid.
+
+The [variable-step comparison](../tests/audit/test_ob_variable_integrator.m)
+checks compiled periods, discrete timestamps and the integral of a
+held signal under `ode45` and `ode15s`. For continuous states it checks
+the values at each solver's output times. Adaptive meshes can differ.
 
 ### Discrete integrator limits
 

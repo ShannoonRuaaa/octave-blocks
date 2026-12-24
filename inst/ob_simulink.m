@@ -2920,13 +2920,22 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
     endfor
   endif
   if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
-  if (root && needs_clock && ! isempty (params) && any (strcmp (params.Solver, {'ode4','FixedStepAuto'})))
+  if (root && needs_clock && ! isempty (params))
     % Only the fully realized hierarchy includes clocks from later siblings
-    % and outer diagrams. Use the same automatic grid as simulation.
-    config = run_settings (params, model);
-    [~, fastest] = discrete_times (model);
-    if (isempty (fastest) || fastest(1) == 0), fastest = [config(3) 0]; endif
-    model = seed_integrator_steps (model, config(3), fastest);
+    % and outer diagrams. Solver substeps do not clock discrete states.
+    [config, options] = run_settings (params, model);
+    [periods, fastest] = discrete_times (model);
+    if (strcmp (options.solver, 'rk4'))
+      step = config(3);
+    elseif (! isempty (periods))
+      step = common_step (periods);
+    else
+      step = (config(2) - config(1)) / 50;
+      if (step == 0), step = 1; endif
+      step = min (step, options.maxstep);
+    endif
+    if (isempty (fastest) || fastest(1) == 0), fastest = [step 0]; endif
+    model = seed_integrator_steps (model, step, fastest);
   endif
   if (resolve_clocks && root)
     if (ob_r2026b ())
@@ -4705,7 +4714,7 @@ function varargout = simulate (systems, count, name, varargin)
             'The [t, x, y] form needs ReturnWorkspaceOutputs ''off'' and no name/value pairs.'], count);
   endif
   started = clock (); total = tic ();
-  model = realize_model (systems(index).model, true, true, true, params);
+  [model, inherited_integrator] = realize_model (systems(index).model, true, true, true, params);
   [config, options] = run_settings (params, model);
   if (isempty (times) && ! strcmp (options.solver, 'rk4') ...
       && strcmpi (params.OutputOption, 'SpecifiedOutputTimes'))
@@ -4747,7 +4756,22 @@ function varargout = simulate (systems, count, name, varargin)
   ode3 = ob_r2026b () && strcmp (params.Solver, 'FixedStepAuto') && ! options.zero_crossings && ob_has_continuous (model);
   if (! ode3), substitution_warning (params.Solver, options.solver, model); endif
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
-  if (isempty (times)), times = ob_time_grid (config(1), config(2), config(3)); endif
+  if (isempty (times))
+    times = ob_time_grid (config(1), config(2), config(3));
+    if (inherited_integrator && ! strcmp (options.solver, 'rk4') && ! ob_has_continuous (model))
+      % A variable-step solver still logs intermediate major steps when
+      % MaxStep is shorter than the discrete period. Each hit restarts
+      % the output grid. Explicitly requested output times bypass this.
+      bound = (config(2)-config(1)) / 50;
+      if (isfinite (options.maxstep)), bound = options.maxstep; endif
+      if (bound > 0 && bound < config(3))
+        offsets = ob_time_grid (0, min (config(3), config(2)-config(1)), bound);
+        mesh = offsets(1:end-1)' + times(1:end-1);
+        margin = min (bound/16, 8*eps (max (abs (config(1:2)))));
+        times = [reshape(mesh(mesh < config(2)-margin), 1, []) config(2)];
+      endif
+    endif
+  endif
   execution = tic ();
   % Multiport Switch DiagnosticForDefault is checked only on request in 1.x.
   checks = strcmpi (params.OctaveMultiportDiagnostics, 'on');
