@@ -4878,13 +4878,6 @@ function varargout = simulate (systems, count, name, varargin)
         % IDA checks the sign at accepted steps, including the incoming
         % and outgoing sides of direct workspace controls.
         control_events.sources = [control_events.sources control_events.direct];
-        if (isfield (model,'inputs'))
-          for input = model.inputs(:)'
-            if (isfield (input{1},'repeat_step'))
-              adaptive = false; break;
-            endif
-          endfor
-        endif
       endif
     endif
     if (adaptive)

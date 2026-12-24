@@ -6,8 +6,16 @@ function result = ob_simulink_mesh15s (model, span, options, bound, paths)
   stamps = {runtime.time};
   samples = {runtime.current};
   knots = [];
-  for input = runtime.model.inputs(:)'
-    knots = [knots; input{1}.t(:)];
+  % A periodic sampler reads the table only at its own hits. Its clock
+  % covers every cycle, including offsets and the final partial one.
+  % Restarting IDA for intervening rows would discard solver history.
+  sampled = runtime.transitions & runtime.explicit;
+  edges = runtime.edges;
+  continuous = false (1,numel (runtime.types));
+  continuous(edges(! sampled(edges(:,2)),1)) = true;
+  for id = find (continuous & strcmp (runtime.types,'External Input'))
+    signal = runtime.model.inputs{runtime.model.blocks(id).value};
+    knots = [knots; signal.t(:)];
   endfor
   knots = unique ([knots(knots > span(1) & knots < span(end)); span(end)]);
   for stop = knots(:)'

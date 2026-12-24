@@ -163,6 +163,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_variable_integrator();" 2>&1 | tee /tmp/ob-ci/variable-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_mesh();" 2>&1 | tee /tmp/ob-ci/stiff-mesh.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_cycles();" 2>&1 | tee /tmp/ob-ci/stiff-cycles.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_roots(); test_ob_stiff_inputs();" 2>&1 | tee /tmp/ob-ci/stiff-controls.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_hybrid_mesh();" 2>&1 | tee /tmp/ob-ci/hybrid-mesh.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_conditional_mesh();" 2>&1 | tee /tmp/ob-ci/conditional-mesh.log
