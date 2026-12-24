@@ -4870,10 +4870,22 @@ function varargout = simulate (systems, count, name, varargin)
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
   mesh_bound = []; control_events = [];
   if (isempty (times))
-    adaptive = ob_r2026b () && strcmp (params.Solver, 'ode45') ...
+    adaptive = ob_r2026b () && any (strcmp (params.Solver, {'ode45','ode15s'})) ...
                && ! options.zero_crossings && ob_has_continuous (model);
     if (adaptive)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
+      if (adaptive && strcmp (params.Solver,'ode15s'))
+        % IDA can stop at scheduled boundaries. State-dependent roots
+        % require a separate locator from the Dormand-Prince interpolant.
+        adaptive = isempty (control_events.sources) && isempty (control_events.times);
+        if (isfield (model,'inputs'))
+          for input = model.inputs(:)'
+            if (isfield (input{1},'repeat_step'))
+              adaptive = false; break;
+            endif
+          endfor
+        endif
+      endif
     endif
     if (adaptive)
       times = config(1:2);
@@ -5350,6 +5362,13 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   model = ob_expand_initial_outputs (model);
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
+    if (strcmp (options.solver,'ode15s'))
+      result = ob_simulink_mesh15s (model, times, planning, mesh_bound);
+      if (! isequal (options.accelerate,false))
+        note = 'Adaptive ode15s output uses the interpreter to retain accepted IDA steps.';
+      endif
+      return;
+    endif
     jumps = []; endings = [];
     if (! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
       for id = from_workspace_ids (model)
