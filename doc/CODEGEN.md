@@ -1255,6 +1255,39 @@ with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
 
+For flat continuous `ode15s` exports, a C host can collect accepted
+integration steps within a single `ob_model_step` call. For example,
+include the generated oscillator file in this program and link it with
+the flags above.
+
+```c
+#include <stdio.h>
+#include "model.c"
+
+static int record(double t, const double *x, size_t n, void *user) {
+  FILE *stream = user;
+  return n != 2 || fprintf(stream, "%.17g,%.17g,%.17g\n", t, x[0], x[1]) < 0;
+}
+
+int main(void) {
+  ob_model m;
+  if (ob_model_init(&m, 0) != OB_OK) return 1;
+  if (ob_model_set_ida_observer(&m, record, stdout) != OB_OK) return 1;
+  return ob_model_step(&m, 1) != OB_OK;
+}
+```
+
+Register after initialization. The callback receives the packed
+continuous state in block order, with array elements in column order.
+Copy values needed after the callback returns. The initial state is
+omitted. Segment endpoints are included before scheduled updates.
+Return zero to continue or a nonzero value to abort with
+`OB_STEP_FAILED`. A failed step restores the model. The host must
+discard any partial output itself. Passing `NULL` for the callback
+disables observation. The [observer test](../tests/audit/test_ob_ida_observer.m)
+checks cancellation, retry and numerical agreement. Conditional and
+event-search exports use separate solver paths without this callback.
+
 IDA solves the explicit model equations as a residual `y' - f(t,y)` with
 a dense linear solver. Each smooth segment starts a fresh solver, releases
 its workspace on exit and uses interpolation at the requested endpoint.
