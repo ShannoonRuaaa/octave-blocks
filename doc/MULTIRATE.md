@@ -442,8 +442,23 @@ With **Setting to zero**, the last sample applies at its timestamp and
 zero applies immediately afterward. The [jump comparison](../tests/audit/test_ob_jump_controls.m)
 checks two jumps followed by a smooth crossing, the final switch to
 zero and the integrated output. Root Inports still require strictly
-increasing timestamps for this search. Controls inside event-driven
-parents retain their existing timing policy.
+increasing timestamps for this search.
+
+### Triggers inside event-driven parents
+
+With adaptive ode45, a triggered child samples its control only when
+the parent executes. A pulse entirely between parent executions has
+no effect. A parent that first executes at 1.75 s records the child's
+initial trigger level then. If that level is high, a falling edge at
+2.25 s can fire the child and a rising edge at 2.75 s can fire it again.
+
+The [adaptive comparison](../tests/audit/test_ob_adaptive_cascade.m)
+checks triggered and enabled-and-triggered parents, late enabling and
+a parent trigger combining an integrator and a linear workspace input.
+Separate Unit Delays track the parent and child executions. An integrator
+outside the parent checks how long each child output was held.
+The child inherits the parent event clock. Continuous integrators
+inside triggered bodies remain unsupported.
 
 ### Combined enable and trigger crossings
 
