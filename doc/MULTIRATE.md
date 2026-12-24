@@ -292,6 +292,55 @@ Accelerator mode first computes the timestamps in Octave, then runs
 the compiled model at those times. The [hybrid solver comparison](../tests/audit/test_ob_hybrid_mesh.m)
 checks timestamps, analytical integrals, exponential decay and sample offsets.
 
+### Adaptive stiff output times
+
+In the R2026b profile, `ode15s` uses Octave's SUNDIALS IDA solver
+and logs accepted steps for continuous arithmetic models with periodic
+clocks. Integration restarts at sample hits and continuous workspace
+input timestamps.
+The sample at a hit includes the discrete update. With `MaxStep` set
+to `auto`, the upper bound is one fiftieth of the simulation span.
+
+The [stiff response comparison](../tests/audit/test_ob_stiff_mesh.m)
+checks a 2 ms time constant alongside a 1 s time constant. It compares
+the states at each solver's own timestamps against the analytical
+solution. MATLAB and Octave can choose different step counts.
+
+Automatic stiff output uses the interpreter even in accelerator mode.
+Specified output times bypass automatic logging.
+
+### Cyclic playback with ode15s
+
+For a From Workspace sequence without timestamps, set **Interpolate**
+to off, **Output after final value** to **Cyclic repetition**, and
+choose a discrete sample time. For example, `[0.1 0.05]` plays
+`[2; -1; 4]` starting at 0.05 s and repeats the first row at 0.35 s.
+The source holds zero until its first hit.
+
+When every consumer samples an input through a periodic Rate Transition,
+the solver retains its integration history across unused table rows.
+The [cyclic playback comparison](../tests/audit/test_ob_stiff_cycles.m)
+checks two sources with independent clocks, simultaneous hits and a
+partial final cycle. It also checks that extra rows between sample
+hits leave both the accepted times and the output values unchanged.
+
+### Stiff control crossings
+
+With local zero crossings enabled, the solver monitors scalar controls
+on triggered, enabled and resettable subsystems. It stops at the first
+accepted IDA step containing a detected sign change. A cubic Hermite
+interpolant uses the endpoint states and derivatives to locate the
+crossing. The scheduler commits the event and restarts integration
+from that state, so a feedback change affects the rest of the interval.
+
+The [state comparison](../tests/audit/test_ob_stiff_roots.m) checks
+exponential decay, oscillation, paired roots, activation, reset and
+feedback. The [input comparison](../tests/audit/test_ob_stiff_inputs.m)
+checks held and linear controls, including departures from zero plateaus.
+Turning points help detect multiple crossings in a single step. Accuracy
+depends on the state interpolant. Reduce `MaxStep` for fast transients
+and check convergence when events occur close together.
+
 ### Sampled subsystem controls
 
 Automatic ode45 output times also apply to Enabled and Resettable

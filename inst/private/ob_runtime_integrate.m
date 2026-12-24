@@ -621,19 +621,35 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     flat_ids = [ids{:}];
   endif
   left_boundary = end_time;
-  if (isfield (memory, 'mesh_bound') && ! isempty (model.inputs))
+  mesh = isfield (memory, 'mesh_bound');
+  stiff_mesh = mesh && strcmp (options.solver,'ode15s');
+  flow_model = model;
+  if (stiff_mesh)
+    % Keep the final sample at its timestamp, then start the outgoing
+    % flow at zero. The scheduler already split the interval there.
+    for port = 1:numel (model.inputs)
+      signal = model.inputs{port};
+      if (isfield (signal,'zero_after') && start_time >= signal.t(end))
+        flow_model.inputs{port}.flow_read = true;
+      endif
+    endfor
+  endif
+  if (mesh && ! stiff_mesh && ! isempty (model.inputs))
     % Evaluate workspace tables at the trial stage, including the final
     % timestamp. Periodic holds still commit only at scheduler hits.
     left_boundary = Inf;
   endif
-  rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
-  if (isfield (memory, 'mesh_bound'))
+  rhs = @(time, y) adaptive_rhs (time, y, flow_model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
+  if (mesh)
     if (isempty (ids))
       % A disabled plant can leave no active states. Advance the adaptive
       % clock with zero slope, without committing any dormant child state.
       initial = 0;
       rhs = @(time, y) 0;
     endif
+    maxstep = min (maxstep,memory.mesh_bound);
+  endif
+  if (mesh && ! stiff_mesh)
     if (isempty (plan) || plan.conditional)
       if (isfield (memory,'paths') && ! isequal (memory.paths, ids))
         % The packed vector can change length or refer to a different body.
@@ -655,14 +671,6 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
       if (memory.adaptive.crossed), end_time = times(end); endif
     endif
-    % Evaluate accepted interior states without committing discrete updates.
-    % The scheduler supplies the right limit at the segment endpoint.
-    memory.times = times(2:end-1);
-    memory.values = cell (numel (memory.times), numel (states));
-    for j = 1:numel (memory.times)
-      frame = unpack_states (solution(j+1,:)', states, ids);
-      memory.values(j,:) = evaluate (model, edges, order, program, plan, memory.times(j), frame, false);
-    endfor
   elseif (isfield (model, 'simulink_level45'))
     control = struct ();
     if (isfield (memory, 'adaptive')), control = memory.adaptive; endif
@@ -693,7 +701,15 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     % IDA rejects endpoints separated by only a few ulps at a large
     % origin. Keep the solver, the physical RHS times and the jump intact.
     duration = end_time - start_time;
-    if (strcmp (options.solver, "ode15s") ...
+    if (stiff_mesh && isfield (memory,'guard_ids') && ! isempty (memory.guard_ids))
+      guards = memory.guard_ids;
+      guard = @(t,y) control_signs (model, edges, order, program, plan, ...
+                                    t, states, ids, y, guards);
+      turns = guard_turns (model, plan, order, states, ids, guards);
+      [times, solution, crossed] = ob_stiff_crossing (rhs, start_time, end_time, ...
+                                                    initial, settings, guard, turns);
+      if (crossed), end_time = times(end); endif
+    elseif (strcmp (options.solver, "ode15s") ...
         && duration <= 1024 * eps (1) * max (abs ([start_time end_time])))
       [elapsed, solution] = ode15s (@(s,y) rhs (start_time + s, y), [0 duration], initial, settings);
       times = start_time + elapsed;
@@ -706,6 +722,16 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       || abs (times(end) - end_time) > endpoint_tolerance ...
       || any (! isfinite (solution(end, :))))
     error ("ob_run: %s failed to reach time %.17g with finite states", options.solver, end_time);
+  endif
+  if (mesh)
+    % IDA can return repeated times after translating very short spans.
+    points = find (times > start_time & times < end_time & [diff(times) > 0; true]);
+    memory.times = times(points);
+    memory.values = cell (numel (points), numel (states));
+    for j = 1:numel (points)
+      frame = unpack_states (solution(points(j),:)', states, ids);
+      memory.values(j,:) = evaluate (model, edges, order, program, plan, memory.times(j), frame, false);
+    endfor
   endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
