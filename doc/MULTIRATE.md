@@ -582,8 +582,14 @@ checks both interpolation modes, offset clocks and cyclic sequences.
 In accelerator and rapid-accelerator modes, sampled workspace inputs
 can run in the compiled worker with automatic `ode45` times. The worker
 reads the table on the sample clock and preserves the held value
-between hits. An input reaching the model without a sampled hold still
-uses the interpreter through `sim`.
+between hits. Ordinary accelerator mode keeps continuous inputs on the
+interpreter. For flat models, use `sim(name,'SimulationMode','rapid-accelerator')`
+to compile continuous tables too. The command API supplies the jump times
+and final switches to zero. The worker brackets them on both sides and
+resumes integration with the previous trial step. The
+[rapid-mode audit](../tests/audit/test_ob_rapid_workspace.m) compares every
+logged row, including jumps coincident with a downstream hold. Conditional
+models requiring workspace jump location still use the interpreter.
 
 For enabled and resettable subsystems with sampled controls and explicit
 clocks, the compiled `ode45` worker chooses the steps and logs accepted

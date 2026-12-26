@@ -5385,13 +5385,21 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
     jumps = [jumps; endings];
     if (! isequal (options.accelerate,false))
-      if (isempty (control_events.sources) && (stiff || (isempty (jumps) && sampled_workspace (model))))
+      rapid_workspace = ! stiff && strcmpi (mode,'rapid-accelerator') ...
+        && isempty (control_events.times) && isfield (model,'inputs') && ! isempty (model.inputs);
+      if (isempty (control_events.sources) && (stiff || rapid_workspace || (isempty (jumps) && sampled_workspace (model))))
         compiled = options;
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
         if (stiff && strcmpi (mode,'accelerator')), compiled.accelerate = 'auto'; endif
         try
-          result = ob_accelerate (model, times, compiled, 8, true);
+          accel_model = model;
+          if (rapid_workspace)
+            accel_model.ob_mesh_events = struct ( ...
+              'jumps', jumps(jumps > times(1) & jumps < times(end)), ...
+              'endings', endings(endings > times(1) & endings < times(end)));
+          endif
+          result = ob_accelerate (accel_model, times, compiled, 8, true);
           accelerated = true;
           return;
         catch err

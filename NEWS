@@ -1,5 +1,8 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Support continuous From Workspace tables in rapid-accelerator mode
+    for flat ode45 models, including repeated timestamps and zero endings.
+
  ** Compile explicit offset clocks with ode15s in rapid-accelerator mode,
     including sampled enabled and resettable subsystems. Align the last
     clock hit with the stop time when they differ by rounding alone.
