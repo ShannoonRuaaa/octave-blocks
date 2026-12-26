@@ -14,6 +14,19 @@ Run the complete Windows gate from the project root:
 ```
 
 `./Launch-Blocks.ps1 -SelfTest` delegates to this same runner.
+The Windows and Linux runners share the Octave stage list. Use
+`block-library` and `block-parity` for the GPIO mock, routing, filters,
+controllers, builder regressions and the 50-block library. Use
+`solver-exports`, `hybrid-clocks`, `adaptive-output`, `state-crossings`,
+`design-data` and `model-contracts` for the additional release audits.
+The Windows editor stage includes the hybrid, GPIO and library checks.
+
+GitHub Actions runs the current release suites separately from the frozen
+1.0.1 maintenance tests. The current-release jobs retain a log per stage.
+The Linux smoke job runs the individual audits and the Qt workflow runs
+the editor checks. Release branch pull requests also test the proposed
+merge. The manual Linux gate runs all headless stages by default.
+
 For a focused suite in Octave:
 
 ```octave

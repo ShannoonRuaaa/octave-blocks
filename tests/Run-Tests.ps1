@@ -37,6 +37,14 @@ $accuracyLog = if ($env:OB_ACCURACY_LOG) { [string]$env:OB_ACCURACY_LOG } else {
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
+    @{Name='block-library'; Code='test_ob_125_features(); test_ob_patch_builders(); test_ob_raspi_run();'},
+    @{Name='block-parity'; Code='test_ob_50_simulink_blocks();'},
+    @{Name='solver-exports'; Code='ob_release_audit("exports");'},
+    @{Name='hybrid-clocks'; Code='ob_release_audit("clocks");'},
+    @{Name='adaptive-output'; Code='ob_release_audit("adaptive");'},
+    @{Name='state-crossings'; Code='ob_release_audit("crossings");'},
+    @{Name='design-data'; Code='ob_release_audit("design");'},
+    @{Name='model-contracts'; Code='ob_release_audit("contracts");'},
     @{Name='engine'; Code='test_ob_run(); test_ob_scope_csv(); test_ob_editor_core(); test_ob_user_guide(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
     @{Name='conditional'; Code='test_ob_conditional(); test_ob_enabled_continuous(); test_ob_enabled_multirate(); test_ob_combined_controls(); test_ob_nested_reset();'},
     @{Name='events'; Code='test_ob_zero_crossings(); test_ob_continuous_controls();'},
