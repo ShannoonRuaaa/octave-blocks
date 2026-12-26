@@ -341,8 +341,9 @@ the path unchanged. Old engines are never deleted automatically.
   Scope, Inport and Outport blocks and root Inports (External Input blocks reading the
   `model.inputs` tables: `zoh`, `linear`, `zero_after` and `repeat_step`,
   scalar or matrix, several ports), with virtual subsystems flattened,
-  under `rk4` or `ode45` (double tolerances; Step times and input knots
-  split integration intervals exactly as in the per-model C). Explicit sample
+  under `rk4`, `ode45` or the [opt-in fixed methods](#additional-fixed-step-solvers)
+  (double tolerances for `ode45`). Step times and input knots
+  split integration intervals exactly as in the per-model C. Explicit sample
   times (with offsets, several rates, the clock tick counters of
   `ob_c_schedule_lines`), inherited Unit Delays and Discrete Integrators,
   inherited Rate Transition output holds and major-step holds (an
@@ -1372,7 +1373,7 @@ localization procedure from the unchanged segment origin.
 
 The interpreted `ob_run` supports fixed-step `ode1`, `ode2`, `ode3` and
 `ode5`. These methods also offer [opt-in C export and MEX acceleration](#additional-fixed-step-solvers).
-The C++ engine accepts only `rk4` and `ode45`.
+The precompiled engine supports these four methods with the same option.
 
 For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
 `ob_run` or `ob_codegen`. The C accelerator supports requested output
@@ -1592,13 +1593,20 @@ model = ob_oscillator ();
 opt = struct ('solver', 'ode3', 'fixed_step_codegen', true);
 ob_codegen (model, 'plant.c', [0 1 0.1], opt);
 result = ob_accelerate (model, 0:0.1:1, opt);
+opt.accelerate = 'engine';
+engine_result = ob_accelerate (model, 0:0.1:1, opt);
 ```
 
 The [fixed-step audit](../tests/audit/test_ob_fixed_step_codegen.m) covers
 flat models, Limited Integrator with Transport Delay, conditional subsystems
 and continuous control events. Without the option, these four methods retain
-their interpreted fallback under automatic acceleration. The precompiled
-engine still excludes these methods.
+their interpreted fallback under automatic acceleration.
+
+The [engine audit](../tests/audit/test_ob_fixed_step_engine.m) compares
+one shared engine binary with per-model MEX and interpreted results for
+scalar and vector decay, oscillation and delayed saturated signals.
+Conditional subsystems and continuous control events still require the
+per-model exporter.
 
 An unprotected continuous Rate Transition refreshes its direct continuous
 consumers at major steps ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
