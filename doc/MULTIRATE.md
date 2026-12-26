@@ -328,8 +328,17 @@ checks held signals, delayed samples and the integral between hits.
 For [enabled and resettable subsystems](../tests/audit/test_ob_ida_conditional.m)
 with sampled controls, compiled logging preserves the held output while
 disabled and records the post-reset state at a reset hit. Explicit child
-clocks still schedule hits while the body is disabled. Offset clocks,
-continuous control crossings and inherited major-step holds use the
+clocks still schedule hits while the body is disabled.
+
+For [explicit offset clocks](../tests/audit/test_ob_ida_offsets.m), both
+accelerator modes compile sampled models with one continuous state.
+With multiple continuous states, use `sim(name,'SimulationMode','rapid-accelerator')`
+to request compiled logging. Ordinary accelerator mode keeps interpreter
+timing for these models, even after a rapid run. The state count includes
+child subsystems. A decimal tick such as `0.1 + 3*0.3` at a stop time of
+`1` produces one final row at exactly `1`.
+
+Continuous control crossings and inherited major-step holds use the
 interpreter for automatic stiff output through `sim`. Check
 `SimulationMetadata.Accelerated` to see which path ran.
 Specified output times bypass automatic logging.

@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Compile explicit offset clocks with ode15s in rapid-accelerator mode,
+    including sampled enabled and resettable subsystems. Align the last
+    clock hit with the stop time when they differ by rounding alone.
+
  ** Add compiled adaptive ode45 and ode15s event mesh logging via
     ob_model_set_event_mesh_observer and ob_accelerate(..., 8, true).
 
