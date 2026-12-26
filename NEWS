@@ -1,5 +1,10 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Compile continuous workspace inputs for adaptive ode45 logging
+    through ob_accelerate and sim, including repeated-timestamp linear
+    jumps and zero_after endings via quartic Dormand-Prince continuous
+    extension and recovery step doubling.
+
  ** Improve editor dragging, wire routing and block lookup. Reuse native
     solver plans. With acceleration, log_signals = 'scopes' keeps every
     signal available on demand. Use 'compact-scopes' for Scope rows only.

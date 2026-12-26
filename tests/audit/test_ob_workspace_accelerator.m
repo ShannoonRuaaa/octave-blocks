@@ -43,13 +43,17 @@ function test_ob_workspace_accelerator ()
     endfor
   endfor
   assignin ('base','ob_stage_input',[0 2; .5 2; .5 4; 2 4]);
+  ref = sim (name);
   [model,~,opt] = ob_simulink ('get_model',name);
-  try
-    ob_accelerate (model,[0 2],opt,8,true);
-    error ('Expected continuous jump detection to require the interpreter');
-  catch err
-    assert (strcmp (err.identifier,'octave_blocks:accelerate_unsupported'));
-  end_try_catch
+  r = ob_accelerate (model,[0 2],opt,8,true);
+  ids = find (strcmp ({model.blocks.type},'Outport'));
+  values = cell2mat (r.values(:,ids));
+  assert (strcmp (r.compiled_mesh,'ode45'));
+  assert (isequal (r.t(:),ref.tout(:)) && max (abs (values(:)-ref.yout(:))) < 1e-9);
+  assert (nnz (abs (r.t-.5)<1e-12)==3);
+  fast = sim (name,'SimulationMode','accelerator');
+  assert (fast.SimulationMetadata.Accelerated && strcmp (fast.result.compiled_mesh,'ode45'));
+  assert (isequal (fast.tout,ref.tout) && max (abs (fast.yout(:)-ref.yout(:))) < 1e-9);
   set_param ([name '/Input'],'SampleTime','.5');
   out = sim (name,'SimulationMode','accelerator');
   assert (strcmp (out.result.compiled_mesh,'ode45'));
@@ -63,7 +67,7 @@ function test_ob_workspace_accelerator ()
   add_line (name,'Hold/1','U/1');
   ref = sim (name);
   out = sim (name,'SimulationMode','accelerator');
-  assert (! out.SimulationMetadata.Accelerated);
+  assert (out.SimulationMetadata.Accelerated && strcmp (out.result.compiled_mesh,'ode45'));
   assert (isequal (out.tout,ref.tout) && isequal (out.yout,ref.yout));
   assert (nnz (abs (out.tout-.5)<1e-12)==3);
   disp ('Compiled workspace sampling passed');
