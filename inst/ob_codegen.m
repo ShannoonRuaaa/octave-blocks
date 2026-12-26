@@ -236,6 +236,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  double tick[OB_BLOCK_COUNT];', '  double start_time;', ...
        '  double value[OB_VALUE_COUNT];', '  double time;', '  int initialized;', ...
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
+  mesh_jumps = []; mesh_endings = [];
   if (observe)
     add (observer.fields);
     if (build.command_mesh)
@@ -243,6 +244,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
       endif
       add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
+      if (isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+        mesh_endings = model.ob_mesh_events.endings(:)';
+        mesh_jumps = unique (model.ob_mesh_events.jumps(:)');
+        add ('  double recovery, last_trial, mesh_horizon;', '  int has_recovery;');
+      endif
     endif
   endif
   if (! isempty (resettable))
@@ -515,6 +521,15 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
     ode.observe_step = observe;
     ode.command_mesh = build.command_mesh;
+    if (build.command_mesh)
+      ode.command_jumps = ! isempty (mesh_jumps);
+      if (ode.command_jumps)
+        is_ending = double (ismember (mesh_jumps, mesh_endings));
+        add (sprintf ('enum { OB_MESH_JUMP_COUNT = %d };', numel (mesh_jumps)), ...
+             ['static const double ob_mesh_jumps[OB_MESH_JUMP_COUNT] = {' number_list(mesh_jumps) '};'], ...
+             ['static const unsigned char ob_mesh_is_ending[OB_MESH_JUMP_COUNT] = {' integer_list(is_ending) '};']);
+      endif
+    endif
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -679,6 +694,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
   if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
   if (! strcmp (build.symbol_prefix, 'ob_')), info.symbol_prefix = build.symbol_prefix; endif
+  if (build.command_mesh && adaptive && ! isempty (continuous))
+    info.mesh_jump_count = numel (mesh_jumps);
+  endif
 
   function add (varargin)
     lines = [lines varargin];

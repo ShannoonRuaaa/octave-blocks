@@ -209,7 +209,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
     if (strcmp (options.solver,'ode45'))
-      for id = find (strcmp (kinds,'External Input'))
+      % Only sim supplies a schedule with the source sample times and
+      % zero-crossing policy. Preserve the direct API's fallback otherwise.
+      for id = find (strcmp (kinds,'External Input') & ! isfield (model,'ob_mesh_events'))
         targets = flat.edges(flat.edges(:,1)==id,3);
         if (all (strcmp (kinds(targets),'Rate Transition'))), continue; endif
         signal = flat.inputs{flat.blocks(id).value};
@@ -829,7 +831,11 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   typed_mesh = mesh && strcmp (plan.exporter,'typed');
   nested = typed_mesh && ((events && generated.clock_count > 0) ...
            || (! events && generated.clock_count > nnz (generated.sample_times(:,1) > 0)));
-  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested);
+  mesh_jumps = mesh && isfield (generated,'mesh_jump_count') && generated.mesh_jump_count > 0;
+  if (mesh && ! mesh_jumps && isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+    unsupported ('this exporter cannot schedule workspace jumps');
+  endif
+  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested, mesh_jumps);
   source = hide_export_symbols (source, generated.link_flags);
   [flags, libraries] = build_options (generated.link_flags);
   key = hash ('sha1', [source gateway flags strjoin(libraries) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);

@@ -67,6 +67,7 @@ function ob_release_audit (group)
       test_ob_workspace_accelerator ();
       test_ob_workspace_jumps ();
       test_ob_workspace_endings ();
+      test_ob_rapid_workspace ();
     case 'crossings'
       test_ob_event_cascade ();
       test_ob_adaptive_cascade ();
