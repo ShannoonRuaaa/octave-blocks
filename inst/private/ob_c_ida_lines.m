@@ -7,6 +7,9 @@ function lines = ob_c_ida_lines (o)
   endif
   dimension = 'OB_ODE_COUNT';
   if (isfield (o, 'shared_rhs')), dimension = 'ob_active_count(model)'; endif
+  if (isfield (o,'idle_clock') && o.idle_clock)
+    dimension = 'ob_active_count(model) ? ob_active_count(model) : 1';
+  endif
   context = 'const ob_model *model';
   accepted = '    ++*points;*steps+=1.0;';
   if (isfield (o,'observe_step') && o.observe_step)
