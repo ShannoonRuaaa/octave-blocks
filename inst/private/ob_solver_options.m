@@ -19,7 +19,7 @@ function options = ob_solver_options (input = struct ())
   % the normalized struct holds it only when it is true (below).
   options = struct ("solver", "rk4", "reltol", 1e-6, "abstol", 1e-9, "maxstep", Inf, ...
                     'zero_crossings', false, 'accelerate', false, 'translate_functions', false, ...
-                    'log_signals', 'all');
+                    'log_signals', 'all', 'fixed_step_codegen', false);
   fields = fieldnames (input);
   for k = 1:numel (fields)
     name = fields{k};
@@ -46,6 +46,18 @@ function options = ob_solver_options (input = struct ())
     error ('ob_solver_options: zero_crossings must be a scalar 0 or 1');
   endif
   options.zero_crossings = logical (options.zero_crossings);
+  % Omit the opt-in flag by default to preserve saved solver settings
+  % and the runtime fingerprint of existing models.
+  value = options.fixed_step_codegen;
+  if (! (islogical (value) || isnumeric (value)) || ! isreal (value) ...
+      || ! isscalar (value) || ! any (value == [0 1]))
+    error ('octave_blocks:InvalidOption', 'ob_solver_options: fixed_step_codegen must be a scalar 0 or 1');
+  endif
+  if (value)
+    options.fixed_step_codegen = true;
+  else
+    options = rmfield (options, 'fixed_step_codegen');
+  endif
   value = options.accelerate;
   if (ischar (value) && strcmp (value, 'auto'))
     options.accelerate = 'auto';

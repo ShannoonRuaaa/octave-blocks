@@ -586,9 +586,10 @@ unless noted.
   enforces Multiport Switch `DiagnosticForDefault` (library default
   `Error`) as Simulink does. It stops models that route to the default
   port today, so it waits for a major release; 1.x keeps `off`.
-- Fixed-step `ode1`/`ode2`/`ode3` with a matching `FixedStepAuto`. They need
-  implementing in the interpreter, C and the accelerator; 1.0 keeps rejecting
-  them and warns when `FixedStepAuto` runs RK4.
+- The R2026b profile now supports fixed-step `ode1`, `ode2`, `ode3` and
+  `ode5` with [C export](CODEGEN.md#additional-fixed-step-solvers).
+  Remaining work includes the precompiled engine and automatic solver
+  selection for models with event location.
 - Discrete `SampleTime` on Constant, Step and Sine, full sample-time
   propagation and algebraic-block rate propagation. This is a scheduling
   redesign; discrete source sample times are rejected today

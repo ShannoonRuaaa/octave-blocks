@@ -1371,9 +1371,8 @@ localization procedure from the unchanged segment origin.
 ## Solver selection
 
 The interpreted `ob_run` supports fixed-step `ode1`, `ode2`, `ode3` and
-`ode5`. For these methods, `accelerate = 'auto'` retains interpreted
-execution. Explicit acceleration and C99 export report an unsupported
-solver. The C++ engine accepts only `rk4` and `ode45`.
+`ode5`. These methods also offer [opt-in C export and MEX acceleration](#additional-fixed-step-solvers).
+The C++ engine accepts only `rk4` and `ode45`.
 
 For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
 `ob_run` or `ob_codegen`. The C accelerator supports requested output
@@ -1582,6 +1581,24 @@ C export emits `ob_model_set_event_mesh_observer`, and
 `ob_accelerate (..., 8, true)` returns the accepted and event-reconciled
 mesh rows via a 9th MEX output slot
 (`tests/audit/test_ob_event_mesh_accelerator.m`).
+
+### Additional fixed-step solvers
+
+Set the solver option `fixed_step_codegen` to `true` for C99 export and
+MEX acceleration with `ode1`, `ode2`, `ode3` or `ode5`. For example,
+
+```octave
+model = ob_oscillator ();
+opt = struct ('solver', 'ode3', 'fixed_step_codegen', true);
+ob_codegen (model, 'plant.c', [0 1 0.1], opt);
+result = ob_accelerate (model, 0:0.1:1, opt);
+```
+
+The [fixed-step audit](../tests/audit/test_ob_fixed_step_codegen.m) covers
+flat models, Limited Integrator with Transport Delay, conditional subsystems
+and continuous control events. Without the option, these four methods retain
+their interpreted fallback under automatic acceleration. The precompiled
+engine still excludes these methods.
 
 An unprotected continuous Rate Transition refreshes its direct continuous
 consumers at major steps ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
