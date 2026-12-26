@@ -199,12 +199,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     kinds = {flat.blocks.type};
     conditional = ismember (kinds,{'Conditional Subsystem','Conditional Output'});
     sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
-    if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45'})) || options.zero_crossings ...
+    if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45'})) ...
         || strcmp (options.accelerate,'engine') ...
         || ! any (conditional | strcmp (kinds,'Integrator')) ...
-        || (any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
+        || (! options.zero_crossings && any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
         || ! all (conditional | sampled | ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
-                                   'Integrator','Scope','Inport','External Input','Outport'})))
+                                   'Integrator','Scope','Inport','External Input','Outport', ...
+                                   'Step','Saturation','Dead Zone','Switch','Function','Multiple Function','Function Output'})))
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
     if (strcmp (options.solver,'ode45'))
@@ -287,7 +288,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     if (! isempty (entry.calls.names)), inputs{2} = @ob_accelerate_call; endif
     try
       try
-        [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        if (adaptive_mesh && entry.events)
+          [values, ticks, status, failed, steps, message, call, event_log, mesh_log] = feval (entry.name, inputs{:});
+        else
+          [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        endif
       catch err
         % A new build needs no rehash: a name that is not found makes Octave
         % rescan the load-path folders whose time stamps changed, which
@@ -298,7 +303,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
           rethrow (err);
         endif
         rehash ();
-        [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        if (adaptive_mesh && entry.events)
+          [values, ticks, status, failed, steps, message, call, event_log, mesh_log] = feval (entry.name, inputs{:});
+        else
+          [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        endif
       end_try_catch
     catch err
       if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
@@ -370,10 +379,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   records = [];
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
   if (adaptive_mesh)
-    t = event_log(1,:);
+    if (entry.events), mesh_data = mesh_log; else mesh_data = event_log; endif
+    t = mesh_data(1,:);
     count = nnz (entry.generated.sample_times(:,1) > 0);
-    values = event_log(2:end-count,:);
-    ticks = event_log(end-count+1:end,:);
+    values = mesh_data(2:end-count,:);
+    ticks = mesh_data(end-count+1:end,:);
   endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, records);
   if (adaptive_mesh), result.compiled_mesh = options.solver; endif
@@ -812,7 +822,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   mesh = isfield (plan,'adaptive_mesh');
   periodic = mesh && any (generated.sample_times(:,1) > 0);
   typed_mesh = mesh && strcmp (plan.exporter,'typed');
-  nested = typed_mesh && generated.clock_count > nnz (generated.sample_times(:,1) > 0);
+  nested = typed_mesh && ((events && generated.clock_count > 0) ...
+           || (! events && generated.clock_count > nnz (generated.sample_times(:,1) > 0)));
   gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested);
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);

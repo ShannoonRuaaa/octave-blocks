@@ -29,10 +29,12 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit.ida_mesh = isfield (build,'ida_mesh') && build.ida_mesh;
   unit.command_mesh = isfield (build,'command_mesh') && build.command_mesh;
   if (unit.ida_mesh || unit.command_mesh)
-    if (! unit.continuous_count || options.zero_crossings)
-      error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states and sampled controls');
+    if (! unit.continuous_count)
+      error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states');
     endif
-    validate_mesh (unit,unit.ida_mesh);
+    if (! options.zero_crossings)
+      validate_mesh (unit,unit.ida_mesh);
+    endif
   endif
   if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
     % The interpreter refreshes such a hold at every stop of a continuous
