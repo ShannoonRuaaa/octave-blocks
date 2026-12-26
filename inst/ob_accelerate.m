@@ -826,7 +826,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
            || (! events && generated.clock_count > nnz (generated.sample_times(:,1) > 0)));
   gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested);
   source = hide_export_symbols (source, generated.link_flags);
-  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
+  [flags, libraries] = build_options (generated.link_flags);
+  key = hash ('sha1', [source gateway flags strjoin(libraries) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];
   entry = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                   'binary', fullfile (cache, [name '.' mexext()]), 'text', [source gateway], ...
@@ -1121,6 +1122,45 @@ function flags = compile_flags ()
   if (! ispc ()), flags = [flags ' -pthread -DOB_ACCEL_PTHREAD']; endif
 endfunction
 
+function [flags, libraries] = build_options (libraries)
+  flags = compile_flags ();
+  if (ispc () || ! any (strcmp (libraries, '-lsundials_ida'))), return; endif
+  % Share the resolved options between the MEX cache key and both compilers.
+  persistent mpi
+  if (isempty (mpi)), mpi = detect_sundials_mpi (); endif
+  if (! isempty (mpi.compile)), flags = [flags ' ' mpi.compile]; endif
+  libraries = [libraries mpi.link];
+endfunction
+
+function mpi = detect_sundials_mpi ()
+  mpi = struct ('compile', '', 'link', {{}});
+  % Respect the configured C compiler's include order, including CPATH.
+  [~, compiler, ~, ~, args] = probe_compiler ();
+  if (isempty (compiler)), return; endif
+  probe = ['"' compiler '" ' args ' -E -dM -x c -include sundials/sundials_config.h /dev/null 2>/dev/null'];
+  [status, macros] = system (probe);
+  if (status != 0), return; endif
+  enabled = regexp (macros, '(?m)^#define SUNDIALS_MPI_ENABLED[ \t]+([01])\>', 'tokens', 'once');
+  if (isempty (enabled))
+    % Older headers may include mpi.h without providing a feature macro.
+    [~, diagnostic] = system (['"' compiler '" ' args ...
+      ' -E -x c -include sundials/sundials_types.h /dev/null 2>&1 >/dev/null']);
+    if (isempty (strfind (diagnostic, 'mpi.h'))), return; endif
+  elseif (strcmp (enabled{1}, '0'))
+    return;
+  endif
+  [cs, cout] = system ('mpicc --showme:compile 2>/dev/null');
+  [ls, lout] = system ('mpicc --showme:link 2>/dev/null');
+  if (cs != 0 || ls != 0)
+    [cs, cout] = system ('pkg-config --cflags mpi-c 2>/dev/null');
+    [ls, lout] = system ('pkg-config --libs mpi-c 2>/dev/null');
+  endif
+  if (cs == 0 && ls == 0)
+    mpi.compile = strtrim (cout);
+    mpi.link = regexp (lout, '\S+', 'match');
+  endif
+endfunction
+
 function [compiler, note] = build (entry, cache)
   % Compile entry.text into entry.binary.  compiler is 'direct' when the
   % recorded compile and link commands built it in one shell call, and
@@ -1135,8 +1175,7 @@ function [compiler, note] = build (entry, cache)
   % compiled code is the same.  Whenever the commands are unknown, cannot be
   % recorded or fail, compile builds with mkoctfile as before (its errors
   % unchanged).  OB_ACCELERATOR_DIRECT=0 always uses compile.
-  flags = compile_flags ();
-  libraries = entry.link_flags;
+  [flags, libraries] = build_options (entry.link_flags);
   compiler = 'mkoctfile';
   if (strcmp (getenv ('OB_ACCELERATOR_DIRECT'), '0'))
     compile (entry.source, entry.binary, entry.text, flags, libraries);

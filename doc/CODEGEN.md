@@ -1250,7 +1250,11 @@ The MEX accelerator adds them automatically. Ubuntu's SUNDIALS is built
 with MPI: its headers include `<mpi.h>` and its libraries need the MPI
 library, so a standalone build there compiles with `mpicc` or adds the
 flags `mpicc --showme:compile` and `mpicc --showme:link` print (the link
-flags after `info.link_flags`). The tested configurations use SUNDIALS 7
+flags after `info.link_flags`). `ob_accelerate` detects `SUNDIALS_MPI_ENABLED 1`
+using the configured C compiler and adds those flags automatically off Windows.
+If the MPI wrapper lacks Open MPI's query options, it tries `pkg-config mpi-c`.
+The resolved flags form part of the compiled model cache key. Restart Octave
+after changing the MPI installation. The tested configurations use SUNDIALS 7
 with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
