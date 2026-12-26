@@ -38,7 +38,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   standalone    false omits the OB_STANDALONE CSV runner (default true)
   %   ida_mesh      use only continuous input table boundaries for flat
   %                 ode15s command output (default false)
-  %   ode45_observer  include the accepted-step callback in flat ode45
+  %   ode23_observer, ode45_observer  include the corresponding callback in flat
   %                 exports (defaults to the standalone setting)
   %   count_steps   true adds ob_model.integration_steps, the number of integration
   %                 steps taken, as ob_run reports it (default false)
@@ -219,9 +219,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
   % The fixed-output accelerator shares the uninstrumented ode45
   % kernel with the precompiled engine. Only logging hosts need callbacks.
-  observe = adaptive && ! isempty (continuous) && (stiff || build.ode45_observer || build.command_mesh);
+  requested = build.ode45_observer;
+  if (strcmp (options.solver,'ode23')), requested = build.ode23_observer; endif
+  observe = adaptive && ! isempty (continuous) && (stiff || requested || build.command_mesh);
   if (observe)
-    observer = ob_c_step_observer (stiff);
+    observer = ob_c_step_observer (options.solver);
     add (observer.type);
   endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
@@ -707,7 +709,7 @@ function build = build_options (build, config)
   if (! isstruct (build) || ! isscalar (build))
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
-  defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], ...
+  defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], 'ode23_observer', [], ...
                      'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
                      'command_mesh', false, 'ida_mesh', false);
@@ -730,6 +732,11 @@ function build = build_options (build, config)
     build.ode45_observer = build.standalone;
   elseif (! islogical (build.ode45_observer) || ! isscalar (build.ode45_observer))
     error ('ob_codegen:InvalidOption', 'ob_codegen: ode45_observer must be a logical scalar');
+  endif
+  if (isempty (build.ode23_observer))
+    build.ode23_observer = build.ode45_observer;
+  elseif (! islogical (build.ode23_observer) || ! isscalar (build.ode23_observer))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: ode23_observer must be a logical scalar');
   endif
   build.count_steps = logical (build.count_steps);
   scale = build.capacity_scale;

@@ -1255,7 +1255,7 @@ with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
 
-For continuous `ode15s` and `ode45` exports, a C host can collect accepted
+For continuous `ode15s`, `ode23` and `ode45` exports, a C host can collect accepted
 integration steps within a single `ob_model_step` call. For example,
 include the generated oscillator file in this program and link it with
 the flags above. For `ode45`, replace `ob_model_set_ida_observer` with
@@ -1265,6 +1265,15 @@ runner is enabled. For an embedded host without the CSV runner, pass
 `struct ('standalone', false, 'ode45_observer', true)` as the fifth
 argument to `ob_codegen`. Fixed-output accelerator builds omit this
 callback so their inner loop stays identical to the precompiled engine.
+For `ode23`, use `ob_model_set_ode23_observer` with an `ob_ode23_observer`
+callback and link with the math library. To enable it in an embedded flat
+export, pass `struct ('standalone', false, 'ode23_observer', true)`.
+Earlier hosts can still use the `ode45` setter and callback type with
+`ode23` exports. Both setters update the same callback. The explicit
+`ode23_observer` flag takes precedence over the legacy `ode45_observer`
+flag for this solver. The [ode23 host tests](../tests/audit/test_ob_ode23_observer.m)
+check callback cancellation, rollback and both API names.
+
 The [ode45 observer checks](../tests/audit/test_ob_ode45_observer.m)
 cover a smooth oscillator, two independently enabled ramps and four
 crossings in one host call. This interface observes generated C only.
@@ -1361,7 +1370,7 @@ solver. The C++ engine accepts only `rk4` and `ode45`.
 
 For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
 `ob_run` or `ob_codegen`. The C accelerator supports requested output
-times. Automatic accepted-step logging remains limited to `ode45`
+times. Automatic accelerator logging remains limited to `ode45`
 and `ode15s`. See the [solver comparisons](../tests/audit/test_ob_solver_dispatch.m).
 
 ## Adaptive ode45 export

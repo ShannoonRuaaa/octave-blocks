@@ -52,7 +52,7 @@ function lines = ob_emit_c_conditional (root, times)
   endif
   observe = adaptive && root.has_continuous;
   if (observe)
-    observer = ob_c_step_observer (stiff);
+    observer = ob_c_step_observer (root.adaptive_options.solver);
     add (observer.type);
   endif
   emit_unit(root);
