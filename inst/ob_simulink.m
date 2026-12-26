@@ -5382,7 +5382,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
     jumps = [jumps; endings];
     if (! isequal (options.accelerate,false))
-      if (stiff || (isempty (control_events.sources) && isempty (jumps) && sampled_workspace (model)))
+      if (isempty (control_events.sources) && (stiff || (isempty (jumps) && sampled_workspace (model))))
         compiled = options;
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
@@ -5401,6 +5401,8 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
           endif
           if (stiff), note = sprintf ('Adaptive ode15s output uses the interpreter. %s',err.message); endif
         end_try_catch
+      elseif (stiff)
+        note = 'Adaptive ode15s state crossings use the interpreter to preserve event states.';
       endif
     endif
     if (stiff)

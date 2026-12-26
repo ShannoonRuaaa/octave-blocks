@@ -325,8 +325,12 @@ Delay and Discrete Integrator blocks also support compiled logging.
 At simultaneous hits the log contains a single row after all clock
 updates. The [periodic comparison](../tests/audit/test_ob_periodic_accelerator.m)
 checks held signals, delayed samples and the integral between hits.
-Offset clocks and conditional subsystems still use the interpreter
-for automatic stiff output through `sim`. Check
+For [enabled and resettable subsystems](../tests/audit/test_ob_ida_conditional.m)
+with sampled controls, compiled logging preserves the held output while
+disabled and records the post-reset state at a reset hit. Explicit child
+clocks still schedule hits while the body is disabled. Offset clocks,
+continuous control crossings and inherited major-step holds use the
+interpreter for automatic stiff output through `sim`. Check
 `SimulationMetadata.Accelerated` to see which path ran.
 Specified output times bypass automatic logging.
 
