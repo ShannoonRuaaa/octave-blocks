@@ -9,16 +9,26 @@ function log = ob_raspi_run (model, t, input_pins, output_pins, options = struct
   % model.inputs at each sample and records outputs without touching pins.
   % Supply options.board (an already-connected raspi object) for live input.
   % Physical outputs additionally require options.allow_writes = true.
+  % An optional stop_requested callback returns true to end between rows.
   % All input and output values must be scalar 0 or 1.
   %
   % Outputs: log.t, log.inputs, log.outputs (one row per sample), pin maps,
   % log.mode and log.elapsed (host seconds at each acquisition, live only).
+  % log.release_errors lists any failed pin cleanup attempts.
+  % log.stopped reports cancellation. Only completed samples are returned.
   %
   % Example: m = ob_raspi_example (); log = ob_raspi_run (m, 0:.25:1, 17, 27);
   % See doc/RASPBERRY_PI.md for board setup, timing and pin release behavior.
   if (! isstruct (options) || ! isscalar (options) ...
-      || ! all (ismember (fieldnames (options), {'board', 'allow_writes'})))
-    error ('octave_blocks:RaspiOptions', 'GPIO options are board and allow_writes.');
+      || ! all (ismember (fieldnames (options), {'board', 'allow_writes', 'stop_requested'})))
+    error ('octave_blocks:RaspiOptions', 'GPIO options are board, allow_writes and stop_requested.');
+  endif
+  stop = [];
+  if (isfield (options,'stop_requested'))
+    stop = options.stop_requested;
+    if (! isa (stop,'function_handle'))
+      error ('octave_blocks:RaspiOptions','stop_requested must be a function handle.');
+    endif
   endif
   live = isfield (options, 'board');
   allow = false;
@@ -31,5 +41,5 @@ function log = ob_raspi_run (model, t, input_pins, output_pins, options = struct
   endif
   board = [];
   if (live), board = options.board; endif
-  log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, board);
+  log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, board, stop);
 endfunction
