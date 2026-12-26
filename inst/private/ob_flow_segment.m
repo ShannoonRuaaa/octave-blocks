@@ -38,15 +38,34 @@ function [next, count, times, samples] = ob_flow_segment (model, edges, order, i
     candidate = [ids{:}];
     if (all (cellfun ('prodofsize', states(candidate)) == 1)), flat_ids = candidate; endif
   endif
-  if (strcmp (options.solver, 'rk4'))
+  if (any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3', 'ode5'})))
     h = finish - begin;
     k1 = rhs (begin, initial);
-    k2 = rhs (begin + h/2, initial + h/2*k1);
-    k3 = rhs (begin + h/2, initial + h/2*k2);
-    k4 = rhs (finish, initial + h*k3);
-    final = initial + h/6*(k1 + 2*k2 + 2*k3 + k4);
+    switch (options.solver)
+      case 'ode1'
+        final = initial + h * k1;
+      case 'ode2'
+        k2 = rhs (finish, initial + h * k1);
+        final = initial + h / 2 * (k1 + k2);
+      case 'ode3'
+        k2 = rhs (begin + h / 2, initial + (h / 2) * k1);
+        k3 = rhs (begin + 3 * h / 4, initial + (3 * h / 4) * k2);
+        final = initial + h * (2 * k1 + 3 * k2 + 4 * k3) / 9;
+      case 'ode5'
+        k2 = rhs (begin + h / 5, initial + h * (1/5 * k1));
+        k3 = rhs (begin + 3 * h / 10, initial + h * (3/40 * k1 + 9/40 * k2));
+        k4 = rhs (begin + 4 * h / 5, initial + h * (44/45 * k1 - 56/15 * k2 + 32/9 * k3));
+        k5 = rhs (begin + 8 * h / 9, initial + h * (19372/6561 * k1 - 25360/2187 * k2 + 64448/6561 * k3 - 212/729 * k4));
+        k6 = rhs (finish, initial + h * (9017/3168 * k1 - 355/33 * k2 + 46732/5247 * k3 + 49/176 * k4 - 5103/18656 * k5));
+        final = initial + h * (35/384 * k1 + 500/1113 * k3 + 125/192 * k4 - 2187/6784 * k5 + 11/84 * k6);
+      otherwise
+        k2 = rhs (begin + h/2, initial + h/2*k1);
+        k3 = rhs (begin + h/2, initial + h/2*k2);
+        k4 = rhs (finish, initial + h*k3);
+        final = initial + h/6*(k1 + 2*k2 + 2*k3 + k4);
+    endswitch
     if (any (! isfinite (final)))
-      error ('ob_run: rk4 flow produced nonfinite states');
+      error ('ob_run: %s flow produced nonfinite states', options.solver);
     endif
     next = unpack_states (final, states, ids);
     samples = {states; next}; count = 1;
@@ -60,14 +79,14 @@ function [next, count, times, samples] = ob_flow_segment (model, edges, order, i
   monitor_stopped = false; stopped_elapsed = []; stopped_state = [];
   last_monitored_time = begin;
   maxstep = min (options.maxstep, duration);
-  if (strcmp (options.solver, 'ode45') && isa (options.reltol, 'double') ...
+  if (any (strcmp (options.solver, {'ode45', 'ode23'})) && isa (options.reltol, 'double') ...
       && isa (options.abstol, 'double') && isa (maxstep, 'double'))
-    % Octave 11.3's ode45 algorithm, without its per-call option handling
+    % Octave 11.3's ode45/ode23 algorithm, without its per-call option handling
     % (ob_dormand_prince), on every Octave version.
     output = [];
     if (! isempty (monitor)), output = @accepted_output; endif
     [elapsed, solution] = ob_dormand_prince (@elapsed_rhs, 0, duration, initial, ...
-                                             options.reltol, options.abstol, maxstep, output);
+                                             options.reltol, options.abstol, maxstep, output, [], options.solver);
   else
     settings = ob_ode_settings ('RelTol', options.reltol, 'AbsTol', options.abstol, ...
                                 'MaxStep', maxstep, 'Refine', 1);

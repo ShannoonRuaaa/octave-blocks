@@ -14,7 +14,7 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit = ob_c_conditional_unit (model, {}, 'ob_', true, compiled);
   % The recursive count includes states hidden inside conditional children.
   % Without states or events the clock scheduler has no ODE steps to take.
-  if (! strcmp (options.solver, 'rk4') && unit.continuous_count > 0)
+  if (any (strcmp (options.solver, {'ode23', 'ode45', 'ode15s'})) && unit.continuous_count > 0)
     if (! isa (options.reltol, 'double') || ! isa (options.abstol, 'double') || ! isa (options.maxstep, 'double'))
       error ('ob_codegen:InvalidOption', 'ob_codegen: %s C export needs double reltol, abstol and maxstep', options.solver);
     endif

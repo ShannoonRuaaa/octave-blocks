@@ -32,7 +32,8 @@ CSV export and [compiled engine](CODEGEN.md). The 1.3.0 plan is TBD.
 Set `OB_SOLVER_COMPATIBILITY=1.0.1` before launching Octave and leave
 the command profile at `native`. This restores continuous-only step
 counts, the RK4 left limit at Step transitions, mixed-rate automatic
-fixed steps and the earlier built-in Zero Order Hold and From Workspace
+fixed steps, the historical `ode23` substitution with `ode45`, and
+the earlier built-in Zero Order Hold and From Workspace
 defaults. Leave the variable unset for ordinary 1.1.0 runs. Restart
 Octave when changing the setting so existing systems keep one convention.
 

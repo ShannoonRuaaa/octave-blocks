@@ -491,7 +491,9 @@ function [reason, m] = analyze (runtime, options)
     reason = 'the model has nested clocks'; return;
   endif
   solver = options.solver;
-  if (strcmp (solver, 'ode15s')), reason = 'solver ode15s is not supported'; return; endif
+  if (! any (strcmp (solver, {'rk4','ode45'})))
+    reason = ['solver ' solver ' is not supported']; return;
+  endif
   if (strcmp (solver, 'ode45') && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                                      && isa (options.maxstep, 'double')))
     reason = 'ode45 needs double reltol, abstol and maxstep'; return;
@@ -1711,7 +1713,8 @@ function [dp, reason] = dormand_prince_parts ()
   if (isempty (main_end) || isempty (norm_end) || norm < main_end)
     reason = bad; return;
   endif
-  constants = {}; body = {}; calls = {};
+  % The generated Octave backend only inlines the ode45 controller.
+  constants = {'method = "ode45";'}; body = {}; calls = {};
   k = main + 1;
   while (k < main_end)
     line = lines{k};
@@ -1723,7 +1726,7 @@ function [dp, reason] = dormand_prince_parts ()
     % algorithm. Omit exactly the interpreted controller dispatch.
     if (strcmp (trimmed, 'if (! isempty (control))') && k + 3 < main_end ...
         && strcmp (strtrim (lines{k+1}), ['[times, solution, control] = simulink_policy ' ...
-                                          '(fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a, b, c);']) ...
+                                          '(fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a45, b45, c45);']) ...
         && strcmp (strtrim (lines{k+2}), 'return;') && strcmp (strtrim (lines{k+3}), 'endif'))
       k += 4; continue;
     endif
@@ -1759,7 +1762,8 @@ function [dp, reason] = dormand_prince_parts ()
   endwhile
   kept = body(cellfun ('isempty', calls));
   code = strjoin ([kept constants], "\n");
-  if (numel (calls(! cellfun ('isempty', calls))) != 9 ...
+  % Two initial evaluations, four ode23 stages and seven ode45 stages.
+  if (numel (calls(! cellfun ('isempty', calls))) != 13 ...
       || ! isempty (regexp (code, '(?<![\w.])fcn(?!\w)', 'once')) ...
       || isempty (regexp (code, '^\s*times\s*=', 'once', 'lineanchors')) ...
       || isempty (regexp (code, '^\s*solution\s*=', 'once', 'lineanchors')))

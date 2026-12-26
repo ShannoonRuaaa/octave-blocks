@@ -117,8 +117,8 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     refuse (['conditional subsystems, multiple-output Functions, zero_crossings = true and ' ...
              'continuous controls need the typed exporter, which the engine does not cover yet']);
   endif
-  if (strcmp (options.solver, 'ode15s'))
-    refuse ('solver ode15s is not supported (rk4 and ode45 only)');
+  if (! any (strcmp (options.solver, {'rk4','ode45'})))
+    refuse (['solver ' options.solver ' is not supported (rk4 and ode45 only)']);
   endif
   if (isempty (graph))
     [order, edges, stateful] = ob_execution_order (flat);

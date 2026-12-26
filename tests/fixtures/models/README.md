@@ -52,7 +52,7 @@ make_fixtures ('/path/to/clone/tests/fixtures/models/1.0.0', '1.0.0', true, true
 
 Besides the 0.9.0 set, the last argument added a root input table, an
 `ode15s` oscillator, a discrete-only command-API model with Zero-Order
-Hold, Memory and Delay, the command-API lag with Solver `ode23`, an
+Hold, Memory and Delay, the command-API lag with a substituted solver, an
 `ExternalInput` model, a From Workspace source sampled at `[0.5 0.125]`,
 Sum `'+-'`, PID Controller and Transfer Fcn inserted as the editor's
 Library... action does, a moving average (Discrete FIR), per-channel
@@ -61,8 +61,8 @@ make_fixtures.m lists the case names.
 
 - `save_system` stores the solver a run uses, so
   `command_api_substituted.mat` records `ode45` and reproduces
-  `command_api_lag`; it only records that a model saved with Solver `ode23`
-  reloads as ode45.
+  `command_api_lag`; the historical fixture used `ode23`. Regeneration uses `ode113`, which
+  still runs as ode45.
 - `save_system` does not store `ExternalInput` or From Workspace data, so
   those two models are saved with `ob_save_model` as
   `ob_simulink ('get_model', ...)` returns them, input tables included.

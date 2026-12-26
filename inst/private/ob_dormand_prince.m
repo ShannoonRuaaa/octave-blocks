@@ -12,7 +12,7 @@
 % MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See COPYING.
 % Sources and adaptation details: doc/LICENSING.md.
 
-function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol, maxstep, monitor = [], control = [])
+function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol, abstol, maxstep, monitor = [], control = [], method = "ode45")
   % ode45 (fcn, [t0 tf], x0, odeset ('RelTol', reltol, 'AbsTol', abstol,
   % 'MaxStep', maxstep, 'Refine', 1, 'OutputFcn', monitor)) of Octave 11.3,
   % without its per-call option handling.
@@ -39,21 +39,35 @@ function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol
   % tested Octave version (doc/VALIDATION.md).
   % Returns times (column) and solution (one row per time) like ode45's
   % [t, y] outputs.
-  persistent a = [0           0          0           0        0          0;
-                  1/5         0          0           0        0          0;
-                  3/40        9/40       0           0        0          0;
-                  44/45      -56/15      32/9        0        0          0;
-                  19372/6561 -25360/2187 64448/6561 -212/729  0          0;
-                  9017/3168  -355/33     46732/5247  49/176  -5103/18656 0];
-  persistent b = [0, 1/5, 3/10, 4/5, 8/9, 1, 1];
-  persistent c = [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84];
-  persistent c_prime = [5179/57600, 0, 7571/16695, 393/640, ...
-                        -92097/339200, 187/2100, 1/40];
+  persistent a45 = [0           0          0           0        0          0;
+                    1/5         0          0           0        0          0;
+                    3/40        9/40       0           0        0          0;
+                    44/45      -56/15      32/9        0        0          0;
+                    19372/6561 -25360/2187 64448/6561 -212/729  0          0;
+                    9017/3168  -355/33     46732/5247  49/176  -5103/18656 0];
+  persistent b45 = [0, 1/5, 3/10, 4/5, 8/9, 1, 1];
+  persistent c45 = [35/384, 0, 500/1113, 125/192, -2187/6784, 11/84];
+  persistent c45_prime = [5179/57600, 0, 7571/16695, 393/640, ...
+                          -92097/339200, 187/2100, 1/40];
+  persistent a23 = [0   0   0;
+                    1/2 0   0;
+                    0   3/4 0];
+  persistent b23 = [0, 1/2, 3/4, 1];
+  persistent c23 = [2/9, 1/3, 4/9];
+  persistent c23_prime = [7/24, 1/4, 1/3, 1/8];
+  if (strcmp (method, "ode23"))
+    a = a23; b = b23; c = c23; c_prime = c23_prime;
+    order = 3;
+    is_ode23 = true;
+  else
+    a = a45; b = b45; c = c45; c_prime = c45_prime;
+    order = 5;
+    is_ode23 = false;
+  endif
   if (! isempty (control))
-    [times, solution, control] = simulink_policy (fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a, b, c);
+    [times, solution, control] = simulink_policy (fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a45, b45, c45);
     return;
   endif
-  order = 5;
   have_monitor = ! isempty (monitor);
   x0 = x0(:);
   dir = sign (tf - t0);
@@ -100,19 +114,32 @@ function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol
     s = t_old + dt * b;
     cc = dt * c;
     aa = dt * a;
-    k = zeros (rows (x_old), 7);
-    if (! isempty (k_vals))
-      k(:,1) = k_vals(:,end);
+    if (is_ode23)
+      k = zeros (rows (x_old), 4);
+      if (! isempty (k_vals))
+        k(:,1) = k_vals(:,end);
+      else
+        k(:,1) = fcn (t_old, x_old);
+      endif
+      k(:,2) = fcn (s(2), x_old + k(:,1)   * aa(2, 1).'  );
+      k(:,3) = fcn (s(3), x_old + k(:,1:2) * aa(3, 1:2).');
+      x_new = x_old + k(:,1:3) * cc(:);
+      k(:,4) = fcn (t_new, x_new);
     else
-      k(:,1) = fcn (t_old, x_old);
+      k = zeros (rows (x_old), 7);
+      if (! isempty (k_vals))
+        k(:,1) = k_vals(:,end);
+      else
+        k(:,1) = fcn (t_old, x_old);
+      endif
+      k(:,2) = fcn (s(2), x_old + k(:,1)   * aa(2, 1).'  );
+      k(:,3) = fcn (s(3), x_old + k(:,1:2) * aa(3, 1:2).');
+      k(:,4) = fcn (s(4), x_old + k(:,1:3) * aa(4, 1:3).');
+      k(:,5) = fcn (s(5), x_old + k(:,1:4) * aa(5, 1:4).');
+      k(:,6) = fcn (s(6), x_old + k(:,1:5) * aa(6, 1:5).');
+      x_new = x_old + k(:,1:6) * cc(:);
+      k(:,7) = fcn (t_new, x_new);
     endif
-    k(:,2) = fcn (s(2), x_old + k(:,1)   * aa(2, 1).'  );
-    k(:,3) = fcn (s(3), x_old + k(:,1:2) * aa(3, 1:2).');
-    k(:,4) = fcn (s(4), x_old + k(:,1:3) * aa(4, 1:3).');
-    k(:,5) = fcn (s(5), x_old + k(:,1:4) * aa(5, 1:4).');
-    k(:,6) = fcn (s(6), x_old + k(:,1:5) * aa(6, 1:5).');
-    x_new = x_old + k(:,1:6) * cc(:);
-    k(:,7) = fcn (t_new, x_new);
     cc_prime = dt * c_prime;
     x_est = x_old + k * cc_prime(:);
     err = abs_rel_norm (x_new, x_old, abstol, reltol, x_est);
@@ -173,7 +200,9 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
   % Retarded equations use linear history at accepted steps. The initial
   % step follows the scaled slope. Rejected steps must never enter history.
   persistent e = [71/57600, 0, -71/16695, 71/1920, -17253/339200, 22/525, -1/40];
-  times = t; solution = x';
+  output_t = zeros (1, 64); output_t(1) = t;
+  output_x = zeros (numel (x), 64); output_x(:, 1) = x;
+  iout = 1;
   k = zeros (numel (x), 7);
   k(:,1) = rhs (t, x);
   if (! isfield (state, 'step'))
@@ -200,7 +229,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       % roundoff when an integer number of MaxSteps reaches the hit.
       h = horizon-t;
     endif
-    if (! (t + h > t) || numel (times) > 1e6)
+    if (! (t + h > t) || iout > 1e6)
       error ('ob_run: adaptive command solver cannot advance at %.17g', t);
     endif
     % Accumulate in stage order like the compiled command solver.
@@ -272,7 +301,13 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
         state.step = h;
       endif
       if (stop < t+h || (watching && state.crossed))
-        times(end+1,1) = stop; solution(end+1,:) = y';
+        iout += 1;
+        if (iout > columns (output_x))
+          output_x(:, 2 * iout) = 0;
+          output_t(2 * iout) = 0;
+        endif
+        output_t(iout) = stop; output_x(:, iout) = y;
+        times = output_t(1:iout).'; solution = output_x(:, 1:iout).';
         state.scale = max (state.scale, abs (y));
         state.trial = h;
         return;
@@ -286,7 +321,12 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       scale = max (state.scale, abs (y));
     endif
     t += h; x = y; k(:,1) = k(:,7);
-    times(end+1,1) = t; solution(end+1,:) = x';
+    iout += 1;
+    if (iout > columns (output_x))
+      output_x(:, 2 * iout) = 0;
+      output_t(2 * iout) = 0;
+    endif
+    output_t(iout) = t; output_x(:, iout) = x;
     state.scale = scale;
     if (rejected), state.step = h;
     else state.step = h * min (5, factor); endif
@@ -299,6 +339,8 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     endif
     rejected = false;
   endwhile
+  times = output_t(1:iout).';
+  solution = output_x(:, 1:iout).';
 endfunction
 
 function retval = abs_rel_norm (x, x_old, AbsTol, RelTol, y)

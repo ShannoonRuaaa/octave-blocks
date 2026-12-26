@@ -16,7 +16,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   config   [start stop step] output grid for the standalone runner
   %            (default [0 10 0.1]).
   %   options  Optional solver settings struct, as for ob_run. Choose
-  %            rk4 (default) or ode45 with optional zero crossings.
+  %            rk4 (default), ode23, ode45 or ode15s.
   %            Continuous ode15s exports use SUNDIALS IDA for continuous states.
   %   build    Internal build options (see below).
   %
@@ -73,9 +73,16 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
   options = ob_solver_options (options);
+  if (! any (strcmp (options.solver, {'rk4','ode23','ode45','ode15s'})))
+    error ('ob_codegen:Unsupported', 'ob_codegen: %s has no C99 implementation', options.solver);
+  endif
   build = build_options (build, config);
+  if ((build.command_mesh && ! strcmp (options.solver,'ode45')) ...
+      || (build.ida_mesh && ! strcmp (options.solver,'ode15s')))
+    error ('ob_codegen:Unsupported', 'ob_codegen: automatic output mode does not match the requested solver');
+  endif
   stiff = strcmp (options.solver, "ode15s");
-  adaptive = stiff || strcmp (options.solver, "ode45");
+  adaptive = stiff || any (strcmp (options.solver, {"ode45", "ode23"}));
   if (! ischar (file) || rows (file) != 1 || isempty (file) || any (file == 0))
     error ('ob_codegen:InvalidOutput', "ob_codegen: supply a C source file path");
   endif
@@ -178,6 +185,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (! isempty (continuous))
       method = 'ode15s (SUNDIALS IDA, dense BDF)';
     endif
+  elseif (strcmp (options.solver, 'ode23'))
+    method = 'adaptive ode23 (Bogacki-Shampine 2(3))';
   elseif (adaptive)
     method = 'adaptive ode45 (Dormand-Prince 5(4))';
   endif

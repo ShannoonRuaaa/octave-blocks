@@ -9,7 +9,7 @@ function make_fixtures (outdir, release, with_command_api, with_targets = false)
   %   input_signal             root input table (ob_input_example)
   %   ode15s_oscillator        ode15s; needs an Octave with SUNDIALS IDA
   %   command_api_discrete     discrete-only Zero-Order Hold, Memory, Delay
-  %   command_api_substituted  the lag with Solver ode23, which runs as ode45
+  %   command_api_substituted  the lag with Solver ode113, which runs as ode45
   %   external_input           sim's LoadExternalInput/ExternalInput table
   %   from_workspace_sampled   From Workspace with SampleTime [T offset]
   %   library_insert           Sum '+-', PID Controller and Transfer Fcn
@@ -48,10 +48,10 @@ function make_fixtures (outdir, release, with_command_api, with_targets = false)
     cases(end+1,:) = {'input_signal', ob_input_example(), [0 2 0.1], rk4};
     cases(end+1,:) = {'ode15s_oscillator', ob_oscillator(), [0 10 0.5], stiff};
     cases(end+1,:) = save_discrete (outdir);
-    % Simulink's ode23 has no implementation here; the settings run as ode45
+    % Simulink's ode113 has no implementation here; the settings run as ode45
     % (sim warns ob_simulink:SolverSubstituted), and save_system stores the
     % ode45 that the run uses.
-    cases(end+1,:) = save_lag (outdir, 'substituted', 'command_api_substituted', 'ode23');
+    cases(end+1,:) = save_lag (outdir, 'substituted', 'command_api_substituted', 'ode113');
     cases(end+1,:) = external_input ();
     cases(end+1,:) = from_workspace ();
     cases(end+1,:) = {'library_insert', library_insert(), [0 10 0.1], rk4};

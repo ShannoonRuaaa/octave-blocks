@@ -983,8 +983,8 @@ output at one second in the recorded Simulink R2026b runs.
 In the last row, the Gain consumes the sampled output. Adding the Clock
 later leaves that first branch sampled.
 
-With `MaxStep` `auto` (the default) and `ode45`, `ode15s` or a solver
-mapped onto them (`VariableStepAuto`, `ode23`, `ode113`, `ode23s`, `ode23t`,
+With `MaxStep` `auto` (the default) and `ode23`, `ode45`, `ode15s` or a solver
+mapped onto them (`VariableStepAuto`, `ode113`, `ode23s`, `ode23t`,
 `ode23tb`), `sim` bounds the step by the simulation span divided by 50,
 following the [Simulink duration rule](https://www.mathworks.com/help/simulink/gui/maxstepsize.html),
 in a model where an unprotected transfer has at least one of the direct
