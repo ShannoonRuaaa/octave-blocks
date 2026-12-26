@@ -1352,6 +1352,18 @@ uses local elapsed time and checks registered guards at accepted steps.
 A detected crossing ends the trial solve and starts the existing event
 localization procedure from the unchanged segment origin.
 
+## Solver selection
+
+The interpreted `ob_run` supports fixed-step `ode1`, `ode2`, `ode3` and
+`ode5`. For these methods, `accelerate = 'auto'` retains interpreted
+execution. Explicit acceleration and C99 export report an unsupported
+solver. The C++ engine accepts only `rk4` and `ode45`.
+
+For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
+`ob_run` or `ob_codegen`. The C accelerator supports requested output
+times. Automatic accepted-step logging remains limited to `ode45`
+and `ode15s`. See the [solver comparisons](../tests/audit/test_ob_solver_dispatch.m).
+
 ## Adaptive ode45 export
 
 For automatic output times in accelerator mode, use

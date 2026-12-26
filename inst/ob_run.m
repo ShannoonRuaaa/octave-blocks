@@ -17,7 +17,8 @@ function [result, info] = ob_run (model, t, options = struct ())
   %            vector (default 0:0.1:10).  The run starts at t(1).
   %   options  Optional scalar struct of solver settings; omitted fields
   %            take their defaults and unknown fields are an error:
-  %     solver          'rk4' (default, fixed-step), 'ode45' or 'ode15s'.
+  %     solver          'rk4' (default), 'ode1', 'ode2', 'ode3', 'ode5'
+  %                     (fixed), 'ode23', 'ode45' or 'ode15s' (adaptive).
   %     reltol          Relative tolerance of adaptive solvers (1e-6).
   %     abstol          Absolute tolerance of adaptive solvers (1e-9).
   %     maxstep         Largest internal step, positive or Inf (Inf); it

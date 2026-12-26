@@ -464,7 +464,7 @@ function [states, endpoint] = packed_fixed_step (solver, model, program, paramet
   if (isempty (initial))
     initial = ob_program_eval (program, parameters, model, begin, states, false, []);
   endif
-  [k1, v1] = packed_deriv (initial, ids, routes);
+  [k1, v1] = flat_derivatives (initial, ids, routes, true);
   if (strcmp (solver, 'ode1'))
     if (! isempty (v1))
       states(ids) = num2cell (packed + h * v1);
@@ -476,7 +476,7 @@ function [states, endpoint] = packed_fixed_step (solver, model, program, paramet
   elseif (strcmp (solver, 'ode2'))
     stage = flat_stage (states, ids, packed, k1, v1, h);
     endpoint = ob_program_eval (program, parameters, model, finish, stage, true, []);
-    [k2, v2] = packed_deriv (endpoint, ids, routes);
+    [k2, v2] = flat_derivatives (endpoint, ids, routes, true);
     if (! isempty (v1) && ! isempty (v2))
       states(ids) = num2cell (packed + h / 2 * (v1 + v2));
     else
@@ -487,10 +487,10 @@ function [states, endpoint] = packed_fixed_step (solver, model, program, paramet
   else
     stage = flat_stage (states, ids, packed, k1, v1, h / 2);
     middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, []);
-    [k2, v2] = packed_deriv (middle, ids, routes);
+    [k2, v2] = flat_derivatives (middle, ids, routes, true);
     stage = flat_stage (states, ids, packed, k2, v2, 3 * h / 4);
     middle = ob_program_eval (program, parameters, model, begin + 3 * h / 4, stage, false, []);
-    [k3, v3] = packed_deriv (middle, ids, routes);
+    [k3, v3] = flat_derivatives (middle, ids, routes, true);
     if (! isempty (v1) && ! isempty (v2) && ! isempty (v3))
       states(ids) = num2cell (packed + h * (2*v1 + 3*v2 + 4*v3) / 9);
     else
@@ -507,10 +507,10 @@ function [states, endpoint] = packed_ode5 (model, program, parameters, states, i
   if (isempty (initial))
     initial = ob_program_eval (program, parameters, model, begin, states, false, []);
   endif
-  [k1, v1] = packed_deriv (initial, ids, routes);
+  [k1, v1] = flat_derivatives (initial, ids, routes, true);
   stage = flat_stage (states, ids, packed, k1, v1, h / 5);
   middle = ob_program_eval (program, parameters, model, begin + h / 5, stage, false, []);
-  [k2, v2] = packed_deriv (middle, ids, routes);
+  [k2, v2] = flat_derivatives (middle, ids, routes, true);
   if (! isempty (v1) && ! isempty (v2))
     stage = states; stage(ids) = num2cell (packed + h * (3/40 * v1 + 9/40 * v2));
   else
@@ -520,7 +520,7 @@ function [states, endpoint] = packed_ode5 (model, program, parameters, states, i
     endfor
   endif
   middle = ob_program_eval (program, parameters, model, begin + 3 * h / 10, stage, false, []);
-  [k3, v3] = packed_deriv (middle, ids, routes);
+  [k3, v3] = flat_derivatives (middle, ids, routes, true);
   if (! isempty (v1) && ! isempty (v2) && ! isempty (v3))
     stage = states; stage(ids) = num2cell (packed + h * (44/45 * v1 - 56/15 * v2 + 32/9 * v3));
   else
@@ -530,7 +530,7 @@ function [states, endpoint] = packed_ode5 (model, program, parameters, states, i
     endfor
   endif
   middle = ob_program_eval (program, parameters, model, begin + 4 * h / 5, stage, false, []);
-  [k4, v4] = packed_deriv (middle, ids, routes);
+  [k4, v4] = flat_derivatives (middle, ids, routes, true);
   if (! isempty (v1) && ! isempty (v2) && ! isempty (v3) && ! isempty (v4))
     stage = states; stage(ids) = num2cell (packed + h * (19372/6561 * v1 - 25360/2187 * v2 + 64448/6561 * v3 - 212/729 * v4));
   else
@@ -540,7 +540,7 @@ function [states, endpoint] = packed_ode5 (model, program, parameters, states, i
     endfor
   endif
   middle = ob_program_eval (program, parameters, model, begin + 8 * h / 9, stage, false, []);
-  [k5, v5] = packed_deriv (middle, ids, routes);
+  [k5, v5] = flat_derivatives (middle, ids, routes, true);
   if (! isempty (v1) && ! isempty (v2) && ! isempty (v3) && ! isempty (v4) && ! isempty (v5))
     stage = states; stage(ids) = num2cell (packed + h * (9017/3168 * v1 - 355/33 * v2 + 46732/5247 * v3 + 49/176 * v4 - 5103/18656 * v5));
   else
@@ -550,7 +550,7 @@ function [states, endpoint] = packed_ode5 (model, program, parameters, states, i
     endfor
   endif
   endpoint = ob_program_eval (program, parameters, model, finish, stage, true, []);
-  [k6, v6] = packed_deriv (endpoint, ids, routes);
+  [k6, v6] = flat_derivatives (endpoint, ids, routes, true);
   if (! isempty (v1) && ! isempty (v3) && ! isempty (v4) && ! isempty (v5) && ! isempty (v6))
     states(ids) = num2cell (packed + h * (35/384 * v1 + 500/1113 * v3 + 125/192 * v4 - 2187/6784 * v5 + 11/84 * v6));
   else

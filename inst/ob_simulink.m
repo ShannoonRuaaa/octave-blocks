@@ -528,7 +528,7 @@ endfunction
 function params = params_from_settings (params, config, options)
   params.StartTime = num2str (config(1), 17); params.StopTime = num2str (config(2), 17);
   params.FixedStep = num2str (config(3), 17);
-  solvers = struct ('rk4', 'ode4', 'ode45', 'ode45', 'ode15s', 'ode15s');
+  solvers = struct ('rk4', 'ode4', 'ode23', 'ode23', 'ode45', 'ode45', 'ode15s', 'ode15s');
   params.Solver = solvers.(options.solver);
   params.RelTol = num2str (options.reltol, 17); params.AbsTol = num2str (options.abstol, 17);
   if (isfinite (options.maxstep)), params.MaxStep = num2str (options.maxstep, 17); endif
@@ -4580,11 +4580,11 @@ endfunction
 %% ---------------------------------------------------------------- simulation
 
 function substitution_warning (solver, substitute, model)
-  % ode23, ode113, ode23s, ode23t and ode23tb have no Octave Blocks
+  % ode113, ode23s, ode23t and ode23tb have no Octave Blocks
   % implementation. FixedStepAuto with event location runs RK4.
   % Say so whenever such a run integrates continuous
   % states; without them every solver steps the discrete schedule alike.
-  if (any (strcmp (solver, {'ode23', 'ode113', 'ode23s', 'ode23t', 'ode23tb', 'FixedStepAuto'})) ...
+  if (any (strcmp (solver, {'ode113', 'ode23s', 'ode23t', 'ode23tb', 'FixedStepAuto'})) ...
       && ob_has_continuous (model))
     if (strcmp (substitute, 'rk4')), substitute = 'ode4'; endif
     warning ('ob_simulink:SolverSubstituted', ...
@@ -4599,9 +4599,9 @@ function [config, options] = run_settings (params, model = [])
   E = @(name) numeric_param (params.(name), name);
   start = E('StartTime'); stop = E('StopTime');
   solver = params.Solver;
-  % ode23, ode113, ode23s, ode23t and ode23tb run on the nearest solver
+  % ode113, ode23s, ode23t and ode23tb run on the nearest solver
   % Octave Blocks has; SimulationMetadata.ModelInfo keeps the Simulink name.
-  map = struct ('ode4', 'rk4', 'ode45', 'ode45', 'ode15s', 'ode15s', 'ode23', 'ode45', ...
+  map = struct ('ode4', 'rk4', 'ode45', 'ode45', 'ode15s', 'ode15s', 'ode23', 'ode23', ...
                 'ode113', 'ode45', 'ode23s', 'ode15s', 'ode23t', 'ode15s', 'ode23tb', 'ode15s', ...
                 'VariableStepAuto', 'ode45', 'FixedStepAuto', 'rk4');
   if (! isfield (map, solver))

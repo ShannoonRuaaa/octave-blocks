@@ -1106,7 +1106,7 @@ function run_command_cases ()
     % Integrating continuous states, a solver without an Octave Blocks
     % implementation is never substituted silently: an identified warning
     % names the solver that runs.
-    substitutes = {'ode23', 'ode45'; 'ode113', 'ode45'; 'ode23s', 'ode15s'; ...
+    substitutes = {'ode113', 'ode45'; 'ode23s', 'ode15s'; ...
                    'ode23t', 'ode15s'; 'ode23tb', 'ode15s'; 'FixedStepAuto', 'ode4'};
     for k = 1:rows (substitutes)
       set_param ('term', 'Solver', substitutes{k,1});
@@ -1119,7 +1119,10 @@ function run_command_cases ()
                                        'this run uses %s'], substitutes{k,:}));
       end_try_catch
     endfor
-    quiet_solvers = {'ode45', 'ode4', 'VariableStepAuto'};
+    set_param ('term', 'Solver', 'ode23');
+    [~,~,native23] = ob_simulink ('get_model','term');
+    assert (native23.solver, 'ode23');
+    quiet_solvers = {'ode23', 'ode45', 'ode4', 'VariableStepAuto'};
     if (ob_ode15s_available ()), quiet_solvers{end+1} = 'ode15s'; endif   % needs SUNDIALS IDA
     for solver = quiet_solvers
       set_param ('term', 'Solver', solver{1});

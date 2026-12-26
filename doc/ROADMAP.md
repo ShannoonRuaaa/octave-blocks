@@ -322,7 +322,7 @@ size (S/M/L/XL).
   remains part of this milestone. **M**
 - [x] No silent substitutions ([SIMULINK_API.md](SIMULINK_API.md) solvers,
   [CODEGEN.md](CODEGEN.md) fallback; asserted in `test_ob_simulink_api` and
-  `test_ob_accelerate`). Acceptance: when the command API runs `ode23`,
+  `test_ob_accelerate`). Acceptance: when the command API runs
   `ode113`, `ode23s`, `ode23t` or `ode23tb` with another solver, or
   `FixedStepAuto` with RK4, it raises the identified warning
   `ob_simulink:SolverSubstituted` naming the substitute (`ode1`, `ode2` and
