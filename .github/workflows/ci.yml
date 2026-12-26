@@ -48,7 +48,7 @@ jobs:
       OB_REQUIRE_IDA: '1'
       STAGES: ${{ matrix.stages }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run current release stages
         shell: bash
         run: |
@@ -68,7 +68,7 @@ jobs:
           while read -r stage result rest; do
             if [[ "$result" != exit=0 ]]; then tail -n 60 "$stage.log"; fi
           done < summary.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: current-release-${{ matrix.group }}
@@ -92,7 +92,7 @@ jobs:
       OB_REQUIRE_IDA: '1'
       BASELINE: 6a000bbd2adaddd2b1aa2874f7f8e36d8cf66b65
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Run maintenance suites with the original fixtures
@@ -111,7 +111,7 @@ jobs:
             engine conditional events systems performance embedded api builders \
             reference-conditional reference-extended reference-benchmarks accelerator \
             c-codegen c-combined c-input c-event c-edges c-hierarchy
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: maintenance-regressions
@@ -125,7 +125,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # GitHub's test merge commit and its parents; HEAD^1 is the base.
           fetch-depth: 2
@@ -168,7 +168,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record toolchain and archive the checked-out revision
         run: |
           set -euo pipefail
@@ -272,7 +272,7 @@ jobs:
           # run too (OB_SKIP_ACCELERATOR is not set), and test_ob_engine exercises
           # the engine's POSIX paths (worker thread, -pthread, private cache).
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: linux-release-preparation
@@ -285,7 +285,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check quoting under PowerShell 7
         shell: pwsh
         run: ./tests/Test-Launcher.ps1
