@@ -1,4 +1,4 @@
-function lines = ob_c_input_lines (inputs, continuous, ode4 = false)
+function lines = ob_c_input_lines (inputs, continuous, ode4 = false, boundaries = 1:numel (inputs))
   % C support code for normalized sampled root inputs and host callbacks.
   lines = {};
   if (isempty (inputs)), return; endif
@@ -93,7 +93,7 @@ function lines = ob_c_input_lines (inputs, continuous, ode4 = false)
          '      event = model->input_event(after, *before, model->input_user);', ...
          '      if (!isfinite(event) || event <= after || event > *before) return OB_INPUT_ERROR;', ...
          '    }', '  } else {');
-    for port = 1:numel (inputs)
+    for port = boundaries
       if (isfield (inputs{port}, 'repeat_step'))
         add ('    {', ...
              sprintf ('      const double first = ob_input_t%d[0], step = %s;', port, numbers(inputs{port}.repeat_step)), ...

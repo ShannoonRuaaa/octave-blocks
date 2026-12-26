@@ -36,6 +36,7 @@ jobs:
             test_ob_editor_graphics ();
             addpath (fullfile (pwd, 'tests', 'audit'));
             test_ob_hybrid_editor ();
+            test_ob_raspi_editor ();
             test_ob_editor_advanced ();
             test_ob_editor_event_export ('$RUNNER_TEMP/exports');
             test_ob_editor_library_matrix ();" 2>&1 | tee "$RUNNER_TEMP/editor.log"

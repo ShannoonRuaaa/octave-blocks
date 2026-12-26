@@ -197,12 +197,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     % Inherited delays need an output grid to define their clock.
     flat = ob_compile_model (model);
     kinds = {flat.blocks.type};
+    conditional = ismember (kinds,{'Conditional Subsystem','Conditional Output'});
     sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
     if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45'})) || options.zero_crossings ...
         || strcmp (options.accelerate,'engine') ...
-        || ! any (strcmp (kinds,'Integrator')) ...
+        || ! any (conditional | strcmp (kinds,'Integrator')) ...
         || (any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
-        || ! all (sampled | ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
+        || ! all (conditional | sampled | ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
                                    'Integrator','Scope','Inport','External Input','Outport'})))
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
@@ -751,8 +752,9 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   endif
   build = struct ('record_times', t, 'standalone', false, 'count_steps', true, ...
                   'capacity_scale', scale, 'event_inventory', true);
-  if (isfield (plan,'adaptive_mesh') && strcmp (options.solver,'ode45'))
-    build.command_mesh = true;
+  if (isfield (plan,'adaptive_mesh'))
+    build.command_mesh = strcmp (options.solver,'ode45');
+    build.ida_mesh = strcmp (options.solver,'ode15s');
   endif
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an
@@ -809,7 +811,9 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   calls = struct ('ids', plan.ids, 'names', {plan.names});
   mesh = isfield (plan,'adaptive_mesh');
   periodic = mesh && any (generated.sample_times(:,1) > 0);
-  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver);
+  typed_mesh = mesh && strcmp (plan.exporter,'typed');
+  nested = typed_mesh && generated.clock_count > nnz (generated.sample_times(:,1) > 0);
+  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested);
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];

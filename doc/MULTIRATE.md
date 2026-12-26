@@ -303,7 +303,10 @@ checks timestamps, analytical integrals, exponential decay and sample offsets.
 In the R2026b profile, `ode15s` uses Octave's SUNDIALS IDA solver
 and logs accepted steps for continuous arithmetic models with periodic
 clocks. Integration restarts at sample hits and continuous workspace
-input timestamps.
+input timestamps. A workspace table feeding only explicit holds adds
+no restarts between hits. When one branch reads the same table directly,
+the solver still stops at its timestamps. The [input clock comparison](../tests/audit/test_ob_stiff_input_clocks.m)
+checks the accepted times, step counts and signals in both accelerator modes.
 The sample at a hit includes the discrete update. With `MaxStep` set
 to `auto`, the upper bound is one fiftieth of the simulation span.
 
@@ -322,8 +325,12 @@ Delay and Discrete Integrator blocks also support compiled logging.
 At simultaneous hits the log contains a single row after all clock
 updates. The [periodic comparison](../tests/audit/test_ob_periodic_accelerator.m)
 checks held signals, delayed samples and the integral between hits.
-Offset clocks and conditional subsystems still use the interpreter
-for automatic stiff output through `sim`. Check
+For [enabled and resettable subsystems](../tests/audit/test_ob_ida_conditional.m)
+with sampled controls, compiled logging preserves the held output while
+disabled and records the post-reset state at a reset hit. Explicit child
+clocks still schedule hits while the body is disabled. Offset clocks,
+continuous control crossings and inherited major-step holds use the
+interpreter for automatic stiff output through `sim`. Check
 `SimulationMetadata.Accelerated` to see which path ran.
 Specified output times bypass automatic logging.
 
@@ -568,6 +575,13 @@ can run in the compiled worker with automatic `ode45` times. The worker
 reads the table on the sample clock and preserves the held value
 between hits. An input reaching the model without a sampled hold still
 uses the interpreter through `sim`.
+
+For enabled and resettable subsystems with sampled controls and zero-offset
+clocks, the compiled `ode45` worker chooses the steps and logs accepted
+states. When the active integrators change, it keeps the proposed step
+and rebuilds the error weights. With all integrators disabled, the solver
+advances time without changing held outputs. The [switched plant check](../tests/audit/test_ob_ode45_conditional.m)
+alternates between two systems with a 1000-fold difference in input amplitude.
 
 For direct compiled evaluation of continuous tables, call
 `ob_accelerate (model, [start stop], options, 8, true)` with `ode45`.

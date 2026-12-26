@@ -43,6 +43,13 @@ function fig = octave_blocks (initial_model = ob_example ())
                 "windowkeypressfcn", @ob_view, ...
                 "windowbuttonmotionfcn", @(src, evt) ob_drag (src), ...
                 "windowbuttonupfcn", @(src, evt) ob_stop_drag (src));
+  pi_menu = uimenu (fig, "label", "Raspberry Pi");
+  uimenu (pi_menu, "label", "Add digital input", "callback", ...
+          @(src, evt) ob_action (src, "raspi_add", "Inport"));
+  uimenu (pi_menu, "label", "Add digital output", "callback", ...
+          @(src, evt) ob_action (src, "raspi_add", "Outport"));
+  uimenu (pi_menu, "label", "Button to LED example (offline)", "separator", "on", ...
+          "callback", @(src, evt) ob_action (src, "example_raspi", ""));
   control = uimenu (fig, "label", "Control and electronics");
   templates = {"PID Controller", "Discrete PID", "Luenberger Observer", ...
                "RC Low Pass", "Series RLC", "DC Motor"};
@@ -152,6 +159,14 @@ function ob_action (src, action, data)
   before = ob_snapshot (state);
   selection_only = strcmp(action,'select') && strcmp(state.mode,'select');
   diagram = ob_model_at (state.model, state.path);
+  gpio = strcmp (action, 'raspi_add');
+  if (gpio)
+    if (! isempty (state.path))
+      errordlg ("GPIO connects to root ports. Return to the top diagram first.");
+      return;
+    endif
+    action = 'add';
+  endif
   switch (action)
     case "enter"
       if (state.selected < 1 || ! strcmp (diagram.blocks(state.selected).type, "Subsystem"))
@@ -200,6 +215,12 @@ function ob_action (src, action, data)
       elseif (any (strcmp (data, {"Inport", "Outport"})))
         ids = find (strcmp ({diagram.blocks.type}, data));
         block.value = numel (ids) + 1;
+        if (gpio && strcmp (data, 'Inport'))
+          block.name = sprintf ('Digital input %d', block.value);
+          diagram.inputs{block.value} = ob_input_signal (0, 0);
+        elseif (gpio)
+          block.name = sprintf ('Digital output %d', block.value);
+        endif
       endif
       if (isstruct (block.value)), block.type = "Subsystem"; endif
       if (any (strcmp (data, {"Transport Delay", "Limited Integrator"})))
@@ -479,11 +500,14 @@ function ob_action (src, action, data)
       end_try_catch
       return;
     case {"example", "example_nested", "example_inputs", "example_multirate", ...
-          "example_control", "example_hybrid", "example_observer"}
+          "example_control", "example_hybrid", "example_observer", "example_raspi"}
       if (! ob_discard (state)), return; endif
       state.config = [0 10 0.1]; state.options = ob_solver_options ();
       if (strcmp (action, "example_nested"))
         state.model = ob_subsystem_example ();
+      elseif (strcmp (action, "example_raspi"))
+        state.model = ob_raspi_example ();
+        state.config = [0 1 .25];
       elseif (strcmp (action, "example_inputs"))
         state.model = ob_input_example ();
         state.config = [0 1 0.1];

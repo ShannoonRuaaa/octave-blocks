@@ -162,11 +162,15 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_adaptive_cascade();" 2>&1 | tee /tmp/ob-ci/adaptive-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_variable_integrator();" 2>&1 | tee /tmp/ob-ci/variable-integrator.log
+          octave-cli -qf --eval "ob_setup('tests'); test_ob_raspi_run();" 2>&1 | tee /tmp/ob-ci/raspi.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_mesh();" 2>&1 | tee /tmp/ob-ci/stiff-mesh.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_input_clocks();" 2>&1 | tee /tmp/ob-ci/stiff-input-clocks.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_cycles();" 2>&1 | tee /tmp/ob-ci/stiff-cycles.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ida_observer();" 2>&1 | tee /tmp/ob-ci/ida-observer.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ida_conditional();" 2>&1 | tee /tmp/ob-ci/ida-conditional.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_observer();" 2>&1 | tee /tmp/ob-ci/ode45-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_accelerator();" 2>&1 | tee /tmp/ob-ci/ode45-accelerator.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_conditional();" 2>&1 | tee /tmp/ob-ci/ode45-conditional.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_conditional_observer();" 2>&1 | tee /tmp/ob-ci/conditional-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_observer();" 2>&1 | tee /tmp/ob-ci/event-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_accelerator();" 2>&1 | tee /tmp/ob-ci/stiff-accelerator.log

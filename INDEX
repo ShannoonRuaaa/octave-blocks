@@ -5,6 +5,8 @@ Simulation
  ob_run ob_run_logged ob_runtime_init ob_runtime_step ob_runtime_outputs
  ob_scope_data ob_scope_csv ob_scope_paths ob_signal_values
  ob_accelerate
+Raspberry Pi digital I/O
+ ob_raspi_run ob_raspi_example
 Programmatic modeling
  ob_simulink ob_simulink_setup
  ob_simulink_atan2 ob_simulink_fcn_builtin ob_simulink_fcn_default ob_simulink_sqrt

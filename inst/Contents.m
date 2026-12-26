@@ -13,6 +13,9 @@
 ##   ob_scope_paths              - Find Scopes in a model hierarchy
 ##   ob_signal_values            - Read logged samples with their original shapes
 ##   ob_accelerate               - Run supported models with cached compiled C
+## Raspberry Pi digital I/O
+##   ob_raspi_run                - Bind diagram ports to mock or live digital GPIO
+##   ob_raspi_example            - Build a button-to-LED example diagram
 ## Programmatic modeling
 ##   ob_simulink                 - Dispatch Simulink-style modeling commands
 ##   ob_simulink_setup           - Opt in to Simulink-named command wrappers

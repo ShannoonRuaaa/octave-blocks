@@ -229,6 +229,8 @@ release.
 | `ob_run` | stable | `inst/` |
 | `ob_runtime_init` | stable | `inst/` |
 | `ob_runtime_outputs` | stable | `inst/` |
+| `ob_raspi_run` | experimental | `inst/` |
+| `ob_raspi_example` | experimental | `inst/examples/` |
 | `ob_runtime_step` | stable | `inst/` |
 | `ob_saturation_dynamic` | stable | `inst/` |
 | `ob_save_model` | stable | `inst/` |

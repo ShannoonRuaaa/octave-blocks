@@ -176,6 +176,11 @@ gcc -std=c99 -O2 -DOB_STANDALONE oscillator.c -lm -o oscillator
 On Windows use `-o oscillator.exe`. A compiler is required for C export
 verification, not for ordinary interpreted simulation.
 
+### Experimental Raspberry Pi GPIO
+
+Build a diagram with Inport and Outport blocks, then bind them to BCM pins.
+[Run the offline button-to-LED example or connect a supported Pi](doc/RASPBERRY_PI.md).
+
 ## Documentation and verification
 
 | Start here | Read more |
