@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Detect MPI-enabled SUNDIALS headers (SUNDIALS_MPI_ENABLED 1) in
+    ob_accelerate on POSIX systems and pass mpicc compile/link flags
+    automatically when building ode15s MEX accelerators.
+
  ** Improve editor dragging, wire routing and block lookup. Reuse native
     solver plans. With acceleration, log_signals = 'scopes' keeps every
     signal available on demand. Use 'compact-scopes' for Scope rows only.
