@@ -3,6 +3,7 @@
 ## Using Octave Blocks
 
 - [User guide](USER_GUIDE.md): editor, diagrams, inputs and examples.
+- [Raspberry Pi GPIO](RASPBERRY_PI.md): build, simulate and bind digital I/O.
 - [Runtime](RUNTIME.md): simulation and resumable state.
 - [Inputs](INPUTS.md), [controls](CONTROLS.md), [linear systems](LINEAR_SYSTEMS.md).
 - [Subsystems](CONDITIONAL.md), [continuous controls](CONTINUOUS_CONTROLS.md),
