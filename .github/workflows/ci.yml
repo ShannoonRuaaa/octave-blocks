@@ -8,7 +8,7 @@ on:
     # Release tags get a recorded run on the exact tagged commit (ROADMAP.md).
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  current-release:
+    # Exercise the current sources AND current fixtures independently of
+    # the pinned 1.0.1 maintenance suites. Do not cancel sibling groups.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: blocks
+            stages: block-library block-parity builders
+          - group: runtime
+            stages: engine conditional events systems
+          - group: contracts
+            stages: audit performance embedded api release-contract
+          - group: references
+            stages: reference-conditional reference-extended reference-benchmarks reference-edge
+          - group: generated-c
+            stages: c-codegen c-combined c-input c-event c-edges c-hierarchy package
+          - group: acceleration
+            stages: accelerator
+    container:
+      image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
+    env:
+      OB_REQUIRE_IDA: '1'
+      STAGES: ${{ matrix.stages }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run current release stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          src=$(mktemp -d /tmp/ob-current.XXXXXXXX)
+          git worktree add --detach "$src" "$GITHUB_SHA"
+          cd "$src"
+          read -ra stages <<< "$STAGES"
+          bash tests/run-tests-linux.sh "$src" /tmp/ob-current-results 2 "${stages[@]}"
+      - name: Report stage results
+        if: always()
+        shell: bash
+        run: |
+          cd /tmp/ob-current-results
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+          while read -r stage result rest; do
+            if [[ "$result" != exit=0 ]]; then tail -n 60 "$stage.log"; fi
+          done < summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: current-release-${{ matrix.group }}
+          path: |
+            /tmp/ob-current-results/*.log
+            /tmp/ob-current-results/*.txt
+
   maintenance-regressions:
     # Run the original 1.0.1 behavioral suites against the current sources.
     # Keep the old fixtures and assertions together, including suites that
