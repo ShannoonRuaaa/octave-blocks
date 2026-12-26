@@ -32,6 +32,30 @@ time, holds each bit until the next sample and retains model state. Each
 output must be exactly one scalar 0 or 1 (convert numeric signals to digital
 decisions inside the diagram). Internal solver stages never perform GPIO I/O.
 
+## Map pins in the editor
+
+1. Open **Raspberry Pi → Button to LED example (offline)** and then
+   **Raspberry Pi → Map pins and run...**. Enter `17` under **Input pins**
+   and `27` under **Output pins**. Leave **Board variable** blank.
+2. Choose **Preview offline**. The table shows each sample with its BCM
+   number. The example produces output bits `0 0 1 1 0`.
+3. For your own diagram, enter space-separated numbers in root port order,
+   such as `17 22`. Leave unused directions blank. The panel reads the
+   current root diagram and simulation time grid when you start each run.
+   It uses the GPIO runner's default RK4 solver. Changing the diagram
+   during a run only affects the next run.
+4. For live I/O, follow the setup below. Enter the connected board variable
+   name, for example `r`, and select **Review live run...**. Check the
+   address and every port assignment. **Run live** authorizes this run
+   only. Ordinary **Run** and **Preview offline** never use the board.
+
+Choose **Stop** to finish between samples and see the completed rows.
+Closing the panel or editor also requests a stop. A request waits for any
+current model evaluation or board operation to finish. Pin assignments
+and board permissions are never saved in the diagram. If a pin cannot be
+released, the panel reports the failure. The command API also returns the
+details in `log.release_errors`. Check the affected pins before another run.
+
 ## Connect a board deliberately
 
 1. Use a board supported by
@@ -55,6 +79,7 @@ decisions inside the diagram). Internal solver stages never perform GPIO I/O.
 
 ```octave
 pkg load raspi
+m = ob_raspi_example ();
 r = raspi ("raspberrypi.local");   % no connection is opened by the model
 r.AvailableDigitalPins            % check your board and BCM pin numbers
 % Only with wiring checked: enables physical output on BCM 27.
@@ -66,6 +91,11 @@ For a diagram with **no root Outports**, input acquisition does not need
 It still configures input directions. A live run refuses any output mapping
 unless writes are explicitly enabled. A connection/read/write failure
 stops the run; it does not silently revert to mock data.
+
+For programmatic cancellation, pass `options.stop_requested` as a function
+handle returning one logical value. The runner polls before setup, between
+samples and during long waits. When the callback returns true, `log.stopped`
+is true and the log contains only completed rows.
 
 Live runs pace acquisition on the host, with no deliberate catch-up burst.
 Compare `log.elapsed` (measured acquisition-start times) with `log.t` (model
@@ -80,3 +110,20 @@ pins in their last state: this is not a fail-safe or a watchdog.
 Only the existing supported **model computation** can be exported to C99.
 This host adapter does not generate GPIO code, flash firmware, transfer an
 executable to the board, or implement PWM/I2C/SPI.
+
+## Check the transport without a board
+
+With Python 3, Octave, `instrument-control` and `raspi` 0.0.3 installed,
+run `python3 tests/audit/raspi_loopback.py` from the repository root.
+On Windows use `py -3 tests/audit/raspi_loopback.py` with `octave-cli` on
+the path. The launcher reserves loopback port 8888 before starting Octave.
+It fails if the port is busy. The real package connects to a local simulator
+which checks the exact command sequence, including failed reads, failed
+writes and release. No scripts execute on a board. This checks software
+interoperability only. Board wiring and network timing still require a
+physical test.
+
+Add `--editor` to run the Qt callbacks with simulated Cancel and Run live
+responses. This requires a Qt-enabled Octave executable (`OCTAVE_GUI`)
+and a display or Xvfb on Linux. The **Raspberry Pi loopback** workflow
+checks the upstream archive checksum and runs this version of the test.
