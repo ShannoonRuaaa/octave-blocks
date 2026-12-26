@@ -751,8 +751,9 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   endif
   build = struct ('record_times', t, 'standalone', false, 'count_steps', true, ...
                   'capacity_scale', scale, 'event_inventory', true);
-  if (isfield (plan,'adaptive_mesh') && strcmp (options.solver,'ode45'))
-    build.command_mesh = true;
+  if (isfield (plan,'adaptive_mesh'))
+    build.command_mesh = strcmp (options.solver,'ode45');
+    build.ida_mesh = strcmp (options.solver,'ode15s');
   endif
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an

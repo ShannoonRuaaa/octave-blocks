@@ -303,7 +303,10 @@ checks timestamps, analytical integrals, exponential decay and sample offsets.
 In the R2026b profile, `ode15s` uses Octave's SUNDIALS IDA solver
 and logs accepted steps for continuous arithmetic models with periodic
 clocks. Integration restarts at sample hits and continuous workspace
-input timestamps.
+input timestamps. A workspace table feeding only explicit holds adds
+no restarts between hits. When one branch reads the same table directly,
+the solver still stops at its timestamps. The [input clock comparison](../tests/audit/test_ob_stiff_input_clocks.m)
+checks the accepted times, step counts and signals in both accelerator modes.
 The sample at a hit includes the discrete update. With `MaxStep` set
 to `auto`, the upper bound is one fiftieth of the simulation span.
 
