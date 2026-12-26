@@ -1046,9 +1046,12 @@ included in the root C value array or CSV.
 Octave's returned `info` contains the same paths/shapes/zero-based value offsets
 plus `signal_map`, whose output entries are one-based flat block IDs. This maps
 logical subsystem output ports to their flattened Outport blocks. Parameters
-are compiled constants; regenerate the source after changing them. Exported
-symbols currently use the `ob_` prefix, so multiple separately generated models
-cannot yet be linked into one executable without namespacing their symbols.
+are compiled constants; regenerate the source after changing them. By default
+exported symbols use the `ob_` prefix (`OB_` for macros and enumerators); pass
+`struct ('symbol_prefix', 'plant_')` as the fifth build-options argument to
+`ob_codegen` to namespace both flat and conditional/event exports so multiple
+separately compiled models link into one executable without symbol collisions
+(verified by `tests/audit/test_ob_codegen_prefix.m`).
 Every export includes `info.typed_conditional`; it is true for conditional
 children and false for flat, event-only or multi-output models without them.
 Every path also includes `info.zero_crossings` and `info.event_guard_count`,

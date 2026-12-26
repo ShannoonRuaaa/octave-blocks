@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Add build.symbol_prefix namespacing to ob_codegen (flat and
+    conditional/event exporters) so multiple generated C99 models link
+    into one executable without symbol collisions.
+
  ** Improve editor dragging, wire routing and block lookup. Reuse native
     solver plans. With acceleration, log_signals = 'scopes' keeps every
     signal available on demand. Use 'compact-scopes' for Scope rows only.
