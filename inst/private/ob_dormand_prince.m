@@ -173,7 +173,9 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
   % Retarded equations use linear history at accepted steps. The initial
   % step follows the scaled slope. Rejected steps must never enter history.
   persistent e = [71/57600, 0, -71/16695, 71/1920, -17253/339200, 22/525, -1/40];
-  times = t; solution = x';
+  output_t = zeros (1, 64); output_t(1) = t;
+  output_x = zeros (numel (x), 64); output_x(:, 1) = x;
+  iout = 1;
   k = zeros (numel (x), 7);
   k(:,1) = rhs (t, x);
   if (! isfield (state, 'step'))
@@ -200,7 +202,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       % roundoff when an integer number of MaxSteps reaches the hit.
       h = horizon-t;
     endif
-    if (! (t + h > t) || numel (times) > 1e6)
+    if (! (t + h > t) || iout > 1e6)
       error ('ob_run: adaptive command solver cannot advance at %.17g', t);
     endif
     % Accumulate in stage order like the compiled command solver.
@@ -272,7 +274,13 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
         state.step = h;
       endif
       if (stop < t+h || (watching && state.crossed))
-        times(end+1,1) = stop; solution(end+1,:) = y';
+        iout += 1;
+        if (iout > columns (output_x))
+          output_x(:, 2 * iout) = 0;
+          output_t(2 * iout) = 0;
+        endif
+        output_t(iout) = stop; output_x(:, iout) = y;
+        times = output_t(1:iout).'; solution = output_x(:, 1:iout).';
         state.scale = max (state.scale, abs (y));
         state.trial = h;
         return;
@@ -286,7 +294,12 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       scale = max (state.scale, abs (y));
     endif
     t += h; x = y; k(:,1) = k(:,7);
-    times(end+1,1) = t; solution(end+1,:) = x';
+    iout += 1;
+    if (iout > columns (output_x))
+      output_x(:, 2 * iout) = 0;
+      output_t(2 * iout) = 0;
+    endif
+    output_t(iout) = t; output_x(:, iout) = x;
     state.scale = scale;
     if (rejected), state.step = h;
     else state.step = h * min (5, factor); endif
@@ -299,6 +312,8 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     endif
     rejected = false;
   endwhile
+  times = output_t(1:iout).';
+  solution = output_x(:, 1:iout).';
 endfunction
 
 function retval = abs_rel_norm (x, x_old, AbsTol, RelTol, y)

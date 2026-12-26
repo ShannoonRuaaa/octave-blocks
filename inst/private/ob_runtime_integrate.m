@@ -437,7 +437,8 @@ function boundaries = delay_boundaries (model, states, delays, boundaries, plan,
   endfor
   % The incoming boundaries are already sorted and unique.
   if (added), boundaries = unique (boundaries); endif
-  refined = boundaries(1);
+  chunks = cell (1, numel (boundaries));
+  chunks{1} = boundaries(1);
   for k = 2:numel (boundaries)
     gap = boundaries(k) - boundaries(k-1);
     pieces = ceil (gap / shortest * (1 - 4*eps));
@@ -445,11 +446,12 @@ function boundaries = delay_boundaries (model, states, delays, boundaries, plan,
       if (pieces > 1e6)
         error ('ob_run: Transport Delay of %.17g needs more than 1e6 segments per output interval', shortest);
       endif
-      refined = [refined boundaries(k-1) + (1:pieces-1) * (gap / pieces)];
+      chunks{k} = [boundaries(k-1) + (1:pieces-1) * (gap / pieces), boundaries(k)];
+    else
+      chunks{k} = boundaries(k);
     endif
-    refined(end+1) = boundaries(k);
   endfor
-  boundaries = refined;
+  boundaries = [chunks{:}];
 endfunction
 
 function states = record_delays (model, delays, states, current, time, side, plan)
