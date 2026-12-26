@@ -40,7 +40,7 @@ function [plan, compiled] = ob_accelerate_plan (model, options, translations)
     plan.exporter = 'typed';
     return;
   endif
-  if (! strcmp (options.solver, 'rk4') && ! (isa (options.reltol, 'double') ...
+  if (any (strcmp (options.solver, {'ode23', 'ode45', 'ode15s'})) && ! (isa (options.reltol, 'double') ...
       && isa (options.abstol, 'double') && isa (options.maxstep, 'double')))
     % ob_run takes the Dormand-Prince path that the C port reproduces only
     % for double settings; otherwise Octave's ode45 runs in their class.

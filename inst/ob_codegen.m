@@ -73,7 +73,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   options = ob_solver_options (options);
   build = build_options (build, config);
   stiff = strcmp (options.solver, "ode15s");
-  adaptive = stiff || strcmp (options.solver, "ode45");
+  adaptive = stiff || any (strcmp (options.solver, {"ode45", "ode23"}));
   if (! ischar (file) || rows (file) != 1 || isempty (file) || any (file == 0))
     error ('ob_codegen:InvalidOutput', "ob_codegen: supply a C source file path");
   endif
@@ -176,6 +176,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (! isempty (continuous))
       method = 'ode15s (SUNDIALS IDA, dense BDF)';
     endif
+  elseif (strcmp (options.solver, 'ode23'))
+    method = 'adaptive ode23 (Bogacki-Shampine 2(3))';
   elseif (adaptive)
     method = 'adaptive ode45 (Dormand-Prince 5(4))';
   endif
