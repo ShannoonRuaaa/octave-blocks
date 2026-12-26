@@ -14,6 +14,9 @@ function test_ob_solver_dispatch ()
     tol = 1e-14;
     if (k == 5), tol = 1e-8; endif
     assert (abs (r.values{end,3}-reference(k)) < tol);
+    opt.accelerate = 'octave';
+    interpreted = ob_run (m,t,opt);
+    assert (isequal (interpreted.values,r.values) && strcmp (interpreted.solver,names{k}));
     opt.accelerate = 'engine';
     rejected (@() ob_accelerate (m,t,opt),'octave_blocks:accelerate_unsupported');
     opt.accelerate = true;
