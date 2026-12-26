@@ -197,7 +197,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     % Inherited delays need an output grid to define their clock.
     flat = ob_compile_model (model);
     kinds = {flat.blocks.type};
-    conditional = strcmp (options.solver,'ode15s') & ismember (kinds,{'Conditional Subsystem','Conditional Output'});
+    conditional = ismember (kinds,{'Conditional Subsystem','Conditional Output'});
     sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
     if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45'})) || options.zero_crossings ...
         || strcmp (options.accelerate,'engine') ...

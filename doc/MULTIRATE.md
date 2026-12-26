@@ -576,6 +576,13 @@ reads the table on the sample clock and preserves the held value
 between hits. An input reaching the model without a sampled hold still
 uses the interpreter through `sim`.
 
+For enabled and resettable subsystems with sampled controls and zero-offset
+clocks, the compiled `ode45` worker chooses the steps and logs accepted
+states. When the active integrators change, it keeps the proposed step
+and rebuilds the error weights. With all integrators disabled, the solver
+advances time without changing held outputs. The [switched plant check](../tests/audit/test_ob_ode45_conditional.m)
+alternates between two systems with a 1000-fold difference in input amplitude.
+
 For direct compiled evaluation of continuous tables, call
 `ob_accelerate (model, [start stop], options, 8, true)` with `ode45`.
 This evaluates each trial stage at its own time. Continuous linear

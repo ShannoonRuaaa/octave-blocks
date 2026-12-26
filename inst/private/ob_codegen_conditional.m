@@ -27,9 +27,10 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit.count_steps = build.count_steps;
   unit.standalone = build.standalone;
   unit.ida_mesh = isfield (build,'ida_mesh') && build.ida_mesh;
-  if (unit.ida_mesh)
-    if (! strcmp (options.solver,'ode15s') || ! unit.continuous_count || options.zero_crossings)
-      error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous IDA states and sampled controls');
+  unit.command_mesh = isfield (build,'command_mesh') && build.command_mesh;
+  if (unit.ida_mesh || unit.command_mesh)
+    if (! unit.continuous_count || options.zero_crossings)
+      error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states and sampled controls');
     endif
     validate_mesh (unit);
   endif
