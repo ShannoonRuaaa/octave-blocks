@@ -20,17 +20,10 @@ function test_ob_solver_dispatch ()
     opt.accelerate = 'engine';
     rejected (@() ob_accelerate (m,t,opt),'octave_blocks:accelerate_unsupported');
     opt.accelerate = true;
-    if (k == 5)
-      c = ob_accelerate (m,t,opt);
-      assert (strcmp (c.solver,'ode23') && c.integration_steps == r.integration_steps);
-      assert (max (abs (cell2mat (c.values(:,3))-cell2mat (r.values(:,3)))) < 1e-12);
-    else
-      rejected (@() ob_codegen (m,[tempname() '.c'],[0 1 .2],opt),'ob_codegen:Unsupported');
-      rejected (@() ob_accelerate (m,t,opt),'octave_blocks:accelerate_unsupported');
-      opt.accelerate = 'auto';
-      fallback = ob_run (m,t,opt);
-      assert (isequal (fallback.values,r.values) && strcmp (fallback.solver,names{k}));
-    endif
+    c = ob_accelerate (m,t,opt);
+    assert (strcmp (c.solver,names{k}) && c.integration_steps == r.integration_steps);
+    assert (max (abs (cell2mat (c.values(:,3))-cell2mat (r.values(:,3)))) < 1e-12);
+    assert (c.accelerated);
   endfor
   disp ('Solver dispatch checks passed');
 endfunction

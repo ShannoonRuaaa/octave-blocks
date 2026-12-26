@@ -150,6 +150,17 @@ function lines = ob_emit_c_event_root (root)
   endfunction
 
   function emit_rk4 ()
+    fixed_solver = 'rk4';
+    if (isfield (root, 'fixed_solver')), fixed_solver = root.fixed_solver; endif
+    if (! strcmp (fixed_solver, 'rk4'))
+      lines = [lines ob_c_fixed_step(fixed_solver, 'event', entries)];
+      if (root.count_steps && ! isempty (entries))
+        active = strrep (strjoin (unique ({entries.guard}), ' || '), 'm->', 'origin->');
+        add (sprintf ('  if (%s) result->integration_steps += 1.0;', active));
+      endif
+      add('  result->time=finish;return ob_event_evaluate(result,finish,left,mode);}');
+      return;
+    endif
     add('static int ob_event_flow(const ob_model *origin,double begin,double finish,int left,const int *mode,ob_model *result){', ...
         '  const double h=finish-begin;ob_model stage;double k1[OB_CONTINUOUS_STORAGE],k2[OB_CONTINUOUS_STORAGE],k3[OB_CONTINUOUS_STORAGE],k4[OB_CONTINUOUS_STORAGE];', ...
         '  if(!isfinite(h)||h<0.0)return OB_BAD_ARGUMENT;', ...

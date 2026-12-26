@@ -1,5 +1,10 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Add C99 export and accelerator support for fixed-step ode1, ode2,
+    ode3 and ode5 across flat, Limited Integrator/Transport Delay,
+    conditional and event models, and freeze Limited Integrator
+    saturation at step start in ode1/ode2/ode3/ode5 to match rk4.
+
  ** Improve editor dragging, wire routing and block lookup. Reuse native
     solver plans. With acceleration, log_signals = 'scopes' keeps every
     signal available on demand. Use 'compact-scopes' for Scope rows only.

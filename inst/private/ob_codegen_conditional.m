@@ -26,6 +26,7 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit.maxstep = options.maxstep;
   unit.count_steps = build.count_steps;
   unit.standalone = build.standalone;
+  unit.solver_name = options.solver;
   unit.ida_mesh = isfield (build,'ida_mesh') && build.ida_mesh;
   unit.command_mesh = isfield (build,'command_mesh') && build.command_mesh;
   if (unit.ida_mesh || unit.command_mesh)
