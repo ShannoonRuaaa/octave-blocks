@@ -45,7 +45,11 @@ if ($Benchmark) { $extra = 'benchmark_ob_editor_ui([10 40],6);' }
 $expression = @"
 addpath('$source'); ob_setup('tests'); diary('$octaveLog');
 try
-  test_ob_editor_graphics(); test_ob_editor_advanced(); test_ob_editor_event_export('$octaveExports'); $extra
+  test_ob_editor_graphics();
+  addpath(fullfile('$source','tests','audit'));
+  test_ob_hybrid_editor(); test_ob_raspi_editor();
+  test_ob_editor_advanced(); test_ob_editor_event_export('$octaveExports');
+  test_ob_editor_library_matrix(); $extra
   diary off; exit(0);
 catch err
   disp(err.message);
