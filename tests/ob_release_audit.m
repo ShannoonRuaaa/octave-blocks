@@ -15,6 +15,7 @@ function ob_release_audit (group)
     case 'exports'
       test_ob_solver_dispatch ();
       test_ob_ode45_observer ();
+      test_ob_ode23_observer ();
       test_ob_ida_observer ();
       test_ob_conditional_observer ();
       test_ob_event_observer ();
