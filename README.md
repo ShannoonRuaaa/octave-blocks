@@ -178,7 +178,8 @@ verification, not for ordinary interpreted simulation.
 
 ### Experimental Raspberry Pi GPIO
 
-Build a diagram with Inport and Outport blocks, then bind them to BCM pins.
+Choose **Raspberry Pi → Map pins and run...** to preview digital signals,
+review a connected board's pin mapping and stop a live run.
 [Run the offline button-to-LED example or connect a supported Pi](doc/RASPBERRY_PI.md).
 
 ## Documentation and verification

@@ -1,0 +1,38 @@
+name: Raspberry Pi loopback
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, 'release/**']
+    paths:
+      - '.github/workflows/raspi.yml'
+      - 'inst/**/ob_raspi*.m'
+      - 'inst/octave_blocks.m'
+      - 'inst/private/ob_runtime*.m'
+      - 'tests/**/test_ob_raspi*.m'
+      - 'tests/audit/raspi_loopback.py'
+
+permissions:
+  contents: read
+
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Octave and the TCP driver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends octave octave-instrument-control fonts-freefont-otf xvfb xauth
+      - name: Verify the optional raspi package
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 --max-time 60 -o raspi.tar.gz https://downloads.sourceforge.net/project/octave-raspberrypi/v0.0.3/raspi-0.0.3.tar.gz
+          echo 'b27374c93c9d7f4248b8028c37756171c13c317a9e05e7b9a7b062cfde1c683f  raspi.tar.gz' | sha256sum --check
+          tar -xzf raspi.tar.gz
+      - name: Check real raspi methods against the local board simulator
+        env:
+          RASPI_INST: ${{ runner.temp }}/raspi-0.0.3/inst
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a python3 tests/audit/raspi_loopback.py --editor
