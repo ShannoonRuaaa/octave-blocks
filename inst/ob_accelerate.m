@@ -1129,7 +1129,7 @@ function mpi = detect_sundials_mpi ()
   probe = ['"' compiler '" ' args ' -E -dM -x c -include sundials/sundials_config.h /dev/null 2>/dev/null'];
   [status, macros] = system (probe);
   if (status != 0), return; endif
-  enabled = regexp (macros, '(?m)^#define SUNDIALS_MPI_ENABLED\s+([01])\b', 'tokens', 'once');
+  enabled = regexp (macros, '(?m)^#define SUNDIALS_MPI_ENABLED[ \t]+([01])\>', 'tokens', 'once');
   if (isempty (enabled))
     % Older headers may include mpi.h without providing a feature macro.
     [~, diagnostic] = system (['"' compiler '" ' args ...
