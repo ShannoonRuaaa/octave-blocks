@@ -3,7 +3,8 @@ function fig = octave_blocks (initial_model = ob_example ())
   ## @deftypefn {} {@var{fig} =} octave_blocks (@var{initial_model})
   ## Open the visual block diagram editor and return its figure handle.
   ## With no input, edit the Time--Gain--Scope example.  Otherwise,
-  ## @var{initial_model} is an Octave Blocks model struct to validate and edit.
+  ## @var{initial_model} is a model struct or a Control package ss or tf
+  ## object. Control objects open with a unit input on the first channel.
   ## Changes in the editor belong to the figure; use its Save button to persist
   ## them.  A Qt graphics session is required.
   ##
@@ -11,7 +12,7 @@ function fig = octave_blocks (initial_model = ob_example ())
   ##
   ## @table @var
   ## @item initial_model
-  ## Octave Blocks model struct to open (default: @code{ob_example ()}).
+  ## Model struct or Control object to open (default: @code{ob_example ()}).
   ## @end table
   ##
   ## Outputs:
@@ -26,13 +27,22 @@ function fig = octave_blocks (initial_model = ob_example ())
   ## @example
   ## fig = octave_blocks (ob_oscillator ());
   ## @end example
-  ## @seealso{ob_run, ob_load_model, ob_save_model}
+  ## @seealso{ob_run, ob_load_model, ob_save_model, ob_import_control, ob_export_control}
   ## @end deftypefn
 
   if (! any (strcmp (available_graphics_toolkits (), 'qt')))
     error ('octave_blocks:QtUnavailable', ...
            ['octave_blocks: Qt graphics are unavailable in this build or session; ' ...
             'open a desktop GNU Octave session with Qt support']);
+  endif
+  config = [0 10 0.1];
+  if (isa (initial_model, 'ss') || isa (initial_model, 'tf'))
+    period = get (initial_model, 'tsam');
+    initial_model = ob_import_control (initial_model);
+    shape = initial_model.port_shapes{1};
+    u = zeros (1, shape(1)); u(1) = 1;
+    initial_model.inputs = {ob_input_signal(0, u, shape)};
+    if (period > 0), config = [0 100*period period]; else config = [0 10 .01]; endif
   endif
   ob_validate_model (initial_model);
   fig = figure ("name", "Octave Blocks", "numbertitle", "off", ...
@@ -103,7 +113,7 @@ function fig = octave_blocks (initial_model = ob_example ())
                       "horizontalalignment", "left");
   state = struct ("model", initial_model, "selected", 0, ...
                   "mode", "select", "source", 0, "axes", ax, ...
-                  "dragging", false, "config", [0 10 0.1], "status", status);
+                  "dragging", false, "config", config, "status", status);
   state.undo = {}; state.redo = {};
   state.options = ob_solver_options ();
   if (isfield (initial_model, 'simulink_params') && isstruct (initial_model.simulink_params) ...
@@ -459,6 +469,10 @@ function ob_action (src, action, data)
     case "run"
       try
         scopes = ob_scope_paths (state.model);
+        if (isempty (scopes) && isfield (state.model, 'control_labels'))
+          % Imported systems already expose their output through Outport.
+          scopes = num2cell (find (strcmp ({state.model.blocks.type}, 'Outport')));
+        endif
         if (isempty (scopes))
           errordlg ("Add and connect a Scope block first."); return;
         endif
