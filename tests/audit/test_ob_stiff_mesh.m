@@ -48,7 +48,7 @@ function test_ob_stiff_mesh ()
   end
   if octave
     fast = sim (name,'SimulationMode','accelerator');
-    assert (~fast.SimulationMetadata.Accelerated);
+    assert (fast.SimulationMetadata.Accelerated);
     assert (isequal (fast.tout,out.tout) && isequal (fast.yout,out.yout));
   end
   delete_line (name,'Hold/1','Error/1');

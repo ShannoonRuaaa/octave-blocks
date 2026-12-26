@@ -328,8 +328,11 @@ checks held signals, delayed samples and the integral between hits.
 For [enabled and resettable subsystems](../tests/audit/test_ob_ida_conditional.m)
 with sampled controls, compiled logging preserves the held output while
 disabled and records the post-reset state at a reset hit. Explicit child
-clocks still schedule hits while the body is disabled. Offset clocks,
-continuous control crossings and inherited major-step holds use the
+clocks still schedule hits while the body is disabled. Explicit offset
+clocks on flat periodic blocks and sampled conditional subsystems also use
+compiled logging, including final decimal tick alignment
+([`test_ob_ida_offsets.m`](../tests/audit/test_ob_ida_offsets.m)).
+Continuous control crossings and inherited major-step holds use the
 interpreter for automatic stiff output through `sim`. Check
 `SimulationMetadata.Accelerated` to see which path ran.
 Specified output times bypass automatic logging.
