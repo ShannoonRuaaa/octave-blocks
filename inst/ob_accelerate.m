@@ -5,9 +5,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   [result, info] = ob_accelerate (...)
   %   result = ob_accelerate (model, [start stop], options, 8, true)
   %
-  % The fifth argument requests accepted ode45 or ode15s steps for
+  % The fifth argument requests accepted ode23, ode45 or ode15s steps for
   % continuous arithmetic graphs with optional explicit sample clocks.
-  % The ode45 path samples workspace tables at solver stages. Continuous
+  % The ode23 or ode45 path samples workspace tables at solver stages. Continuous
   % jumps needing location require the interpreter. The default returns
   % only requested times.
   %
@@ -48,7 +48,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   plot (result.t, ob_scope_data (result, 4));
   %   info.cache_hit      % true when an earlier build was reused
   %
-  % Covered: flat models with rk4, ode45 or ode15s (ob_codegen's flat path,
+  % Covered: flat models with rk4, ode23, ode45 or ode15s (ob_codegen's flat path,
   % including Transport Delay and Limited Integrator), and models that
   % need the typed recursive exporter (conditional subsystems, multiple-
   % output Functions, zero_crossings=true) with all three solvers.
@@ -200,7 +200,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     kinds = {flat.blocks.type};
     conditional = ismember (kinds,{'Conditional Subsystem','Conditional Output'});
     sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
-    if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45'})) ...
+    if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45','ode23'})) ...
         || strcmp (options.accelerate,'engine') ...
         || ! any (conditional | strcmp (kinds,'Integrator')) ...
         || (! options.zero_crossings && any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
@@ -209,7 +209,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
                                    'Step','Saturation','Dead Zone','Switch','Function','Multiple Function','Function Output'})))
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
-    if (strcmp (options.solver,'ode45'))
+    if (any (strcmp (options.solver,{'ode23','ode45'})))
       % Only sim supplies a schedule with the source sample times and
       % zero-crossing policy. Preserve the direct API's fallback otherwise.
       for id = find (strcmp (kinds,'External Input') & ! isfield (model,'ob_mesh_events'))
@@ -771,7 +771,7 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   build = struct ('record_times', t, 'standalone', false, 'count_steps', true, ...
                   'capacity_scale', scale, 'event_inventory', true);
   if (isfield (plan,'adaptive_mesh'))
-    build.command_mesh = strcmp (options.solver,'ode45');
+    build.command_mesh = any (strcmp (options.solver,{'ode23','ode45'}));
     build.ida_mesh = strcmp (options.solver,'ode15s');
   endif
   if (! isempty (plan.ids))

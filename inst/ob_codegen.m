@@ -81,7 +81,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     error ('ob_codegen:Unsupported', 'ob_codegen: set fixed_step_codegen to true to export %s', options.solver);
   endif
   build = build_options (build, config);
-  if ((build.command_mesh && ! strcmp (options.solver,'ode45')) ...
+  if ((build.command_mesh && ! any (strcmp (options.solver,{'ode23','ode45'}))) ...
       || (build.ida_mesh && ! strcmp (options.solver,'ode15s')))
     error ('ob_codegen:Unsupported', 'ob_codegen: automatic output mode does not match the requested solver');
   endif

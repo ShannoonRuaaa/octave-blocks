@@ -4887,7 +4887,7 @@ function varargout = simulate (systems, count, name, varargin)
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
   mesh_bound = []; control_events = [];
   if (isempty (times))
-    adaptive = ob_r2026b () && any (strcmp (params.Solver, {'ode45','ode15s'})) ...
+    adaptive = ob_r2026b () && any (strcmp (params.Solver, {'ode23','ode45','ode15s'})) ...
                && ! options.zero_crossings && ob_has_continuous (model);
     if (adaptive)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
@@ -5435,13 +5435,13 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
     if (isequal (options.accelerate,false)), return; endif
     if (! isempty (control_events.sources))
-      note = 'Adaptive ode45 state crossings use the interpreter to preserve event states.';
+      note = ['Adaptive ' options.solver ' state crossings use the interpreter to preserve event states.'];
       return;
     endif
     if (! isempty (result.inputs))
       % The fallback C runner splits integration at every input knot.
       if (! isempty (jumps) || ! sampled_workspace (result.compiled_model, true))
-        note = 'Adaptive ode45 with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.';
+        note = ['Adaptive ' options.solver ' with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.'];
         return;
       endif
     endif

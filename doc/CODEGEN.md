@@ -1376,15 +1376,15 @@ The interpreted `ob_run` supports fixed-step `ode1`, `ode2`, `ode3` and
 The precompiled engine supports these four methods with the same option.
 
 For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
-`ob_run` or `ob_codegen`. The C accelerator supports requested output
-times. Automatic accelerator logging remains limited to `ode45`
-and `ode15s`. See the [solver comparisons](../tests/audit/test_ob_solver_dispatch.m).
+`ob_run` or `ob_codegen`. The per-model C accelerator supports requested
+output times and automatic logging with `ode23`, `ode45` and `ode15s`.
+The precompiled engine does not support `ode23`.
 
 ## Adaptive ode45 export
 
 For automatic output times in accelerator mode, use
 `ob_accelerate (model, [0 2], options, 8, true)` with `solver` set to
-`ode45`. This selects the [command interface step policy](MULTIRATE.md#adaptive-output-times)
+`ode23` or `ode45`. This selects the [command interface step policy](MULTIRATE.md#adaptive-output-times)
 and logs accepted steps in the compiled worker. With [workspace
 tables](MULTIRATE.md#workspace-inputs-with-ode45), the worker samples
 the input at trial stages without forcing a step at every table row. The
@@ -1577,7 +1577,7 @@ compiled constants. This is deterministic, single-thread numerical scheduling;
 multitasking data-integrity buffers, hardware scheduling, and the full Simulink
 Rate Transition latency policies are not yet generated.
 
-For adaptive `ode45` and `ode15s` models with `zero_crossings` enabled,
+For adaptive `ode23`, `ode45` and `ode15s` models with `zero_crossings` enabled,
 C export emits `ob_model_set_event_mesh_observer`, and
 `ob_accelerate (..., 8, true)` returns the accepted and event-reconciled
 mesh rows via a 9th MEX output slot

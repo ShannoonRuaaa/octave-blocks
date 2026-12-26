@@ -194,7 +194,7 @@ function text = ob_accelerate_gateway (external = false, events = false, adaptiv
       '  if(job->status==OB_OK)job->status=ob_model_set_event_mesh_observer(model,ob_log_event_mesh,job);'}];
   elseif (adaptive_mesh)
     method = 'ida';
-    if (strcmp (solver,'ode45')), method = 'ode45'; endif
+    if (any (strcmp (solver,{'ode23','ode45'}))), method = solver; endif
     lines = [lines { ...
       '  if(job->status==OB_OK && ob_log_state(job->times[0],NULL,0,job))job->status=-1;', ...
       ['  if(job->status==OB_OK)job->status=ob_model_set_' method '_observer(model,ob_log_state,job);']}];
@@ -275,7 +275,7 @@ function text = ob_accelerate_gateway (external = false, events = false, adaptiv
     elseif (periodic && ! events)
       lines{end+1} = '      for(size_t k=0;k<job->clock_count;k++)target=fmin(target,ob_tick_time(model,job->clocks[k]));';
     endif
-    if (any (strcmp (solver,{'ode45','ode15s'})) && (nested || (periodic && ! events)))
+    if (any (strcmp (solver,{'ode23','ode45','ode15s'})) && (nested || (periodic && ! events)))
       % Match the scheduler when the final decimal tick rounds just below stop.
       close_time = 'ob_time_close';
       if (nested), close_time = 'ob_clock_close'; endif
