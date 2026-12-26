@@ -212,7 +212,7 @@ function text = ob_accelerate_gateway (external = false, events = false, adaptiv
     elseif (periodic && ! events)
       lines{end+1} = '      for(size_t k=0;k<job->clock_count;k++)target=fmin(target,ob_tick_time(model,job->clocks[k]));';
     endif
-    if (strcmp (solver,'ode45') && (nested || (periodic && ! events)))
+    if (any (strcmp (solver,{'ode45','ode15s'})) && (nested || (periodic && ! events)))
       % Match the scheduler when the final decimal tick rounds just below stop.
       close_time = 'ob_time_close';
       if (nested), close_time = 'ob_clock_close'; endif

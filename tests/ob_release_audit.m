@@ -55,6 +55,7 @@ function ob_release_audit (group)
       test_ob_ode45_accelerator ();
       test_ob_ode45_conditional ();
       test_ob_ode45_offsets ();
+      test_ob_event_mesh_accelerator ();
       test_ob_stiff_accelerator ();
       test_ob_periodic_accelerator ();
       test_ob_hybrid_mesh ();
