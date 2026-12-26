@@ -276,13 +276,20 @@ the values at each solver's output times.
 
 ### Adaptive output times
 
-With `Solver = ode45` in the R2026b profile, smooth continuous models
+With `Solver = ode23` or `ode45` in the R2026b profile, smooth continuous models
 with explicit discrete clocks log accepted integration steps and every
 scheduled hit. At a hit, the logged sample includes the discrete update.
 For example, a 3 s run with a 0.5 s integrator and `MaxStep = 0.4` can
 log at 0.5, 0.9 and 1 s. Changing the initial slope or tolerance can
 change the number of output rows. Use `SpecifiedOutputTimes` for a
 fixed set of timestamps.
+
+The [ode23 audit](../tests/audit/test_ob_ode23_mesh.m) compares all nine
+times and states of a Simulink R2026b decay run in normal, accelerator
+and rapid-accelerator modes. The explicit Bogacki–Shampine method uses
+four stages and cubic interpolation inside a trial. Rejected trials
+do not add output samples. The audit also checks an offset hold,
+a repeated workspace timestamp and two continuous control events.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
 discrete integrators and holds, including virtual subsystems. User

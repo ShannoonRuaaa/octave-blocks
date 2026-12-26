@@ -1,5 +1,8 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Log accepted ode23 steps in the R2026b command profile and per-model
+    accelerator, including scheduled sample hits and workspace jumps.
+
  ** Add opt-in C99 export and MEX acceleration for ode1, ode2, ode3 and
     ode5. The R2026b command profile supports explicit selection of these
     methods and accelerated FixedStepAuto runs using ode3.

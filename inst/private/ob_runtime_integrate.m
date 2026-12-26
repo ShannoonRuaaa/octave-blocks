@@ -861,7 +861,7 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       memory.adaptive.turns = guard_turns (model, plan, order, states, ids, guards);
     endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
-      options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive);
+      options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive, options.solver);
     if (watching)
       memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
       if (memory.adaptive.crossed), end_time = times(end); endif

@@ -1,5 +1,5 @@
 function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings, controls)
-  % Advance to each discrete hit without imposing an output grid on ode45.
+  % Advance to each discrete hit without imposing an output grid on ode23 or ode45.
   runtime = ob_runtime_engine ('init', model, span(1), options);
   finish = span(end);
   runtime.event_memory.mesh_bound = bound;
