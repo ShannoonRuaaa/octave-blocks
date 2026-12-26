@@ -36,6 +36,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   record_times  host step times used to size Transport Delay histories
   %                 (default: the config output grid)
   %   standalone    false omits the OB_STANDALONE CSV runner (default true)
+  %   ida_mesh      use only continuous input table boundaries for flat
+  %                 ode15s command output (default false)
   %   ode45_observer  include the accepted-step callback in flat ode45
   %                 exports (defaults to the standalone setting)
   %   count_steps   true adds ob_model.integration_steps, the number of integration
@@ -286,7 +288,13 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   % Delay intervals split at input knots even without continuous states.
   split_inputs = ! build.command_mesh && (! isempty (continuous) || ! isempty (delays));
-  lines = [lines ob_c_input_lines(inputs, split_inputs, ode4)];
+  boundaries = 1:numel (inputs);
+  if (stiff && build.ida_mesh && ! isempty (inputs))
+    sampled = strcmp (types,'Rate Transition') & rates(:,1)' > 0;
+    boundaries = ob_continuous_input_ports (flat, edges, sampled);
+    split_inputs = split_inputs && ! isempty (boundaries);
+  endif
+  lines = [lines ob_c_input_lines(inputs, split_inputs, ode4, boundaries)];
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('support', delay)]; endif
   add ('static int ob_eval(const ob_model *model, double time, const double *state, double *v, int side, const unsigned char *hit, double *sampled_state) {', ...
        '  const int left = side > 0;', ...
@@ -693,7 +701,7 @@ function build = build_options (build, config)
   defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], ...
                      'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
-                     'command_mesh', false);
+                     'command_mesh', false, 'ida_mesh', false);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
