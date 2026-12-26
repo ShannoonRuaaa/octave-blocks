@@ -174,7 +174,8 @@ Octave Blocks 1.1.0 (release candidate)
     autoload, so engine runs leave the Octave path unchanged. Tests on the same
     toolchain check bit identity with accelerate = true for every field
     (compiler constant folding can vary),
-    except solver_options.accelerate. It covers flat rk4 and ode45
+    except solver_options.accelerate. It covers flat rk4, ode45 and
+    (with fixed_step_codegen enabled) ode1, ode2, ode3 and ode5
     models of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead
     Zone, Switch, builtin Functions with a C mapping, user Functions
     (evaluated by Octave on Octave's thread, in the same order with the same

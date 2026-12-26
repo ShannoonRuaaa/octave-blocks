@@ -117,7 +117,16 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     refuse (['conditional subsystems, multiple-output Functions, zero_crossings = true and ' ...
              'continuous controls need the typed exporter, which the engine does not cover yet']);
   endif
-  if (! any (strcmp (options.solver, {'rk4','ode45'})))
+  % Format 2 retains the original tags. The extended fixed-step tags
+  % use 10 + the order of the method, leaving the legacy range alone.
+  if (strcmp (options.solver,'rk4'))
+    solver = 0;
+  elseif (strcmp (options.solver,'ode45'))
+    solver = 1;
+  elseif (isfield (options,'fixed_step_codegen') && options.fixed_step_codegen ...
+          && any (strcmp (options.solver, {'ode1','ode2','ode3','ode5'})))
+    solver = 10 + str2double (options.solver(4));
+  else
     refuse (['solver ' options.solver ' is not supported (rk4 and ode45 only)']);
   endif
   if (isempty (graph))
@@ -478,7 +487,6 @@ function [code, generated, summary, meta] = ob_engine_program (model, compiled, 
     endfor
     ext_names{end+1} = flat.blocks(id).name;
   endfor
-  solver = double (strcmp (options.solver, 'ode45'));
   code = struct ('header', int32 ([2 solver value_count state_size n]), 'ops', int32 (ops), ...
                  'pool', double ([pool{1:pool_count}]), 'init', int32 (init), ...
                  'cont', int32 (cont), 'steps', double (steps), ...

@@ -136,7 +136,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % the same for every model).  Tests on the same toolchain check
   % bit identity with accelerate = true (compiler constant folding can vary), except
   % result.solver_options.accelerate ('engine').  The engine covers flat
-  % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
+  % models using rk4, ode45 or (with fixed_step_codegen = true) ode1,
+  % ode2, ode3 and ode5. Blocks include Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
   % user Functions, Integrator, Limited Integrator, Unit Delay, Discrete
   % Integrator, Rate Transition, Transport Delay, Scope, Inport and Outport
