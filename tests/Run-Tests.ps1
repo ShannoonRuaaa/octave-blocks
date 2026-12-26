@@ -37,12 +37,20 @@ $accuracyLog = if ($env:OB_ACCURACY_LOG) { [string]$env:OB_ACCURACY_LOG } else {
 $run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
+    @{Name='block-library'; Code='test_ob_125_features(); test_ob_patch_builders(); test_ob_raspi_run();'},
+    @{Name='block-parity'; Code='test_ob_50_simulink_blocks();'},
+    @{Name='solver-exports'; Code='ob_release_audit("exports");'},
+    @{Name='hybrid-clocks'; Code='ob_release_audit("clocks");'},
+    @{Name='adaptive-output'; Code='ob_release_audit("adaptive");'},
+    @{Name='state-crossings'; Code='ob_release_audit("crossings");'},
+    @{Name='design-data'; Code='ob_release_audit("design");'},
+    @{Name='model-contracts'; Code='ob_release_audit("contracts");'},
     @{Name='engine'; Code='test_ob_run(); test_ob_scope_csv(); test_ob_editor_core(); test_ob_user_guide(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
     @{Name='conditional'; Code='test_ob_conditional(); test_ob_enabled_continuous(); test_ob_enabled_multirate(); test_ob_combined_controls(); test_ob_nested_reset();'},
     @{Name='events'; Code='test_ob_zero_crossings(); test_ob_continuous_controls();'},
     @{Name='systems'; Code='test_ob_linear_systems(); test_ob_analysis(); test_ob_matlab_numeric(); test_ob_multioutput(); test_ob_algebraic(); test_ob_delay_integrator(); test_ob_delay_matlab();'},
     @{Name='performance'; Code='test_ob_performance_graph(); test_ob_performance_metadata(); test_ob_performance_events(); test_ob_runtime_fast_paths();'},
-    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers(); test_ob_reference_tools();'},
+    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers(); test_ob_reference_tools(); test_ob_codegen_audit();'},
     @{Name='embedded'; Code='test_ob_execution_order_bist(); test_ob_edges_bist(); test_ob_zc_snapshot_bist(); test_ob_block_parameters_bist(); test_ob_transport_delay_bist(); test_ob_ode_settings_bist(); test_ob_dormand_prince_bist();'},
     @{Name='api'; Code='test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_library_insert();'},
     @{Name='release-contract'; Code='test_ob_model_format(); test_ob_audit_models(); test_ob_api_contract(); test_ob_model_fixtures(); test_ob_help_text();'},

@@ -18,7 +18,7 @@ permissions:
 jobs:
   linux-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     container:
       # Same image and digest as the linux-smoke job in ci.yml.
       image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
@@ -27,6 +27,7 @@ jobs:
         shell: bash
     env:
       GATE: /tmp/ob-gate
+      OB_REQUIRE_IDA: '1'
       STAGES: ${{ inputs.stages }}
     steps:
       - uses: actions/checkout@v4
