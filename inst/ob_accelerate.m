@@ -208,15 +208,6 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
     if (strcmp (options.solver,'ode45'))
-      for id = find (strcmp (kinds,'External Input'))
-        targets = flat.edges(flat.edges(:,1)==id,3);
-        if (all (strcmp (kinds(targets),'Rate Transition'))), continue; endif
-        signal = flat.inputs{flat.blocks(id).value};
-        if ((strcmp (signal.method,'linear') && any (diff (signal.t)==0)) ...
-            || (isfield (signal,'zero_after') && signal.zero_after && signal.t(end)<t(end)))
-          unsupported ('continuous workspace jump location requires the interpreter');
-        endif
-      endfor
       if (! isfinite (options.maxstep)), options.maxstep = diff (t)/50; endif
     endif
   endif
@@ -755,6 +746,9 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   if (isfield (plan,'adaptive_mesh'))
     build.command_mesh = strcmp (options.solver,'ode45');
     build.ida_mesh = strcmp (options.solver,'ode15s');
+    if (build.command_mesh && isfield (model,'ob_mesh_events'))
+      build.mesh_events = model.ob_mesh_events;
+    endif
   endif
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an
@@ -813,7 +807,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   periodic = mesh && any (generated.sample_times(:,1) > 0);
   typed_mesh = mesh && strcmp (plan.exporter,'typed');
   nested = typed_mesh && generated.clock_count > nnz (generated.sample_times(:,1) > 0);
-  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested);
+  mesh_jumps = mesh && isfield (generated, 'mesh_jump_count') && generated.mesh_jump_count > 0;
+  gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested, mesh_jumps);
   source = hide_export_symbols (source, generated.link_flags);
   key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];

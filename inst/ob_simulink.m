@@ -5385,15 +5385,21 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
     jumps = [jumps; endings];
     if (! isequal (options.accelerate,false))
-      if (isempty (control_events.sources) && (stiff || (isempty (jumps) && sampled_workspace (model))))
+      if (isempty (control_events.sources) && (stiff || isempty (control_events.times)))
         compiled = options;
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
+        accel_model = model;
+        if (! stiff && isfield (model,'inputs') && ! isempty (model.inputs))
+          raw_jumps = jumps(jumps > times(1) & jumps < times(end));
+          raw_endings = endings(endings > times(1) & endings < times(end));
+          accel_model.ob_mesh_events = struct ('jumps', raw_jumps, 'endings', raw_endings);
+        endif
         try
           if (stiff && isfield (model,'sample_times') && any (model.sample_times(:,2) > 0))
             error ('octave_blocks:accelerate_unsupported','Automatic offset-clock output retains interpreter timing.');
           endif
-          result = ob_accelerate (model, times, compiled, 8, true);
+          result = ob_accelerate (accel_model, times, compiled, 8, true);
           accelerated = true;
           return;
         catch err

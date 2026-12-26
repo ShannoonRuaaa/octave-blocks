@@ -90,14 +90,19 @@ function lines = ob_c_ode_adapter (o, solver)
 
   function emit_flat_rhs ()
     side = 'left ? 1 : -1';
-    % Automatic ode45 reads the table at the trial time, even at an
-    % endpoint. A periodic hold still updates only on its own clock.
-    if (isfield (o,'command_mesh') && o.command_mesh), side = '0'; endif
+    clamp_lines = {'  const int left = time >= end;', '  if (left) time = end;'};
+    % Automatic ode45 reads the table at the trial time, even past a
+    % located zero_after endpoint (left_boundary = Inf in ob_runtime_integrate).
+    % A periodic hold still updates only on its own clock.
+    if (isfield (o,'command_mesh') && o.command_mesh)
+      side = '0';
+      clamp_lines = {'  (void)end;'};
+    endif
     add ('/* adaptive_rhs: derivatives at (time, y), other states from base. */', ...
          'static int ob_ode_rhs(const ob_model *model, double time, double end, const double *base, const double *y, double *dy) {', ...
          '  double state[OB_STATE_STORAGE], v[OB_VALUE_COUNT];', ...
          '  memcpy(state, base, sizeof(state));', '  ob_ode_scatter(state, y);', ...
-         '  const int left = time >= end;', '  if (left) time = end;', ...
+         clamp_lines{:}, ...
          ['  const int status = ob_eval(model, time, state, v, ' side ', NULL, NULL);'], ...
          '  if (status != OB_OK) return status;');
     offset = 0;

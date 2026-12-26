@@ -72,7 +72,8 @@ function check_trace (name,octave,data,rate,linear)
   assert (max (abs (out.yout(:,2)-signal)) < 1e-9);
   if octave
     fast = sim (name,'SimulationMode','accelerator');
-    assert (fast.SimulationMetadata.Accelerated == sampled);
+    assert (fast.SimulationMetadata.Accelerated);
+    assert (strcmp (fast.result.compiled_mesh,'ode45'));
     assert (isequal (fast.tout,t) && max (abs (fast.yout(:)-out.yout(:))) < 1e-8);
     if ~sampled
       % Native integration honors the knots, independent of compatibility.

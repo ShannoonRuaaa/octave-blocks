@@ -570,11 +570,12 @@ quartic interpolation within the accepted step to estimate the state at
 the boundary. The [workspace ending comparison](../tests/audit/test_ob_workspace_endings.m)
 checks both interpolation modes, offset clocks and cyclic sequences.
 
-In accelerator and rapid-accelerator modes, sampled workspace inputs
-can run in the compiled worker with automatic `ode45` times. The worker
-reads the table on the sample clock and preserves the held value
-between hits. An input reaching the model without a sampled hold still
-uses the interpreter through `sim`.
+In accelerator and rapid-accelerator modes, both sampled and continuous
+workspace inputs run in the compiled worker with automatic `ode45` times,
+including repeated-timestamp linear jumps and final switches to zero
+(using the quartic Dormand–Prince continuous extension and recovery step
+doubling to match the interpreter). Direct linear control tables and
+state-dependent control crossings still use the interpreter through `sim`.
 
 For enabled and resettable subsystems with sampled controls and explicit
 clocks, the compiled `ode45` worker chooses the steps and logs accepted
@@ -589,11 +590,11 @@ output row at the stop time.
 
 For direct compiled evaluation of continuous tables, call
 `ob_accelerate (model, [start stop], options, 8, true)` with `ode45`.
-This evaluates each trial stage at its own time. Continuous linear
-tables with repeated timestamps and continuous inputs that switch to
-zero before the end of the run require jump location and are rejected.
+This evaluates each trial stage at its own time and brackets repeated
+linear timestamps and final switches to zero.
 The [compiled workspace comparison](../tests/audit/test_ob_workspace_accelerator.m)
-checks both interpolation methods, offset sampling and coincident jumps.
+checks both interpolation methods, offset sampling, repeated timestamps
+and coincident jumps.
 
 Solver stages can skip short pulses. In the [workspace comparison](../tests/audit/test_ob_workspace_mesh.m),
 both Simulink and the compatibility profile integrate a continuous

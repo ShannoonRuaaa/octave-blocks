@@ -239,7 +239,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
       if (stiff || ! isempty (delays) || ! isempty (limited))
         error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
       endif
-      add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
+      add (sprintf ('  double proposed_step, scale[%d], recovery, last_trial, mesh_horizon;', sum (sizes(continuous))), ...
+           '  int has_recovery;');
     endif
   endif
   if (! isempty (resettable))
@@ -512,6 +513,17 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
     ode.observe_step = observe;
     ode.command_mesh = build.command_mesh;
+    mesh_jumps = []; mesh_endings = [];
+    if (build.command_mesh)
+      [mesh_jumps, mesh_endings] = command_mesh_jumps (flat, types, edges, inputs, build.mesh_events);
+      ode.command_jumps = ! isempty (mesh_jumps);
+      if (ode.command_jumps)
+        is_ending = double (ismember (mesh_jumps, mesh_endings));
+        add (sprintf ('enum { OB_MESH_JUMP_COUNT = %d };', numel (mesh_jumps)), ...
+             ['static const double ob_mesh_jumps[OB_MESH_JUMP_COUNT] = {' number_list(mesh_jumps) '};'], ...
+             ['static const unsigned char ob_mesh_is_ending[OB_MESH_JUMP_COUNT] = {' integer_list(is_ending) '};']);
+      endif
+    endif
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -674,6 +686,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
   if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
+  if (build.command_mesh && adaptive && ! isempty (continuous))
+    info.mesh_jump_count = numel (mesh_jumps);
+  endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -712,7 +727,7 @@ function build = build_options (build, config)
   defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], 'ode23_observer', [], ...
                      'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
-                     'command_mesh', false, 'ida_mesh', false);
+                     'command_mesh', false, 'ida_mesh', false, 'mesh_events', []);
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
@@ -1046,6 +1061,31 @@ function lines = external_declarations (external, flat, shapes, sources)
            ['static const size_t ob_external_rows[OB_EXTERNAL_COUNT][OB_EXTERNAL_WIDTH] = {' table(rows) '};'], ...
            ['static const size_t ob_external_cols[OB_EXTERNAL_COUNT][OB_EXTERNAL_WIDTH] = {' table(cols) '};'], ...
            'static int ob_external_call(size_t index, const double *const *inputs, double *output);'};
+endfunction
+
+function [jumps, endings] = command_mesh_jumps (flat, types, edges, inputs, events)
+  % Collect repeated linear-table timestamps and zero_after endings for
+  % adaptive ode45 bracketed jump handling (matching ob_simulink_mesh45).
+  if (isstruct (events))
+    jumps = events.jumps(:)';
+    endings = events.endings(:)';
+  else
+    jumps = []; endings = [];
+    target_col = min (columns (edges), 3);
+    for id = find (strcmp (types, 'External Input'))
+      targets = edges(edges(:,1) == id, target_col);
+      if (all (strcmp (types(targets), 'Rate Transition'))), continue; endif
+      signal = inputs{flat.blocks(id).value};
+      if (strcmp (signal.method, 'linear'))
+        jumps = [jumps signal.t(find (diff (signal.t) == 0))(:)'];
+      endif
+      if (isfield (signal, 'zero_after') && signal.zero_after)
+        endings(end+1) = signal.t(end);
+      endif
+    endfor
+  endif
+  endings = unique (endings(isfinite (endings)));
+  jumps = unique ([jumps(isfinite (jumps)) endings]);
 endfunction
 
 function o = adaptive_info (continuous, types, parameters, sources, offsets, state_offsets, sizes, ...

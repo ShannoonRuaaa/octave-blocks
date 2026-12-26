@@ -61,7 +61,7 @@ function test_ob_workspace_jumps ()
       end
       if octave
         fast = sim (name,'SimulationMode','accelerator');
-        assert (fast.SimulationMetadata.Accelerated == ~strcmp (rate{1},'0'));
+        assert (fast.SimulationMetadata.Accelerated && strcmp (fast.result.compiled_mesh,'ode45'));
         assert (isequal (fast.tout,t) && max (abs (fast.yout(:)-out.yout(:))) < 1e-9);
       end
     end
@@ -87,6 +87,11 @@ function test_ob_workspace_jumps ()
     assert (max (abs (out.yout(:,1)-2*t-2*max (0,t-jump))) < 1e-10);
     assert (isequal (out.yout(:,2),2+2*(t >= jump)));
     assert (isequal (out.yout(:,3),out.yout(:,2)));
+    if octave
+      fast = sim (name,'SimulationMode','accelerator');
+      assert (fast.SimulationMetadata.Accelerated && strcmp (fast.result.compiled_mesh,'ode45'));
+      assert (isequal (fast.tout,t) && max (abs (fast.yout(:)-out.yout(:))) < 1e-9);
+    end
   end
   assignin ('base','ob_jump_input',[0 2; .5 3; .5 4; 1.125 5; 1.125 -1; 2 1]);
   set_param ([name '/Held'],'SampleTime','.5');
@@ -106,6 +111,11 @@ function test_ob_workspace_jumps ()
     assert (numel (idx) == 2 && out.tout(idx(1)) < j && out.tout(idx(2)) > j);
     assert (isequal (out.yout(idx,2),[2;4]));
     assert (out.yout(idx(2),3) == 2+2*(j == .3));
+    if octave
+      fast = sim (name,'SimulationMode','accelerator');
+      assert (fast.SimulationMetadata.Accelerated && strcmp (fast.result.compiled_mesh,'ode45'));
+      assert (isequal (fast.tout,out.tout) && max (abs (fast.yout(:)-out.yout(:))) < 1e-9);
+    end
   end
   assignin ('base','ob_jump_input',[0 2; .5 3; .5 4; 1.125 5; 1.125 -1; 2 1]);
   set_param ([name '/Held'],'SampleTime','.5');
