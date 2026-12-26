@@ -264,6 +264,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     info.reused_export = true;
   endif
   info.generate_time = toc (clock);
+  % Auto and explicit acceleration share a binary. Apply the fallback
+  % policy even when a rapid run has already populated the export cache.
+  if (adaptive_mesh && strcmp (options.accelerate,'auto') && entry.multi_state_offset)
+    unsupported ('automatic multi-state offset-clock output retains interpreter timing');
+  endif
 
   while (true)
     info.mex = entry.name; info.source = entry.source; info.delay_capacity = entry.delay_capacity;
@@ -838,6 +843,12 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
                   'plan', plan, 'calls', calls, 'translated', {plan.names(compiled)}, ...
                   'external', {plan.names(! compiled)}, ...
                   'statics', statics, 'events', events, 'guards', guards);
+  if (mesh)
+    % The exporter counts states and clocks across the full hierarchy.
+    entry.multi_state_offset = build.ida_mesh && ! events ...
+      && generated.continuous_state_count > 1 ...
+      && any (arrayfun (@(clock) clock.rate(2) > 0, generated.clocks));
+  endif
 endfunction
 
 function source = hide_export_symbols (source, link_flags)

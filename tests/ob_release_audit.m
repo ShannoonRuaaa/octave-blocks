@@ -53,6 +53,7 @@ function ob_release_audit (group)
       test_ob_stiff_input_clocks ();
       test_ob_stiff_cycles ();
       test_ob_ida_conditional ();
+      test_ob_ida_offsets ();
       test_ob_ode45_accelerator ();
       test_ob_ode45_conditional ();
       test_ob_ode45_offsets ();

@@ -33,7 +33,7 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
       error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states');
     endif
     if (! options.zero_crossings)
-      validate_mesh (unit,unit.ida_mesh);
+      validate_mesh (unit);
     endif
   endif
   if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
@@ -84,17 +84,14 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   if (! strcmp (prefix, 'ob_')), info.symbol_prefix = prefix; endif
 endfunction
 
-function validate_mesh (unit,stiff)
+function validate_mesh (unit)
   delayed = ismember (unit.types,{'Unit Delay','Discrete Integrator','Rate Transition'});
-  if (stiff && any (unit.flat.sample_times(:,2)>0))
-    error ('ob_codegen:Unsupported','ob_codegen: automatic offset-clock output retains interpreter timing');
-  endif
   if (any (unit.flat.sample_times(delayed,1)<=0) || ! isempty (unit.flat.major_holds) ...
       || any (strcmp (unit.types,'Step')))
     error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs explicit clocks and smooth inputs');
   endif
   for id = find (strcmp (unit.types,'Conditional Subsystem'))
-    validate_mesh (unit.children{id},stiff);
+    validate_mesh (unit.children{id});
   endfor
 endfunction
 
