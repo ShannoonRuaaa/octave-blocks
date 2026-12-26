@@ -27,7 +27,20 @@ function test_ob_solvers ()
   assert (abs (result.values{2, 3} - exp (-10)) < 1e-8);
   assert (abs (result.values{end, 3}) < 1e-8);
 
-  for solver = {"ode45", "ode15s"}
+  % Adaptive ode23 (Bogacki-Shampine 2(3)) accuracy and zero crossings.
+  tight23 = struct ("solver", "ode23", "reltol", 1e-8, "abstol", 1e-10, "maxstep", 0.2);
+  res23 = ob_run (ob_oscillator (), times, tight23);
+  actual23 = cell2mat (res23.values(:, 4));
+  assert (max (abs (actual23 - cos (times(:)))) < 1e-6);
+  assert (isequal (res23.t, times(:)));
+  assert (res23.integration_steps > numel (times) - 1);
+  assert (strcmp (res23.solver, "ode23"));
+  zc23 = ob_run (ob_zero_crossing_example (), 0:0.5:2, struct ("solver", "ode23", "zero_crossings", true));
+  assert (! isempty (zc23.events));
+  assert (abs (zc23.events(1).time - 0.35) < 1e-9);
+  assert (abs (ob_scope_data (zc23, 6)(end) - 4.25) < 1e-9);
+
+  for solver = {"ode45", "ode23", "ode15s"}
     options = struct ("solver", solver{1});
     matrix = ob_example ();
     matrix.blocks(1).type = "Constant"; matrix.blocks(1).value = [1 2; 3 4];

@@ -773,7 +773,7 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     states{id}.control = control;
   elseif (lean_ode45 (options, maxstep))
     [times, solution] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
-                                           options.reltol, options.abstol, maxstep);
+                                           options.reltol, options.abstol, maxstep, [], [], options.solver);
   else
     settings = ob_ode_settings ("RelTol", options.reltol, "AbsTol", options.abstol, ...
                                 "MaxStep", maxstep, "Refine", 1);
@@ -931,7 +931,7 @@ function yes = lean_ode45 (options, maxstep)
   % ob_dormand_prince (Octave 11.3's ode45 algorithm, which C export also
   % uses) runs for double tolerances and step bounds on every Octave
   % version; other classes keep ode45's own validation and arithmetic.
-  yes = strcmp (options.solver, "ode45") && isa (options.reltol, "double") ...
+  yes = any (strcmp (options.solver, {"ode45", "ode23"})) && isa (options.reltol, "double") ...
         && isa (options.abstol, "double") && isa (maxstep, "double");
 endfunction
 
