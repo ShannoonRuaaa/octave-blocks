@@ -29,8 +29,8 @@ function options = ob_solver_options (input = struct ())
     options.(name) = input.(name);
   endfor
   if (! ischar (options.solver) || rows (options.solver) != 1 ...
-      || ! any (strcmp (options.solver, {"rk4", "ode45", "ode15s"})))
-    error ("ob_solver_options: solver must be rk4, ode45, or ode15s");
+      || ! any (strcmp (options.solver, {"rk4", "ode1", "ode2", "ode3", "ode45", "ode15s"})))
+    error ("ob_solver_options: solver must be rk4, ode1, ode2, ode3, ode45, or ode15s");
   endif
   for name = {"reltol", "abstol", "maxstep"}
     value = options.(name{1});

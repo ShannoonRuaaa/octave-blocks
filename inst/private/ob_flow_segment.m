@@ -38,15 +38,27 @@ function [next, count, times, samples] = ob_flow_segment (model, edges, order, i
     candidate = [ids{:}];
     if (all (cellfun ('prodofsize', states(candidate)) == 1)), flat_ids = candidate; endif
   endif
-  if (strcmp (options.solver, 'rk4'))
+  if (any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3'})))
     h = finish - begin;
     k1 = rhs (begin, initial);
-    k2 = rhs (begin + h/2, initial + h/2*k1);
-    k3 = rhs (begin + h/2, initial + h/2*k2);
-    k4 = rhs (finish, initial + h*k3);
-    final = initial + h/6*(k1 + 2*k2 + 2*k3 + k4);
+    switch (options.solver)
+      case 'ode1'
+        final = initial + h * k1;
+      case 'ode2'
+        k2 = rhs (finish, initial + h * k1);
+        final = initial + h / 2 * (k1 + k2);
+      case 'ode3'
+        k2 = rhs (begin + h / 2, initial + (h / 2) * k1);
+        k3 = rhs (begin + 3 * h / 4, initial + (3 * h / 4) * k2);
+        final = initial + h * (2 * k1 + 3 * k2 + 4 * k3) / 9;
+      otherwise
+        k2 = rhs (begin + h/2, initial + h/2*k1);
+        k3 = rhs (begin + h/2, initial + h/2*k2);
+        k4 = rhs (finish, initial + h*k3);
+        final = initial + h/6*(k1 + 2*k2 + 2*k3 + k4);
+    endswitch
     if (any (! isfinite (final)))
-      error ('ob_run: rk4 flow produced nonfinite states');
+      error ('ob_run: %s flow produced nonfinite states', options.solver);
     endif
     next = unpack_states (final, states, ids);
     samples = {states; next}; count = 1;

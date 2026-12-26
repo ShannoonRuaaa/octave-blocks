@@ -2,7 +2,7 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
   % Run-only settings. Preserve the requested output grid even when a
   % continuous reset needs additional accepted hits between its samples.
   rows = [];
-  model.step_endpoint = strcmp (options.solver, 'rk4');
+  model.step_endpoint = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3'}));
   if (model.step_endpoint)
     model.simulink_ode4 = true;
     if (numel (times) > 1), model.ode4_period = times(2) - times(1); endif

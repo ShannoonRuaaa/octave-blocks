@@ -89,8 +89,9 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     states = refresh_endpoint (model, edges, order, states, reached, plan);
     return;
   endif
+  fixed = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3'}));
   bound = Inf;
-  if (! isempty (ids) && strcmp (options.solver, 'rk4')), bound = double (options.maxstep); endif
+  if (! isempty (ids) && fixed), bound = double (options.maxstep); endif
   if (! isempty (delays))
     boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
   elseif (isfinite (bound) && end_time - start_time > bound)
@@ -136,7 +137,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     endif
     if (isempty (ids) && ! isfield (memory,'mesh_bound'))
       % Only delay histories advance; no state is integrated.
-    elseif (! strcmp (options.solver, "rk4"))
+    elseif (! fixed)
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
                                                                    states, begin, finish, options, program, plan, memory);
       accepted += count;
@@ -160,9 +161,53 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
       endif
-    elseif (isfield (model, 'simulink_ode3') && model.simulink_ode3)
-      % Fixed-step Bogacki-Shampine (Simulink FixedStepAuto). Use the
-      % third-order weights only. No embedded estimate or endpoint stage.
+    % The condition below is scalar_row (states(flat_ids)) inlined, with the
+    % same tests in the same short-circuit order (flat_ids is nonempty here,
+    % since the isempty (ids) branch comes first).  It also assigns values,
+    % the integrator states, and packed, their scalar double state row.
+    elseif (flat && ! isempty (program) && all (cellfun ('isclass', (values = states(flat_ids)), 'double')) ...
+            && all (cellfun ('prodofsize', values) == 1) && ! issparse (packed = [values{:}]) && isreal (packed))
+      accepted += 1;
+      if (isfield (model, 'simulink_ode3') && model.simulink_ode3)
+        [states, shared] = packed_fixed_step ('ode3', model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                              initial, begin, finish, h);
+      elseif (strcmp (options.solver, 'rk4'))
+        % shared is the step's endpoint evaluation, at finish with left_limit
+        % true; the left-limit record below reuses its Transport Delay outputs.
+        [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                       initial, begin, finish, h);
+      else
+        [states, shared] = packed_fixed_step (options.solver, model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                              initial, begin, finish, h);
+      endif
+    elseif (strcmp (options.solver, 'ode1'))
+      % Fixed-step explicit Euler (1 stage).
+      accepted += 1;
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * k1{j};
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    elseif (strcmp (options.solver, 'ode2'))
+      % Fixed-step Heun (2 stages).
+      accepted += 1;
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, limits);
+      stage = set_integrator_states (states, ids, k1, h);
+      endpoint = evaluate (model, edges, order, program, plan, finish, stage, true);
+      k2 = derivatives (endpoint, ids, routes, limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h / 2 * (k1{j} + k2{j});
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    elseif (strcmp (options.solver, 'ode3') || (isfield (model, 'simulink_ode3') && model.simulink_ode3))
+      % Fixed-step Bogacki-Shampine (3 stages; also Simulink FixedStepAuto).
+      % Use the third-order weights only. No embedded estimate or endpoint stage.
       accepted += 1;
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
       k1 = derivatives (initial, ids, routes, limits);
@@ -178,17 +223,6 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
         states = put_state (states, ids{j}, value);
       endfor
       states = clamp_states (states, ids, limits);
-    % The condition below is scalar_row (states(flat_ids)) inlined, with the
-    % same tests in the same short-circuit order (flat_ids is nonempty here,
-    % since the isempty (ids) branch comes first).  It also assigns values,
-    % the integrator states, and packed, their scalar double state row.
-    elseif (flat && ! isempty (program) && all (cellfun ('isclass', (values = states(flat_ids)), 'double')) ...
-            && all (cellfun ('prodofsize', values) == 1) && ! issparse (packed = [values{:}]) && isreal (packed))
-      accepted += 1;
-      % shared is the step's endpoint evaluation, at finish with left_limit
-      % true; the left-limit record below reuses its Transport Delay outputs.
-      [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
-                                     initial, begin, finish, h);
     elseif (flat)
       accepted += 1;
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
@@ -376,6 +410,53 @@ function [states, endpoint] = packed_rk4 (model, program, parameters, states, id
       value += h / 6 * (k1{j} + 2*k2{j} + 2*k3{j} + k4{j});
       states{ids(j)} = value;
     endfor
+  endif
+endfunction
+
+function [states, endpoint] = packed_fixed_step (solver, model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
+  % Packed scalar-double fast path for flat fixed-step ode1, ode2, and ode3
+  % with a prepared program (same stage times, arithmetic, and error checks
+  % as the generic fixed-step branches).  ENDPOINT is returned for solvers
+  % whose final stage evaluates at FINISH with left_limit true (ode2) so
+  % Transport Delay recording can reuse its delay outputs.
+  endpoint = [];
+  if (isempty (initial))
+    initial = ob_program_eval (program, parameters, model, begin, states, false, []);
+  endif
+  [k1, v1] = packed_deriv (initial, ids, routes);
+  if (strcmp (solver, 'ode1'))
+    if (! isempty (v1))
+      states(ids) = num2cell (packed + h * v1);
+    else
+      for j = 1:numel (ids)
+        states{ids(j)} += h * k1{j};
+      endfor
+    endif
+  elseif (strcmp (solver, 'ode2'))
+    stage = flat_stage (states, ids, packed, k1, v1, h);
+    endpoint = ob_program_eval (program, parameters, model, finish, stage, true, []);
+    [k2, v2] = packed_deriv (endpoint, ids, routes);
+    if (! isempty (v1) && ! isempty (v2))
+      states(ids) = num2cell (packed + h / 2 * (v1 + v2));
+    else
+      for j = 1:numel (ids)
+        states{ids(j)} += h / 2 * (k1{j} + k2{j});
+      endfor
+    endif
+  else
+    stage = flat_stage (states, ids, packed, k1, v1, h / 2);
+    middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, []);
+    [k2, v2] = packed_deriv (middle, ids, routes);
+    stage = flat_stage (states, ids, packed, k2, v2, 3 * h / 4);
+    middle = ob_program_eval (program, parameters, model, begin + 3 * h / 4, stage, false, []);
+    [k3, v3] = packed_deriv (middle, ids, routes);
+    if (! isempty (v1) && ! isempty (v2) && ! isempty (v3))
+      states(ids) = num2cell (packed + h * (2*v1 + 3*v2 + 4*v3) / 9);
+    else
+      for j = 1:numel (ids)
+        states{ids(j)} += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
+      endfor
+    endif
   endif
 endfunction
 
