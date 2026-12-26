@@ -89,7 +89,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     states = refresh_endpoint (model, edges, order, states, reached, plan);
     return;
   endif
-  fixed = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3'}));
+  fixed = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3', 'ode5'}));
   bound = Inf;
   if (! isempty (ids) && fixed), bound = double (options.maxstep); endif
   if (! isempty (delays))
@@ -176,6 +176,9 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
         % true; the left-limit record below reuses its Transport Delay outputs.
         [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
                                        initial, begin, finish, h);
+      elseif (strcmp (options.solver, 'ode5'))
+        [states, shared] = packed_ode5 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                        initial, begin, finish, h);
       else
         [states, shared] = packed_fixed_step (options.solver, model, program, plan.parameters, states, flat_ids, routes, packed, ...
                                               initial, begin, finish, h);
@@ -220,6 +223,44 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       for j = 1:numel (ids)
         value = get_state (states, ids{j});
         value += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    elseif (strcmp (options.solver, 'ode5'))
+      % Fixed-step Dormand-Prince (6 stages, 5th-order weights).
+      accepted += 1;
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, limits);
+      stage = set_integrator_states (states, ids, k1, h / 5);
+      middle = evaluate (model, edges, order, program, plan, begin + h / 5, stage, false);
+      k2 = derivatives (middle, ids, routes, limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (3/40 * k1{j} + 9/40 * k2{j}));
+      endfor
+      middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 10, stage, false);
+      k3 = derivatives (middle, ids, routes, limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (44/45 * k1{j} - 56/15 * k2{j} + 32/9 * k3{j}));
+      endfor
+      middle = evaluate (model, edges, order, program, plan, begin + 4 * h / 5, stage, false);
+      k4 = derivatives (middle, ids, routes, limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (19372/6561 * k1{j} - 25360/2187 * k2{j} + 64448/6561 * k3{j} - 212/729 * k4{j}));
+      endfor
+      middle = evaluate (model, edges, order, program, plan, begin + 8 * h / 9, stage, false);
+      k5 = derivatives (middle, ids, routes, limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (9017/3168 * k1{j} - 355/33 * k2{j} + 46732/5247 * k3{j} + 49/176 * k4{j} - 5103/18656 * k5{j}));
+      endfor
+      endpoint = evaluate (model, edges, order, program, plan, finish, stage, true);
+      k6 = derivatives (endpoint, ids, routes, limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * (35/384 * k1{j} + 500/1113 * k3{j} + 125/192 * k4{j} - 2187/6784 * k5{j} + 11/84 * k6{j});
         states = put_state (states, ids{j}, value);
       endfor
       states = clamp_states (states, ids, limits);
@@ -457,6 +498,65 @@ function [states, endpoint] = packed_fixed_step (solver, model, program, paramet
         states{ids(j)} += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
       endfor
     endif
+  endif
+endfunction
+
+function [states, endpoint] = packed_ode5 (model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
+  % Packed scalar-double fast path for flat fixed-step ode5 (Dormand-Prince
+  % 5th-order, 6 stages) with a prepared program.
+  if (isempty (initial))
+    initial = ob_program_eval (program, parameters, model, begin, states, false, []);
+  endif
+  [k1, v1] = packed_deriv (initial, ids, routes);
+  stage = flat_stage (states, ids, packed, k1, v1, h / 5);
+  middle = ob_program_eval (program, parameters, model, begin + h / 5, stage, false, []);
+  [k2, v2] = packed_deriv (middle, ids, routes);
+  if (! isempty (v1) && ! isempty (v2))
+    stage = states; stage(ids) = num2cell (packed + h * (3/40 * v1 + 9/40 * v2));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (3/40 * k1{j} + 9/40 * k2{j});
+    endfor
+  endif
+  middle = ob_program_eval (program, parameters, model, begin + 3 * h / 10, stage, false, []);
+  [k3, v3] = packed_deriv (middle, ids, routes);
+  if (! isempty (v1) && ! isempty (v2) && ! isempty (v3))
+    stage = states; stage(ids) = num2cell (packed + h * (44/45 * v1 - 56/15 * v2 + 32/9 * v3));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (44/45 * k1{j} - 56/15 * k2{j} + 32/9 * k3{j});
+    endfor
+  endif
+  middle = ob_program_eval (program, parameters, model, begin + 4 * h / 5, stage, false, []);
+  [k4, v4] = packed_deriv (middle, ids, routes);
+  if (! isempty (v1) && ! isempty (v2) && ! isempty (v3) && ! isempty (v4))
+    stage = states; stage(ids) = num2cell (packed + h * (19372/6561 * v1 - 25360/2187 * v2 + 64448/6561 * v3 - 212/729 * v4));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (19372/6561 * k1{j} - 25360/2187 * k2{j} + 64448/6561 * k3{j} - 212/729 * k4{j});
+    endfor
+  endif
+  middle = ob_program_eval (program, parameters, model, begin + 8 * h / 9, stage, false, []);
+  [k5, v5] = packed_deriv (middle, ids, routes);
+  if (! isempty (v1) && ! isempty (v2) && ! isempty (v3) && ! isempty (v4) && ! isempty (v5))
+    stage = states; stage(ids) = num2cell (packed + h * (9017/3168 * v1 - 355/33 * v2 + 46732/5247 * v3 + 49/176 * v4 - 5103/18656 * v5));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (9017/3168 * k1{j} - 355/33 * k2{j} + 46732/5247 * k3{j} + 49/176 * k4{j} - 5103/18656 * k5{j});
+    endfor
+  endif
+  endpoint = ob_program_eval (program, parameters, model, finish, stage, true, []);
+  [k6, v6] = packed_deriv (endpoint, ids, routes);
+  if (! isempty (v1) && ! isempty (v3) && ! isempty (v4) && ! isempty (v5) && ! isempty (v6))
+    states(ids) = num2cell (packed + h * (35/384 * v1 + 500/1113 * v3 + 125/192 * v4 - 2187/6784 * v5 + 11/84 * v6));
+  else
+    for j = 1:numel (ids)
+      states{ids(j)} += h * (35/384 * k1{j} + 500/1113 * k3{j} + 125/192 * k4{j} - 2187/6784 * k5{j} + 11/84 * k6{j});
+    endfor
   endif
 endfunction
 

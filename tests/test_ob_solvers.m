@@ -68,7 +68,7 @@ function test_ob_solvers ()
     assert (max (abs (cell2mat (result.values(:, 4))' - [0 0 1 2])) < 1e-6);
   endfor
 
-  % Fixed-step ode1 (Euler), ode2 (Heun), ode3 (Bogacki-Shampine), and rk4.
+  % Fixed-step ode1 (Euler), ode2 (Heun), ode3 (Bogacki-Shampine), rk4, and ode5.
   decay = ob_example ();
   decay.blocks(1).type = "Integrator"; decay.blocks(1).value = 1;
   decay.blocks(2).value = -1;
@@ -77,9 +77,10 @@ function test_ob_solvers ()
   exact_single = struct ("ode1", 1 - h, ...
                          "ode2", 1 - h + h^2 / 2, ...
                          "ode3", 1 - h + h^2 / 2 - h^3 / 6, ...
-                         "rk4",  1 - h + h^2 / 2 - h^3 / 6 + h^4 / 24);
-  expected_order = struct ("ode1", 1, "ode2", 2, "ode3", 3, "rk4", 4);
-  for solver = {"ode1", "ode2", "ode3", "rk4"}
+                         "rk4",  1 - h + h^2 / 2 - h^3 / 6 + h^4 / 24, ...
+                         "ode5", 1 - h + h^2 / 2 - h^3 / 6 + h^4 / 24 - h^5 / 120 + h^6 / 600);
+  expected_order = struct ("ode1", 1, "ode2", 2, "ode3", 3, "rk4", 4, "ode5", 5);
+  for solver = {"ode1", "ode2", "ode3", "rk4", "ode5"}
     name = solver{1};
     opt = struct ("solver", name);
     one = ob_run (decay, [0 h], opt);
