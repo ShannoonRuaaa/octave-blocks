@@ -1,5 +1,8 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Add compiled adaptive ode45 and ode15s event mesh logging via
+    ob_model_set_event_mesh_observer and ob_accelerate(..., 8, true).
+
  ** Improve editor dragging, wire routing and block lookup. Reuse native
     solver plans. With acceleration, log_signals = 'scopes' keeps every
     signal available on demand. Use 'compact-scopes' for Scope rows only.

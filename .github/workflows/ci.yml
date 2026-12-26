@@ -229,6 +229,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_solver_dispatch();" 2>&1 | tee /tmp/ob-ci/solver-dispatch.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_conditional();" 2>&1 | tee /tmp/ob-ci/ode45-conditional.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_offsets();" 2>&1 | tee /tmp/ob-ci/ode45-offsets.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_mesh_accelerator();" 2>&1 | tee /tmp/ob-ci/event-mesh-accelerator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_conditional_observer();" 2>&1 | tee /tmp/ob-ci/conditional-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_observer();" 2>&1 | tee /tmp/ob-ci/event-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_accelerator();" 2>&1 | tee /tmp/ob-ci/stiff-accelerator.log
