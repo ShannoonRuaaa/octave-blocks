@@ -96,9 +96,9 @@ function check_body (octave,resettable)
     if octave
       set_param ([sub '/Hold'],'SampleTime','[.25 .0625]');
       normal = sim (name);
-      fallback = sim (name,'SimulationMode','accelerator');
-      assert (~fallback.SimulationMetadata.Accelerated);
-      assert (isequal (normal.tout,fallback.tout) && isequal (normal.yout,fallback.yout));
+      fast = sim (name,'SimulationMode','accelerator');
+      assert (fast.SimulationMetadata.Accelerated);
+      assert (isequal (normal.tout,fast.tout) && isequal (normal.yout,fast.yout));
     end
   end
 end

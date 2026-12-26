@@ -15,10 +15,14 @@ function result = ob_simulink_mesh15s (model, span, options, bound, paths)
     knots = [knots; signal.t(:)];
   endfor
   knots = unique ([knots(knots > span(1) & knots < span(end)); span(end)]);
+  nested = [runtime.nested_clocks.rate];
+  spacing = min ([runtime.rates(runtime.explicit,1); nested(1:2:end)'; Inf]);
+  margin = min (spacing/16, 8*eps(1)*max ([realmin() abs(span)]));
   for stop = knots(:)'
     crossings = 0;
     while (runtime.time < stop)
       target = min ([runtime.next_hits runtime.nested_clocks.next stop]);
+      if (stop == span(end) && stop - target <= margin), target = stop; endif
       if (! isempty (paths))
         runtime.event_memory.guard_ids = ob_active_guards (runtime, paths);
       endif
