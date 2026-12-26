@@ -36,7 +36,7 @@ function [plan, compiled] = ob_accelerate_plan (model, options, translations)
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}, ...
                  'translations', struct ('id', {}, 'name', {}, 'expression', {}, ...
                                          'inputs', {}, 'digest', {}));
-  if (! any (strcmp (options.solver, {'rk4','ode23','ode45','ode15s'})))
+  if (! any (strcmp (options.solver, {'rk4','ode1','ode2','ode3','ode5','ode23','ode45','ode15s'})))
     unsupported ('%s has no compiled implementation',options.solver);
   endif
   if (typed)

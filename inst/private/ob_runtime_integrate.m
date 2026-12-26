@@ -186,8 +186,9 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     elseif (strcmp (options.solver, 'ode1'))
       % Fixed-step explicit Euler (1 stage).
       accepted += 1;
+      step_limits = saturation_at (states, ids, limits);
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
-      k1 = derivatives (initial, ids, routes, limits);
+      k1 = derivatives (initial, ids, routes, step_limits);
       for j = 1:numel (ids)
         value = get_state (states, ids{j});
         value += h * k1{j};
@@ -197,11 +198,12 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     elseif (strcmp (options.solver, 'ode2'))
       % Fixed-step Heun (2 stages).
       accepted += 1;
+      step_limits = saturation_at (states, ids, limits);
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
-      k1 = derivatives (initial, ids, routes, limits);
+      k1 = derivatives (initial, ids, routes, step_limits);
       stage = set_integrator_states (states, ids, k1, h);
       endpoint = evaluate (model, edges, order, program, plan, finish, stage, true);
-      k2 = derivatives (endpoint, ids, routes, limits);
+      k2 = derivatives (endpoint, ids, routes, step_limits);
       for j = 1:numel (ids)
         value = get_state (states, ids{j});
         value += h / 2 * (k1{j} + k2{j});
@@ -212,14 +214,19 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       % Fixed-step Bogacki-Shampine (3 stages; also Simulink FixedStepAuto).
       % Use the third-order weights only. No embedded estimate or endpoint stage.
       accepted += 1;
+      if (isfield (model, 'simulink_ode3') && model.simulink_ode3)
+        step_limits = limits;
+      else
+        step_limits = saturation_at (states, ids, limits);
+      endif
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
-      k1 = derivatives (initial, ids, routes, limits);
+      k1 = derivatives (initial, ids, routes, step_limits);
       stage = set_integrator_states (states, ids, k1, h / 2);
       middle = evaluate (model, edges, order, program, plan, begin + h / 2, stage, false);
-      k2 = derivatives (middle, ids, routes, limits);
+      k2 = derivatives (middle, ids, routes, step_limits);
       stage = set_integrator_states (states, ids, k2, 3 * h / 4);
       middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 4, stage, false);
-      k3 = derivatives (middle, ids, routes, limits);
+      k3 = derivatives (middle, ids, routes, step_limits);
       for j = 1:numel (ids)
         value = get_state (states, ids{j});
         value += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
@@ -229,35 +236,36 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     elseif (strcmp (options.solver, 'ode5'))
       % Fixed-step Dormand-Prince (6 stages, 5th-order weights).
       accepted += 1;
+      step_limits = saturation_at (states, ids, limits);
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
-      k1 = derivatives (initial, ids, routes, limits);
+      k1 = derivatives (initial, ids, routes, step_limits);
       stage = set_integrator_states (states, ids, k1, h / 5);
       middle = evaluate (model, edges, order, program, plan, begin + h / 5, stage, false);
-      k2 = derivatives (middle, ids, routes, limits);
+      k2 = derivatives (middle, ids, routes, step_limits);
       stage = states;
       for j = 1:numel (ids)
         stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (3/40 * k1{j} + 9/40 * k2{j}));
       endfor
       middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 10, stage, false);
-      k3 = derivatives (middle, ids, routes, limits);
+      k3 = derivatives (middle, ids, routes, step_limits);
       stage = states;
       for j = 1:numel (ids)
         stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (44/45 * k1{j} - 56/15 * k2{j} + 32/9 * k3{j}));
       endfor
       middle = evaluate (model, edges, order, program, plan, begin + 4 * h / 5, stage, false);
-      k4 = derivatives (middle, ids, routes, limits);
+      k4 = derivatives (middle, ids, routes, step_limits);
       stage = states;
       for j = 1:numel (ids)
         stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (19372/6561 * k1{j} - 25360/2187 * k2{j} + 64448/6561 * k3{j} - 212/729 * k4{j}));
       endfor
       middle = evaluate (model, edges, order, program, plan, begin + 8 * h / 9, stage, false);
-      k5 = derivatives (middle, ids, routes, limits);
+      k5 = derivatives (middle, ids, routes, step_limits);
       stage = states;
       for j = 1:numel (ids)
         stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (9017/3168 * k1{j} - 355/33 * k2{j} + 46732/5247 * k3{j} + 49/176 * k4{j} - 5103/18656 * k5{j}));
       endfor
       endpoint = evaluate (model, edges, order, program, plan, finish, stage, true);
-      k6 = derivatives (endpoint, ids, routes, limits);
+      k6 = derivatives (endpoint, ids, routes, step_limits);
       for j = 1:numel (ids)
         value = get_state (states, ids{j});
         value += h * (35/384 * k1{j} + 500/1113 * k3{j} + 125/192 * k4{j} - 2187/6784 * k5{j} + 11/84 * k6{j});

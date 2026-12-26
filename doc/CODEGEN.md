@@ -1570,6 +1570,10 @@ compiled constants. This is deterministic, single-thread numerical scheduling;
 multitasking data-integrity buffers, hardware scheduling, and the full Simulink
 Rate Transition latency policies are not yet generated.
 
+All fixed-step solvers (`rk4`, `ode1`, `ode2`, `ode3`, `ode5`) export to C99
+and run in `ob_accelerate` across flat, Limited Integrator/Transport Delay,
+conditional and event models (`tests/audit/test_ob_fixed_step_codegen.m`).
+
 An unprotected continuous Rate Transition refreshes its direct continuous
 consumers at major steps ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
 The C step loop bounds each scheduled interval at `maxstep` from its start,
