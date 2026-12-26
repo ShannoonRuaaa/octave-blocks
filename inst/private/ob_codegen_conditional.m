@@ -49,6 +49,9 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   endif
   lines = ob_emit_c_conditional (unit, ob_time_grid(config(1),config(2),config(3)));
   text = [strjoin(lines, char(10)) char(10)];
+  prefix = 'ob_';
+  if (isfield (build, 'symbol_prefix')), prefix = build.symbol_prefix; endif
+  text = ob_c_apply_prefix (text, prefix);
   folder = fileparts(file); if (isempty(folder)), folder = pwd(); endif
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
@@ -76,6 +79,7 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   info.link_flags = unit.link_flags;
   info.event_guard_count = 0;
   if (options.zero_crossings), info.event_guard_count = numel(unit.event_inventory); endif
+  if (! strcmp (prefix, 'ob_')), info.symbol_prefix = prefix; endif
 endfunction
 
 function validate_mesh (unit,stiff)

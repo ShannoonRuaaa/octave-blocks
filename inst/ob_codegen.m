@@ -53,6 +53,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 source does not compile without that host function
   %   event_inventory true adds info.event_inventory, the typed exporter's
   %                 event guard inventory (default false)
+  %   symbol_prefix C identifier prefix replacing 'ob_' (and uppercase for
+  %                 'OB_') so multiple generated models can link together
+  %                 (default 'ob_'; must match ^[A-Za-z][A-Za-z0-9_]*_$)
   %   function_translations struct array (id, expression, inputs, note) of
   %                 external_shapes blocks that ob_accelerate translated to a
   %                 C expression of ob_in[0..inputs-1] (translate_functions;
@@ -649,6 +652,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     lines = [lines ob_c_csv_runner(number_list(times), runner_model, true)];
   endif
   text = [strjoin(lines, char(10)) char(10)];
+  text = ob_c_apply_prefix (text, build.symbol_prefix);
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
     fid = fopen (temporary, 'wb');
@@ -674,6 +678,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
   if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
+  if (! strcmp (build.symbol_prefix, 'ob_')), info.symbol_prefix = build.symbol_prefix; endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -712,7 +717,7 @@ function build = build_options (build, config)
   defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], 'ode23_observer', [], ...
                      'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
-                     'command_mesh', false, 'ida_mesh', false);
+                     'command_mesh', false, 'ida_mesh', false, 'symbol_prefix', 'ob_');
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
