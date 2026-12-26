@@ -32,7 +32,7 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
     if (! unit.continuous_count || options.zero_crossings)
       error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states and sampled controls');
     endif
-    validate_mesh (unit);
+    validate_mesh (unit,unit.ida_mesh);
   endif
   if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
     % The interpreter refreshes such a hold at every stop of a continuous
@@ -78,9 +78,9 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   if (options.zero_crossings), info.event_guard_count = numel(unit.event_inventory); endif
 endfunction
 
-function validate_mesh (unit)
+function validate_mesh (unit,stiff)
   delayed = ismember (unit.types,{'Unit Delay','Discrete Integrator','Rate Transition'});
-  if (any (unit.flat.sample_times(:,2)>0))
+  if (stiff && any (unit.flat.sample_times(:,2)>0))
     error ('ob_codegen:Unsupported','ob_codegen: automatic offset-clock output retains interpreter timing');
   endif
   if (any (unit.flat.sample_times(delayed,1)<=0) || ! isempty (unit.flat.major_holds) ...
@@ -88,7 +88,7 @@ function validate_mesh (unit)
     error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs explicit clocks and smooth inputs');
   endif
   for id = find (strcmp (unit.types,'Conditional Subsystem'))
-    validate_mesh (unit.children{id});
+    validate_mesh (unit.children{id},stiff);
   endfor
 endfunction
 
