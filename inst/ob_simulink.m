@@ -529,7 +529,11 @@ function params = params_from_settings (params, config, options)
   params.StartTime = num2str (config(1), 17); params.StopTime = num2str (config(2), 17);
   params.FixedStep = num2str (config(3), 17);
   solvers = struct ('rk4', 'ode4', 'ode23', 'ode23', 'ode45', 'ode45', 'ode15s', 'ode15s');
-  params.Solver = solvers.(options.solver);
+  if (ob_r2026b () && fixed_solver (options.solver) && ! strcmp (options.solver,'rk4'))
+    params.Solver = options.solver;
+  else
+    params.Solver = solvers.(options.solver);
+  endif
   params.RelTol = num2str (options.reltol, 17); params.AbsTol = num2str (options.abstol, 17);
   if (isfinite (options.maxstep)), params.MaxStep = num2str (options.maxstep, 17); endif
   if (options.zero_crossings), params.ZeroCrossControl = 'EnableAll';
@@ -2937,7 +2941,7 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
     % and outer diagrams. Solver substeps do not clock discrete states.
     [config, options] = run_settings (params, model);
     [periods, fastest] = discrete_times (model);
-    if (strcmp (options.solver, 'rk4'))
+    if (fixed_solver (options.solver))
       step = config(3);
     elseif (! isempty (periods))
       step = common_step (periods);
@@ -4594,6 +4598,10 @@ function substitution_warning (solver, substitute, model)
   endif
 endfunction
 
+function fixed = fixed_solver (solver)
+  fixed = any (strcmp (solver, {'rk4','ode1','ode2','ode3','ode5'}));
+endfunction
+
 function [config, options] = run_settings (params, model = [])
   % MODEL (realized) resolves FixedStep 'auto'; without it only the
   % parameters are validated.
@@ -4607,16 +4615,22 @@ function [config, options] = run_settings (params, model = [])
                 'VariableStepAuto', 'ode45', 'FixedStepAuto', 'rk4');
   % Preserve the historical substitution only in the 1.0.1 profile.
   if (ob_legacy_solver ()), map.ode23 = 'ode45'; endif
+  if (ob_r2026b () && fixed_solver (solver) && ! strcmp (solver,'rk4'))
+    map.(solver) = solver;
+  endif
   if (! isfield (map, solver))
     error ('ob_simulink:UnsupportedSolver', ['ob_simulink: Solver ''%s'' is not supported (ode4, ode45, ode15s, ode23, ode113, ' ...
             'ode23s, ode23t, ode23tb, VariableStepAuto, FixedStepAuto)'], solver);
   endif
   options = struct ('solver', map.(solver));
+  if (fixed_solver (options.solver) && ! strcmp (options.solver,'rk4'))
+    options.fixed_step_codegen = true;
+  endif
   if (! any (strcmpi (params.OutputOption, {'RefineOutputTimes', 'SpecifiedOutputTimes'})))
     error ('ob_simulink:InvalidParameter', 'sim: OutputOption must be RefineOutputTimes or SpecifiedOutputTimes');
   endif
   pulse_times = [];
-  if (ob_r2026b () && ! isempty (model) && strcmp (options.solver, 'rk4'))
+  if (ob_r2026b () && ! isempty (model) && fixed_solver (options.solver))
     pulses = library_blocks (model, '', 'DiscretePulseGenerator');
     for k = 1:numel (pulses)
       meta = pulses{k}{2};
@@ -4632,7 +4646,7 @@ function [config, options] = run_settings (params, model = [])
     % With fixed-step integration, periodic hits determine the grid even
     % when continuous states are present (R2026b, mixed-rate probe).
     step = [];
-    if (! isempty (model) && (((ob_r2026b () || ob_legacy_solver ()) && strcmp (options.solver, 'rk4')) ...
+    if (! isempty (model) && (((ob_r2026b () || ob_legacy_solver ()) && fixed_solver (options.solver)) ...
                              || ! ob_has_continuous (model)))
       step = common_step ([discrete_times(model) pulse_times]);
     endif
@@ -4668,7 +4682,7 @@ function [config, options] = run_settings (params, model = [])
       error ('ob_simulink:InvalidParameter', 'sim: Pulse Generator timing must be an integer multiple of the fixed step size');
     endif
   endif
-  if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
+  if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! fixed_solver (options.solver) ...
       && span > 0 && has_major_hold (model))
     % Specified output times can be farther apart than the automatic
     % major-step bound reported by SolverInfo.
@@ -4831,7 +4845,7 @@ function varargout = simulate (systems, count, name, varargin)
   started = clock (); total = tic ();
   [model, inherited_clock] = realize_model (systems(index).model, true, true, true, params);
   [config, options] = run_settings (params, model);
-  if (isempty (times) && ! strcmp (options.solver, 'rk4') ...
+  if (isempty (times) && ! fixed_solver (options.solver) ...
       && strcmpi (params.OutputOption, 'SpecifiedOutputTimes'))
     requested = evaluate (params.OutputTimes, name, 'OutputTimes');
     if (! isnumeric (requested) || ! isreal (requested) || ! isvector (requested) || isempty (requested) ...
@@ -4844,7 +4858,7 @@ function varargout = simulate (systems, count, name, varargin)
     endif
     times = unique ([config(1) requested config(2)]);
   endif
-  fixed_grid = ob_r2026b () && isempty (times) && strcmp (options.solver, 'rk4');
+  fixed_grid = ob_r2026b () && isempty (times) && fixed_solver (options.solver);
   library_context (model, name, fixed_grid);
   if (fixed_grid)
     % Simulink uses integer ticks relative to zero, including when the
@@ -4890,7 +4904,7 @@ function varargout = simulate (systems, count, name, varargin)
     else
       times = ob_time_grid (config(1), config(2), config(3));
     endif
-    if (inherited_clock && ! strcmp (options.solver, 'rk4') && ! ob_has_continuous (model))
+    if (inherited_clock && ! fixed_solver (options.solver) && ! ob_has_continuous (model))
       % A variable-step solver still logs intermediate major steps when
       % MaxStep is shorter than the discrete period. Each hit restarts
       % the output grid. Explicitly requested output times bypass this.
@@ -4913,7 +4927,7 @@ function varargout = simulate (systems, count, name, varargin)
     if (ob_r2026b ())
       [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl);
     else
-      model.step_endpoint = strcmp (options.solver, 'rk4') && ! ob_legacy_solver ();
+      model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events);
     if (! isempty (rows))
@@ -5330,7 +5344,7 @@ function held = sampled_workspace (model, compiled = false)
 endfunction
 
 function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events)
-  if (ob_r2026b () && options.zero_crossings && ! strcmp (options.solver,'rk4'))
+  if (ob_r2026b () && options.zero_crossings && ! fixed_solver (options.solver))
     for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
       child = model.blocks(id).value;
       if (isfield (child, 'execution') && any (strcmp (ob_execution_mode (child), {'rising','falling','either'})))
@@ -5441,9 +5455,23 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     options.accelerate = false;
   endif
   if (ode3)
-    % Compiled fixed-step engines implement RK4 only.
     if (! isequal (options.accelerate, false))
-      note = 'FixedStepAuto uses ode3 for this model. Running the interpreter because the accelerator supports only RK4 for fixed steps.';
+      compiled = options;
+      compiled.solver = 'ode3';
+      compiled.fixed_step_codegen = true;
+      compiled.accelerate = true;
+      try
+        result = ob_run (model, times, compiled);
+        accelerated = true;
+        return;
+      catch err
+        if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                            'octave_blocks:accelerate_unavailable', ...
+                                            'octave_blocks:accelerate_capacity'})))
+          rethrow (err);
+        endif
+        note = sprintf ('FixedStepAuto uses interpreted ode3. %s', err.message);
+      end_try_catch
     endif
     options.accelerate = false;
     model.simulink_ode3 = true;
@@ -5607,7 +5635,7 @@ function info = metadata (name, params, model, config, options, result, started,
   % and adds Simulink's ModelInfo and TimingInfo layout.
   continuous = ob_has_continuous (model);
   solver = params.Solver;
-  fixed = any (strcmp (solver, {'ode4', 'FixedStepAuto'}));
+  fixed = fixed_solver (options.solver) || strcmp (solver, 'FixedStepAuto');
   % Like Simulink, a model without continuous states reports the discrete
   % solver whatever solver was chosen (recorded R2026b: ode4 ->
   % FixedStepDiscrete, ode45 -> VariableStepDiscrete).

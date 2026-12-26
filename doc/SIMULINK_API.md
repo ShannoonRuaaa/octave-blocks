@@ -138,6 +138,10 @@ before reopening a saved model.
 - Fixed-step runs use grid-aligned times, stage-local integrator limits
   and linear delay history. FixedStepAuto can use the third-order
   Bogacki–Shampine method for continuous models without event location.
+  In the R2026b profile, select `ode1`, `ode2`, `ode3` or `ode5` explicitly
+  to run that method in normal, accelerator or rapid-accelerator mode.
+  The profile enables [fixed-step C generation](CODEGEN.md#additional-fixed-step-solvers)
+  for these methods.
   Adaptive delay and level-reset policies cover a subset of continuous
   models and require interpretation. See `inst/private/ob_simulink_flow_policy.m`
   for the eligibility checks. This profile does not guarantee identical
@@ -560,7 +564,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:OutputTimesOutOfBounds` | With `OutputOption` set to `SpecifiedOutputTimes`, the requested `OutputTimes` extend outside `StartTime` to `StopTime`. Use a strictly increasing vector inside that interval. |
 | `ob_simulink:InvalidParameter` | a parameter value is invalid or outside what Octave Blocks supports (for example a discrete Step `SampleTime`, an unsupported Gain `Multiplication`, an unevaluable expression) |
 | `ob_simulink:UnsupportedFeature` | a combination the engine does not implement (for example Reset with Enable or Trigger ports, a matrix Product of more than two inputs, a Product whose first input divides) |
-| `ob_simulink:UnsupportedSolver` | `Solver` is not one of the supported or mapped solvers (`ode1`, `ode2`, `ode3`, `ode5`, `ode8`, ...) |
+| `ob_simulink:UnsupportedSolver` | The active profile does not support the selected solver, for example `ode8`. Explicit `ode1`, `ode2`, `ode3` and `ode5` require the R2026b profile. |
 | `ob_simulink:UnsupportedSimulationMode` | `SimulationMode` is SIL, PIL or external |
 | `ob_simulink:UnsupportedFile` | a `.slx`/`.mdl` file is loaded, or a model is saved to a file other than `.mat` |
 | `ob_simulink:NotFound` | a system, block, port or line does not exist or is not an editable subsystem |
