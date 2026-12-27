@@ -104,7 +104,7 @@ function lines = ob_c_ode45_lines (o)
   command = isfield (o,'command_mesh') && o.command_mesh;
   if (command)
     order = str2double (order_str);
-    [c_prime, dense] = ob_command_tableau (order);
+    [c_prime, dense, retry_floor] = ob_command_tableau (order, o.delays);
   endif
   % Scratch points exist only with Transport Delays (ob_integrate below).
   overflow = 'OB_STEP_FAILED';
@@ -151,7 +151,7 @@ function lines = ob_c_ode45_lines (o)
   add ('  for (; j < terms; ++j) sum += k[j][i]*w[j];', '  return sum;', '}');
   if (command)
     has_jumps = isfield (o,'command_jumps') && o.command_jumps;
-    lines = ob_c_ode_adapter (o, [lines command_steps(shared, has_jumps, order, dense, o)]);
+    lines = ob_c_ode_adapter (o, [lines command_steps(shared, has_jumps, order, dense, o, retry_floor)]);
     return;
   endif
   add ('/* AbsRel_norm without NormControl; y == NULL means zeros. */', ...
@@ -256,7 +256,7 @@ function lines = ob_c_ode45_lines (o)
   endfunction
 endfunction
 
-function lines = command_steps (shared, has_jumps, order, dense, o)
+function lines = command_steps (shared, has_jumps, order, dense, o, retry_floor)
   stages = rows (dense);
   exponent = num (1 / order);
   % Match ob_dormand_prince's simulink_policy. The model transaction
@@ -348,7 +348,7 @@ function lines = command_steps (shared, has_jumps, order, dense, o)
     '    if(!isfinite(err))return OB_STEP_FAILED;', ...
     ['    double factor=0.8/pow(fmax(err,DBL_MIN),' exponent ');'], ...
     '    if(err>1){', ...
-    '      m->proposed_step=rejected?h/2:h*fmax(0.1,factor);', ...
+    ['      m->proposed_step=rejected?h/2:h*fmax(' num(retry_floor) ',factor);'], ...
     '      rejected=1; continue;', ...
     '    }'} early_lines {
     '    t=h==end-t?end:t+h;'} history {

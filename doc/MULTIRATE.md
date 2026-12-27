@@ -302,8 +302,13 @@ modes to Simulink. The step bound caps the trial without forcing a sample
 at each multiple of the bound. For automatic output, `SimulationMode`
 `accelerator` compiles smooth continuous feedback with matching initial
 history. The [compiled audit](../tests/audit/test_ob_compiled_delay_mesh.m)
-also covers vector states and history capacity retries. Specified output
-times and `rapid-accelerator` retain interpreted execution for this path.
+also covers vector states and history capacity retries. With
+`SpecifiedOutputTimes`, both `accelerator` and `rapid-accelerator` compile
+this feedback. Each requested time ends an integration interval. Interior
+accepted steps update delay history without adding rows to the result.
+The [requested output audit](../tests/audit/test_ob_requested_delay.m)
+checks irregular grids against Simulink. With automatic output,
+`rapid-accelerator` still uses the interpreter for these models.
 Discontinuous histories keep the existing boundary handling.
 
 This applies to arithmetic, continuous Integrators, periodic delays,

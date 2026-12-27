@@ -105,7 +105,21 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
-  if ((! build.command_mesh && isfield (flat, 'simulink_delay45')) || isfield (flat, 'simulink_level45'))
+  requested_delay = ! build.command_mesh && isfield (flat, 'simulink_delay45');
+  if (requested_delay)
+    % Use the command controller but keep the caller's output schedule.
+    % Its default MaxStep depends on the simulation span, not the dummy
+    % CSV configuration supplied by the accelerator.
+    bound = flat.simulink_delay45;
+    if (! any (strcmp (options.solver,{'ode23','ode45'})) || ! isscalar (bound) ...
+        || ! isnumeric (bound) || ! isreal (bound) || ! isfinite (bound) || bound <= 0 ...
+        || ! any (strcmp ({flat.blocks.type},'Transport Delay')))
+      error ('ob_codegen:Unsupported','ob_codegen: invalid adaptive delay settings');
+    endif
+    options.maxstep = min (options.maxstep, bound);
+    build.command_mesh = true;
+  endif
+  if (isfield (flat, 'simulink_level45'))
     error ('ob_codegen:Unsupported', 'ob_codegen: adaptive Simulink stage history needs the interpreter');
   endif
   try

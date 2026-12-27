@@ -1,4 +1,8 @@
-function [error_weights, dense] = ob_command_tableau (order)
+function [error_weights, dense, retry_floor] = ob_command_tableau (order, delayed = false)
+  % R2026b ode23 delay feedback halves a rejected trial at most on
+  % the first retry. Other controllers can shrink it by a factor of ten.
+  retry_floor = 0.1;
+  if (delayed && order == 3), retry_floor = 0.5; endif
   % Embedded error and continuous extension shared by sim and generated C.
   % Columns multiply z, z^2, z^3 and z^4 at the fractional step z.
   if (order == 3)
