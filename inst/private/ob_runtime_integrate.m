@@ -1023,6 +1023,13 @@ function callback = local_turns (model, plan, order, states, ids, group)
       case 'External Input'
         tables(end+1) = id;
         blocks(id).value = model.inputs{block.value};
+      case 'Transport Delay'
+        % Watch the committed history, including the initial-output jump.
+        if (id > numel (states) || columns (states{id}.u) != 1), return; endif
+        params = ob_runtime_parameters (model,id);
+        tables(end+1) = id;
+        blocks(id).value = struct ('method','delay','params',params, ...
+          'history',states{id},'t',states{id}.t);
       case 'Constant'
         if (! isscalar (block.value)), return; endif
       case {'Gain','Product','Sum','Inport','Outport','Function'}
