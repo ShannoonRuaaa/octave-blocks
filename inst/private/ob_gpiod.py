@@ -56,7 +56,8 @@ def serve(chip, gpio):
                 reply = {"value": handle(line)}
             except Exception as exc:
                 reply = {"error": str(exc)}
-            print(json.dumps(reply), flush=True)
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
     finally:
         for pin, request in held.items():
             try:
@@ -73,4 +74,5 @@ if __name__ == "__main__":
         with gpiod.Chip("/dev/" + sys.argv[1]) as device:
             serve(device, gpiod)
     except Exception as error:
-        print(json.dumps({"error": str(error)}), flush=True)
+        sys.stdout.write(json.dumps({"error": str(error)}) + "\n")
+        sys.stdout.flush()
