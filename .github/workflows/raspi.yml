@@ -7,6 +7,8 @@ on:
     paths:
       - '.github/workflows/raspi.yml'
       - 'inst/**/ob_raspi*.m'
+      - 'inst/private/ob_gpiod*'
+      - 'tests/audit/gpiod_loopback.py'
       - 'inst/octave_blocks.m'
       - 'inst/private/ob_runtime*.m'
       - 'tests/**/test_ob_raspi*.m'
@@ -25,6 +27,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends octave octave-instrument-control fonts-freefont-otf xvfb xauth
+      - name: Exercise libgpiod inputs, outputs and cleanup on a simulated chip
+        run: python3 tests/audit/gpiod_loopback.py
       - name: Verify the optional raspi package
         working-directory: ${{ runner.temp }}
         run: |

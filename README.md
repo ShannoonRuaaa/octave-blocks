@@ -180,6 +180,7 @@ verification, not for ordinary interpreted simulation.
 
 Choose **Raspberry Pi → Map pins and run...** to preview digital signals,
 review a connected board's pin mapping and stop a live run.
+Linux and WSL can use libgpiod 2.x locally or over SSH. The optional Octave raspi driver remains available.
 [Run the offline button-to-LED example or connect a supported Pi](doc/RASPBERRY_PI.md).
 
 ## Documentation and verification
