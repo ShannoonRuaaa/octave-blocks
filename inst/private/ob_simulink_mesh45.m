@@ -23,7 +23,7 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
     % extrapolate from the last two accepted samples in ob_delay_output.
     runtime.event_memory.single_step = true;
     runtime.event_memory.adaptive.single_step = true;
-    if (requested)
+    if (requested && isempty (jumps))
       % Each requested time is a solver boundary. Commit every interior
       % step to delay history, but return only the requested rows.
       values = cell (numel (span), numel (runtime.current));
@@ -55,9 +55,14 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   controls = controls(controls >= span(1) & controls <= finish);
   jumps = [unique([jumps(:); controls(:)]); Inf];
   next_jump = 1;
+  row = 2;
   while (runtime.time < finish)
     hits = [runtime.next_hits runtime.nested_clocks.next];
     target = min ([hits finish]);
+    if (requested)
+      while (span(row) <= runtime.time), row += 1; endwhile
+      target = min (target,span(row));
+    endif
     % mesh_bound limits a single trial. Treating that bound as a scheduled
     % hit would stretch shorter error-controlled steps to the full bound.
     if (delayed && numel (stamps) > 1e6)
@@ -92,6 +97,9 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
           points = [before jump after];
         endif
         target = min ([hits(hits > scheduled) finish scheduled+spacing]);
+        if (requested)
+          target = min (target,span(row+(span(row) <= scheduled)));
+        endif
       else
         points = [before jump after];
       endif
@@ -113,15 +121,18 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
       % starts with the updated controls and active integrators.
       count = 0;
       while (runtime.time < point)
+        if (delayed), previous = runtime.time; endif
         if (! isempty (paths))
           runtime.event_memory.guard_ids = [fixed ob_active_guards(runtime, paths)];
         endif
         runtime = ob_runtime_engine ('step', runtime, point);
         stamps{end+1} = [runtime.event_memory.times; runtime.time];
         samples{end+1} = [runtime.event_memory.values; runtime.current];
-        if (delayed), break; endif
+        if (delayed && ! located), break; endif
         count += 1;
-        if (count > 1000)
+        if (delayed && numel (stamps) > 1e6)
+          error ('ob_run: adaptive delay step limit exceeded at %.17g', runtime.time);
+        elseif (count > 1000 && ! delayed)
           error ('ob_run: adaptive control event limit exceeded; possible chattering');
         endif
       endwhile
@@ -132,9 +143,17 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
       if (located && point == points(1))
         if (! isempty (runtime.event_memory.times)), previous = runtime.event_memory.times(end); endif
         trial = min (runtime.event_memory.adaptive.trial, scheduled-previous);
+        full_trial = locate_end && trial >= bound;
       endif
     endfor
     if (located && ! isempty (points))
+      % A full trial across a table ending already reached the step
+      % bound. Otherwise the next requested hit limits recovery.
+      if (requested && numel (span) > 2 && ! close_hit && full_trial)
+        trial = bound;
+      elseif (requested && numel (span) > 2 && ! close_hit && scheduled > jump)
+        trial = min (trial,scheduled-jump);
+      endif
       % Bracketing steps should not force the solver to restart at a
       % machine-precision step size after the discontinuity.
       runtime.event_memory.adaptive.step = trial;
@@ -143,5 +162,11 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   endwhile
   times = vertcat (stamps{:});
   values = vertcat (samples{:});
+  if (requested)
+    [found,ids] = ismember (span(:),times);
+    if (! all (found)), error ('ob_run: missed a requested delay output'); endif
+    times = span(:);
+    values = values(ids,:);
+  endif
   result = ob_runtime_result (runtime, times, values, options, []);
 endfunction

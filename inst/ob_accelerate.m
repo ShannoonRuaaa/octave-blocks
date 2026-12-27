@@ -202,7 +202,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     kinds = {flat.blocks.type};
     conditional = ismember (kinds,{'Conditional Subsystem','Conditional Output'});
     sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
-    if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45','ode23'})) ...
+    requested_jumps = isfield (model,'simulink_delay45') && isfield (model,'ob_mesh_events') ...
+                      && isfield (model.ob_mesh_events,'requested') && model.ob_mesh_events.requested;
+    if ((! requested_jumps && numel (t) != 2) || ! any (strcmp (options.solver,{'ode15s','ode45','ode23'})) ...
         || strcmp (options.accelerate,'engine') ...
         || ! any (conditional | strcmp (kinds,'Integrator')) ...
         || (! options.zero_crossings && any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
@@ -393,6 +395,13 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
   if (adaptive_mesh)
     if (entry.events), mesh_data = mesh_log; else mesh_data = event_log; endif
+    if (requested_jumps)
+      [found,indices] = ismember (t,mesh_data(1,:));
+      if (! all (found))
+        error ('octave_blocks:accelerate_runtime', 'ob_accelerate: missing requested delay output');
+      endif
+      mesh_data = mesh_data(:,indices);
+    endif
     t = mesh_data(1,:);
     count = nnz (entry.generated.sample_times(:,1) > 0);
     values = mesh_data(2:end-count,:);
