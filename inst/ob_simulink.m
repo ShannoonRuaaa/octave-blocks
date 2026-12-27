@@ -5283,7 +5283,9 @@ function yes = smooth_control (model, source, types, parents)
     if (seen(id)), continue; endif
     seen(id) = true;
     switch types{id}
-      case {'Time','Integrator'}
+      % Only the delay mesh admits Transport Delay blocks. Their stored
+      % samples define the control without following a feedback cycle.
+      case {'Time','Integrator','Transport Delay'}
         yes = true;
       case 'Inport'
         % Follow a data dependency, not a separate event. The expression

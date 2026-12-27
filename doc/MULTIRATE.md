@@ -334,6 +334,14 @@ the reset. The [conditional delay audit](../tests/audit/test_ob_conditional_dela
 checks a 0.23 s delay and a control that changes sign every 0.25 s against
 Simulink. Accelerator requests for these models use the interpreter.
 
+With local zero crossings enabled, a scalar Transport Delay can drive
+Enable, Trigger or Reset directly. The interpreter checks the shifted
+history samples within each trial and both sides of the initial-output
+boundary. The [delayed control audit](../tests/audit/test_ob_delayed_controls.m)
+checks a ramp crossing at 0.375 s that reaches the subsystem at 0.605 s
+and a jump at 0.23 s when the initial output expires. The delay stays
+outside the conditional body. Conditional C export remains unsupported.
+
 With local zero crossings enabled, a continuous state can control the
 subsystem between scheduled hits. The interpreter brackets the first
 sign change within the accepted trial and records the incoming delay

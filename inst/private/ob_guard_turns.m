@@ -5,22 +5,32 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, 
     turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,0,1);
     return;
   endif
-  knots = []; incoming = [];
+  knots = []; sides = [];
   for id = tables
-    times = blocks(id).value.t(:);
-    first = lookup (times,t)+1; last = lookup (times,t+h);
-    inside = times(first:last);
+    signal = blocks(id).value;
+    times = signal.t(:);
+    offset = 0;
+    if (strcmp (signal.method,'delay')), offset = signal.params.delay; endif
+    first = lookup (times,t-offset)+1; last = lookup (times,t+h-offset);
+    inside = times(first:last) + offset;
     knots = [knots; inside];
-    if (strcmp (blocks(id).value.method,'zoh'))
+    if (strcmp (signal.method,'delay'))
+      % The initial output still holds exactly at start + delay.
+      boundary = signal.history.start + offset;
+      if (boundary >= t && boundary < t+h)
+        knots(end+1,1) = boundary;
+        sides(end+1,1) = boundary + 8*eps (max (abs (boundary),abs (h)));
+      endif
+    elseif (strcmp (signal.method,'zoh'))
       % A smooth root can precede a jump back to the original sign.
       % Probe just before the jump as well as the new held value.
       before = inside - 8*eps (max (abs (inside),abs (h)));
-      incoming = [incoming; before(before > t)];
+      sides = [sides; before(before > t)];
     endif
   endfor
   cuts = unique ([t; knots; t+h]);
   probes = cell (1,numel (cuts));
-  probes{1} = ([cuts(2:end-1); incoming]-t)/h;
+  probes{1} = ([cuts(2:end-1); sides]-t)/h;
   for j = 1:numel(cuts)-1
     lo = (cuts(j)-t)/h; hi = (cuts(j+1)-t)/h;
     if (hi <= lo), continue; endif
@@ -29,12 +39,25 @@ function turns = ob_guard_turns (blocks, sources, steps, slots, guards, tables, 
       % Use the outgoing value at the start and the incoming value
       % at the end. The scheduler reads the exact sample at the jump.
       if (isfield (signal,'zero_after')), signal.flow_read = true; endif
-      a = ob_input_value (signal,cuts(j));
-      if (strcmp (signal.method,'zoh'))
-        blocks(id).coefficients = a;
-        continue;
+      if (strcmp (signal.method,'delay'))
+        if (cuts(j+1) <= signal.history.start + signal.params.delay)
+          blocks(id).coefficients = signal.params.initial;
+          continue;
+        endif
+        start = cuts(j);
+        if (start == signal.history.start + signal.params.delay)
+          start += eps (start);
+        endif
+        a = ob_delay_output (signal.params,signal.history,start,false,true);
+        b = ob_delay_output (signal.params,signal.history,cuts(j+1),false,true);
+      else
+        a = ob_input_value (signal,cuts(j));
+        if (strcmp (signal.method,'zoh'))
+          blocks(id).coefficients = a;
+          continue;
+        endif
+        b = ob_input_value (signal,cuts(j+1),true);
       endif
-      b = ob_input_value (signal,cuts(j+1),true);
       slope = (b-a)/(hi-lo);
       blocks(id).coefficients = [a-lo*slope slope];
     endfor
@@ -55,7 +78,7 @@ function turns = piece_turns (blocks,sources,steps,slots,guards,t,h,x,dense,lo,h
     switch blocks(id).type
       case 'Time'
         a = [t h];
-      case 'External Input'
+      case {'External Input','Transport Delay'}
         a = blocks(id).coefficients;
       case 'Integrator'
         row = slots(id);
