@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Locate continuous state crossings in R2026b adaptive delay feedback
+    through enabled, resettable and triggered subsystems. Preserve both
+    sides of the switch in the interpreter's delay history.
+
  ** Run adaptive Transport Delay feedback through sampled enabled,
     resettable and triggered subsystems in the R2026b interpreter.
     Keep the delay outside the conditional body.

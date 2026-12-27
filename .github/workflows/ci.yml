@@ -239,6 +239,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_clocked_delay();" 2>&1 | tee /tmp/ob-ci/clocked-delay.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_delay_clock();" 2>&1 | tee /tmp/ob-ci/inherited-delay-clock.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_conditional_delay();" 2>&1 | tee /tmp/ob-ci/conditional-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_crossings();" 2>&1 | tee /tmp/ob-ci/delay-crossings.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_solver_dispatch();" 2>&1 | tee /tmp/ob-ci/solver-dispatch.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_fixed_step_codegen(); test_ob_fixed_step_engine();" 2>&1 | tee /tmp/ob-ci/fixed-step-codegen.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_conditional();" 2>&1 | tee /tmp/ob-ci/ode45-conditional.log

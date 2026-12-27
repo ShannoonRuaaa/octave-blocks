@@ -5,6 +5,18 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   runtime.event_memory.mesh_bound = bound;
   runtime.event_memory.adaptive = struct ('align_hits', true);
   delayed = isfield (model,'simulink_delay45');
+  paths = {};
+  if (isfield (model,'simulink_delay_guards'))
+    paths = model.simulink_delay_guards;
+  elseif (! delayed)
+    paths = controls.sources;
+  endif
+  % Only paths crossing a conditional boundary require re-resolution
+  % after a hit. Requested rows and automatic logging use the same guards.
+  dynamic = cellfun (@(p) any (p == 0), paths);
+  fixed = ob_active_guards (runtime, paths(! dynamic));
+  paths = paths(dynamic);
+  if (! isempty (fixed)), runtime.event_memory.guard_ids = fixed; endif
   if (delayed)
     % Commit each accepted point before any subsequent trial reads history.
     % The command solver may step farther than a delay. Stage reads then
@@ -19,6 +31,9 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
       for row = 2:numel (span)
         count = 0;
         while (runtime.time < span(row))
+          if (! isempty (paths))
+            runtime.event_memory.guard_ids = [fixed ob_active_guards(runtime, paths)];
+          endif
           runtime = ob_runtime_engine ('step', runtime, span(row));
           if (++count > 1e6), error ('ob_run: adaptive delay step limit exceeded'); endif
         endwhile
@@ -28,13 +43,6 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
       return;
     endif
   endif
-  paths = controls.sources;
-  % A root or virtual mapping is stable throughout the run. Only paths
-  % crossing a conditional boundary need the active child context.
-  dynamic = cellfun (@(p) any (p == 0), paths);
-  fixed = ob_active_guards (runtime, paths(! dynamic));
-  paths = paths(dynamic);
-  if (! isempty (fixed)), runtime.event_memory.guard_ids = fixed; endif
   controls = controls.times;
   stamps = {runtime.time};
   samples = {runtime.current};
