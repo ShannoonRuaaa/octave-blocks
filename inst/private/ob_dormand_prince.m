@@ -199,7 +199,7 @@ endfunction
 function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, absolute, bound, state, a, b, c, order)
   % Retarded equations use linear history at accepted steps. The initial
   % step follows the scaled slope. Rejected steps must never enter history.
-  [e, dense] = ob_command_tableau (order);
+  [e, dense, retry_floor] = ob_command_tableau (order, isfield (state,'single_step'));
   last = numel (e);
   exponent = 1 / order;
   output_t = zeros (1, 64); output_t(1) = t;
@@ -251,7 +251,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     factor = 0.8 / max (err, realmin ())^exponent;
     if (err > 1)
       if (rejected), state.step = h / 2;
-      else state.step = h * max (0.1, factor); endif
+      else state.step = h * max (retry_floor, factor); endif
       rejected = true;
       continue;
     endif

@@ -1,4 +1,4 @@
-function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings, controls)
+function result = ob_simulink_mesh45 (model, span, options, bound, jumps, endings, controls, requested = false)
   % Advance to each discrete hit without imposing an output grid on ode23 or ode45.
   runtime = ob_runtime_engine ('init', model, span(1), options);
   finish = span(end);
@@ -13,6 +13,22 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
     runtime.event_memory.mesh_bound = bound;
     runtime.event_memory.single_step = true;
     runtime.event_memory.adaptive.single_step = true;
+    if (requested)
+      % Each requested time is a solver boundary. Commit every interior
+      % step to delay history, but return only the requested rows.
+      values = cell (numel (span), numel (runtime.current));
+      values(1,:) = runtime.current;
+      for row = 2:numel (span)
+        count = 0;
+        while (runtime.time < span(row))
+          runtime = ob_runtime_engine ('step', runtime, span(row));
+          if (++count > 1e6), error ('ob_run: adaptive delay step limit exceeded'); endif
+        endwhile
+        values(row,:) = runtime.current;
+      endfor
+      result = ob_runtime_result (runtime, span(:), values, options, []);
+      return;
+    endif
   endif
   paths = controls.sources;
   % A root or virtual mapping is stable throughout the run. Only paths

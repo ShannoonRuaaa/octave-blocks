@@ -5478,9 +5478,8 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     times = result.t';
     clear result;
   endif
-  if ((isfield (model, 'simulink_delay45') || isfield (model, 'simulink_level45')) ...
-      && ! isequal (options.accelerate, false))
-    note = 'Adaptive Simulink delay or level-reset history uses the interpreter.';
+  if (isfield (model, 'simulink_level45') && ! isequal (options.accelerate, false))
+    note = 'Adaptive Simulink level-reset history uses the interpreter.';
     options.accelerate = false;
   endif
   if (ode3)
@@ -5510,7 +5509,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     return;
   endif
   if (isequal (options.accelerate, false))
-    result = ob_run (model, times, options);
+    result = interpreted_output (model, times, options);
     return;
   endif
   try
@@ -5525,9 +5524,17 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
     note = sprintf ('SimulationMode ''%s'' ran in normal (interpreted) mode: %s', mode, err.message);
     options.accelerate = false;
-    result = ob_run (model, times, options);
+    result = interpreted_output (model, times, options);
     result.accelerate_fallback = struct ('identifier', err.identifier, 'message', err.message);
   end_try_catch
+endfunction
+
+function result = interpreted_output (model, times, options)
+  if (isfield (model,'simulink_delay45'))
+    result = ob_simulink_mesh45 (model, times, options, model.simulink_delay45, [], [], [], true);
+  else
+    result = ob_run (model, times, options);
+  endif
 endfunction
 
 function text = simulation_mode (value)
