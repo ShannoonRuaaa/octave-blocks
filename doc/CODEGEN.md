@@ -1388,7 +1388,9 @@ read an Integrator with a matching initial value. Discrete clocks,
 external callbacks and discontinuous histories are outside this native subset.
 
 In the R2026b `sim` interface, the compiled worker also handles arithmetic
-inputs, cascades and initial jumps. It evaluates all delay inputs before
+inputs, cascades, initial jumps and explicit discrete clocks. It preserves
+the input on both sides of a clock hit so the delayed output reproduces
+the jump at the shifted time. It evaluates all delay inputs before
 writing the accepted sample. Trials longer than a delay extrapolate from
 committed history. See [adaptive output times](MULTIRATE.md#adaptive-output-times).
 

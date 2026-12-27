@@ -66,6 +66,7 @@ function ob_release_audit (group)
       test_ob_delay_broadcast ();
       test_ob_delay_expression ();
       test_ob_delay_cascade ();
+      test_ob_clocked_delay ();
       test_ob_ode45_conditional ();
       test_ob_ode45_offsets ();
       test_ob_event_mesh_accelerator ();
