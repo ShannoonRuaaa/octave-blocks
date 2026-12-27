@@ -4891,6 +4891,10 @@ function varargout = simulate (systems, count, name, varargin)
                && ! options.zero_crossings && ob_has_continuous (model);
     if (adaptive)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
+      if (! adaptive && strcmp (params.Solver,'ode23') && any (strcmp ({model.blocks.type},'Transport Delay')))
+        candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl);
+        adaptive = isfield (candidate,'simulink_delay45');
+      endif
       if (adaptive && strcmp (params.Solver,'ode15s'))
         % IDA checks the sign at accepted steps, including the incoming
         % and outgoing sides of direct workspace controls.
@@ -5382,6 +5386,13 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   model = ob_expand_initial_outputs (model);
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
+    if (isfield (model,'simulink_delay45'))
+      result = ob_simulink_mesh45 (model, times, planning, mesh_bound, [], [], control_events);
+      if (! isequal (options.accelerate,false))
+        note = 'Adaptive Transport Delay history uses the interpreter.';
+      endif
+      return;
+    endif
     stiff = strcmp (options.solver,'ode15s');
     jumps = []; endings = [];
     if (! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
