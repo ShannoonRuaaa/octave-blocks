@@ -293,8 +293,11 @@ a repeated workspace timestamp and two continuous control events.
 
 For continuous feedback through Transport Delay, the R2026b `ode23` and `ode45`
 solvers record each accepted state before the next trial. Each delay must read
-an Integrator directly. Its initial output must have the same shape as
-the state, but may have a different value. At the exact delay boundary,
+an Integrator directly. A scalar initial output expands to every state
+element. Conversely, a scalar input fills every element of a vector
+history once the delay expires. Two nonscalar values must have the same
+shape. The [scalar expansion audit](../tests/audit/test_ob_delay_broadcast.m)
+checks both directions against Simulink. At the exact delay boundary,
 the output still uses the initial history. After that point it uses the
 recorded input. The solver can reject and retry steps across this jump.
 Automatic output limits trial length to the shortest delay. Specified
