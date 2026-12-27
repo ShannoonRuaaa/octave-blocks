@@ -331,6 +331,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       state.recovery *= 2;
       if (state.recovery >= bound), state = rmfield (state, 'recovery'); endif
     endif
+    if (isfield (state,'single_step')), break; endif
     rejected = false;
   endwhile
   times = output_t(1:iout).';

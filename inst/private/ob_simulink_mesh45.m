@@ -4,6 +4,16 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   finish = span(end);
   runtime.event_memory.mesh_bound = bound;
   runtime.event_memory.adaptive = struct ('align_hits', true);
+  delayed = isfield (model,'simulink_delay45');
+  if (delayed)
+    % Commit each accepted point before any subsequent trial reads history.
+    for id = find (strcmp ({model.blocks.type},'Transport Delay'))
+      bound = min (bound, ob_block_parameters (model.blocks(id)).delay);
+    endfor
+    runtime.event_memory.mesh_bound = bound;
+    runtime.event_memory.single_step = true;
+    runtime.event_memory.adaptive.single_step = true;
+  endif
   paths = controls.sources;
   % A root or virtual mapping is stable throughout the run. Only paths
   % crossing a conditional boundary need the active child context.
@@ -26,6 +36,12 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   while (runtime.time < finish)
     hits = [runtime.next_hits runtime.nested_clocks.next];
     target = min ([hits finish]);
+    if (delayed)
+      target = min (target, runtime.time + bound);
+      if (target <= runtime.time || numel (stamps) > 1e6)
+        error ('ob_run: adaptive delay solver cannot advance at %.17g', runtime.time);
+      endif
+    endif
     if (finish-target <= margin), target = finish; endif
     jump = jumps(next_jump);
     % Preserve which side the clock is on when decimal tick arithmetic
@@ -82,6 +98,7 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
         runtime = ob_runtime_engine ('step', runtime, point);
         stamps{end+1} = [runtime.event_memory.times; runtime.time];
         samples{end+1} = [runtime.event_memory.values; runtime.current];
+        if (delayed), break; endif
         count += 1;
         if (count > 1000)
           error ('ob_run: adaptive control event limit exceeded; possible chattering');

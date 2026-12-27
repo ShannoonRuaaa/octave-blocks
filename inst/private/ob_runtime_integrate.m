@@ -92,7 +92,9 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
   fixed = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3', 'ode5'}));
   bound = Inf;
   if (! isempty (ids) && fixed), bound = double (options.maxstep); endif
-  if (! isempty (delays))
+  % The single-step delay mesh already bounds trials by the shortest
+  % delay. A matched initial history has no jump at the first delay.
+  if (! isempty (delays) && ! isfield (memory,'single_step'))
     boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
   elseif (isfinite (bound) && end_time - start_time > bound)
     boundaries = ob_rk4_boundaries (boundaries, bound);
@@ -141,7 +143,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
                                                                    states, begin, finish, options, program, plan, memory);
       accepted += count;
-      if (isfield (memory,'guard_ids') && times(end) < finish)
+      if ((isfield (memory,'guard_ids') || isfield (memory,'single_step')) && times(end) < finish)
         reached = times(end);
         states = refresh_endpoint (model, edges, order, states, reached, plan);
         return;
@@ -862,6 +864,7 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive, options.solver);
+    if (isfield (memory,'single_step')), end_time = times(end); endif
     if (watching)
       memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
       if (memory.adaptive.crossed), end_time = times(end); endif
@@ -880,8 +883,9 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     id = find (strcmp ({model.blocks.type}, 'Transport Delay'), 1);
     control = struct ();
     if (isfield (states{id}, 'control')), control = states{id}.control; endif
+    if (strcmp (options.solver,'ode23')), control.align_hits = true; endif
     [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
-      options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control);
+      options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control, options.solver);
     states{id}.control = control;
   elseif (lean_ode45 (options, maxstep))
     [times, solution] = ob_dormand_prince (rhs, start_time, end_time, initial, ...

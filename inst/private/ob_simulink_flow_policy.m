@@ -8,11 +8,11 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     if (numel (times) > 1), model.ode4_period = times(2) - times(1); endif
     return;
   endif
-  if (! strcmp (options.solver, 'ode45')), return; endif
+  if (! any (strcmp (options.solver, {'ode23','ode45'}))), return; endif
   types = {model.blocks.type};
   bound = (times(end) - times(1)) / 50;
   if (isfield (options, 'maxstep') && isfinite (options.maxstep)), bound = options.maxstep; endif
-  if (any (strcmp (types, 'Transport Delay')) && ! ob_has_continuous (model))
+  if (strcmp (options.solver,'ode45') && any (strcmp (types, 'Transport Delay')) && ! ob_has_continuous (model))
     % Without a continuous state the fixed and variable solvers both
     % sample delay history at major hits, including the initial boundary.
     model.simulink_major_delay = true;
@@ -33,6 +33,7 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     model.simulink_delay45 = bound;
     return;
   endif
+  if (! strcmp (options.solver,'ode45')), return; endif
   limited = find (strcmp (types, 'Limited Integrator'));
   if (isempty (limited)), return; endif
   % Only stateless Step expressions have known discontinuities. Never
