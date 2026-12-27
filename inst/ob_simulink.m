@@ -5149,7 +5149,9 @@ endfunction
 
 function [yes, paths] = delay_mesh_controls (model, locate)
   [yes, events] = adaptive_mesh_model (model, locate, {}, true);
-  paths = events.sources;
+  % Delay history advances one accepted step at a time. Watch direct
+  % table inputs here too, including between specified output times.
+  paths = [events.sources events.direct];
 endfunction
 
 function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {}, allow_delay = false)

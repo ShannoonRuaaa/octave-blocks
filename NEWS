@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Sample Clock and interpolated workspace signals at accepted steps
+    for R2026b ode23 and ode45 Transport Delay models in the interpreter
+    and generated C.
+
  ** Locate delayed enable, trigger and reset signals between ode23 and
     ode45 steps, including jumps when the initial delay expires.
 
