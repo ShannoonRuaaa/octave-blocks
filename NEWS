@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Compile smooth Transport Delay feedback with automatic ode23 and
+    ode45 output in accelerator mode. Accepted states feed delay history
+    directly, including vector states.
+
  ** Preserve accepted ode23 and ode45 history for smooth Transport Delay feedback
     in the R2026b command profile with automatic or specified outputs.
 

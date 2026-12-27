@@ -5388,8 +5388,25 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
     if (isfield (model,'simulink_delay45'))
+      if (strcmpi (mode,'accelerator'))
+        compiled = options;
+        compiled.accelerate = true;
+        compiled.maxstep = mesh_bound;
+        try
+          result = ob_accelerate (model, times, compiled, 8, true);
+          accelerated = true;
+          return;
+        catch err
+          if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                               'octave_blocks:accelerate_unavailable', ...
+                                               'octave_blocks:accelerate_capacity'})))
+            rethrow (err);
+          endif
+          note = err.message;
+        end_try_catch
+      endif
       result = ob_simulink_mesh45 (model, times, planning, mesh_bound, [], [], control_events);
-      if (! isequal (options.accelerate,false))
+      if (isempty (note) && ! isequal (options.accelerate,false))
         note = 'Adaptive Transport Delay history uses the interpreter.';
       endif
       return;

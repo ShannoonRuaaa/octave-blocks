@@ -105,7 +105,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
-  if (isfield (flat, 'simulink_delay45') || isfield (flat, 'simulink_level45'))
+  if ((! build.command_mesh && isfield (flat, 'simulink_delay45')) || isfield (flat, 'simulink_level45'))
     error ('ob_codegen:Unsupported', 'ob_codegen: adaptive Simulink stage history needs the interpreter');
   endif
   try
@@ -180,6 +180,15 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         ! isempty (continuous), build.count_steps && ! adaptive, ...
                         build.capacity_scale * (1 + 3 * adaptive));
     delay.maxstep = Inf;
+    delay.command_mesh = build.command_mesh;
+    if (build.command_mesh)
+      % Recheck the graph even if a caller supplied a policy flag.
+      if (isfield (flat,'simulink_delay45')), flat = rmfield (flat,'simulink_delay45'); endif
+      checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll');
+      if (! isfield (checked,'simulink_delay45') || ! isempty (explicit) || ! isempty (external.ids))
+        error ('ob_codegen:Unsupported','ob_codegen: delay logging needs continuous Integrator inputs with matching initial history');
+      endif
+    endif
     if (! adaptive && ! isempty (continuous)), delay.maxstep = double (options.maxstep); endif
   endif
   lines = {};
@@ -243,7 +252,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (observe)
     add (observer.fields);
     if (build.command_mesh)
-      if (stiff || ! isempty (delays) || ! isempty (limited))
+      if (stiff || ! isempty (limited))
         error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
       endif
       add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
@@ -262,7 +271,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Delay histories come last: rollback saves everything before delay_t.
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('fields', delay)]; endif
   ode_points = 0;
-  if (adaptive && ! isempty (delays) && ! isempty (continuous))
+  if (adaptive && ! build.command_mesh && ! isempty (delays) && ! isempty (continuous))
     % Accepted adaptive points of one segment, recorded after it (scratch, zero
     % between calls, after the histories so rollback never copies it).
     ode_points = max (delay.capacity);
@@ -525,6 +534,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     ode.observe_step = observe;
     ode.command_mesh = build.command_mesh;
     if (build.command_mesh)
+      if (ode.delays)
+        ode.maxstep = min ([ode.maxstep delay.delay(:)']);
+        ode.delay_offsets = state_offsets([sources_by_block{delays}]);
+        ode.delay_widths = delay.input_width;
+      endif
       ode.command_jumps = ! isempty (mesh_jumps);
       if (ode.command_jumps)
         is_ending = double (ismember (mesh_jumps, mesh_endings));
