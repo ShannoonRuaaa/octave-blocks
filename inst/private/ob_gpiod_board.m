@@ -82,11 +82,16 @@ classdef ob_gpiod_board < handle
       fprintf (b.writer,'%s\n',request);
       fflush (b.writer);
       started = tic ();
+      % popen2 is nonblocking. A pipe or SSH read can end inside a JSON
+      % value, or just before the newline that terminates the reply.
+      line = '';
       while (true)
         fclear (b.reader);
-        line = fgets (b.reader);
-        if (ischar (line)), break; endif
-        if (waitpid (b.child,WNOHANG ()) != 0)
+        part = fgets (b.reader);
+        if (ischar (part) && ! isempty (part))
+          line = [line part];
+          if (part(end) == char (10)), break; endif
+        elseif (waitpid (b.child,WNOHANG ()) != 0)
           b.child = -1;
           error ('octave_blocks:GpioDriver','GPIO helper exited. Check SSH and python3-libgpiod.');
         endif
