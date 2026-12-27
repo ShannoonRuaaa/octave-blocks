@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Support explicit sample clocks in R2026b ode23 and ode45 Transport
+    Delay feedback. Preserve jumps at delayed clock hits in interpreted
+    and compiled simulations.
+
  ** Support cascaded Transport Delay blocks in R2026b ode23 and ode45
     feedback. Extrapolate from accepted samples when a step exceeds a
     delay in the interpreter and generated C.

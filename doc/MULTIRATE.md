@@ -302,8 +302,18 @@ generated C discard rejected trial samples. See the
 Cascaded delays keep separate histories. Each delay samples its input
 at the same accepted instant before any history advances. Combining
 the delays into one longer delay can change the result, especially when
-their initial outputs differ. Explicit sample clocks remain outside
-this adaptive path.
+their initial outputs differ.
+
+Unit Delay, Discrete Integrator and Rate Transition blocks (including
+Zero-Order Hold) can run on explicit clocks alongside Transport Delay.
+Each clock updates at its own hits, including hits between requested
+outputs. A sampled input that changes at a hit contributes both its
+old and new values to the delay history. For example, a jump at 0.17 s
+delayed by 0.23 s appears at 0.40 s. The value at that instant is the
+new sample. The [clocked delay audit](../tests/audit/test_ob_clocked_delay.m)
+checks this boundary, a hold with a 0.03 s offset and a feedback loop
+with independent 0.11 s and 0.17 s clocks. Inherited discrete ticks
+and conditional bodies remain outside this adaptive delay path.
 
 A scalar initial output expands to every state
 element. Conversely, a scalar input fills every element of a vector

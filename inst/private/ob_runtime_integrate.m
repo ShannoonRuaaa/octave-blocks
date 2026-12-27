@@ -1064,6 +1064,10 @@ function value = adaptive_rhs (time, y, model, edges, order, ids, routes, limits
   % Keep every such stage on the left side of this segment's discontinuity.
   left_limit = time >= end_time;
   if (left_limit), time = end_time; endif
+  % At a shifted clock hit the command solver sees the committed right
+  % sample, even in an endpoint stage. The original history boundary
+  % still uses InitialOutput, as handled by ob_delay_output.
+  if (left_limit && isfield (model,'simulink_delay45')), left_limit = false; endif
   % evaluate (), inlined: this runs at every adaptive stage.
   if (isempty (program))
     current = ob_runtime_eval (model, edges, order, time, states, left_limit);

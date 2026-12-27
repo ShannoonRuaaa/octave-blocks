@@ -202,7 +202,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
       command_history = isfield (flat,'simulink_delay45');
       if (command_history), flat = rmfield (flat,'simulink_delay45'); endif
       checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll', ! command_history);
-      if (! isfield (checked,'simulink_delay45') || ! isempty (explicit) || ! isempty (external.ids))
+      if (! isfield (checked,'simulink_delay45') || ! isempty (external.ids))
         error ('ob_codegen:Unsupported','ob_codegen: unsupported delay input graph or initial history for adaptive logging');
       endif
     endif

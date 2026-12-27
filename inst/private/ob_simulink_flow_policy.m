@@ -29,9 +29,13 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       graph = ob_compile_model (model);
     endif
     types = {graph.blocks.type};
-    if (! all (ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
-                                 'Gain','Sum','Product','Scope','Inport','Outport'})) ...
-        || (isfield (graph,'sample_times') && any (graph.sample_times(:,1) > 0)))
+    sampled = ismember (types, {'Unit Delay','Discrete Integrator','Rate Transition'});
+    explicit = false (size (types));
+    if (isfield (graph,'sample_times')), explicit = graph.sample_times(:,1)' > 0; endif
+    % An inherited tick must not advance on every accepted solver step.
+    if (! all (sampled | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
+                                           'Gain','Sum','Product','Scope','Inport','Outport'})) ...
+        || any (sampled != explicit) || (require_continuity && any (sampled)))
       return;
     endif
     edges = ob_edges (graph);
@@ -59,7 +63,7 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       id = pending(end); pending(end) = [];
       if (seen(id)), continue; endif
       seen(id) = true;
-      if (any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
+      if (sampled(id) || any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
       if (strcmp (types{id},'Function'))
         if (! any (strcmp (graph.blocks(id).name, {'times','rdivide'}))), return; endif
       elseif (! any (strcmp (types{id}, {'Gain','Sum','Product','Inport','Outport'})))
