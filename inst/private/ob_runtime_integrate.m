@@ -93,7 +93,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
   bound = Inf;
   if (! isempty (ids) && fixed), bound = double (options.maxstep); endif
   % The single-step delay mesh already bounds trials by the shortest
-  % delay. A matched initial history has no jump at the first delay.
+  % delay. The command solver controls retries across the first delay.
   if (! isempty (delays) && ! isfield (memory,'single_step'))
     boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
   elseif (isfinite (bound) && end_time - start_time > bound)

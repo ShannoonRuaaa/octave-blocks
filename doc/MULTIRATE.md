@@ -291,17 +291,20 @@ four stages and cubic interpolation inside a trial. Rejected trials
 do not add output samples. The audit also checks an offset hold,
 a repeated workspace timestamp and two continuous control events.
 
-For smooth feedback through Transport Delay, the R2026b `ode23` and `ode45`
+For continuous feedback through Transport Delay, the R2026b `ode23` and `ode45`
 solvers record each accepted state before the next trial. Each delay must read
-an Integrator directly and start at that Integrator's initial value.
+an Integrator directly. Its initial output must have the same shape as
+the state, but may have a different value. At the exact delay boundary,
+the output still uses the initial history. After that point it uses the
+recorded input. The solver can reject and retry steps across this jump.
 Automatic output limits trial length to the shortest delay. Specified
 output times can change the history samples and therefore the solution.
 The [ode23 audit](../tests/audit/test_ob_ode23_delay.m) and
 [ode45 audit](../tests/audit/test_ob_ode45_delay.m) compare both output
 modes to Simulink. The step bound caps the trial without forcing a sample
 at each multiple of the bound. For automatic output, `SimulationMode`
-`accelerator` compiles smooth continuous feedback with matching initial
-history. The [compiled audit](../tests/audit/test_ob_compiled_delay_mesh.m)
+`accelerator` compiles this continuous feedback.
+The [compiled audit](../tests/audit/test_ob_compiled_delay_mesh.m)
 also covers vector states and history capacity retries. With
 `SpecifiedOutputTimes`, both `accelerator` and `rapid-accelerator` compile
 this feedback. Each requested time ends an integration interval. Interior
@@ -309,7 +312,9 @@ accepted steps update delay history without adding rows to the result.
 The [requested output audit](../tests/audit/test_ob_requested_delay.m)
 checks irregular grids against Simulink. With automatic output,
 `rapid-accelerator` still uses the interpreter for these models.
-Discontinuous histories keep the existing boundary handling.
+The [history audit](../tests/audit/test_ob_delay_boundary.m) covers a jump
+on and between requested hits. Direct native `ob_accelerate` calls with
+automatic output still require matching initial values.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
 discrete integrators and holds, including virtual subsystems. User

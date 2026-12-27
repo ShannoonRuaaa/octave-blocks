@@ -1,4 +1,4 @@
-function [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, crossings)
+function [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, crossings, require_continuity = false)
   % Run-only settings. Preserve the requested output grid even when a
   % continuous reset needs additional accepted hits between its samples.
   rows = [];
@@ -17,8 +17,8 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     % sample delay history at major hits, including the initial boundary.
     model.simulink_major_delay = true;
   endif
-  % Smooth retarded systems preserve the accepted mesh between requested
-  % outputs. Keep discontinuous histories on the native jump-aware path.
+  % The command solver sees the initial history through the delay boundary.
+  % An integrator may start at a different value on the right of that hit.
   if (any (strcmp (types, 'Transport Delay')) && any (strcmp (types, 'Integrator')) ...
       && all (ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
                                 'Gain','Sum','Product','Scope','Outport'})) ...
@@ -28,7 +28,8 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       source = edges(edges(:,3) == id, 1);
       p = ob_block_parameters (model.blocks(id));
       if (! isscalar (source) || ! strcmp (types{source}, 'Integrator') ...
-          || ! isequal (p.initial, model.blocks(source).value)), return; endif
+          || ! isequal (size (p.initial), size (model.blocks(source).value)) ...
+          || (require_continuity && ! isequal (p.initial, model.blocks(source).value))), return; endif
     endfor
     model.simulink_delay45 = bound;
     return;

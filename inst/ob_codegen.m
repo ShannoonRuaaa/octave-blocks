@@ -197,8 +197,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     delay.command_mesh = build.command_mesh;
     if (build.command_mesh)
       % Recheck the graph even if a caller supplied a policy flag.
-      if (isfield (flat,'simulink_delay45')), flat = rmfield (flat,'simulink_delay45'); endif
-      checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll');
+      % Only the compatibility interface opts into a left-continuous
+      % initial boundary. Native adaptive logging needs smooth history.
+      command_history = isfield (flat,'simulink_delay45');
+      if (command_history), flat = rmfield (flat,'simulink_delay45'); endif
+      checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll', ! command_history);
       if (! isfield (checked,'simulink_delay45') || ! isempty (explicit) || ! isempty (external.ids))
         error ('ob_codegen:Unsupported','ob_codegen: delay logging needs continuous Integrator inputs with matching initial history');
       endif

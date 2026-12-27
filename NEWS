@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Match the initial Transport Delay boundary in R2026b ode23 and
+    ode45 feedback models when the Integrator starts at a different
+    value than the delay history.
+
  ** Compile smooth delay feedback with specified output times in both
     accelerator modes. Preserve intermediate history on irregular grids
     and match ode23 retry sizes for the tested delay models.
