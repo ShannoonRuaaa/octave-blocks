@@ -203,7 +203,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
       if (command_history), flat = rmfield (flat,'simulink_delay45'); endif
       checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll', ! command_history);
       if (! isfield (checked,'simulink_delay45') || ! isempty (explicit) || ! isempty (external.ids))
-        error ('ob_codegen:Unsupported','ob_codegen: delay logging needs continuous Integrator inputs with matching initial history');
+        error ('ob_codegen:Unsupported','ob_codegen: unsupported delay input graph or initial history for adaptive logging');
       endif
     endif
     if (! adaptive && ! isempty (continuous)), delay.maxstep = double (options.maxstep); endif
@@ -553,8 +553,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (build.command_mesh)
       if (ode.delays)
         ode.maxstep = min ([ode.maxstep delay.delay(:)']);
-        ode.delay_offsets = state_offsets([sources_by_block{delays}]);
-        ode.delay_widths = delay.input_width;
+        inputs_to_delay = [sources_by_block{delays}];
+        if (all (strcmp (types(inputs_to_delay), 'Integrator')))
+          ode.delay_offsets = state_offsets(inputs_to_delay);
+          ode.delay_widths = delay.input_width;
+        endif
       endif
       ode.command_jumps = ! isempty (mesh_jumps);
       if (ode.command_jumps)

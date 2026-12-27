@@ -277,11 +277,23 @@ function lines = command_steps (shared, has_jumps, order, dense, o, retry_floor)
     % Commit only accepted points. The step bound keeps all stage reads
     % at or before the previous accepted time.
     history = {'    ob_ode_scatter(state,y);'};
-    for k = 1:numel (o.delay_offsets)
-      history{end+1} = sprintf ('    status=ob_delay_record(m,%d,t,state+%d,%d,0);', ...
-                                k-1, o.delay_offsets(k), o.delay_widths(k));
-      history{end+1} = '    if(status!=OB_OK)return status;';
-    endfor
+    if (isfield (o,'delay_offsets'))
+      for k = 1:numel (o.delay_offsets)
+        history{end+1} = sprintf ('    status=ob_delay_record(m,%d,t,state+%d,%d,0);', ...
+                                  k-1, o.delay_offsets(k), o.delay_widths(k));
+        history{end+1} = '    if(status!=OB_OK)return status;';
+      endfor
+    else
+      % Evaluate all expressions at the same accepted state before
+      % recording any of them. Trial evaluations must not mutate history.
+      history = [history {
+        '    { double values[OB_VALUE_COUNT];', ...
+        '      status=ob_eval(m,t,state,values,0,NULL,NULL);', ...
+        '      if(status!=OB_OK)return status;', ...
+        '      status=ob_delay_record_all(m,t,values,0);', ...
+        '      if(status!=OB_OK)return status;', ...
+        '    }'}];
+    endif
   endif
   if (has_jumps)
     weights = arrayfun (@(r) ['{' num(dense(r,:)) '}'], 1:stages, 'uniformoutput', false);
