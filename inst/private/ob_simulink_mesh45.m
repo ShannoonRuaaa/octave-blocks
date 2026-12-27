@@ -7,8 +7,8 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   delayed = isfield (model,'simulink_delay45');
   if (delayed)
     % Commit each accepted point before any subsequent trial reads history.
-    for id = find (strcmp ({model.blocks.type},'Transport Delay'))
-      bound = min (bound, ob_block_parameters (model.blocks(id)).delay);
+    for id = find (strcmp ({runtime.model.blocks.type},'Transport Delay'))
+      bound = min (bound, ob_block_parameters (runtime.model.blocks(id)).delay);
     endfor
     runtime.event_memory.mesh_bound = bound;
     runtime.event_memory.single_step = true;

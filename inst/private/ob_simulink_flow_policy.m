@@ -19,21 +19,54 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
   endif
   % The command solver sees the initial history through the delay boundary.
   % An integrator may start at a different value on the right of that hit.
-  if (any (strcmp (types, 'Transport Delay')) && any (strcmp (types, 'Integrator')) ...
-      && all (ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
-                                'Gain','Sum','Product','Scope','Outport'})) ...
-      && ! options.zero_crossings && numel (times) > 1)
-    edges = ob_edges (model);
+  if (! options.zero_crossings && numel (times) > 1 && ob_has_transport_delay (model) ...
+      && ob_has_continuous (model))
+    % Inspect the same virtual port mappings used by the runtime. Keep
+    % the original hierarchy intact for signal logging and model paths.
+    graph = model;
+    if (any (strcmp (types,'Subsystem')) || ...
+        (any (strcmp (types,'Inport')) && ! isfield (model,'major_holds')))
+      graph = ob_compile_model (model);
+    endif
+    types = {graph.blocks.type};
+    if (! all (ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
+                                 'Gain','Sum','Product','Scope','Inport','Outport'})) ...
+        || (isfield (graph,'sample_times') && any (graph.sample_times(:,1) > 0)))
+      return;
+    endif
+    edges = ob_edges (graph);
+    pending = [];
     for id = find (strcmp (types, 'Transport Delay'))
       source = edges(edges(:,3) == id, 1);
-      p = ob_block_parameters (model.blocks(id));
-      if (! isscalar (source) || ! strcmp (types{source}, 'Integrator')), return; endif
-      initial = model.blocks(source).value;
+      if (! isscalar (source)), return; endif
+      if (! strcmp (types{source}, 'Integrator'))
+        if (require_continuity), return; endif
+        pending(end+1) = source;
+        continue;
+      endif
+      p = ob_block_parameters (graph.blocks(id));
+      initial = graph.blocks(source).value;
       % Delay history expands either scalar operand to the signal shape.
       if (! isscalar (p.initial) && ! isscalar (initial) ...
           && ! isequal (size (p.initial), size (initial))), return; endif
       if (require_continuity && ! isequal (p.initial, initial)), return; endif
     endfor
+    % Arithmetic on continuous states is sampled before interpolation.
+    % Stop at state boundaries so a delayed derivative is permitted, but
+    % a second delay feeding the expression directly keeps native handling.
+    seen = false (size (types));
+    while (! isempty (pending))
+      id = pending(end); pending(end) = [];
+      if (seen(id)), continue; endif
+      seen(id) = true;
+      if (any (strcmp (types{id}, {'Integrator','Constant'}))), continue; endif
+      if (strcmp (types{id},'Function'))
+        if (! any (strcmp (graph.blocks(id).name, {'times','rdivide'}))), return; endif
+      elseif (! any (strcmp (types{id}, {'Gain','Sum','Product','Inport','Outport'})))
+        return;
+      endif
+      pending = [pending edges(edges(:,3) == id, 1)'];
+    endwhile
     model.simulink_delay45 = bound;
     return;
   endif

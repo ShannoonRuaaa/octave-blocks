@@ -292,8 +292,17 @@ do not add output samples. The audit also checks an offset hold,
 a repeated workspace timestamp and two continuous control events.
 
 For continuous feedback through Transport Delay, the R2026b `ode23` and `ode45`
-solvers record each accepted state before the next trial. Each delay must read
-an Integrator directly. A scalar initial output expands to every state
+solvers record the delay input at each accepted step before the next trial.
+The input may come from an Integrator or from Gain, Sum and Product
+expressions on continuous states and constants, including through virtual
+subsystem ports. For example, a delay fed by `x^2 + 0.25` interpolates
+between stored values of the entire expression. The interpreter and
+generated C discard rejected trial samples. See the
+[nonlinear feedback audit](../tests/audit/test_ob_delay_expression.m).
+Explicit sample clocks and cascaded delays without an intervening
+Integrator remain outside this adaptive path.
+
+A scalar initial output expands to every state
 element. Conversely, a scalar input fills every element of a vector
 history once the delay expires. Two nonscalar values must have the same
 shape. The [scalar expansion audit](../tests/audit/test_ob_delay_broadcast.m)
