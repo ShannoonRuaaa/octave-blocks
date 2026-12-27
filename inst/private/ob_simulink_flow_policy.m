@@ -27,9 +27,12 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     for id = find (strcmp (types, 'Transport Delay'))
       source = edges(edges(:,3) == id, 1);
       p = ob_block_parameters (model.blocks(id));
-      if (! isscalar (source) || ! strcmp (types{source}, 'Integrator') ...
-          || ! isequal (size (p.initial), size (model.blocks(source).value)) ...
-          || (require_continuity && ! isequal (p.initial, model.blocks(source).value))), return; endif
+      if (! isscalar (source) || ! strcmp (types{source}, 'Integrator')), return; endif
+      initial = model.blocks(source).value;
+      % Delay history expands either scalar operand to the signal shape.
+      if (! isscalar (p.initial) && ! isscalar (initial) ...
+          && ! isequal (size (p.initial), size (initial))), return; endif
+      if (require_continuity && ! isequal (p.initial, initial)), return; endif
     endfor
     model.simulink_delay45 = bound;
     return;

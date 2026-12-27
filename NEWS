@@ -1,5 +1,8 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Support scalar expansion between Transport Delay initial history
+    and Integrator inputs on R2026b ode23 and ode45 adaptive meshes.
+
  ** Match the initial Transport Delay boundary in R2026b ode23 and
     ode45 feedback models when the Integrator starts at a different
     value than the delay history.
