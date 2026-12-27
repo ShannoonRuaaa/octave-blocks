@@ -307,8 +307,22 @@ this can give a different value from looking up the table at the
 shifted time. The [source audit](../tests/audit/test_ob_delay_sources.m)
 checks both automatic and specified output times. It also checks a
 workspace trigger that crosses zero between accepted delay samples.
-Simulink can log an extra exact-zero row at that trigger. Repeated timestamps,
-held tables and a final switch to zero use the existing fallback.
+Simulink can log an extra exact-zero row at that trigger.
+
+With zero crossings enabled, a continuous From Workspace block with
+linear interpolation brackets repeated timestamps. A final switch to
+zero also adds internal samples. With interpolation off, the solver
+samples the held value at accepted steps. A requested output can
+therefore change the recorded history. The [workspace event audit](../tests/audit/test_ob_delay_workspace_events.m)
+checks a change at 0.31 s, a 0.23 s delay and both automatic and
+specified output grids, including an output exactly at the change.
+
+The delayed jump at 0.54 s is sensitive to rounding. In a separate
+R2026b comparison using the same model and output times
+`[0 .07 .41 .73 1]`, ode45 ended at 1.46000019 versus 1.46009370
+in Simulink for a repeated timestamp. For a switch to zero the values
+were 1.30997355 and 1.31007033 respectively. The interpreter and
+compiled worker agreed with each other.
 
 Cascaded delays keep separate histories. Each delay samples its input
 at the same accepted instant before any history advances. Combining

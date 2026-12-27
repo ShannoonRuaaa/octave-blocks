@@ -1388,12 +1388,16 @@ read an Integrator with a matching initial value. Discrete clocks,
 external callbacks and discontinuous histories are outside this native subset.
 
 In the R2026b `sim` interface, the compiled worker also handles arithmetic
-inputs, Clock, continuous linearly interpolated workspace tables,
+inputs, Clock, continuous workspace tables with linear or held values,
 cascades, initial jumps and explicit discrete clocks. It preserves
 the input on both sides of a clock hit so the delayed output reproduces
 the jump at the shifted time. It evaluates all delay inputs before
 writing the accepted sample. Trials longer than a delay extrapolate from
-committed history. See [adaptive output times](MULTIRATE.md#adaptive-output-times).
+committed history. For repeated timestamps and final switches to zero,
+the accelerator uses the workspace event schedule even on a specified
+output grid. Internal samples update delay history and only requested
+rows are returned. See [adaptive output times](MULTIRATE.md#adaptive-output-times)
+for the known ode45 difference near a delayed jump.
 
 ## Adaptive ode45 export
 

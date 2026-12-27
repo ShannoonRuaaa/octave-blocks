@@ -45,8 +45,7 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     sources = ! require_continuity & ismember (types, {'Time','External Input'});
     for id = find (sources & strcmp (types,'External Input'))
       input = graph.inputs{graph.blocks(id).value};
-      if (! isfield (input,'t') || ! strcmp (input.method,'linear') ...
-          || any (diff (input.t) <= 0) || isfield (input,'zero_after'))
+      if (! isfield (input,'t') || ! any (strcmp (input.method,{'linear','zoh'})))
         return;
       endif
     endfor

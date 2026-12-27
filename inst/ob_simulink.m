@@ -5398,6 +5398,27 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
   endif
   model = ob_expand_initial_outputs (model);
+  stiff = strcmp (options.solver,'ode15s');
+  jumps = []; endings = [];
+  delayed = isfield (model,'simulink_delay45');
+  if ((delayed || ! isempty (mesh_bound)) && ! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
+    for id = from_workspace_ids (model)
+      source = model.blocks(id);
+      if (source.simulink.WorkspaceRate(1) != 0), continue; endif
+      signal = model.inputs{source.value};
+      if (strcmp (signal.method,'linear'))
+        jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
+      endif
+      if (isfield (signal,'zero_after') && signal.zero_after)
+        endings(end+1,1) = signal.t(end);
+      endif
+    endfor
+  endif
+  jumps = [jumps; endings];
+  if (delayed && ! isempty (jumps))
+    model.ob_mesh_events = struct ('jumps', jumps(jumps > times(1) & jumps < times(end)), ...
+                                   'endings', endings(endings > times(1) & endings < times(end)));
+  endif
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
     if (isfield (model,'simulink_delay45'))
@@ -5418,28 +5439,12 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
           note = err.message;
         end_try_catch
       endif
-      result = ob_simulink_mesh45 (model, times, planning, mesh_bound, [], [], control_events);
+      result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
       if (isempty (note) && ! isequal (options.accelerate,false))
         note = 'Adaptive Transport Delay history uses the interpreter.';
       endif
       return;
     endif
-    stiff = strcmp (options.solver,'ode15s');
-    jumps = []; endings = [];
-    if (! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
-      for id = from_workspace_ids (model)
-        source = model.blocks(id);
-        if (source.simulink.WorkspaceRate(1) != 0), continue; endif
-        signal = model.inputs{source.value};
-        if (strcmp (signal.method,'linear'))
-          jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
-        endif
-        if (isfield (signal,'zero_after') && signal.zero_after)
-          endings(end+1,1) = signal.t(end);
-        endif
-      endfor
-    endif
-    jumps = [jumps; endings];
     if (! isequal (options.accelerate,false))
       rapid_workspace = ! stiff && strcmpi (mode,'rapid-accelerator') ...
         && isempty (control_events.times) && isfield (model,'inputs') && ! isempty (model.inputs);
@@ -5519,6 +5524,29 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     result = ob_run (model, times, options);
     result.solver = 'ode3';
     result.solver_options.solver = 'ode3';
+    return;
+  endif
+  if (delayed && isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+    if (! isequal (options.accelerate,false))
+      try
+        compiled = options;
+        compiled.maxstep = model.simulink_delay45;
+        compiled.accelerate = true;
+        model.ob_mesh_events.requested = true;
+        result = ob_accelerate (model,times,compiled,8,true);
+        accelerated = true;
+        return;
+      catch err
+        if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                            'octave_blocks:accelerate_unavailable', ...
+                                            'octave_blocks:accelerate_capacity'})))
+          rethrow (err);
+        endif
+        note = err.message;
+      end_try_catch
+    endif
+    options.accelerate = false;
+    result = ob_simulink_mesh45 (model, times, options, model.simulink_delay45, jumps, endings, struct ('times',[]), true);
     return;
   endif
   if (isequal (options.accelerate, false))

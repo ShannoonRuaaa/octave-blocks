@@ -66,6 +66,7 @@ function ob_release_audit (group)
       test_ob_delay_broadcast ();
       test_ob_delay_expression ();
       test_ob_delay_sources ();
+      test_ob_delay_workspace_events ();
       test_ob_delay_cascade ();
       test_ob_clocked_delay ();
       test_ob_inherited_delay_clock ();
