@@ -1,4 +1,4 @@
-function [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, crossings, require_continuity = false)
+function [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, crossings, require_continuity = false, check_controls = [])
   % Run-only settings. Preserve the requested output grid even when a
   % continuous reset needs additional accepted hits between its samples.
   rows = [];
@@ -33,9 +33,11 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     explicit = false (size (types));
     if (isfield (graph,'sample_times')), explicit = graph.sample_times(:,1)' > 0; endif
     % An inherited tick must not advance on every accepted solver step.
-    if (! all (sampled | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
+    conditional = ismember (types, {'Conditional Subsystem','Conditional Output'});
+    if (any (conditional) && (isempty (check_controls) || ! check_controls (model))), return; endif
+    if (! all (sampled | conditional | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
                                            'Gain','Sum','Product','Scope','Inport','Outport'})) ...
-        || any (sampled != explicit) || (require_continuity && any (sampled)))
+        || any ((sampled != explicit) & ! conditional) || (require_continuity && any (sampled)))
       return;
     endif
     edges = ob_edges (graph);
@@ -63,7 +65,7 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       id = pending(end); pending(end) = [];
       if (seen(id)), continue; endif
       seen(id) = true;
-      if (sampled(id) || any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
+      if (sampled(id) || conditional(id) || any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
       if (strcmp (types{id},'Function'))
         if (! any (strcmp (graph.blocks(id).name, {'times','rdivide'}))), return; endif
       elseif (! any (strcmp (types{id}, {'Gain','Sum','Product','Inport','Outport'})))

@@ -323,8 +323,18 @@ a one-second run with `MaxStep = 0.1` samples every 0.02 s. Adding a
 0.11 s periodic task instead gives an inherited period of 0.11 s. Changing
 the requested output grid does not change either clock. The
 [inheritance audit](../tests/audit/test_ob_inherited_delay_clock.m)
-checks one and three stages against Simulink. Unresolved clocks and
-conditional bodies remain outside this adaptive delay path.
+checks one and three stages against Simulink.
+
+The interpreter can also run a feedback loop through a sampled Enabled,
+Resettable or Triggered Subsystem when the Transport Delay is outside
+the conditional body. The delay keeps recording at accepted steps while
+the body is disabled. When the active set changes, each Integrator keeps
+its own error scale. At a reset hit, the next trial uses the state after
+the reset. The [conditional delay audit](../tests/audit/test_ob_conditional_delay.m)
+checks a 0.23 s delay and a control that changes sign every 0.25 s against
+Simulink. Accelerator requests for these models use the interpreter.
+Transport Delay inside a conditional body, controls requiring continuous
+root location and unresolved clocks remain outside this adaptive path.
 
 A scalar initial output expands to every state
 element. Conversely, a scalar input fills every element of a vector

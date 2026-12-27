@@ -848,7 +848,9 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
   endif
   if (mesh && ! stiff_mesh)
     if (isempty (plan) || plan.conditional)
-      if (isfield (memory,'paths') && ! isequal (memory.paths, ids))
+      if (isfield (memory,'single_step') && (! isfield (memory,'paths') || ! isequal (memory.paths, ids)))
+        memory = delay_scales (memory, ids, states, initial, options);
+      elseif (isfield (memory,'paths') && ! isequal (memory.paths, ids))
         % The packed vector can change length or refer to a different body.
         % Keep the proposed step but rebuild the error weights for this set.
         memory.adaptive.scale = max (abs (initial), options.abstol / options.reltol);
@@ -856,6 +858,13 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       memory.paths = ids;
     endif
     watching = isfield (memory,'guard_ids') && ! isempty (memory.guard_ids);
+    delayed_body = isfield (memory,'single_step') && (isempty (plan) || plan.conditional);
+    if (delayed_body)
+      % Commit error weights from the post-hit state. A reset can replace
+      % the candidate endpoint before the next step begins.
+      committed_scale = max (memory.adaptive.scale, abs (initial));
+      memory.adaptive.scale = committed_scale;
+    endif
     if (watching)
       guards = memory.guard_ids;
       memory.adaptive.guard = @(t,y) control_signs (model, edges, order, program, plan, ...
@@ -864,6 +873,7 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     endif
     [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive, options.solver);
+    if (delayed_body), memory.adaptive.scale = committed_scale; endif
     if (isfield (memory,'single_step')), end_time = times(end); endif
     if (watching)
       memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
@@ -1081,6 +1091,36 @@ function value = adaptive_rhs (time, y, model, edges, order, ids, routes, limits
     if (! isempty (row)), value = row.'; return; endif
   endif
   value = pack_states (k, packed_ids);
+endfunction
+
+function memory = delay_scales (memory, ids, states, initial, options)
+  % A gate changes the packed vector. Keep error scales by full state
+  % path so a sleeping subsystem cannot shift another state's weights.
+  if (! isfield (memory,'paths'))
+    memory.saved_scales = struct ();
+  else
+    offset = 0;
+    for k = 1:numel (memory.paths)
+      key = sprintf ('x%d_',memory.paths{k});
+      width = memory.widths(k);
+      memory.saved_scales.(key) = memory.adaptive.scale(offset+(1:width));
+      offset += width;
+    endfor
+  endif
+  memory.widths = zeros (size (ids));
+  scale = max (abs (initial), options.abstol / options.reltol);
+  offset = 0;
+  for k = 1:numel (ids)
+    key = sprintf ('x%d_',ids{k});
+    width = numel (get_state (states,ids{k}));
+    memory.widths(k) = width;
+    if (isfield (memory.saved_scales,key) && numel (memory.saved_scales.(key)) == width)
+      range = offset+(1:width);
+      scale(range) = max (scale(range), memory.saved_scales.(key));
+    endif
+    offset += width;
+  endfor
+  memory.adaptive.scale = scale;
 endfunction
 
 function y = pack_states (states, ids)
