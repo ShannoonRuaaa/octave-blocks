@@ -40,8 +40,17 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       [valid, guards] = check_controls (model, ! strcmpi (crossings,'DisableAll'));
       if (! valid), return; endif
     endif
-    clock = any (conditional) & strcmp (types,'Time');
-    if (! all (sampled | conditional | clock | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
+    % Clock and interpolated workspace inputs are continuous stage
+    % sources. Delay history samples them only at accepted major hits.
+    sources = ! require_continuity & ismember (types, {'Time','External Input'});
+    for id = find (sources & strcmp (types,'External Input'))
+      input = graph.inputs{graph.blocks(id).value};
+      if (! isfield (input,'t') || ! strcmp (input.method,'linear') ...
+          || any (diff (input.t) <= 0) || isfield (input,'zero_after'))
+        return;
+      endif
+    endfor
+    if (! all (sampled | conditional | sources | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
                                            'Gain','Sum','Product','Scope','Inport','Outport'})) ...
         || any ((sampled != explicit) & ! conditional) || (require_continuity && any (sampled)))
       return;
@@ -71,7 +80,8 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       id = pending(end); pending(end) = [];
       if (seen(id)), continue; endif
       seen(id) = true;
-      if (sampled(id) || conditional(id) || any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
+      if (sampled(id) || conditional(id) || sources(id) ...
+          || any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
       if (strcmp (types{id},'Function'))
         if (! any (strcmp (graph.blocks(id).name, {'times','rdivide'}))), return; endif
       elseif (! any (strcmp (types{id}, {'Gain','Sum','Product','Inport','Outport'})))

@@ -299,6 +299,17 @@ subsystem ports. For example, a delay fed by `x^2 + 0.25` interpolates
 between stored values of the entire expression. The interpreter and
 generated C discard rejected trial samples. See the
 [nonlinear feedback audit](../tests/audit/test_ob_delay_expression.m).
+
+Clock and continuous From Workspace inputs with linear interpolation
+can also feed the delay. The delay interpolates between accepted samples
+of the source. For a table with a corner between two accepted steps,
+this can give a different value from looking up the table at the
+shifted time. The [source audit](../tests/audit/test_ob_delay_sources.m)
+checks both automatic and specified output times. It also checks a
+workspace trigger that crosses zero between accepted delay samples.
+Simulink can log an extra exact-zero row at that trigger. Repeated timestamps,
+held tables and a final switch to zero use the existing fallback.
+
 Cascaded delays keep separate histories. Each delay samples its input
 at the same accepted instant before any history advances. Combining
 the delays into one longer delay can change the result, especially when
