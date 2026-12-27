@@ -43,6 +43,7 @@ function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, bo
   completed = false;
   unwind_protect
     if (live)
+      if (isa (board,'ob_gpiod_board')), connect (board); endif
       if (! all (ismember (mapped, board.AvailableDigitalPins)))
         error ('octave_blocks:RaspiPins', 'A mapped BCM pin is unavailable on this board.');
       endif

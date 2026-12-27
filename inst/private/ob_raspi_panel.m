@@ -11,7 +11,7 @@ function ob_raspi_panel (editor)
   field ('Input pins', 'inputs',390);
   field ('Output pins','outputs',350);
   field ('Board variable','board',310);
-  label ('Live runs require a connected raspi variable in the base workspace. Preview ignores this field.',277);
+  label ('Use a raspi object or gpiod configuration from the workspace. Preview stays offline.',277);
   uicontrol (panel,'style','pushbutton','string','Preview offline','position',[20 230 180 34], ...
              'callback',@(s,e) run_gpio (panel,editor,false),'tag','preview');
   uicontrol (panel,'style','pushbutton','string','Review live run...','position',[213 230 180 34], ...
@@ -56,12 +56,17 @@ function run_gpio (panel,editor,live)
           error ('Enter the name of an existing raspi variable. No expressions are evaluated.');
         endif
         board = evalin ('base',name);
-        if (! isa (board,'raspi') || ! isscalar (board))
+        if (isstruct (board))
+          spec = ob_gpiod_board (board);
+          address = [spec.DeviceAddress ' / ' spec.chip];
+        elseif (isa (board,'raspi') && isscalar (board))
+          address = board.DeviceAddress;
+        else
           error ('The selected variable must be a connected raspi object.');
         endif
         prompt = sprintf (['Board %s (%s)\n%s\n%s\n' ...
                            '%d samples over %g seconds. Check wiring before continuing.'], ...
-                          name,board.DeviceAddress,mapping (state.model,'Inport',inputs,'Read'), ...
+                          name,address,mapping (state.model,'Inport',inputs,'Read'), ...
                           mapping (state.model,'Outport',outputs,'Write'),numel(t),t(end)-t(1));
         answer = questdlg (prompt,'Confirm physical GPIO','Run live','Cancel','Cancel');
         if (! strcmp (answer,'Run live')), set (status,'string','Cancelled.'); return; endif

@@ -56,6 +56,38 @@ and board permissions are never saved in the diagram. If a pin cannot be
 released, the panel reports the failure. The command API also returns the
 details in `log.release_errors`. Check the affected pins before another run.
 
+## Linux GPIO with libgpiod 2.x
+
+Run Octave on Linux or WSL. The Pi needs Python 3, the libgpiod 2.x
+Python bindings (Debian package `python3-libgpiod`), and permission for
+the selected GPIO chip. For remote use, verify the SSH host key and set
+up key authentication first. Use a trusted SSH host or alias. No password
+is stored in the model. The helper runs over a single SSH connection,
+without a daemon or a separate network port.
+
+```octave
+r = struct ('backend','gpiod','host','user@raspberrypi','chip','gpiochip0');
+m = ob_raspi_example ();
+m.blocks(3).type = 'Scope'; m.blocks(3).value = [];
+log = ob_raspi_run (m, 0:.25:3, 17, [], struct ('board',r));
+disp ([log.elapsed log.inputs])
+```
+
+Use `host` set to `local` when running on the board. In the editor,
+enter `r` as the board variable and review the host, chip and BCM mapping.
+Check the chip with `gpiodetect` and `gpioinfo`. Only offsets 0–27 named
+GPIO followed by their matching BCM number are accepted. Busy lines are
+rejected. Input acquisition requests input direction. Outputs require
+explicit permission as below, start with the first computed bit, and
+return to input before release on normal shutdown. A lost connection
+cannot guarantee a safe electrical state. SSH timing is best effort.
+Use only trusted diagrams and check wiring before a live run.
+
+Input sampling, cancellation and line reacquisition were verified over SSH
+on a Raspberry Pi 4 Model B running Debian 13. Output transitions were
+tested with a simulated chip. Run `python3 tests/audit/gpiod_loopback.py`
+from the repository root to repeat that test without hardware.
+
 ## Connect a board deliberately
 
 1. Use a board supported by

@@ -1,5 +1,5 @@
 function log = ob_raspi_run (model, t, input_pins, output_pins, options = struct ())
-  % Run a host-side digital GPIO diagram, offline unless given a raspi object.
+  % Run a host-side digital GPIO diagram, offline unless given a board.
   %
   %   log = ob_raspi_run (model, t, input_pins, output_pins, options)
   %
@@ -8,6 +8,7 @@ function log = ob_raspi_run (model, t, input_pins, output_pins, options = struct
   % use [] for an unused direction. Without options the diagram reads its
   % model.inputs at each sample and records outputs without touching pins.
   % Supply options.board (an already-connected raspi object) for live input.
+  % Or use options.board = struct ('backend','gpiod','host','local') on Linux.
   % Physical outputs additionally require options.allow_writes = true.
   % An optional stop_requested callback returns true to end between rows.
   % All input and output values must be scalar 0 or 1.
@@ -36,10 +37,14 @@ function log = ob_raspi_run (model, t, input_pins, output_pins, options = struct
   if (! islogical (allow) || ! isscalar (allow) || (allow && ! live))
     error ('octave_blocks:RaspiOptions', 'allow_writes must be logical; true requires a board.');
   endif
-  if (live && (! isa (options.board, 'raspi') || ! isscalar (options.board)))
-    error ('octave_blocks:RaspiBoard', 'Load the optional raspi package and supply a connected raspi object.');
-  endif
   board = [];
-  if (live), board = options.board; endif
+  if (live && isstruct (options.board))
+    board = ob_gpiod_board (options.board);
+    guard = onCleanup (@() delete (board));
+  elseif (live && (! isa (options.board, 'raspi') || ! isscalar (options.board)))
+    error ('octave_blocks:RaspiBoard', 'Load the optional raspi package and supply a connected raspi object.');
+  elseif (live)
+    board = options.board;
+  endif
   log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, board, stop);
 endfunction
