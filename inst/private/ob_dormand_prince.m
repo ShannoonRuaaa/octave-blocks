@@ -290,6 +290,26 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
             lo = mid;
           endif
         endwhile
+        if (isfield (state,'single_step'))
+          % Delay feedback needs an incoming history sample before the
+          % subsystem changes. Keep both sides within the accepted trial.
+          gap = 64 * eps (max (abs ([lo hi])));
+          if (lo-t > gap && hi-lo <= gap)
+            z = (lo-t)/h;
+            iout += 1;
+            output_t(iout) = lo;
+            output_x(:,iout) = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+            after = min (stop,lo+gap);
+            if (after > hi)
+              z = (after-t)/h;
+              candidate = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+              if (isequal (state.guard (after,candidate),state.guard (hi,y)))
+                hi = after; y = candidate;
+              endif
+            endif
+          endif
+          if (hi < finish), state.last_crossing = hi; endif
+        endif
         stop = hi;
         state.crossed = true;
         state.step = h;
@@ -324,6 +344,16 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     state.scale = scale;
     if (rejected), state.step = h;
     else state.step = h * min (5, factor); endif
+    if (isfield (state,'last_crossing'))
+      % Limit regrowth after a crossing until the next scheduled hit.
+      % A requested output ends recovery even if it cuts a trial short.
+      elapsed = t-state.last_crossing;
+      if (t >= finish || elapsed >= bound)
+        state = rmfield (state,'last_crossing');
+      else
+        state.step = min (state.step, elapsed);
+      endif
+    endif
     if (isfield (state, 'recovery'))
       % After a located jump the first two trials use the saved size.
       % Double the cap thereafter until the normal step bound takes over.

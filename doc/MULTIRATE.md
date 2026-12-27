@@ -333,8 +333,20 @@ its own error scale. At a reset hit, the next trial uses the state after
 the reset. The [conditional delay audit](../tests/audit/test_ob_conditional_delay.m)
 checks a 0.23 s delay and a control that changes sign every 0.25 s against
 Simulink. Accelerator requests for these models use the interpreter.
-Transport Delay inside a conditional body, controls requiring continuous
-root location and unresolved clocks remain outside this adaptive path.
+
+With local zero crossings enabled, a continuous state can control the
+subsystem between scheduled hits. The interpreter brackets the first
+sign change within the accepted trial and records the incoming delay
+sample before switching. Specified output grids hide those internal
+samples. The [crossing audit](../tests/audit/test_ob_delay_crossings.m)
+uses a ramp crossing zero at 0.375 s and checks both sides of the event.
+Automatic logging can differ by an exact-zero row. For the ode23 reset
+example, Simulink R2026b logged 51 rows including zero and Octave Blocks
+logged 50 with negative and positive samples bracketing zero. Compare
+signal values at the event or request a common output grid.
+Transport Delay inside a conditional body, a delayed signal used
+directly as a continuous guard and unresolved clocks remain outside
+this adaptive path.
 
 A scalar initial output expands to every state
 element. Conversely, a scalar input fills every element of a vector

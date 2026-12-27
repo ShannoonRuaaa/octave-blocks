@@ -143,12 +143,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
                                                                    states, begin, finish, options, program, plan, memory);
       accepted += count;
-      if ((isfield (memory,'guard_ids') || isfield (memory,'single_step')) && times(end) < finish)
-        reached = times(end);
-        states = refresh_endpoint (model, edges, order, states, reached, plan);
-        return;
-      endif
-      if (! isempty (delays))
+      if (! isempty (delays) && numel (times) > 2)
         % Accepted interior solver points refine the delayed signal history.
         % Flat scalar double states unpack directly, as adaptive_rhs does.
         direct = flat && ! isempty (scalar_row (states(flat_ids)));
@@ -162,6 +157,11 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
           evaluated = evaluate (model, edges, order, program, plan, times(point), sample, false);
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
+      endif
+      if ((isfield (memory,'guard_ids') || isfield (memory,'single_step')) && times(end) < finish)
+        reached = times(end);
+        states = refresh_endpoint (model, edges, order, states, reached, plan);
+        return;
       endif
     % The condition below is scalar_row (states(flat_ids)) inlined, with the
     % same tests in the same short-circuit order (flat_ids is nonempty here,

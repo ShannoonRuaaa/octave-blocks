@@ -34,8 +34,14 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
     if (isfield (graph,'sample_times')), explicit = graph.sample_times(:,1)' > 0; endif
     % An inherited tick must not advance on every accepted solver step.
     conditional = ismember (types, {'Conditional Subsystem','Conditional Output'});
-    if (any (conditional) && (isempty (check_controls) || ! check_controls (model))), return; endif
-    if (! all (sampled | conditional | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
+    guards = {};
+    if (any (conditional))
+      if (isempty (check_controls)), return; endif
+      [valid, guards] = check_controls (model, ! strcmpi (crossings,'DisableAll'));
+      if (! valid), return; endif
+    endif
+    clock = any (conditional) & strcmp (types,'Time');
+    if (! all (sampled | conditional | clock | ismember (types, {'Constant','Integrator','Transport Delay','Function', ...
                                            'Gain','Sum','Product','Scope','Inport','Outport'})) ...
         || any ((sampled != explicit) & ! conditional) || (require_continuity && any (sampled)))
       return;
@@ -74,6 +80,7 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       pending = [pending edges(edges(:,3) == id, 1)'];
     endwhile
     model.simulink_delay45 = bound;
+    if (! isempty (guards)), model.simulink_delay_guards = guards; endif
     return;
   endif
   if (! strcmp (options.solver,'ode45')), return; endif

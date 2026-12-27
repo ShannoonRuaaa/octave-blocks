@@ -4895,7 +4895,7 @@ function varargout = simulate (systems, count, name, varargin)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
       if (! adaptive && any (strcmp (params.Solver,{'ode23','ode45'})) ...
           && ob_has_transport_delay (model))
-        candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl, false, @sampled_delay_mesh);
+        candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl, false, @delay_mesh_controls);
         adaptive = isfield (candidate,'simulink_delay45');
       endif
       if (adaptive && strcmp (params.Solver,'ode15s'))
@@ -4932,7 +4932,7 @@ function varargout = simulate (systems, count, name, varargin)
   try
     rows = [];
     if (ob_r2026b ())
-      [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl, false, @sampled_delay_mesh);
+      [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl, false, @delay_mesh_controls);
     else
       model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
@@ -5147,10 +5147,9 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function yes = sampled_delay_mesh (model)
-  % Delay histories advance on accepted steps. Only scheduled controls
-  % are supported here, without root searches inside a trial.
-  yes = adaptive_mesh_model (model, false, {}, true);
+function [yes, paths] = delay_mesh_controls (model, locate)
+  [yes, events] = adaptive_mesh_model (model, locate, {}, true);
+  paths = events.sources;
 endfunction
 
 function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {}, allow_delay = false)
