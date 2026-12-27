@@ -7,6 +7,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %
   % The fifth argument requests accepted ode23, ode45 or ode15s steps for
   % continuous arithmetic graphs with optional explicit sample clocks.
+  % With ode23 or ode45 it also accepts continuous Transport Delay
+  % feedback from Integrators with matching initial values and no clocks.
   % The ode23 or ode45 path samples workspace tables at solver stages. Continuous
   % jumps needing location require the interpreter. The default returns
   % only requested times.
@@ -205,9 +207,12 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
         || ! any (conditional | strcmp (kinds,'Integrator')) ...
         || (! options.zero_crossings && any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
         || ! all (conditional | sampled | ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
-                                   'Integrator','Scope','Inport','External Input','Outport', ...
+                                   'Integrator','Scope','Inport','External Input','Outport','Transport Delay', ...
                                    'Step','Saturation','Dead Zone','Switch','Function','Multiple Function','Function Output'})))
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
+    endif
+    if (any (strcmp (kinds,'Transport Delay')) && ! any (strcmp (options.solver,{'ode23','ode45'})))
+      unsupported ('adaptive delay logging requires ode23 or ode45');
     endif
     if (any (strcmp (options.solver,{'ode23','ode45'})))
       % Only sim supplies a schedule with the source sample times and

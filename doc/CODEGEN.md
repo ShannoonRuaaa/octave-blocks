@@ -1380,6 +1380,14 @@ For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
 output times and automatic logging with `ode23`, `ode45` and `ode15s`.
 The precompiled engine does not support `ode23`.
 
+For continuous Transport Delay feedback, use
+`ob_accelerate (model, [0 1], options, 8, true)` with `ode23` or `ode45`.
+The generated worker writes accepted Integrator states directly to the
+delay buffer and limits each trial to the shortest delay. Each delay must
+read an Integrator with a matching initial value. Discrete clocks,
+external callbacks and discontinuous histories are outside this subset.
+See [adaptive output times](MULTIRATE.md#adaptive-output-times).
+
 ## Adaptive ode45 export
 
 For automatic output times in accelerator mode, use

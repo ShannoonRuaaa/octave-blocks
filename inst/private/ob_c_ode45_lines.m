@@ -151,7 +151,7 @@ function lines = ob_c_ode45_lines (o)
   add ('  for (; j < terms; ++j) sum += k[j][i]*w[j];', '  return sum;', '}');
   if (command)
     has_jumps = isfield (o,'command_jumps') && o.command_jumps;
-    lines = ob_c_ode_adapter (o, [lines command_steps(shared, has_jumps, order, dense)]);
+    lines = ob_c_ode_adapter (o, [lines command_steps(shared, has_jumps, order, dense, o)]);
     return;
   endif
   add ('/* AbsRel_norm without NormControl; y == NULL means zeros. */', ...
@@ -256,7 +256,7 @@ function lines = ob_c_ode45_lines (o)
   endfunction
 endfunction
 
-function lines = command_steps (shared, has_jumps, order, dense)
+function lines = command_steps (shared, has_jumps, order, dense, o)
   stages = rows (dense);
   exponent = num (1 / order);
   % Match ob_dormand_prince's simulink_policy. The model transaction
@@ -272,6 +272,17 @@ function lines = command_steps (shared, has_jumps, order, dense)
   trial_line = '';
   early_lines = {};
   recovery_lines = {};
+  history = {};
+  if (o.delays)
+    % Commit only accepted points. The step bound keeps all stage reads
+    % at or before the previous accepted time.
+    history = {'    ob_ode_scatter(state,y);'};
+    for k = 1:numel (o.delay_offsets)
+      history{end+1} = sprintf ('    status=ob_delay_record(m,%d,t,state+%d,%d,0);', ...
+                                k-1, o.delay_offsets(k), o.delay_widths(k));
+      history{end+1} = '    if(status!=OB_OK)return status;';
+    endfor
+  endif
   if (has_jumps)
     weights = arrayfun (@(r) ['{' num(dense(r,:)) '}'], 1:stages, 'uniformoutput', false);
     dense_lines = {['static const double ob_ode_dense[][4]={' strjoin(weights, ',') '};']};
@@ -340,7 +351,7 @@ function lines = command_steps (shared, has_jumps, order, dense)
     '      m->proposed_step=rejected?h/2:h*fmax(0.1,factor);', ...
     '      rejected=1; continue;', ...
     '    }'} early_lines {
-    '    t=h==end-t?end:t+h;', ...
+    '    t=h==end-t?end:t+h;'} history {
     ['    if(m->observe_step && ' observer ')return OB_STEP_FAILED;'], ...
     '    for(size_t i=0;i<n;i++)m->scale[i]=fmax(m->scale[i],fabs(y[i]));', ...
     sprintf('    memcpy(x,y,n*sizeof(double)); memcpy(k[0],k[%d],n*sizeof(double));', stages - 1), ...

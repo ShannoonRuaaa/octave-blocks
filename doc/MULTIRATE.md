@@ -299,8 +299,12 @@ output times can change the history samples and therefore the solution.
 The [ode23 audit](../tests/audit/test_ob_ode23_delay.m) and
 [ode45 audit](../tests/audit/test_ob_ode45_delay.m) compare both output
 modes to Simulink. The step bound caps the trial without forcing a sample
-at each multiple of the bound. This path uses the interpreter even in accelerator
-mode. Discontinuous histories keep the existing boundary handling.
+at each multiple of the bound. For automatic output, `SimulationMode`
+`accelerator` compiles smooth continuous feedback with matching initial
+history. The [compiled audit](../tests/audit/test_ob_compiled_delay_mesh.m)
+also covers vector states and history capacity retries. Specified output
+times and `rapid-accelerator` retain interpreted execution for this path.
+Discontinuous histories keep the existing boundary handling.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
 discrete integrators and holds, including virtual subsystems. User
