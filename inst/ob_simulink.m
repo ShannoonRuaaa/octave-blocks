@@ -4895,7 +4895,7 @@ function varargout = simulate (systems, count, name, varargin)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
       if (! adaptive && any (strcmp (params.Solver,{'ode23','ode45'})) ...
           && ob_has_transport_delay (model))
-        candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl);
+        candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl, false, @sampled_delay_mesh);
         adaptive = isfield (candidate,'simulink_delay45');
       endif
       if (adaptive && strcmp (params.Solver,'ode15s'))
@@ -4932,7 +4932,7 @@ function varargout = simulate (systems, count, name, varargin)
   try
     rows = [];
     if (ob_r2026b ())
-      [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl);
+      [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl, false, @sampled_delay_mesh);
     else
       model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
@@ -5147,12 +5147,19 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {})
+function yes = sampled_delay_mesh (model)
+  % Delay histories advance on accepted steps. Only scheduled controls
+  % are supported here, without root searches inside a trial.
+  yes = adaptive_mesh_model (model, false, {}, true);
+endfunction
+
+function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {}, allow_delay = false)
   events = struct ('times', [], 'sources', {{}}, 'direct', {{}}, 'inputs', {cell(0,2)});
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
-  yes = all (ismember (types, {'Time','Constant','Integrator','Gain','Sum','Product', ...
+  yes = all ((allow_delay & strcmp (types,'Transport Delay')) ...
+             | ismember (types, {'Time','Constant','Integrator','Gain','Sum','Product', ...
              'Scope','Outport','Inport','Unit Delay','Discrete Integrator','Rate Transition','Subsystem'}));
   if (! yes || isfield (model,'unprotected_transfer'))
     yes = false; return;
@@ -5200,7 +5207,8 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {
     endif
     if (! triggered)
       owner = struct ('model',model,'id',id);
-      [valid, inner] = adaptive_mesh_model (child, locate, [{owner} parents]);
+      [valid, inner] = adaptive_mesh_model (child, locate, [{owner} parents], ...
+                                           allow_delay && strcmp (mode,'virtual'));
       if (! valid), yes = false; return; endif
       requests = [requests; inner.inputs];
       if (! isempty (inner.sources))

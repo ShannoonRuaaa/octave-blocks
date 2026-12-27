@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Run adaptive Transport Delay feedback through sampled enabled,
+    resettable and triggered subsystems in the R2026b interpreter.
+    Keep the delay outside the conditional body.
+
  ** Resolve inherited Unit Delay and Delay periods from continuous inputs
     in R2026b models. Report Transport Delay as continuous and preserve
     the sampled clock across irregular output grids.
