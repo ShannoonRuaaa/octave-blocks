@@ -397,7 +397,9 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     if (entry.events), mesh_data = mesh_log; else mesh_data = event_log; endif
     if (requested_jumps)
       [found,indices] = ismember (t,mesh_data(1,:));
-      if (! all (found)), error ('ob_accelerate: missing requested delay output'); endif
+      if (! all (found))
+        error ('octave_blocks:accelerate_runtime', 'ob_accelerate: missing requested delay output');
+      endif
       mesh_data = mesh_data(:,indices);
     endif
     t = mesh_data(1,:);
