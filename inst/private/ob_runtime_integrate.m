@@ -883,7 +883,9 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     id = find (strcmp ({model.blocks.type}, 'Transport Delay'), 1);
     control = struct ();
     if (isfield (states{id}, 'control')), control = states{id}.control; endif
-    if (strcmp (options.solver,'ode23')), control.align_hits = true; endif
+    % Land on the requested hit even if rounding leaves a tiny remainder.
+    % Otherwise that remainder seeds the next trial and alters history.
+    control.align_hits = true;
     [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
       options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control, options.solver);
     states{id}.control = control;

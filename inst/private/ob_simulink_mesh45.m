@@ -36,11 +36,10 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   while (runtime.time < finish)
     hits = [runtime.next_hits runtime.nested_clocks.next];
     target = min ([hits finish]);
-    if (delayed)
-      target = min (target, runtime.time + bound);
-      if (target <= runtime.time || numel (stamps) > 1e6)
-        error ('ob_run: adaptive delay solver cannot advance at %.17g', runtime.time);
-      endif
+    % mesh_bound limits a single trial. Treating that bound as a scheduled
+    % hit would stretch shorter error-controlled steps to the full bound.
+    if (delayed && numel (stamps) > 1e6)
+      error ('ob_run: adaptive delay step limit exceeded at %.17g', runtime.time);
     endif
     if (finish-target <= margin), target = finish; endif
     jump = jumps(next_jump);
