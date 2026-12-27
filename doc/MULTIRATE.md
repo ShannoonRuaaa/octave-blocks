@@ -291,13 +291,15 @@ four stages and cubic interpolation inside a trial. Rejected trials
 do not add output samples. The audit also checks an offset hold,
 a repeated workspace timestamp and two continuous control events.
 
-For smooth feedback through Transport Delay, the R2026b `ode23` path
-records each accepted state before the next trial. Each delay must read
+For smooth feedback through Transport Delay, the R2026b `ode23` and `ode45`
+solvers record each accepted state before the next trial. Each delay must read
 an Integrator directly and start at that Integrator's initial value.
 Automatic output limits trial length to the shortest delay. Specified
 output times can change the history samples and therefore the solution.
-The [delay audit](../tests/audit/test_ob_ode23_delay.m) compares both
-traces to Simulink. This path uses the interpreter even in accelerator
+The [ode23 audit](../tests/audit/test_ob_ode23_delay.m) and
+[ode45 audit](../tests/audit/test_ob_ode45_delay.m) compare both output
+modes to Simulink. The step bound caps the trial without forcing a sample
+at each multiple of the bound. This path uses the interpreter even in accelerator
 mode. Discontinuous histories keep the existing boundary handling.
 
 This applies to arithmetic, continuous Integrators, periodic delays,

@@ -1,6 +1,6 @@
 Octave Blocks 1.1.0 (release candidate)
 
- ** Preserve accepted ode23 history for smooth Transport Delay feedback
+ ** Preserve accepted ode23 and ode45 history for smooth Transport Delay feedback
     in the R2026b command profile with automatic or specified outputs.
 
  ** Log accepted ode23 steps in the R2026b command profile and per-model

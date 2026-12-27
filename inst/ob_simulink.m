@@ -4891,7 +4891,8 @@ function varargout = simulate (systems, count, name, varargin)
                && ! options.zero_crossings && ob_has_continuous (model);
     if (adaptive)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
-      if (! adaptive && strcmp (params.Solver,'ode23') && any (strcmp ({model.blocks.type},'Transport Delay')))
+      if (! adaptive && any (strcmp (params.Solver,{'ode23','ode45'})) ...
+          && any (strcmp ({model.blocks.type},'Transport Delay')))
         candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl);
         adaptive = isfield (candidate,'simulink_delay45');
       endif
