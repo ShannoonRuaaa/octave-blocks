@@ -312,8 +312,19 @@ old and new values to the delay history. For example, a jump at 0.17 s
 delayed by 0.23 s appears at 0.40 s. The value at that instant is the
 new sample. The [clocked delay audit](../tests/audit/test_ob_clocked_delay.m)
 checks this boundary, a hold with a 0.03 s offset and a feedback loop
-with independent 0.11 s and 0.17 s clocks. Inherited discrete ticks
-and conditional bodies remain outside this adaptive delay path.
+with independent 0.11 s and 0.17 s clocks.
+
+Transport Delay reports a continuous output clock `[0 0]` even when its
+input is sampled. An inherited Unit Delay or positive-length Delay on
+this output uses the model base period. With no periodic task, a
+variable-step run uses the smaller of `MaxStep` and one fiftieth of the
+simulation duration. A fixed-step run uses the fixed period. For example,
+a one-second run with `MaxStep = 0.1` samples every 0.02 s. Adding a
+0.11 s periodic task instead gives an inherited period of 0.11 s. Changing
+the requested output grid does not change either clock. The
+[inheritance audit](../tests/audit/test_ob_inherited_delay_clock.m)
+checks one and three stages against Simulink. Unresolved clocks and
+conditional bodies remain outside this adaptive delay path.
 
 A scalar initial output expands to every state
 element. Conversely, a scalar input fills every element of a vector

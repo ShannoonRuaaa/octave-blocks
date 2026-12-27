@@ -5,7 +5,8 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   % Only Clock (Time), Integrator and Limited Integrator outputs, and From
   % Workspace sources with SampleTime 0 (root Inports carrying WorkspaceRate
   % metadata), count as continuous ([0 0]) by default. The R2026b virtual
-  % clock graph also seeds continuous Step sources through boundary.
+  % clock graph also seeds continuous Step sources through boundary and
+  % treats Transport Delay as continuous even for a sampled input.
   % Other Steps, Sine Wave and Ramp, other root Inports and Function blocks stay
   % unresolved (NaN),
   % and so does every arithmetic block with such an input. ob_compile_model
@@ -41,7 +42,8 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     block = model.blocks(id);
     if (explicit(id, 1) > 0)
       clocks(id,:) = explicit(id,:);
-    elseif (any (strcmp (block.type, {'Time', 'Integrator', 'Limited Integrator'})))
+    elseif (any (strcmp (block.type, {'Time', 'Integrator', 'Limited Integrator'})) ...
+            || (! isempty (merge_rates) && strcmp (block.type,'Transport Delay')))
       clocks(id,:) = [0 0];
     elseif (strcmp (block.type, 'Constant'))
       clocks(id,:) = [Inf 0];
