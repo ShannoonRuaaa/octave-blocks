@@ -299,8 +299,11 @@ subsystem ports. For example, a delay fed by `x^2 + 0.25` interpolates
 between stored values of the entire expression. The interpreter and
 generated C discard rejected trial samples. See the
 [nonlinear feedback audit](../tests/audit/test_ob_delay_expression.m).
-Explicit sample clocks and cascaded delays without an intervening
-Integrator remain outside this adaptive path.
+Cascaded delays keep separate histories. Each delay samples its input
+at the same accepted instant before any history advances. Combining
+the delays into one longer delay can change the result, especially when
+their initial outputs differ. Explicit sample clocks remain outside
+this adaptive path.
 
 A scalar initial output expands to every state
 element. Conversely, a scalar input fills every element of a vector
@@ -309,8 +312,13 @@ shape. The [scalar expansion audit](../tests/audit/test_ob_delay_broadcast.m)
 checks both directions against Simulink. At the exact delay boundary,
 the output still uses the initial history. After that point it uses the
 recorded input. The solver can reject and retry steps across this jump.
-Automatic output limits trial length to the shortest delay. Specified
-output times can change the history samples and therefore the solution.
+When a step exceeds a delay, the R2026b interface extrapolates linearly
+from the last two accepted samples, holding the first sample until a
+second is available. This can overshoot near a jump. Reduce `MaxStep`
+below the shortest delay to avoid extrapolation. Specified output times
+can change the history samples and therefore the solution. The
+[cascade audit](../tests/audit/test_ob_delay_cascade.m) checks the state
+and both delay outputs against Simulink.
 The [ode23 audit](../tests/audit/test_ob_ode23_delay.m) and
 [ode45 audit](../tests/audit/test_ob_ode45_delay.m) compare both output
 modes to Simulink. The step bound caps the trial without forcing a sample

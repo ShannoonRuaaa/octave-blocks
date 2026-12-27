@@ -274,8 +274,7 @@ function lines = command_steps (shared, has_jumps, order, dense, o, retry_floor)
   recovery_lines = {};
   history = {};
   if (o.delays)
-    % Commit only accepted points. The step bound keeps all stage reads
-    % at or before the previous accepted time.
+    % Only accepted points enter the histories used by subsequent trials.
     history = {'    ob_ode_scatter(state,y);'};
     if (isfield (o,'delay_offsets'))
       for k = 1:numel (o.delay_offsets)
