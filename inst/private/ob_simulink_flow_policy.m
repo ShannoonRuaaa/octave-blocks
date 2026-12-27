@@ -52,14 +52,14 @@ function [model, times, options, rows] = ob_simulink_flow_policy (model, times, 
       if (require_continuity && ! isequal (p.initial, initial)), return; endif
     endfor
     % Arithmetic on continuous states is sampled before interpolation.
-    % Stop at state boundaries so a delayed derivative is permitted, but
-    % a second delay feeding the expression directly keeps native handling.
+    % Every delay input is checked above. An upstream delay supplies its
+    % current output from the previous history, just like a state source.
     seen = false (size (types));
     while (! isempty (pending))
       id = pending(end); pending(end) = [];
       if (seen(id)), continue; endif
       seen(id) = true;
-      if (any (strcmp (types{id}, {'Integrator','Constant'}))), continue; endif
+      if (any (strcmp (types{id}, {'Integrator','Constant','Transport Delay'}))), continue; endif
       if (strcmp (types{id},'Function'))
         if (! any (strcmp (graph.blocks(id).name, {'times','rdivide'}))), return; endif
       elseif (! any (strcmp (types{id}, {'Gain','Sum','Product','Inport','Outport'})))

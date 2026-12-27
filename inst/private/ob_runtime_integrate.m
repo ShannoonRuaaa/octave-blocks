@@ -92,8 +92,8 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
   fixed = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3', 'ode5'}));
   bound = Inf;
   if (! isempty (ids) && fixed), bound = double (options.maxstep); endif
-  % The single-step delay mesh already bounds trials by the shortest
-  % delay. The command solver controls retries across the first delay.
+  % The command solver controls retries across delay boundaries. Its
+  % single-step mesh uses accepted history even for sub-step delays.
   if (! isempty (delays) && ! isfield (memory,'single_step'))
     boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
   elseif (isfinite (bound) && end_time - start_time > bound)

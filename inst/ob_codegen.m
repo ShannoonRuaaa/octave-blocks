@@ -552,7 +552,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     ode.command_mesh = build.command_mesh;
     if (build.command_mesh)
       if (ode.delays)
-        ode.maxstep = min ([ode.maxstep delay.delay(:)']);
+        if (! command_history), ode.maxstep = min ([ode.maxstep delay.delay(:)']); endif
         inputs_to_delay = [sources_by_block{delays}];
         if (all (strcmp (types(inputs_to_delay), 'Integrator')))
           ode.delay_offsets = state_offsets(inputs_to_delay);

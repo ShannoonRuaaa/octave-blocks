@@ -1385,8 +1385,12 @@ For continuous Transport Delay feedback, use
 The generated worker writes accepted Integrator states directly to the
 delay buffer and limits each trial to the shortest delay. Each delay must
 read an Integrator with a matching initial value. Discrete clocks,
-external callbacks and discontinuous histories are outside this subset.
-See [adaptive output times](MULTIRATE.md#adaptive-output-times).
+external callbacks and discontinuous histories are outside this native subset.
+
+In the R2026b `sim` interface, the compiled worker also handles arithmetic
+inputs, cascades and initial jumps. It evaluates all delay inputs before
+writing the accepted sample. Trials longer than a delay extrapolate from
+committed history. See [adaptive output times](MULTIRATE.md#adaptive-output-times).
 
 ## Adaptive ode45 export
 

@@ -58,8 +58,8 @@ function lines = ob_c_delay_lines (part, d)
       '      for (size_t e = 0; e < w; ++e) y[e] += f*(y[e]-u[e]);', ...
       '    }', '    return;', '  }'};
   endif
-  % Adaptive steps never exceed the shortest delay and need no extrapolation.
-  if (command), extrapolate = {}; endif
+  % Command steps can exceed the delay. As in ob_delay_output, only
+  % accepted samples strictly before the query time may be extrapolated.
   sample_offsets = cumsum ([0 d.capacity(1:end-1)]);
   value_offsets = cumsum ([0 d.capacity(1:end-1) .* d.width(1:end-1)]);
   initial_offsets = cumsum ([0 d.width(1:end-1)]);

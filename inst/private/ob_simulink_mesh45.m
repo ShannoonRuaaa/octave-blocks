@@ -7,10 +7,8 @@ function result = ob_simulink_mesh45 (model, span, options, bound, jumps, ending
   delayed = isfield (model,'simulink_delay45');
   if (delayed)
     % Commit each accepted point before any subsequent trial reads history.
-    for id = find (strcmp ({runtime.model.blocks.type},'Transport Delay'))
-      bound = min (bound, ob_block_parameters (runtime.model.blocks(id)).delay);
-    endfor
-    runtime.event_memory.mesh_bound = bound;
+    % The command solver may step farther than a delay. Stage reads then
+    % extrapolate from the last two accepted samples in ob_delay_output.
     runtime.event_memory.single_step = true;
     runtime.event_memory.adaptive.single_step = true;
     if (requested)
