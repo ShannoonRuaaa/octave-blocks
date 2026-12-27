@@ -2920,7 +2920,9 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
         needs_clock = true;
         model.blocks(id).simulink.ContinuousInputStep = 0;
       endif
-      if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ob_r2026b ())
+      if (ob_r2026b () && any (strcmp (meta_kind (meta), {'DiscreteIntegrator','UnitDelay','Delay'})))
+        % A positive-length delay driven by continuous data samples at
+        % the model base rate, independently of requested output times.
         needs_clock |= model.blocks(id).simulink.InheritState;
         model.blocks(id).simulink.ContinuousInputStep = 0;
         model.blocks(id).simulink.ConstantInputRate = [0 0];

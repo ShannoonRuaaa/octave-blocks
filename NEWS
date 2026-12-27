@@ -1,5 +1,9 @@
 Octave Blocks 1.1.0 (release candidate)
 
+ ** Resolve inherited Unit Delay and Delay periods from continuous inputs
+    in R2026b models. Report Transport Delay as continuous and preserve
+    the sampled clock across irregular output grids.
+
  ** Support explicit sample clocks in R2026b ode23 and ode45 Transport
     Delay feedback. Preserve jumps at delayed clock hits in interpreted
     and compiled simulations.
