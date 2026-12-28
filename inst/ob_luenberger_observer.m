@@ -1,4 +1,4 @@
-function [model, L, P] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 0], ports = 'stacked', prediction = 'standard')
+function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 0], ports = 'stacked', prediction = 'standard')
   % OB_LUENBERGER_OBSERVER  Estimate states from stacked input [u; y].
   %   model = ob_luenberger_observer (A, B, C, D, L, x0, rate)
   % Continuous: xhat' = A*xhat + B*u + L*(y - C*xhat - D*u).
@@ -12,6 +12,9 @@ function [model, L, P] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = 
   % feedthrough and cross covariance. P returns the error covariance
   % (prior for sampled predictors), or [] for other gain specifications.
   % Sampled designs use per-step covariances even with 'track-input'.
+  % Set the noise structure's type field to 'current' for a sampled
+  % estimate corrected at the measurement hit. Mx is its innovation
+  % gain, or [] for the default 'delayed' predictor and other designs.
   % With prediction = 'track-input', supply continuous A and B, a positive
   % sample period and a discrete predictor gain (or discrete poles).
   % The command is integrated between predictor hits, including changes.
@@ -37,9 +40,9 @@ function [model, L, P] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = 
   elseif (! strcmp (prediction, 'standard'))
     error ('octave_blocks:ObserverPrediction', 'Choose standard or track-input prediction');
   endif
-  P = [];
+  P = []; Mx = [];
   if (isstruct (L) && ! isfield (L, 'poles'))
-    [L, P] = noise_gain (transition, C, L, double (rate(1)));
+    [L, P, Mx] = noise_gain (transition, C, L, double (rate(1)));
   elseif (isstruct (L))
     L = observer_gain (transition, C, L);
   endif
@@ -54,6 +57,9 @@ function [model, L, P] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = 
   else
     model = ob_discrete_state_space (F, [B - L*D, L], eye (n), zeros (n, m+p), ...
                                      rate(1), x0, rate(2));
+  endif
+  if (! isempty (Mx))
+    model = current_estimate (model, C, D, Mx, x0, double (rate));
   endif
   model.port_shapes = {[m+p 1]};
   if (strcmp (ports, 'split'))
@@ -104,10 +110,34 @@ function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
   model.sample_times(held,:) = rate;
 endfunction
 
-function [L, P] = noise_gain (A, C, design, period)
+function model = current_estimate (prior, C, D, Mx, x0, rate)
+  % Correct only the output. The predictor already applies L to the
+  % innovation when advancing its internal state at this same hit.
+  n = columns (C);
+  if (isempty (x0)), x0 = zeros (n, 1); endif
+  model = ob_builder_block ();
+  [model, u] = ob_builder_block (model, 'Inport', 1, 'Command and measurement', .07, .5);
+  [model, x] = ob_builder_block (model, 'Subsystem', prior, 'Predictor', .28, .25, u);
+  [model, a] = ob_builder_block (model, 'Gain', eye(n)-Mx*C, 'Prior contribution', .48, .25, x);
+  [model, b] = ob_builder_block (model, 'Gain', [-Mx*D Mx], 'Measurement contribution', .48, .75, u);
+  [model, sum_id] = ob_builder_block (model, 'Sum', [], 'Corrected estimate', .65, .5, [a b]);
+  [model, held] = ob_builder_block (model, 'Rate Transition', double(x0), 'Sample estimate', .8, .5, sum_id);
+  model = ob_builder_block (model, 'Outport', 1, 'State', .95, .5, held);
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(held,:) = rate;
+endfunction
+
+function [L, P, Mx] = noise_gain (A, C, design, period)
   if (! isscalar (design) || ! all (isfield (design, {'Q','R'})) ...
-      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N'})))
-    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H and N for Kalman design');
+      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N','type'})))
+    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H, N and type for Kalman design');
+  endif
+  if (! isfield (design, 'type')), design.type = 'delayed'; endif
+  if (! ischar (design.type) || ! any (strcmp (design.type, {'current','delayed'})))
+    error ('octave_blocks:ObserverDesign', 'Choose current or delayed Kalman estimation');
+  endif
+  if (strcmp (design.type, 'current') && period == 0)
+    error ('octave_blocks:ObserverDesign', 'Current estimation requires a positive sample period');
   endif
   n = rows (A); p = rows (C); q = rows (design.Q);
   if (! isfield (design, 'G')), design.G = eye (n); endif
@@ -126,7 +156,8 @@ function [L, P] = noise_gain (A, C, design, period)
       || min (eig (joint)) < -rows (joint)*eps (norm (joint)))
     error ('octave_blocks:ObserverDesign', 'Joint noise covariance must be symmetric positive semidefinite');
   endif
-  [~, flag] = chol ([H eye(p)] * joint * [H eye(p)].');
+  V = [H eye(p)] * joint * [H eye(p)].';
+  [~, flag] = chol (V);
   if (flag)
     error ('octave_blocks:ObserverDesign', 'Effective measurement covariance must be positive definite');
   endif
@@ -137,6 +168,10 @@ function [L, P] = noise_gain (A, C, design, period)
   % inputs in the observer graph. The control package defaults to the
   % delayed estimator, whose gain advances the sampled state by one hit.
   [~, L, P] = kalman (ss (A, G, C, H, period), Q, R, N);
+  Mx = [];
+  if (strcmp (design.type, 'current'))
+    Mx = (P*C.') / (C*P*C.' + V);
+  endif
 endfunction
 
 function L = observer_gain (A, C, design)

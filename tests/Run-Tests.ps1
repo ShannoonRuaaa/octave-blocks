@@ -76,7 +76,7 @@ $definitions = @(
 if ($IsWindows) {
     $definitions += @{Name='windows-cache'; Code='test_ob_windows_cache();'}
     # The Windows Octave distribution bundles the optional control package.
-    $definitions += @{Name='observer-design'; Code='test_ob_observer_design(); test_ob_tracked_gain(); test_ob_kalman_design();'}
+    $definitions += @{Name='observer-design'; Code='test_ob_observer_design(); test_ob_tracked_gain(); test_ob_kalman_design(); test_ob_kalman_current();'}
 }
 if ($Stages) {
     $unknown = @($Stages | Where-Object { $_ -notin $definitions.Name })

@@ -155,7 +155,7 @@ r = ob_run (pred, [0 .1 .2]);
 disp (cell2mat (r.values(:,end)));  % 0, 0.45, 0.5625
 ```
 
-For a discrete plant the observer reports the estimate before processing
+By default a discrete observer reports the estimate before processing
 the current measurement. Here the predictor gain is 0.25 and the prior
 error variance is 1. The measurement at time zero first affects the
 output at 0.1 seconds. Continuous models use the continuous estimator.
@@ -170,6 +170,27 @@ effective measurement covariance positive definite. Use noise intensities
 for continuous designs and per-step covariances for sampled designs,
 including `'track-input'`. The builder does not inject random noise or
 update the covariance during simulation.
+
+Set `noise.type = 'current'` to correct the reported state at each
+measurement hit. The internal predictor still uses `L` to advance once
+per hit. The fourth output `Mx` maps the current innovation to the state
+correction. For the example above, `L = 0.25`, `Mx = 0.5` and the first
+reported estimate changes from zero to 0.5.
+
+```octave
+noise.type = 'current';
+[obs, L, P, Mx] = ob_luenberger_observer (.5, .2, 1, 0, noise, [], [.1 0]);
+obs.inputs = pred.inputs;
+r = ob_run (obs, [0 .1 .2]);
+disp (cell2mat (r.values(:,end)));  % 0.5, 0.725, 0.78125
+```
+
+The output holds the initial state until the first hit, then holds each
+corrected value until the next hit. This mode supports both standard and
+tracked inputs. It introduces direct dependence on the measurement and,
+when `D` is nonzero, the command. Use the default `'delayed'` mode to
+break an instantaneous feedback loop. `P` remains the prior covariance.
+`Mx` is empty for delayed, continuous and explicit-gain designs.
 
 ### Feedback from estimated states
 
