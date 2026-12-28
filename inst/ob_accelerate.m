@@ -132,8 +132,8 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % the compiler file it resolves to, its version and target, recorded in
   % ob_engine_compiler_<key>.txt in the cache) and engine source, with the
   % same flags and build machinery as above, and is reused by every later
-  % model and session.  Outside Windows the cache folder, and every folder
-  % above it that root does not own, must be private to the user, or the
+  % model and session.  The cache must be private to the user (Windows
+  % ACLs checked via Windows PowerShell, POSIX ownership and mode elsewhere), or the
   % run raises octave_blocks:accelerate_unavailable (the engine's name is
   % the same for every model).  Tests on the same toolchain check
   % bit identity with accelerate = true (compiler constant folding can vary), except
@@ -594,7 +594,7 @@ function [engine, info] = engine_binary (cache, info)
   % (build: recorded direct commands or mkoctfile, published by hard
   % link), only when it does not exist.  Old engines are never deleted.
   %
-  % Outside Windows the engine's name is the same for every model, and
+  % The engine's name is the same for every model, and
   % anyone with the same toolchain can compute it, so a file planted under
   % that name in a shared folder (say /tmp/octave-blocks/..., the fallback
   % when ~/.cache is not writable) would be loaded.  The engine is
@@ -670,6 +670,7 @@ function identity = engine_compiler (cache)
   chain_key = toolchain_key (compile_flags (), {});
   record = fullfile (cache, ['ob_engine_compiler_' chain_key(1:16) '.txt']);
   lines = {};
+  if (ispc () && exist (record, 'file')), ob_require_private (cache, record, 'file'); endif
   try
     if (exist (record, 'file') && (ispc () || private_to_user (stat (record))))
       lines = regexp (fileread (record), '\r?\n', 'split');
@@ -1269,7 +1270,7 @@ function chain = toolchain (cache, flags, libraries)
     toolchain_memo (slot, chain);
     return;
   endif
-  % The record holds commands that the shell runs: on POSIX use it only in a
+  % The record holds commands that the shell runs: use it only in a
   % folder that no other user can write to (not, say, a folder that another
   % user created under /tmp).
   [details, err] = stat (cache);
@@ -1281,6 +1282,7 @@ function chain = toolchain (cache, flags, libraries)
   endif
   [details, err] = stat (chain.record);
   if (err != 0), return; endif
+  if (ispc ()), ob_require_private (cache, chain.record, 'file'); endif
   if (! ispc () && ! private_to_user (details))
     chain.state = 'none';
     chain.note = 'the toolchain record is not private to this user';
@@ -1495,6 +1497,7 @@ function ok = direct_build (entry, cache, chain)
   % them); the result is published like compile's.  False when the commands
   % fail (compile then builds with mkoctfile).
   ok = false;
+  if (ispc ()), ob_require_private (cache, fullfile (cache, chain.object), 'file'); endif
   [unused, base] = fileparts (entry.binary);
   temporary = sprintf ('%s_%d_%d', base, getpid (), floor (rand () * 1e9));
   object = [temporary '.o'];

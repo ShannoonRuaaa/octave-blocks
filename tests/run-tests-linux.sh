@@ -35,6 +35,7 @@ CFLAGS=(-std=c99 -O2 -Wall -Wextra -Werror)
   octave-cli --version | head -1; gcc --version | head -1
   head -1 /etc/os-release | cut -d= -f2; echo "kernel $(uname -r)"
   echo "OB_ENGINE_FUZZ_COUNT $OB_ENGINE_FUZZ_COUNT"
+  echo "platform-inapplicable: Windows cache ACL, launcher and Qt editor"
   echo "OB_SKIP_ACCELERATOR unset"; echo "OB_REQUIRE_IDA ${OB_REQUIRE_IDA:-unset}"
   echo "OB_REFERENCE_DIR ${OB_REFERENCE_DIR:-unset}"; echo "OB_ACCURACY_LOG ${OB_ACCURACY_LOG:-unset}"
   echo "started $(date -u +%FT%TZ)"; } > "$G/environment.txt"
@@ -96,6 +97,13 @@ run_stage() {  # NAME KIND ARGS...
       pkg) pkg_stage "$d" ;;
     esac ) > "$G/$n.log" 2>&1
   local code=$?
+  if grep -Ei '\b(skipped|gcc not found)\b' "$G/$n.log" > "$d/unexpected-skips.txt"; then
+    code=1
+  fi
+  if [[ "$n" == accelerator ]] && [[ $(grep -Fxc 'Engine private cache: ok (shared folder and planted file refused)' "$G/$n.log") != 2 ]]; then
+    echo "Missing POSIX cache evidence for direct or mkoctfile" >> "$G/$n.log"
+    code=1
+  fi
   echo "$n exit=$code seconds=$(( $(date +%s)-s ))" >> "$G/summary.txt"
 }
 throttle() { while [ "$(jobs -rp | wc -l)" -ge "$J" ]; do sleep 1; done; }
@@ -123,6 +131,8 @@ throttle; run_stage package pkg &
 wait
 rm -f "$STAGES_FILE"
 echo "finished $(date -u +%FT%TZ)" >> "$G/environment.txt"
+cat "$G"/*/unexpected-skips.txt > "$G/unexpected-skips.txt"
+echo "unexpected skips $(wc -l < "$G/unexpected-skips.txt")" >> "$G/environment.txt"
 sort "$G/summary.txt"
 pass=$(grep -c ' exit=0 ' "$G/summary.txt"); total=$(wc -l < "$G/summary.txt")
 echo "$pass of $total stages passed (the editor and launcher stages are Windows-only)"
