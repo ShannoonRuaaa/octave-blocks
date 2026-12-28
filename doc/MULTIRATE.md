@@ -87,14 +87,27 @@ to inspect its gains and states. Use the builders for custom parameters.
 | --- | --- | --- |
 | `ob_rc(R,C,v0)` | Source voltage to capacitor voltage | Voltage |
 | `ob_rlc(R,L,C,x0)` | Series circuit source voltage to capacitor voltage | Current, capacitor voltage |
-| `ob_dc_motor(R,L,J,b,Kt,Ke,x0)` | Armature voltage to angular speed in rad/s at zero load torque | Current, speed |
+| `ob_dc_motor(R,L,J,b,Kt,Ke,x0,ports)` | Armature voltage and optional load torque to angular speed in rad/s | Current, speed |
 | `ob_pid_controller(P,I,D,N,options)` | Error to control signal | Set via options |
 | `ob_luenberger_observer(A,B,C,D,L,x0,rate)` | Stacked column of controls and measurements to estimated states | State estimate |
 
 Use SI units and column vectors for states. For a continuous observer,
 omit the rate or use `[0 0]`. For a discrete predictor, supply discrete
 matrices, the predictor gain and a positive period with its offset.
-The following scalar example supplies two channels at one root port.
+The motor defaults to one voltage input and zero load. Choose `'split'`
+for separate voltage and load inputs or `'stacked'` for one column vector
+`[voltage; load]`. Positive load torque opposes positive rotation, so
+`J * dω/dt = Kt * i - b * ω - load`. A negative load assists the motor.
+This example applies a 0.02 N m load after 0.17 seconds.
+
+```octave
+motor = ob_dc_motor (2, .5, .02, .08, .04, .03, [0; 0], 'split');
+motor.inputs = {ob_input_signal(0, 3), ob_input_signal([0 .17], [0; .02])};
+r = ob_run (motor, 0:.01:1, struct ('solver', 'ode45'));
+speed = cell2mat (r.values(:,end));
+```
+
+The following scalar observer example supplies two channels at one root port.
 
 ```octave
 obs = ob_luenberger_observer (-1, 2, 1, .5, 3);
