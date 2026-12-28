@@ -12,6 +12,8 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
   % feedthrough and cross covariance. P returns the error covariance
   % (prior for sampled predictors), or [] for other gain specifications.
   % Sampled designs use per-step covariances even with 'track-input'.
+  % Supply P0 in a sampled noise design to update the covariance at
+  % every hit. L, P and Mx then describe the first measurement hit.
   % Set the noise structure's type field to 'current' for a sampled
   % estimate corrected at the measurement hit. Mx is its innovation
   % gain, or [] for the default 'delayed' predictor and other designs.
@@ -40,9 +42,9 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
   elseif (! strcmp (prediction, 'standard'))
     error ('octave_blocks:ObserverPrediction', 'Choose standard or track-input prediction');
   endif
-  P = []; Mx = [];
+  P = []; Mx = []; recursion = [];
   if (isstruct (L) && ! isfield (L, 'poles'))
-    [L, P, Mx] = noise_gain (transition, C, L, double (rate(1)));
+    [L, P, Mx, recursion] = noise_gain (transition, C, L, double (rate(1)));
   elseif (isstruct (L))
     L = observer_gain (transition, C, L);
   endif
@@ -50,7 +52,16 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
                       {'real','finite','nonsparse','nonempty','size',[n p]});
   L = double (L);
   F = transition - L*C;
-  if (strcmp (prediction, 'track-input'))
+  if (! isempty (recursion))
+    if (rate(2) >= rate(1))
+      error ('octave_blocks:InvalidClock', 'Observer offset must be less than the period');
+    endif
+    if (strcmp (prediction, 'track-input'))
+      [base, input, held, reset] = interval_response (A, B, C, double (rate));
+      recursion.tracking = struct ('model', base, 'input', input, 'held', held, 'reset', reset);
+    endif
+    model = ob_recursive_observer (transition, B, C, D, x0, double (rate), P, recursion);
+  elseif (strcmp (prediction, 'track-input'))
     model = tracked_predictor (A, B, C, D, L, F, x0, double (rate));
   elseif (all (rate == 0))
     model = ob_state_space (F, [B - L*D, L], eye (n), zeros (n, m+p), x0);
@@ -58,7 +69,7 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
     model = ob_discrete_state_space (F, [B - L*D, L], eye (n), zeros (n, m+p), ...
                                      rate(1), x0, rate(2));
   endif
-  if (! isempty (Mx))
+  if (isempty (recursion) && ! isempty (Mx))
     model = current_estimate (model, C, D, Mx, x0, double (rate));
   endif
   model.port_shapes = {[m+p 1]};
@@ -78,7 +89,7 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
   endif
 endfunction
 
-function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
+function [model, u, held, reset] = interval_response (A, B, C, rate)
   % Integrate z' = A*z + B*u - K*z[k]. The held feedback removes
   % Gamma*K*z[k] from the next sample. Add that same term to the
   % discrete correction so the sum has the original predictor dynamics.
@@ -88,8 +99,7 @@ function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
   % A full-period oscillation can make Gamma singular. Do not amplify
   % roundoff in directions that a held input cannot reliably reach.
   K = pinv (Gamma, sqrt (eps) * max (rate(1), norm (Gamma))) * Ad;
-  correction = ob_discrete_state_space (F, eye (n), eye (n), zeros (n), ...
-                                         rate(1), x0, rate(2));
+  reset = Gamma*K;
   model = ob_builder_block ();
   [model, u] = ob_builder_block (model, 'Inport', 1, 'Command and measurement', .06, .5);
   [model, z] = ob_builder_block (model, 'Integrator', zeros(n,1), 'Interval response', .27, .2);
@@ -100,7 +110,14 @@ function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
   [model, drift] = ob_builder_block (model, 'Sum', [], 'Corrected dynamics', .15, .06, [dynamics feedback]);
   [model, rhs] = ob_builder_block (model, 'Sum', [], 'Derivative', .15, .2, [drive drift]);
   model.edges(end+1,:) = [rhs 1 z 1];
-  [model, adjustment] = ob_builder_block (model, 'Gain', Gamma*K-L*C, 'Response correction', .43, .48, held);
+endfunction
+
+function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
+  [model, u, held, reset] = interval_response (A, B, C, rate);
+  n = rows (A);
+  correction = ob_discrete_state_space (F, eye (n), eye (n), zeros (n), ...
+                                         rate(1), x0, rate(2));
+  [model, adjustment] = ob_builder_block (model, 'Gain', reset-L*C, 'Response correction', .43, .48, held);
   [model, measured] = ob_builder_block (model, 'Gain', [-L*D L], 'Measured correction', .24, .8, u);
   [model, residual] = ob_builder_block (model, 'Sum', [], 'Residual', .56, .75, [measured adjustment]);
   [model, d] = ob_builder_block (model, 'Subsystem', correction, 'Predictor', .7, .75, residual);
@@ -127,10 +144,11 @@ function model = current_estimate (prior, C, D, Mx, x0, rate)
   model.sample_times(held,:) = rate;
 endfunction
 
-function [L, P, Mx] = noise_gain (A, C, design, period)
+function [L, P, Mx, recursion] = noise_gain (A, C, design, period)
+  recursion = [];
   if (! isscalar (design) || ! all (isfield (design, {'Q','R'})) ...
-      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N','type'})))
-    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H, N and type for Kalman design');
+      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N','type','P0'})))
+    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H, N, P0 and type for Kalman design');
   endif
   if (! isfield (design, 'type')), design.type = 'delayed'; endif
   if (! ischar (design.type) || ! any (strcmp (design.type, {'current','delayed'})))
@@ -161,13 +179,23 @@ function [L, P, Mx] = noise_gain (A, C, design, period)
   if (flag)
     error ('octave_blocks:ObserverDesign', 'Effective measurement covariance must be positive definite');
   endif
-  if (! exist ('kalman', 'file'))
+  if (isfield (design, 'P0'))
+    if (period <= 0)
+      error ('octave_blocks:ObserverDesign', 'Recursive covariance requires a positive sample period');
+    endif
+    validateattributes (design.P0, {'numeric'}, {'real','finite','nonsparse','size',[n n]});
+    P = double (design.P0);
+    if (! issymmetric (P) || any (diag (P) < 0) || min (eig (P)) < -n*eps (norm (P)))
+      error ('octave_blocks:ObserverDesign', 'P0 must be symmetric positive semidefinite');
+    endif
+    S = G*(Q*H.'+N);
+    L = (A*P*C.' + S) / (C*P*C.' + V);
+    recursion = struct ('W', G*Q*G.', 'S', S, 'V', V, 'current', strcmp (design.type, 'current'));
+  elseif (! exist ('kalman', 'file'))
     error ('octave_blocks:ObserverDesign', 'Kalman design needs pkg load control or a numeric gain');
+  else
+    [~, L, P] = kalman (ss (A, G, C, H, period), Q, R, N);
   endif
-  % Only the stochastic channels enter the design. B and D are known
-  % inputs in the observer graph. The control package defaults to the
-  % delayed estimator, whose gain advances the sampled state by one hit.
-  [~, L, P] = kalman (ss (A, G, C, H, period), Q, R, N);
   Mx = [];
   if (strcmp (design.type, 'current'))
     Mx = (P*C.') / (C*P*C.' + V);

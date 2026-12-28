@@ -15,6 +15,7 @@ function ob_release_audit (group)
       test_ob_motor_load ();
       test_ob_observer_timing ();
       test_ob_observer_conditioning ();
+      test_ob_recursive_observer ();
     case 'exports'
       test_ob_solver_dispatch ();
       test_ob_fixed_step_codegen ();
