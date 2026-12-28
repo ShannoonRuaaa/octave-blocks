@@ -14,6 +14,9 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
   % Sampled designs use per-step covariances even with 'track-input'.
   % Supply P0 to integrate the continuous covariance or update it at
   % every discrete hit. L, P and Mx then describe the initial design.
+  % With P0, set alternate to a second Q,R,N profile for a scalar
+  % blend input (last port, saturated to [0,1]). Returned gains use
+  % the base profile. Both profiles share the same G and H.
   % Set the noise structure's type field to 'current' for a sampled
   % estimate corrected at the measurement hit. Mx is its innovation
   % gain, or [] for the default 'delayed' predictor and other designs.
@@ -82,13 +85,19 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
     [model, y] = ob_builder_block (model, 'Inport', 2, 'Measurement', .08, .75);
     [model, stacked] = ob_builder_block (model, 'Subsystem', ob_mux ([m p]), ...
                                         'Stack inputs', .36, .5, [u y]);
+    sources = stacked;
+    if (isfield (recursion, 'alternate'))
+      [model, blend] = ob_builder_block (model, 'Inport', 3, 'Noise blend', .36, .85);
+      sources = [stacked blend];
+    endif
     [model, state] = ob_builder_block (model, 'Subsystem', estimator, ...
-                                      'Observer', .65, .5, stacked);
+                                      'Observer', .65, .5, sources);
     model = ob_builder_block (model, 'Outport', 1, 'Estimate', .92, .5, state);
     model.port_shapes = {[m 1], [p 1]};
   elseif (! strcmp (ports, 'stacked'))
     error ('octave_blocks:ObserverPorts', 'Choose stacked or split observer ports');
   endif
+  if (isfield (recursion, 'alternate')), model.port_shapes{end+1} = [1 1]; endif
 endfunction
 
 function [model, u, held, reset] = interval_response (A, B, C, rate)
@@ -149,8 +158,11 @@ endfunction
 function [L, P, Mx, recursion] = noise_gain (A, C, design, period)
   recursion = [];
   if (! isscalar (design) || ! all (isfield (design, {'Q','R'})) ...
-      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N','type','P0'})))
-    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H, N, P0 and type for Kalman design');
+      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N','type','P0','alternate'})))
+    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H, N, P0, alternate and type for Kalman design');
+  endif
+  if (isfield (design, 'alternate') && ! isfield (design, 'P0'))
+    error ('octave_blocks:ObserverDesign', 'A noise blend input requires P0');
   endif
   if (! isfield (design, 'type')), design.type = 'delayed'; endif
   if (! ischar (design.type) || ! any (strcmp (design.type, {'current','delayed'})))
@@ -194,6 +206,18 @@ function [L, P, Mx, recursion] = noise_gain (A, C, design, period)
       L = (A*P*C.' + S) / (C*P*C.' + V);
     endif
     recursion = struct ('W', G*Q*G.', 'S', S, 'V', V, 'current', strcmp (design.type, 'current'));
+    if (isfield (design, 'alternate'))
+      other = design.alternate;
+      if (! isstruct (other) || ! isscalar (other) || ! all (isfield (other, {'Q','R'})) ...
+          || ! isempty (setdiff (fieldnames (other), {'Q','R','N'})))
+        error ('octave_blocks:ObserverDesign', 'Alternate noise requires Q and R with optional N');
+      endif
+      other.P0 = P;
+      other.G = G;
+      other.H = H;
+      [~, ~, ~, second] = noise_gain (A, C, other, period);
+      recursion.alternate = second;
+    endif
   elseif (! exist ('kalman', 'file'))
     error ('octave_blocks:ObserverDesign', 'Kalman design needs pkg load control or a numeric gain');
   else

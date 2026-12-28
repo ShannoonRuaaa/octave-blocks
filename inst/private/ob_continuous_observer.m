@@ -1,4 +1,9 @@
 function model = ob_continuous_observer (A, B, C, D, x0, P0, noise)
+  if (isfield (noise, 'alternate'))
+    % A varying measurement covariance requires a solve at each stage.
+    model = ob_recursive_observer (A, B, C, D, x0, [0 0], P0, noise);
+    return;
+  endif
   % Kalman-Bucy filter. Factor the constant right solves into gains
   % at build time. Both integrators participate in every solver stage.
   n = rows (A); p = rows (C);
