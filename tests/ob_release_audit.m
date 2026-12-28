@@ -13,6 +13,7 @@ function ob_release_audit (group)
       test_ob_routing_clocks ();
       test_ob_hybrid ();
       test_ob_motor_load ();
+      test_ob_observer_timing ();
     case 'exports'
       test_ob_solver_dispatch ();
       test_ob_fixed_step_codegen ();

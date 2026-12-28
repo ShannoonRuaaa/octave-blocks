@@ -162,11 +162,30 @@ and port 2 receives the sampled measurement. The controller multiplies
 the state reference minus the estimate by its gain. Choose the reference
 for the desired equilibrium, accounting for steady-state error.
 
-A discrete predictor uses the command at its own hit for the whole
-prediction interval. An actuator change between predictor hits can
-introduce estimation error. Align actuator hits with predictor hits
-when using a zero-order-hold discretization, or use a continuous observer
-to account for each change in the held command.
+### Track commands between predictor hits
+
+The default discrete predictor uses the command at its own hit for the
+whole prediction interval. When the actuator can change sooner, use
+`'track-input'` with **continuous** plant matrices and a **discrete**
+predictor gain or discrete poles. In this example the actuator runs
+every 70 ms with a 30 ms offset. The observer updates every 200 ms.
+
+```octave
+obs = ob_luenberger_observer (-1, 1, 1, 0, .3, [], [.2 0], 'split', 'track-input');
+m = ob_hybrid_loop (ob_rc (1, 1), 2, [.2 0; .07 .03], 1, 0, obs);
+r = ob_run (m, 0:.01:1, struct ('solver', 'ode45'));
+plot (r.t, ob_scope_data (r, 8), r.t, ob_scope_data (r, 12));
+```
+
+The subsystem integrates the forced response `z' = A*z + B*u` from
+zero. At each predictor hit it reports `z + d` and updates the correction
+for the next hit using `d_next = expm(A*T)*d + L*(y - C*(z+d) - D*u)`.
+The initial correction is the initial estimate. Before a delayed first
+hit the output holds that estimate while the input response accumulates.
+The two components can grow and lose precision when they cancel on
+unstable plants. For those systems prefer aligned clocks with the
+standard discrete predictor. This mode uses a continuous solver even
+though the estimate is sampled.
 
 ## Mixed-rate arithmetic
 

@@ -1,4 +1,4 @@
-function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 0], ports = 'stacked')
+function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 0], ports = 'stacked', prediction = 'standard')
   % OB_LUENBERGER_OBSERVER  Estimate states from stacked input [u; y].
   %   model = ob_luenberger_observer (A, B, C, D, L, x0, rate)
   % Continuous: xhat' = A*xhat + B*u + L*(y - C*xhat - D*u).
@@ -7,7 +7,10 @@ function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 
   % After pkg load control, pass struct ('poles', poles) in place of L
   % to assign the eigenvalues of A-L*C. Use continuous or discrete poles
   % matching A. The optional second output is the numeric gain.
-  % Use 'split' as the last argument for separate control and measurement
+  % With prediction = 'track-input', supply continuous A and B, a positive
+  % sample period and a discrete predictor gain (or discrete poles).
+  % The command is integrated between predictor hits, including changes.
+  % Use 'split' as the eighth argument for separate control and measurement
   % ports when connecting to ob_hybrid_loop. The default is 'stacked'.
   % Example: obs = ob_luenberger_observer (-1, 1, 1, 0, 3);
   n = rows (A); m = columns (B); p = rows (C);
@@ -20,18 +23,28 @@ function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 
   endfor
   [A, B, C, D] = params{:};
   validateattributes (rate, {'numeric'}, {'real','finite','nonnegative','size',[1 2]});
+  transition = A;
+  if (strcmp (prediction, 'track-input'))
+    if (rate(1) <= rate(2))
+      error ('octave_blocks:InvalidClock', 'Input tracking needs a positive period and a smaller offset');
+    endif
+    transition = expm (A * double (rate(1)));
+  elseif (! strcmp (prediction, 'standard'))
+    error ('octave_blocks:ObserverPrediction', 'Choose standard or track-input prediction');
+  endif
   if (isstruct (L))
-    L = observer_gain (A, C, L);
+    L = observer_gain (transition, C, L);
   endif
   validateattributes (L, {'numeric'}, ...
                       {'real','finite','nonsparse','nonempty','size',[n p]});
   L = double (L);
-  F = A - L*C;
-  G = [B - L*D, L];
-  if (all (rate == 0))
-    model = ob_state_space (F, G, eye (n), zeros (n, m+p), x0);
+  F = transition - L*C;
+  if (strcmp (prediction, 'track-input'))
+    model = tracked_predictor (A, B, C, D, L, F, x0, double (rate));
+  elseif (all (rate == 0))
+    model = ob_state_space (F, [B - L*D, L], eye (n), zeros (n, m+p), x0);
   else
-    model = ob_discrete_state_space (F, G, eye (n), zeros (n, m+p), ...
+    model = ob_discrete_state_space (F, [B - L*D, L], eye (n), zeros (n, m+p), ...
                                      rate(1), x0, rate(2));
   endif
   model.port_shapes = {[m+p 1]};
@@ -49,6 +62,29 @@ function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 
   elseif (! strcmp (ports, 'stacked'))
     error ('octave_blocks:ObserverPorts', 'Choose stacked or split observer ports');
   endif
+endfunction
+
+function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
+  % z integrates the forced response, d stores the remaining sampled state.
+  % z[k+1] - expm(A*T)*z[k] is the convolution for the actual input interval.
+  % d[k+1] = F*d[k] + L*(y[k] - D*u[k] - C*z[k]).
+  n = rows (A);
+  p = rows (C);
+  forced = ob_state_space (A, [B zeros(n,p)], eye (n), zeros (n, columns(B)+p));
+  correction = ob_discrete_state_space (F, eye (n), eye (n), zeros (n), ...
+                                         rate(1), x0, rate(2));
+  model = ob_builder_block ();
+  [model, u] = ob_builder_block (model, 'Inport', 1, 'Command and measurement', .06, .5);
+  [model, z] = ob_builder_block (model, 'Subsystem', forced, 'Forced response', .24, .2, u);
+  [model, held] = ob_builder_block (model, 'Rate Transition', zeros(n,1), 'Sample response', .43, .2, z);
+  [model, negative] = ob_builder_block (model, 'Gain', -L*C, 'Response correction', .43, .48, held);
+  [model, measured] = ob_builder_block (model, 'Gain', [-L*D L], 'Measured correction', .24, .8, u);
+  [model, residual] = ob_builder_block (model, 'Sum', [], 'Residual', .56, .75, [measured negative]);
+  [model, d] = ob_builder_block (model, 'Subsystem', correction, 'Predictor', .7, .75, residual);
+  [model, state] = ob_builder_block (model, 'Sum', [], 'Estimate', .8, .2, [held d]);
+  model = ob_builder_block (model, 'Outport', 1, 'State', .95, .2, state);
+  model.sample_times = zeros (numel (model.blocks), 2);
+  model.sample_times(held,:) = rate;
 endfunction
 
 function L = observer_gain (A, C, design)
