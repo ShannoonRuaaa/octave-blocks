@@ -271,8 +271,31 @@ validated when the model is built. Continuous observers evaluate the
 blend at solver stages. Sampled observers read it at each measurement
 hit, including when tracking a continuous command. The builder's gain
 outputs describe the base profile at the initial covariance.
-Wire this additional input explicitly when building a feedback loop.
-The two-input `ob_hybrid_loop` observer connection assumes a fixed profile.
+
+### Drive a hybrid loop with external signals
+
+Pass an `ob_input_signal` as the fourth argument for a changing reference.
+Use a column shape such as `[2 1]` for a two-state target. With a split
+observer configured for two noise profiles, supply a scalar signal as
+the seventh argument. For example, increase measurement noise while
+tracking a ramp on an RC circuit.
+
+```octave
+d = struct ('P0',1,'Q',.1,'R',1,'alternate',struct('Q',.1,'R',4));
+obs = ob_luenberger_observer (-1, 1, 1, 0, d, [], [0 0], 'split');
+target = ob_input_signal ([0 1 2], [0;1;1], [], 'linear');
+blend = ob_input_signal ([0 .75 1.5], [0;1;0]);
+m = ob_hybrid_loop (ob_rc (1,1), 2, [.05 0; .1 0], target, 0, obs, blend);
+r = ob_run (m, 0:.05:2, struct ('solver','ode45'));
+plot (r.t, ob_scope_data (r, 8), r.t, ob_scope_data (r, 12));
+legend ('Plant voltage', 'Estimated voltage');
+```
+
+The reference and blend appear in `m.inputs` in that order. With a constant
+reference the blend alone occupies port 1. Replace those signals with
+same-shaped inputs to replay a different scenario. The actuator still
+holds its command between hits. The blend follows the observer clock,
+independently of the sensor and actuator clocks.
 
 ### Feedback from estimated states
 
