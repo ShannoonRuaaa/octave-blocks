@@ -192,6 +192,35 @@ when `D` is nonzero, the command. Use the default `'delayed'` mode to
 break an instantaneous feedback loop. `P` remains the prior covariance.
 `Mx` is empty for delayed, continuous and explicit-gain designs.
 
+### Recursive covariance for sampled observers
+
+Add `P0` to the noise structure to start from a known prior covariance
+and recompute the gains at each sample. Use a symmetric positive
+semidefinite matrix with one row and column per state. This mode
+requires a positive sample period. It uses ordinary Octave Blocks
+operations and works without the control package.
+
+```octave
+noise = struct ('P0', 0, 'Q', 1, 'R', 1, 'type', 'current');
+[obs, L, P, Mx] = ob_luenberger_observer (1, 1, 1, 0, noise, [], [.2 0]);
+obs.inputs = {ob_input_signal(0, [0 1], [2 1])};
+r = ob_run (obs, [0 .2 .4]);
+disp (cell2mat (r.values(:,end)));  % 0, 0.5, 0.8
+```
+
+Here the initial estimate has zero uncertainty. The first measurement
+therefore has no effect. Process noise increases the uncertainty before
+the next measurement. The current gain rises from 0 to 0.5 to 0.6.
+The builder returns the initial gains and prior covariance. The
+subsystem's **Prior covariance** Unit Delay stores the evolving matrix.
+
+The implementation conditions a joint prediction on one sensor at a
+time, retaining correlations between sensors, process noise and
+measurements. Current and delayed outputs, separate and stacked ports,
+and `'track-input'` are supported. Plant matrices and noise statistics
+remain fixed. This covariance update uses subtraction and can lose
+precision for ill-conditioned measurements. It is not a square-root filter.
+
 ### Feedback from estimated states
 
 Select **Control and electronics → Observer feedback demo** to control a
