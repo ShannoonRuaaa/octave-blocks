@@ -116,6 +116,29 @@ estimate = ob_run (obs, 0:.01:1);
 disp (estimate.values{end,end});
 ```
 
+### Design an observer from desired poles
+
+With the optional Octave control package loaded, supply one pole per
+state. The builder calls `place(A.', C.', poles).'` once and returns the
+numeric gain as a second output. Simulation and generated C use that
+gain directly. You can still supply a numeric gain without installing
+the control package.
+
+```octave
+pkg load control
+A = [0 1; 0 0];
+C = [1 0];
+design = struct ('poles', [-2+1i -2-1i]);
+[obs, L] = ob_luenberger_observer (A, [0;1], C, 0, design);
+disp (eig (A - L*C));
+```
+
+Use an observable pair and complex poles in conjugate pairs. For a
+decaying error choose poles in the open left half-plane for continuous
+models or inside the unit circle for discrete predictors. Supply discrete
+matrices and discrete poles directly when the sample period is positive.
+See the [Octave control package reference](https://gnu-octave.github.io/pkg-control/place.html).
+
 ### Feedback from estimated states
 
 Select **Control and electronics → Observer feedback demo** to control a
