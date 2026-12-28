@@ -1,4 +1,4 @@
-function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 0], ports = 'stacked', prediction = 'standard')
+function [model, L, P] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 0], ports = 'stacked', prediction = 'standard')
   % OB_LUENBERGER_OBSERVER  Estimate states from stacked input [u; y].
   %   model = ob_luenberger_observer (A, B, C, D, L, x0, rate)
   % Continuous: xhat' = A*xhat + B*u + L*(y - C*xhat - D*u).
@@ -7,6 +7,11 @@ function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 
   % After pkg load control, pass struct ('poles', poles) in place of L
   % to assign the eigenvalues of A-L*C. Use continuous or discrete poles
   % matching A. The optional second output is the numeric gain.
+  % For steady-state Kalman design use struct ('Q', Q, 'R', R) instead.
+  % Optional fields G, H and N specify process-noise injection, noise
+  % feedthrough and cross covariance. P returns the error covariance
+  % (prior for sampled predictors), or [] for other gain specifications.
+  % Sampled designs use per-step covariances even with 'track-input'.
   % With prediction = 'track-input', supply continuous A and B, a positive
   % sample period and a discrete predictor gain (or discrete poles).
   % The command is integrated between predictor hits, including changes.
@@ -32,7 +37,10 @@ function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 
   elseif (! strcmp (prediction, 'standard'))
     error ('octave_blocks:ObserverPrediction', 'Choose standard or track-input prediction');
   endif
-  if (isstruct (L))
+  P = [];
+  if (isstruct (L) && ! isfield (L, 'poles'))
+    [L, P] = noise_gain (transition, C, L, double (rate(1)));
+  elseif (isstruct (L))
     L = observer_gain (transition, C, L);
   endif
   validateattributes (L, {'numeric'}, ...
@@ -94,6 +102,41 @@ function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
   model = ob_builder_block (model, 'Outport', 1, 'State', .95, .2, state);
   model.sample_times = zeros (numel (model.blocks), 2);
   model.sample_times(held,:) = rate;
+endfunction
+
+function [L, P] = noise_gain (A, C, design, period)
+  if (! isscalar (design) || ! all (isfield (design, {'Q','R'})) ...
+      || ! isempty (setdiff (fieldnames (design), {'Q','R','G','H','N'})))
+    error ('octave_blocks:ObserverDesign', 'Supply Q and R with optional G, H and N for Kalman design');
+  endif
+  n = rows (A); p = rows (C); q = rows (design.Q);
+  if (! isfield (design, 'G')), design.G = eye (n); endif
+  if (! isfield (design, 'H')), design.H = zeros (p, q); endif
+  if (! isfield (design, 'N')), design.N = zeros (q, p); endif
+  params = {design.Q, design.R, design.G, design.H, design.N};
+  dims = {[q q], [p p], [n q], [p q], [q p]};
+  for k = 1:numel (params)
+    validateattributes (params{k}, {'numeric'}, ...
+                        {'real','finite','nonsparse','nonempty','size',dims{k}});
+    params{k} = double (params{k});
+  endfor
+  [Q, R, G, H, N] = params{:};
+  joint = [Q N; N.' R];
+  if (! issymmetric (joint) || any (diag (joint) < 0) ...
+      || min (eig (joint)) < -rows (joint)*eps (norm (joint)))
+    error ('octave_blocks:ObserverDesign', 'Joint noise covariance must be symmetric positive semidefinite');
+  endif
+  [~, flag] = chol ([H eye(p)] * joint * [H eye(p)].');
+  if (flag)
+    error ('octave_blocks:ObserverDesign', 'Effective measurement covariance must be positive definite');
+  endif
+  if (! exist ('kalman', 'file'))
+    error ('octave_blocks:ObserverDesign', 'Kalman design needs pkg load control or a numeric gain');
+  endif
+  % Only the stochastic channels enter the design. B and D are known
+  % inputs in the observer graph. The control package defaults to the
+  % delayed estimator, whose gain advances the sampled state by one hit.
+  [~, L, P] = kalman (ss (A, G, C, H, period), Q, R, N);
 endfunction
 
 function L = observer_gain (A, C, design)

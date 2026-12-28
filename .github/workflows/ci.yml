@@ -333,7 +333,7 @@ jobs:
             }
             throw
           }
-      - name: Check observer pole placement with the bundled control package
+      - name: Check pole placement and Kalman design with the bundled control package
         shell: pwsh
         run: ./tests/Run-Tests.ps1 -Stages observer-design
       - name: Save Windows verification evidence

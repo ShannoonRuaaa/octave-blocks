@@ -139,6 +139,38 @@ models or inside the unit circle for discrete predictors. Supply discrete
 matrices and discrete poles directly when the sample period is positive.
 See the [Octave control package reference](https://gnu-octave.github.io/pkg-control/place.html).
 
+### Steady-state Kalman gains
+
+When you know the noise statistics, pass a covariance structure in the
+gain position. The optional Octave control package computes the gain once.
+The resulting subsystem contains numeric matrices and runs without the
+package. The following example has one state and a known input.
+
+```octave
+pkg load control
+noise = struct ('Q', .875, 'R', 1);
+[pred, L, P] = ob_luenberger_observer (.5, .2, 1, 0, noise, [], [.1 0]);
+pred.inputs = {ob_input_signal(0, [1 1], [2 1])};
+r = ob_run (pred, [0 .1 .2]);
+disp (cell2mat (r.values(:,end)));  % 0, 0.45, 0.5625
+```
+
+For a discrete plant the observer reports the estimate before processing
+the current measurement. Here the predictor gain is 0.25 and the prior
+error variance is 1. The measurement at time zero first affects the
+output at 0.1 seconds. Continuous models use the continuous estimator.
+The third output is empty for explicit gains and pole placement.
+
+The design assumes process noise `w` enters the state equation through
+`G*w` and measurement noise enters the output through `H*w + v`. Use
+`Q` for the covariance of `w`, `R` for that of `v` and optional `N` for
+their cross covariance. By default `G` is identity and `H` and `N` are
+zero. The joint covariance must be positive semidefinite and the
+effective measurement covariance positive definite. Use noise intensities
+for continuous designs and per-step covariances for sampled designs,
+including `'track-input'`. The builder does not inject random noise or
+update the covariance during simulation.
+
 ### Feedback from estimated states
 
 Select **Control and electronics → Observer feedback demo** to control a
