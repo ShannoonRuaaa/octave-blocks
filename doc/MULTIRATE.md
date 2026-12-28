@@ -192,6 +192,32 @@ when `D` is nonzero, the command. Use the default `'delayed'` mode to
 break an instantaneous feedback loop. `P` remains the prior covariance.
 `Mx` is empty for delayed, continuous and explicit-gain designs.
 
+### Continuous covariance dynamics
+
+For a continuous Kalman–Bucy observer, supply an initial covariance
+`P0` and leave the sample rate at `[0 0]`. The continuous solver advances
+the estimate and the **Error covariance** Integrator together. The
+builder returns the initial gain and covariance. This mode works without
+the control package.
+
+```octave
+noise = struct ('P0', 0, 'Q', 1, 'R', 1);
+[obs, L, P] = ob_luenberger_observer (0, 1, 1, 0, noise);
+obs.inputs = {ob_input_signal(0, [0 1], [2 1])};
+r = ob_run (obs, 0:.05:2, struct ('solver', 'ode45', 'maxstep', .02));
+estimate = cell2mat (r.values(:,end));
+plot (r.t, estimate, r.t, 1-sech(r.t));
+```
+
+In this example the covariance is `tanh(t)` and the estimate is
+`1-sech(t)`. In general the covariance derivative is
+`A*P + P*A' + W - L*(C*P + S')`, where `W` is the process intensity,
+`S` is the process and measurement cross intensity and
+`L = (P*C' + S)/V` uses the effective measurement intensity `V`.
+The noise statistics are constant. Large integration steps can cause
+loss of positive semidefiniteness. Check convergence with smaller steps
+or tighter tolerances for poorly conditioned systems.
+
 ### Recursive covariance for sampled observers
 
 Add `P0` to the noise structure to start from a known prior covariance

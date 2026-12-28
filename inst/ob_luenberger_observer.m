@@ -12,8 +12,8 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
   % feedthrough and cross covariance. P returns the error covariance
   % (prior for sampled predictors), or [] for other gain specifications.
   % Sampled designs use per-step covariances even with 'track-input'.
-  % Supply P0 in a sampled noise design to update the covariance at
-  % every hit. L, P and Mx then describe the first measurement hit.
+  % Supply P0 to integrate the continuous covariance or update it at
+  % every discrete hit. L, P and Mx then describe the initial design.
   % Set the noise structure's type field to 'current' for a sampled
   % estimate corrected at the measurement hit. Mx is its innovation
   % gain, or [] for the default 'delayed' predictor and other designs.
@@ -52,7 +52,9 @@ function [model, L, P, Mx] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rat
                       {'real','finite','nonsparse','nonempty','size',[n p]});
   L = double (L);
   F = transition - L*C;
-  if (! isempty (recursion))
+  if (! isempty (recursion) && all (rate == 0))
+    model = ob_continuous_observer (A, B, C, D, x0, P, recursion);
+  elseif (! isempty (recursion))
     if (rate(2) >= rate(1))
       error ('octave_blocks:InvalidClock', 'Observer offset must be less than the period');
     endif
@@ -180,16 +182,17 @@ function [L, P, Mx, recursion] = noise_gain (A, C, design, period)
     error ('octave_blocks:ObserverDesign', 'Effective measurement covariance must be positive definite');
   endif
   if (isfield (design, 'P0'))
-    if (period <= 0)
-      error ('octave_blocks:ObserverDesign', 'Recursive covariance requires a positive sample period');
-    endif
     validateattributes (design.P0, {'numeric'}, {'real','finite','nonsparse','size',[n n]});
     P = double (design.P0);
     if (! issymmetric (P) || any (diag (P) < 0) || min (eig (P)) < -n*eps (norm (P)))
       error ('octave_blocks:ObserverDesign', 'P0 must be symmetric positive semidefinite');
     endif
     S = G*(Q*H.'+N);
-    L = (A*P*C.' + S) / (C*P*C.' + V);
+    if (period == 0)
+      L = (P*C.' + S) / V;
+    else
+      L = (A*P*C.' + S) / (C*P*C.' + V);
+    endif
     recursion = struct ('W', G*Q*G.', 'S', S, 'V', V, 'current', strcmp (design.type, 'current'));
   elseif (! exist ('kalman', 'file'))
     error ('octave_blocks:ObserverDesign', 'Kalman design needs pkg load control or a numeric gain');
