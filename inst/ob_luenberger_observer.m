@@ -65,21 +65,30 @@ function [model, L] = ob_luenberger_observer (A, B, C, D, L, x0 = [], rate = [0 
 endfunction
 
 function model = tracked_predictor (A, B, C, D, L, F, x0, rate)
-  % z integrates the forced response, d stores the remaining sampled state.
-  % z[k+1] - expm(A*T)*z[k] is the convolution for the actual input interval.
-  % d[k+1] = F*d[k] + L*(y[k] - D*u[k] - C*z[k]).
+  % Integrate z' = A*z + B*u - K*z[k]. The held feedback removes
+  % Gamma*K*z[k] from the next sample. Add that same term to the
+  % discrete correction so the sum has the original predictor dynamics.
   n = rows (A);
   p = rows (C);
-  forced = ob_state_space (A, [B zeros(n,p)], eye (n), zeros (n, columns(B)+p));
+  [Ad, Gamma] = ob_c2d_state_space (A, eye(n), eye(n), zeros(n), rate(1));
+  % A full-period oscillation can make Gamma singular. Do not amplify
+  % roundoff in directions that a held input cannot reliably reach.
+  K = pinv (Gamma, sqrt (eps) * max (rate(1), norm (Gamma))) * Ad;
   correction = ob_discrete_state_space (F, eye (n), eye (n), zeros (n), ...
                                          rate(1), x0, rate(2));
   model = ob_builder_block ();
   [model, u] = ob_builder_block (model, 'Inport', 1, 'Command and measurement', .06, .5);
-  [model, z] = ob_builder_block (model, 'Subsystem', forced, 'Forced response', .24, .2, u);
+  [model, z] = ob_builder_block (model, 'Integrator', zeros(n,1), 'Interval response', .27, .2);
   [model, held] = ob_builder_block (model, 'Rate Transition', zeros(n,1), 'Sample response', .43, .2, z);
-  [model, negative] = ob_builder_block (model, 'Gain', -L*C, 'Response correction', .43, .48, held);
+  [model, drive] = ob_builder_block (model, 'Gain', [B zeros(n,p)], 'Drive', .15, .42, u);
+  [model, dynamics] = ob_builder_block (model, 'Gain', A, 'Dynamics', .27, .06, z);
+  [model, feedback] = ob_builder_block (model, 'Gain', -K, 'Remove history', .43, .06, held);
+  [model, drift] = ob_builder_block (model, 'Sum', [], 'Corrected dynamics', .15, .06, [dynamics feedback]);
+  [model, rhs] = ob_builder_block (model, 'Sum', [], 'Derivative', .15, .2, [drive drift]);
+  model.edges(end+1,:) = [rhs 1 z 1];
+  [model, adjustment] = ob_builder_block (model, 'Gain', Gamma*K-L*C, 'Response correction', .43, .48, held);
   [model, measured] = ob_builder_block (model, 'Gain', [-L*D L], 'Measured correction', .24, .8, u);
-  [model, residual] = ob_builder_block (model, 'Sum', [], 'Residual', .56, .75, [measured negative]);
+  [model, residual] = ob_builder_block (model, 'Sum', [], 'Residual', .56, .75, [measured adjustment]);
   [model, d] = ob_builder_block (model, 'Subsystem', correction, 'Predictor', .7, .75, residual);
   [model, state] = ob_builder_block (model, 'Sum', [], 'Estimate', .8, .2, [held d]);
   model = ob_builder_block (model, 'Outport', 1, 'State', .95, .2, state);

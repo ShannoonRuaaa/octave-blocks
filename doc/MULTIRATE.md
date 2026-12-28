@@ -177,15 +177,22 @@ r = ob_run (m, 0:.01:1, struct ('solver', 'ode45'));
 plot (r.t, ob_scope_data (r, 8), r.t, ob_scope_data (r, 12));
 ```
 
-The subsystem integrates the forced response `z' = A*z + B*u` from
-zero. At each predictor hit it reports `z + d` and updates the correction
-for the next hit using `d_next = expm(A*T)*d + L*(y - C*(z+d) - D*u)`.
-The initial correction is the initial estimate. Before a delayed first
-hit the output holds that estimate while the input response accumulates.
-The two components can grow and lose precision when they cancel on
-unstable plants. For those systems prefer aligned clocks with the
-standard discrete predictor. This mode uses a continuous solver even
-though the estimate is sampled.
+The estimate is the sum of a sampled continuous response and a discrete
+correction. Before a delayed first hit the output holds the initial
+estimate while the input response accumulates. At each hit the predictor
+uses the new measurement to correct the next estimate. The continuous
+solver follows the command between hits.
+
+To keep the two terms bounded on unstable plants, the builder computes
+the sampled transition `Ad` and held-input map `Gamma` for the pair
+`(A, I)` using `ob_c2d_state_space`. During each interval the continuous
+response follows `z' = A*z + B*u - K*z[k]`. The builder chooses
+`K = pinv(Gamma, tolerance)*Ad` and adds `Gamma*K*z[k]` to the next
+discrete correction. This cancels the effect of the internal feedback
+on the estimate while removing accumulated response in directions
+reachable by held inputs. Near resonance the pseudoinverse drops weak
+directions. Very long periods or poorly scaled systems can still lose
+precision. Use a shorter period when growth within one interval is large.
 
 ## Mixed-rate arithmetic
 
