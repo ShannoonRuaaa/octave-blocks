@@ -214,7 +214,7 @@ In this example the covariance is `tanh(t)` and the estimate is
 `A*P + P*A' + W - L*(C*P + S')`, where `W` is the process intensity,
 `S` is the process and measurement cross intensity and
 `L = (P*C' + S)/V` uses the effective measurement intensity `V`.
-The noise statistics are constant. Large integration steps can cause
+Noise statistics are constant by default. Large integration steps can cause
 loss of positive semidefiniteness. Check convergence with smaller steps
 or tighter tolerances for poorly conditioned systems.
 
@@ -243,9 +243,36 @@ subsystem's **Prior covariance** Unit Delay stores the evolving matrix.
 The implementation conditions a joint prediction on one sensor at a
 time, retaining correlations between sensors, process noise and
 measurements. Current and delayed outputs, separate and stacked ports,
-and `'track-input'` are supported. Plant matrices and noise statistics
-remain fixed. This covariance update uses subtraction and can lose
+and `'track-input'` are supported. Plant matrices remain fixed.
+This covariance update uses subtraction and can lose
 precision for ill-conditioned measurements. It is not a square-root filter.
+
+### Change noise statistics during simulation
+
+With `P0` set, add an `alternate` structure containing a second `Q` and
+`R` and optionally `N` (defaults to zero). Both profiles share `G` and
+`H`. This adds a scalar input after the existing ports, port 2 for
+stacked inputs or port 3 for split inputs. Connect a sensor quality
+signal or supply a schedule as shown below.
+
+```octave
+alt = struct ('Q', 2, 'R', 4);
+noise = struct ('P0', 0, 'Q', 1, 'R', 1, 'alternate', alt);
+obs = ob_luenberger_observer (0, 1, 1, 0, noise);
+obs.inputs = {ob_input_signal(0, [0 1], [2 1]), ...
+              ob_input_signal([0 1], [0; 1], [], 'linear')};
+r = ob_run (obs, 0:.01:1, struct ('solver', 'ode45'));
+```
+
+The input saturates to the interval [0, 1]. Zero selects the base
+profile and one selects the alternate. Intermediate values interpolate
+the joint covariance before calculating the gain. Both endpoints are
+validated when the model is built. Continuous observers evaluate the
+blend at solver stages. Sampled observers read it at each measurement
+hit, including when tracking a continuous command. The builder's gain
+outputs describe the base profile at the initial covariance.
+Wire this additional input explicitly when building a feedback loop.
+The two-input `ob_hybrid_loop` observer connection assumes a fixed profile.
 
 ### Feedback from estimated states
 
