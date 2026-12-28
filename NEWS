@@ -1,4 +1,14 @@
-Octave Blocks 1.1.0 (release candidate)
+Octave Blocks 1.1.0-preview.1 (2026-12-27)
+
+ ** This preview adds multirate and conditional simulation, expands
+    fixed-step C99 export and fixes timing at adaptive delay crossings.
+    It requires GNU Octave 11.1.0 or later. Keep copies of existing
+    models before saving with new block or solver options.
+
+ ** Known limitations include conditional C export with Transport Delay
+    and delays inside conditional bodies. Two ode45 workspace examples
+    with an output at 0.41 s differ from Simulink by about 0.0001.
+    See doc/MULTIRATE.md for reproduction details.
 
  ** Handle repeated timestamps, held values and final switches to zero
     in R2026b adaptive Transport Delay models with workspace inputs.
