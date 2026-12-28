@@ -43,9 +43,14 @@ endfunction
 
 function yes = windows_private (item, kind)
   % Reuse the process, never its verdict. Send paths only over stdin.
-  persistent input_fd output_fd cleanup
+  persistent input_fd output_fd input_name output_name cleanup
   yes = false;
   try
+    % fclose ('all') can release both numbers for unrelated user files.
+    if (! isempty (cleanup) && (! strcmp (fopen (input_fd), input_name) ...
+                              || ! strcmp (fopen (output_fd), output_name)))
+      cleanup = [];
+    endif
     if (isempty (cleanup))
       exe = fullfile (getenv ('SystemRoot'), 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       script = fileread (fullfile (fileparts (mfilename ('fullpath')), 'cache_acl.ps1'));
@@ -53,7 +58,9 @@ function yes = windows_private (item, kind)
       [input_fd, output_fd, pid] = popen2 (exe, {'-NoProfile', '-NonInteractive', '-EncodedCommand', command});
       if (pid < 0), return; endif
       close_fds = @close_worker;
-      cleanup = onCleanup (@() close_fds (input_fd, output_fd));
+      input_name = fopen (input_fd);
+      output_name = fopen (output_fd);
+      cleanup = onCleanup (@() close_fds (input_fd, output_fd, input_name, output_name));
     endif
     fprintf (input_fd, '%s %s\n', kind, base64_encode (uint8 (make_absolute_filename (item))));
     fflush (input_fd);
@@ -73,10 +80,9 @@ function yes = windows_private (item, kind)
   cleanup = [];
 endfunction
 
-function close_worker (input_fd, output_fd)
-  for fd = [input_fd output_fd]
-    if (any (fopen ('all') == fd)), fclose (fd); endif
-  endfor
+function close_worker (input_fd, output_fd, input_name, output_name)
+  if (strcmp (fopen (input_fd), input_name)), fclose (input_fd); endif
+  if (strcmp (fopen (output_fd), output_name)), fclose (output_fd); endif
 endfunction
 
 function refuse_cache (caller, cache, item)
