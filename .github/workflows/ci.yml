@@ -292,6 +292,9 @@ jobs:
           # run too (OB_SKIP_ACCELERATOR is not set), and test_ob_engine exercises
           # the engine's POSIX paths (worker thread, -pthread, private cache).
           octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
+      - name: Require POSIX cache rejection evidence
+        run: |
+          grep -Fx 'Engine private cache: ok (shared folder and planted file refused)' /tmp/ob-ci/suites.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -303,7 +306,7 @@ jobs:
 
   windows-launcher:
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check quoting under PowerShell 7
@@ -312,3 +315,29 @@ jobs:
       - name: Check quoting under Windows PowerShell 5.1
         shell: powershell
         run: ./tests/Test-Launcher.ps1
+      - name: Require Windows cache ACL checks with Octave 11.3.0
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'octave.exe'
+          curl.exe -fL --retry 3 https://ftp.gnu.org/gnu/octave/windows/octave-11.3.0-w64-installer.exe -o $installer
+          if ($LASTEXITCODE -or (Get-FileHash $installer).Hash -ne '251DB7F300E6A1227BB11D029B97C489FDED9D0618EAE106FA704B5B641A8AA3') { throw 'Invalid Octave installer' }
+          $install = Start-Process $installer -ArgumentList '/S','/CurrentUser' -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode) { throw 'Octave installation failed' }
+          try { ./tests/Run-Tests.ps1 -Stages windows-cache }
+          catch {
+            Get-Content "$env:LOCALAPPDATA/octave-blocks/verification/gate-*/windows-cache*.log"
+            $dir = New-Item -ItemType Directory (Join-Path $env:LOCALAPPDATA ([guid]::NewGuid().ToString()))
+            while ($dir) {
+              Get-Acl -LiteralPath $dir.FullName | Format-List Path,Owner,AccessToString
+              $dir = $dir.Parent
+            }
+            throw
+          }
+      - name: Save Windows cache evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-cache
+          path: |
+            ~/AppData/Local/octave-blocks/verification/gate-*/*.log
+            ~/AppData/Local/octave-blocks/verification/gate-*/manifest.json

@@ -34,7 +34,9 @@ $referenceDirectory = if ($env:OB_REFERENCE_DIR) { [string]$env:OB_REFERENCE_DIR
 # OB_ACCURACY_LOG (opt-in, tests/ob_test_accuracy.m) makes the reference
 # suites log each compared case; recorded as AccuracyLog (null when unset).
 $accuracyLog = if ($env:OB_ACCURACY_LOG) { [string]$env:OB_ACCURACY_LOG } else { $null }
-$run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
+# Scratch and package tests build executable modules beneath the gate.
+# A checkout (or the system temp directory) can have shared write grants.
+$run = Join-Path $env:LOCALAPPDATA ('octave-blocks/verification/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
     @{Name='block-library'; Code='test_ob_125_features(); test_ob_patch_builders(); test_ob_raspi_run();'},
@@ -70,6 +72,10 @@ $definitions = @(
     @{Name='launcher'; Script='Test-Launcher.ps1'},
     @{Name='editor'; Script='Test-Editor.ps1'}
 )
+# Linux extracts only the shared Octave definitions above.
+if ($IsWindows) {
+    $definitions += @{Name='windows-cache'; Code='test_ob_windows_cache();'}
+}
 if ($Stages) {
     $unknown = @($Stages | Where-Object { $_ -notin $definitions.Name })
     if ($unknown) { throw "Unknown stages: $unknown" }
@@ -114,6 +120,8 @@ $version = & $cli --version | Select-Object -First 1
 $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
 $manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; ReferenceDirectory=$referenceDirectory; AccuracyLog=$accuracyLog; OB_REQUIRE_IDA=$requireIda; EngineFuzzCount=$engineFuzzCount; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$manifest.PlatformInapplicable = @('POSIX cache ownership (Windows uses ACLs)')
+$manifest.UnexpectedSkips = @()
 $manifestFile = Join-Path $run 'manifest.json'
 function Save-Manifest {
     # Write a temporary file and move it into place, retrying while a reader
@@ -157,6 +165,18 @@ while ($queue.Count -or $active.Count) {
         $job.OutTask.GetAwaiter().GetResult() | Set-Content -LiteralPath $job.Out -Encoding utf8
         $job.ErrTask.GetAwaiter().GetResult() | Set-Content -LiteralPath $job.Err -Encoding utf8
         $entry = @{Name=$job.Definition.Name; ExitCode=$job.Process.ExitCode; Seconds=([DateTime]::UtcNow-$job.Started).TotalSeconds; Stdout=$job.Out; Stderr=$job.Err}
+        $lines = Get-Content -LiteralPath $job.Out,$job.Err
+        $expected = 'Engine private cache: skipped on Windows (no POSIX ownership)'
+        foreach ($line in $lines) {
+            if ($IsWindows -and $entry.Name -eq 'accelerator' -and $line -ceq $expected) { continue }
+            if (($line -creplace '\b0 skipped$','') -match '\b(skipped|gcc not found)\b') {
+                $manifest.UnexpectedSkips += @{Stage=$entry.Name; Message=$line}
+                $entry.ExitCode = 1
+            }
+        }
+        if ($entry.Name -eq 'windows-cache' -and $lines -cnotcontains 'Windows cache ACL: ok (private build, shared folder and planted file)') {
+            $entry.ExitCode = 1
+        }
         $manifest.Stages += $entry
         Write-Output "Finished $($entry.Name): exit $($entry.ExitCode)"
         $active.Remove($job) | Out-Null
