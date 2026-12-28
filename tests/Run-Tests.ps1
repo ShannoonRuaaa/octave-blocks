@@ -169,7 +169,7 @@ while ($queue.Count -or $active.Count) {
         $expected = 'Engine private cache: skipped on Windows (no POSIX ownership)'
         foreach ($line in $lines) {
             if ($IsWindows -and $entry.Name -eq 'accelerator' -and $line -ceq $expected) { continue }
-            if ($line -match '\b(skipped|gcc not found)\b') {
+            if (($line -creplace '\b0 skipped$','') -match '\b(skipped|gcc not found)\b') {
                 $manifest.UnexpectedSkips += @{Stage=$entry.Name; Message=$line}
                 $entry.ExitCode = 1
             }

@@ -97,7 +97,7 @@ run_stage() {  # NAME KIND ARGS...
       pkg) pkg_stage "$d" ;;
     esac ) > "$G/$n.log" 2>&1
   local code=$?
-  if grep -Ei '\b(skipped|gcc not found)\b' "$G/$n.log" > "$d/unexpected-skips.txt"; then
+  if sed -E 's/\b0 skipped$//' "$G/$n.log" | grep -Ei '\b(skipped|gcc not found)\b' > "$d/unexpected-skips.txt"; then
     code=1
   fi
   if [[ "$n" == accelerator ]] && [[ $(grep -Fxc 'Engine private cache: ok (shared folder and planted file refused)' "$G/$n.log") != 2 ]]; then

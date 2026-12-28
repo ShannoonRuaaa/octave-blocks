@@ -323,7 +323,16 @@ jobs:
           if ($LASTEXITCODE -or (Get-FileHash $installer).Hash -ne '251DB7F300E6A1227BB11D029B97C489FDED9D0618EAE106FA704B5B641A8AA3') { throw 'Invalid Octave installer' }
           $install = Start-Process $installer -ArgumentList '/S','/CurrentUser' -Wait -PassThru -WindowStyle Hidden
           if ($install.ExitCode) { throw 'Octave installation failed' }
-          ./tests/Run-Tests.ps1 -Stages windows-cache
+          try { ./tests/Run-Tests.ps1 -Stages windows-cache }
+          catch {
+            Get-Content "$env:LOCALAPPDATA/octave-blocks/verification/gate-*/windows-cache*.log"
+            $dir = New-Item -ItemType Directory (Join-Path $env:LOCALAPPDATA ([guid]::NewGuid().ToString()))
+            while ($dir) {
+              Get-Acl -LiteralPath $dir.FullName | Format-List Path,Owner,AccessToString
+              $dir = $dir.Parent
+            }
+            throw
+          }
       - name: Save Windows cache evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

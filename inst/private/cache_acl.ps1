@@ -1,7 +1,11 @@
 # Windows PowerShell worker. Each line is a kind and a base64 UTF-8 path.
 # Never evaluate input as PowerShell or resolve wildcard paths.
 $ErrorActionPreference = 'Stop'
-$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$me = $identity.User.Value
+$owners = @($me)
+# Elevated Windows tokens can create files owned by Administrators.
+if ($identity.Owner.Value -eq 'S-1-5-32-544') { $owners += $identity.Owner.Value }
 $trusted = @($me, 'S-1-5-18', 'S-1-5-32-544')
 $installer = 'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464'
 function Test-CachePath([string]$path, [bool]$file) {
@@ -14,7 +18,7 @@ function Test-CachePath([string]$path, [bool]$file) {
         $sd = [Security.AccessControl.RawSecurityDescriptor]::new($bytes, 0)
         if ($null -eq $sd.DiscretionaryAcl) { return $false }
         if ($leaf) {
-            if ($sd.Owner.Value -ne $me) { return $false }
+            if ($sd.Owner.Value -notin $owners) { return $false }
         } elseif ($sd.Owner.Value -notin $trusted -and $sd.Owner.Value -ne $installer) { return $false }
 
         # Generic write/all, delete, change permissions/owner, delete child.
