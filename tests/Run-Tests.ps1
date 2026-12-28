@@ -75,6 +75,8 @@ $definitions = @(
 # Linux extracts only the shared Octave definitions above.
 if ($IsWindows) {
     $definitions += @{Name='windows-cache'; Code='test_ob_windows_cache();'}
+    # The Windows Octave distribution bundles the optional control package.
+    $definitions += @{Name='observer-design'; Code='test_ob_observer_design();'}
 }
 if ($Stages) {
     $unknown = @($Stages | Where-Object { $_ -notin $definitions.Name })
