@@ -42,9 +42,19 @@ function ob_require_private (cache, item, kind, caller = 'Compiled execution')
 endfunction
 
 function yes = windows_private (item, kind)
+  % Retry only a transport or inspection failure with a fresh worker.
+  % A negative ACL verdict is final. Never reuse a prior response.
+  for attempt = 1:2
+    verdict = windows_verdict (item, kind);
+    if (! isempty (verdict)), yes = verdict; return; endif
+  endfor
+  yes = false;
+endfunction
+
+function yes = windows_verdict (item, kind)
   % Reuse the process, never its verdict. Send paths only over stdin.
   persistent input_fd output_fd input_name output_name cleanup
-  yes = false;
+  yes = [];
   try
     % fclose ('all') can release both numbers for unrelated user files.
     if (! isempty (cleanup) && (! strcmp (fopen (input_fd), input_name) ...
@@ -66,9 +76,10 @@ function yes = windows_private (item, kind)
     fflush (input_fd);
     started = tic ();
     while (toc (started) < 15)
-      result = fgetl (output_fd);
-      if (ischar (result))
-        yes = strcmp (strtrim (result), '1');
+      result = fread (output_fd, 1, '*uint8');
+      if (! isempty (result))
+        if (result != 'Y' && result != 'N'), break; endif
+        yes = result == 'Y';
         return;
       endif
       fclear (output_fd);

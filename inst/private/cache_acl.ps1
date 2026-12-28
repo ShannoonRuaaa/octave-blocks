@@ -45,6 +45,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $kind, $encoded = $line.Split(' ')
         $path = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($encoded))
         $ok = Test-CachePath $path ($kind -eq 'file')
-    } catch { $ok = $false }
-    [Console]::WriteLine([int]$ok)
+    } catch {
+        [Console]::Write('E')
+        continue
+    }
+    # One byte per request. A nonblocking reader can split CR and LF.
+    if ($ok) { [Console]::Write('Y') } else { [Console]::Write('N') }
 }
