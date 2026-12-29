@@ -198,21 +198,8 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_widths(); test_ob_compiled_dimensions();" 2>&1 | tee /tmp/ob-ci/inherited-widths.log
           octave-cli -qf --eval "addpath(fullfile(pwd,'tests','audit')); run_audit()" 2>&1 | tee /tmp/ob-ci/audit.log
           octave-cli -qf --eval "ob_setup('tests'); ob_release_audit('design');" 2>&1 | tee /tmp/ob-ci/design-data.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_virtual_clocks(); test_ob_gated_clocks(); test_ob_control_clocks(); test_ob_inner_clocks();" 2>&1 | tee /tmp/ob-ci/virtual-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_mixed_clocks();" 2>&1 | tee /tmp/ob-ci/mixed-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_offset_arithmetic();" 2>&1 | tee /tmp/ob-ci/offset-arithmetic.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_feedback_clocks();" 2>&1 | tee /tmp/ob-ci/feedback-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_offset_delays();" 2>&1 | tee /tmp/ob-ci/offset-delays.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_clocks();" 2>&1 | tee /tmp/ob-ci/integrator-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_methods();" 2>&1 | tee /tmp/ob-ci/integrator-methods.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_limits();" 2>&1 | tee /tmp/ob-ci/integrator-limits.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_channels();" 2>&1 | tee /tmp/ob-ci/integrator-channels.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_reset();" 2>&1 | tee /tmp/ob-ci/integrator-reset.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_reset_rates();" 2>&1 | tee /tmp/ob-ci/reset-rates.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_irregular_reset();" 2>&1 | tee /tmp/ob-ci/irregular-reset.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_step();" 2>&1 | tee /tmp/ob-ci/inherited-step.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_trigger_step();" 2>&1 | tee /tmp/ob-ci/trigger-step.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_nested_trigger();" 2>&1 | tee /tmp/ob-ci/nested-trigger.log
+          # Share the clock suite with both release runners so new cases run on every PR.
+          octave-cli -qf --eval "ob_setup('tests'); ob_release_audit('clocks');" 2>&1 | tee /tmp/ob-ci/hybrid-clocks.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_cascade();" 2>&1 | tee /tmp/ob-ci/event-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_adaptive_cascade();" 2>&1 | tee /tmp/ob-ci/adaptive-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
@@ -272,9 +259,6 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_jumps();" 2>&1 | tee /tmp/ob-ci/workspace-jumps.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_endings();" 2>&1 | tee /tmp/ob-ci/workspace-endings.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_rapid_workspace();" 2>&1 | tee /tmp/ob-ci/rapid-workspace.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_equal_periods();" 2>&1 | tee /tmp/ob-ci/equal-periods.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_external_initial();" 2>&1 | tee /tmp/ob-ci/external-initial.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_initial_setting();" 2>&1 | tee /tmp/ob-ci/initial-setting.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail
