@@ -396,6 +396,33 @@ A Rate Transition connected
 directly to mixed arithmetic still requires an explicit input period.
 Native mode retains output-schedule timing for inherited delays.
 
+### Variable delay length
+
+In the R2026b command profile, use the second port of a Delay block to
+select how many samples back to read. For example, in an open model
+with sources named `Data` and `Length`:
+
+```octave
+add_block ('simulink/Discrete/Delay', [m '/D'], ...
+           'DelayLengthSource', 'Input port', 'DelayLengthUpperLimit', '3', ...
+           'InitialCondition', '[10 20 30]', 'SampleTime', '[.5 .25]');
+add_line (m, 'Data/1', 'D/1');
+add_line (m, 'Length/1', 'D/2');
+```
+
+At 0.25 seconds and every 0.5 seconds thereafter, the block truncates
+the scalar request toward zero and clamps it to the range 0 through 3.
+At the first hit, lengths 0, 1, 2 and 3 select the current input, 30,
+20 and 10 respectively. The output holds between hits. The history
+advances even when the selected length is zero. With inherited timing,
+the data input supplies the clock. Use an explicit period when the
+length input alone carries the desired clock.
+
+The upper limit must be a positive integer and defaults to 100. Choose
+the smallest limit that covers the required history. Model size and
+per-hit work grow linearly with the limit because each sample uses
+one Unit Delay and one Switch. Fractional requests truncate silently.
+
 ### Explicit and inherited delay chains
 
 In the R2026b command profile, Unit Delay and positive-length Delay
