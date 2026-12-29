@@ -12,6 +12,7 @@ function ob_release_audit (group)
       audit_design_data ();
       test_ob_routing_clocks ();
       test_ob_hybrid ();
+      test_ob_hybrid_inputs ();
       test_ob_motor_load ();
       test_ob_observer_timing ();
       test_ob_observer_conditioning ();
