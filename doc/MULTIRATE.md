@@ -396,6 +396,20 @@ A Rate Transition connected
 directly to mixed arithmetic still requires an explicit input period.
 Native mode retains output-schedule timing for inherited delays.
 
+### External Delay initialization
+
+In the R2026b profile, set `InitialConditionSource` to `Input port`
+to seed a scalar Delay from another signal. Connect the initial value to
+port 2 for a fixed length or port 3 when port 2 supplies the length.
+The first sample hit fills the history with the value at that instant.
+Later changes to the initial input do not affect the stored samples.
+
+For example, a three-stage Delay driven by a constant 9, with a Clock
+as its initial input and sample time `[.5 .25]`, emits zero until .25 s.
+It then emits .25 until 1.75 s, when the first 9 arrives. The history
+capacity must be positive. Use dialog initialization for distinct values
+per stage or multichannel histories.
+
 ### Variable delay length
 
 In the R2026b command profile, use the second port of a Delay block to

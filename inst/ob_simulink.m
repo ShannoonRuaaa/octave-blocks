@@ -1065,6 +1065,7 @@ function meta = library_block (source)
   if (strcmp (kind, 'Delay') && ob_r2026b ())
     params.DelayLengthSource = 'Dialog';
     params.DelayLengthUpperLimit = '100';
+    params.InitialConditionSource = 'Dialog';
   endif
   if (strncmp (path, 'built-in/', 9)), params = builtin_defaults (path, params); endif
   if (isempty (block_type)), block_type = kind; endif
@@ -1561,7 +1562,21 @@ function [type, value, extra] = realize (meta, name)
       if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || ! isfinite (n) || n < 0 || n != fix (n))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a nonnegative integer', name);
       endif
-      x0 = E('InitialCondition'); timing = E('SampleTime');
+      external = ob_r2026b () && strcmp (bt, 'Delay') && isfield (p, 'InitialConditionSource') ...
+                 && strcmp (p.InitialConditionSource, 'Input port');
+      if (strcmp (bt, 'Delay') && isfield (p, 'InitialConditionSource') ...
+          && ! external && ! strcmp (p.InitialConditionSource, 'Dialog'))
+        error ('ob_simulink:InvalidParameter', 'InitialConditionSource must be Dialog or Input port');
+      endif
+      if (external)
+        x0 = 0;
+        if (n == 0)
+          error ('ob_simulink:UnsupportedFeature', 'External initialization needs a positive delay capacity');
+        endif
+      else
+        x0 = E('InitialCondition');
+      endif
+      timing = E('SampleTime');
       if (ob_r2026b () && n > 1 && ! isscalar (x0))
         % The first history sample leaves the last delay on the first hit.
         if (isvector (x0)), x0 = x0(:).'; endif
@@ -1573,8 +1588,8 @@ function [type, value, extra] = realize (meta, name)
       endif
       rate = sample_rate (timing);
       if (ob_r2026b ()), extra.inherit_state = n > 0 && timing(1) == -1; endif
-      if (variable)
-        type = 'Subsystem'; value = sampled_chain (n, x0, rate, true, 'Unit Delay', true);
+      if (variable || external)
+        type = 'Subsystem'; value = sampled_chain (n, x0, rate, true, 'Unit Delay', variable, external);
       elseif (n == 0 && rate(1) > 0), type = 'Rate Transition'; value = 0; extra.rate = rate;
       elseif (n == 0), type = 'Gain'; value = 1;
       elseif (ob_r2026b () && rate(2) > 0)
@@ -2448,20 +2463,33 @@ function body = limit_integrator_input (body, target, lo, hi, label, port = 1)
   body.sample_times(id,:) = [0 0];
 endfunction
 
-function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit Delay', variable = false)
+function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit Delay', variable = false, external = false)
   % A delay line or a single discrete integrator at a shared clock.
   model = ob_builder_block ();
   [model, previous] = ob_builder_block (model, 'Inport', 1, 'u', 0.1, 0.5);
   initial = x0;
+  taps = zeros (1,n+1);
+  taps(1) = previous;
   for k = 1:n
     if (iscell (x0)), initial = x0{k}; endif
     [model, previous] = ob_builder_block (model, kind, initial, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
+    if (external)
+      if (k == 1)
+        % Sample the initial input once at the first hit. Feed the
+        % selected sample into the next stage so history then shifts.
+        [model, seed] = ob_builder_block (model, 'Inport', 2+variable, 'Initial', .1, .15);
+        [model, one] = ob_builder_block (model, 'Constant', 1, 'One', .3, .15);
+        [model, ready] = ob_builder_block (model, 'Unit Delay', 0, 'Initialized', .5, .15, one);
+      endif
+      [model, previous] = ob_builder_block (model, 'Switch', .5, sprintf ('Initialize%d', k), ...
+        .1 + .8*k/(n+1), .32, [previous ready seed]);
+    endif
+    taps(k+1) = previous;
   endfor
   if (variable)
     % A request in [k,k+1) selects tap k. Outside the range the
     % threshold chain naturally selects the current input or last tap.
-    taps = 1:previous;
     [model, request] = ob_builder_block (model, 'Inport', 2, 'Length', .1, .85);
     model.port_shapes = {[], [1 1]};
     previous = taps(1);
@@ -2479,8 +2507,7 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)
     model.sample_times = zeros (numel (model.blocks), 2);
-    clocked = 2:n+1;
-    if (hold_output), clocked(end+1) = previous; endif
+    clocked = find (ismember ({model.blocks.type}, {kind,'Rate Transition'}));
     model.sample_times(clocked, :) = repmat (rate, numel (clocked), 1);
   endif
 endfunction
@@ -3074,8 +3101,9 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
       endif
       if (! isfinite (rate(1)) || rate(1) <= 0), continue; endif
       if (strcmp (block.type, 'Subsystem'))
-        if (isfield (block.simulink.Params, 'DelayLengthSource') ...
-            && strcmp (block.simulink.Params.DelayLengthSource, 'Input port'))
+        params = block.simulink.Params;
+        if ((isfield (params, 'DelayLengthSource') && strcmp (params.DelayLengthSource, 'Input port')) ...
+            || (isfield (params, 'InitialConditionSource') && strcmp (params.InitialConditionSource, 'Input port')))
           % The selector is combinational. Clock the history and output hold.
           child = block.value;
           clocked = find (ismember ({child.blocks.type}, {'Unit Delay','Rate Transition'}));
@@ -3192,7 +3220,7 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
       meta = block_meta (container.blocks(p(end-1)));
       if (! isempty (meta) && strcmp (meta_kind (meta), 'Delay') ...
           && isfield (meta, 'InheritState') && meta.InheritState)
-        % A variable Delay samples the selector on its history clock.
+        % The output hold follows the history clock, including initialization.
         state = find (strcmp ({parent.blocks.type}, 'Unit Delay'), 1);
         if (! isempty (state)), clock_parent(k) = k - p(end) + state; endif
       elseif (! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
@@ -4182,6 +4210,7 @@ function value = canonical_enum (kind, field, value)
                       'InitialConditionSetting', {{'Auto','Output'}}, ...
                       'ExternalReset', {{'none','rising','falling','either','level'}});
     case 'Signum', table = struct ('ZeroCross', {on_off});
+    case 'Delay', table = struct ('InitialConditionSource', {{'Dialog','Input port'}});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
     case 'SecondOrderIntegrator'
