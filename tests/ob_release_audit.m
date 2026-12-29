@@ -42,6 +42,7 @@ function ob_release_audit (group)
       test_ob_offset_arithmetic ();
       test_ob_feedback_clocks ();
       test_ob_offset_delays ();
+      test_ob_delay_history ();
       test_ob_integrator_clocks ();
       test_ob_integrator_methods ();
       test_ob_integrator_limits ();
