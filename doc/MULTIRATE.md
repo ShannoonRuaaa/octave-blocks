@@ -400,10 +400,17 @@ Native mode retains output-schedule timing for inherited delays.
 
 In the R2026b command profile, Unit Delay and positive-length Delay
 blocks emit zero before a positive first offset. At the first hit the
-port publishes its initial condition. A three-sample Delay publishes
-that condition for three hits, then publishes the first captured input
+port publishes its initial condition. A three-sample Delay repeats a
+scalar condition for three hits, then publishes the first captured input
 on the fourth. A discrete sample time inherited from an upstream delay
 applies to every stage of the chain.
+
+For a Delay of length N greater than one, supply N initial samples in
+output order. A row or column vector such as `[1 2 3]` initializes a
+scalar signal. For column signals, put one sample in each column of an
+initial history matrix. For example, `[1 2 3; 4 5 6]` emits `[1;4]`,
+`[2;5]`, then `[3;6]`. Repeat a column for uniform vector initialization. This
+interpretation applies only to the R2026b command profile.
 
 For example, a Unit Delay with initial condition 4 and sample time
 `[0.5 0.375]` contributes zero to a downstream continuous Integrator

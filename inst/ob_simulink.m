@@ -1542,6 +1542,15 @@ function [type, value, extra] = realize (meta, name)
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a nonnegative integer', name);
       endif
       x0 = E('InitialCondition'); timing = E('SampleTime');
+      if (ob_r2026b () && n > 1 && ! isscalar (x0))
+        % The first history sample leaves the last delay on the first hit.
+        if (isvector (x0)), x0 = x0(:).'; endif
+        if (! ismatrix (x0) || columns (x0) != n || isempty (x0))
+          error ('ob_simulink:InvalidParameter', ...
+                 'Delay %s needs one initial history column per delay stage', name);
+        endif
+        x0 = num2cell (fliplr (x0), 1);
+      endif
       rate = sample_rate (timing);
       if (ob_r2026b ()), extra.inherit_state = n > 0 && timing(1) == -1; endif
       if (n == 0 && rate(1) > 0), type = 'Rate Transition'; value = 0; extra.rate = rate;
@@ -2421,14 +2430,16 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
   % A delay line or a single discrete integrator at a shared clock.
   model = ob_builder_block ();
   [model, previous] = ob_builder_block (model, 'Inport', 1, 'u', 0.1, 0.5);
+  initial = x0;
   for k = 1:n
-    [model, previous] = ob_builder_block (model, kind, x0, sprintf ('z%d', k), ...
+    if (iscell (x0)), initial = x0{k}; endif
+    [model, previous] = ob_builder_block (model, kind, initial, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
   endfor
   if (hold_output)
     % The state starts at x0, but the output port stays zero until
     % the first sample hit. Use the same hold in Octave and generated C.
-    [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (x0)), ...
+    [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (initial)), ...
                                           'Sample', 0.8, 0.5, previous);
   endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
@@ -3029,7 +3040,7 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
       if (strcmp (block.type, 'Subsystem'))
         % The unclocked chain contains only In1, N states and Out1.
         states = block.value.blocks(2:end-1);
-        model.blocks(id).value = sampled_chain (numel (states), states(1).value, rate, rate(2) > 0);
+        model.blocks(id).value = sampled_chain (numel (states), {states.value}, rate, rate(2) > 0);
       elseif (rate(2) > 0)
         model.blocks(id).type = 'Subsystem';
         model.blocks(id).value = sampled_chain (1, block.value, rate, true, block.type);
