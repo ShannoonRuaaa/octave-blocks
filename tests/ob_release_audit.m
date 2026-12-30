@@ -49,6 +49,7 @@ function ob_release_audit (group)
       test_ob_variable_delay ();
       test_ob_delay_initial_port ();
       test_ob_delay_port_history ();
+      test_ob_fir_port_shapes ();
       test_ob_integrator_clocks ();
       test_ob_integrator_methods ();
       test_ob_integrator_limits ();
