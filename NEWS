@@ -1,6 +1,17 @@
-Octave Blocks 1.1.0-preview.1 (2026-12-27)
+Octave Blocks 1.1.0 (2026-12-29)
 
- ** This preview adds multirate and conditional simulation, expands
+ ** Fixed and variable Delay blocks can capture an external scalar
+    initial condition at the first sample hit. Set individual initial
+    samples in the R2026b profile using one history column per hit.
+
+ ** Drive hybrid feedback loops with changing references. Estimate
+    states with continuous or sampled Kalman observers and blend two
+    noise profiles. DC motor models now accept a load torque input.
+
+ ** Windows builds check accelerator cache permissions before loading
+    compiled modules. Use a private cache directory.
+
+ ** This release adds multirate and conditional simulation, expands
     fixed-step C99 export and fixes timing at adaptive delay crossings.
     It requires GNU Octave 11.1.0 or later. Keep copies of existing
     models before saving with new block or solver options.
