@@ -40,6 +40,7 @@ function ob_release_audit (group)
       test_ob_inner_clocks ();
       test_ob_mixed_clocks ();
       test_ob_mixed_transfers ();
+      test_ob_inner_mixed_transfers ();
       test_ob_offset_arithmetic ();
       test_ob_feedback_clocks ();
       test_ob_offset_delays ();

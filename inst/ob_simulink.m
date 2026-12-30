@@ -3157,17 +3157,20 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
   endfor
 endfunction
 
-function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [])
+function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [], arithmetic = [])
   % All producers must have their current parameters before an inner
   % transfer can depend on a source outside its own diagram.
-  if (isempty (resolver)), resolver = virtual_clock_resolver (model); endif
+  if (isempty (resolver))
+    resolver = virtual_clock_resolver (model);
+    if (ob_r2026b ()), arithmetic = virtual_clock_resolver (model, @common_clock, strict); endif
+  endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
-      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id]);
+      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id], arithmetic);
     else
       % Triggered bodies execute on events, not on the producer clock.
       child = resolve_hierarchy_rates (child, strict);
@@ -3175,7 +3178,7 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
     model.blocks(id).value = child;
   endfor
   model = inherit_pid_rates (model, resolver, prefix);
-  model = infer_transfer_rates (model, strict, resolver, prefix);
+  model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic);
 endfunction
 
 function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_clocks (model, input_rates, merge_rates)
@@ -3350,7 +3353,7 @@ function model = inherit_pid_rates (model, resolver, prefix)
   endfor
 endfunction
 
-function model = infer_transfer_rates (model, strict, resolver, prefix)
+function model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic)
   % STRICT (sim, get_model) rejects an automatic input rate that cannot be
   % inferred.  Otherwise (save_system, open_system, port renumbering on a
   % model still being wired) such a block stays the native hold.
@@ -3379,7 +3382,16 @@ function model = infer_transfer_rates (model, strict, resolver, prefix)
     input = clocks(source, :);
     if (isnan (input(1)))
       port = edges(edges(:,3) == id, 2);
-      input = resolver ([prefix source], port);
+      % An internal arithmetic producer can have operands on different
+      % parent clocks. Resolve those paths on the flattened graph without
+      % changing how an opaque subsystem output is treated.
+      producer = block_meta (model.blocks(source));
+      if (! isempty (arithmetic) && ! isempty (producer) ...
+          && any (strcmp (meta_kind (producer), {'Sum','Product','Gain'})))
+        input = arithmetic ([prefix source], port);
+      else
+        input = resolver ([prefix source], port);
+      endif
     endif
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');
