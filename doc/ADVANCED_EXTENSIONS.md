@@ -68,8 +68,8 @@ two updates per second. The [command API](SIMULINK_API.md) uses the same block p
 
 Set `InitialStates` to a scalar for uniform history or use one row per
 delay (newest first) and one column per channel of a column signal.
-Per-channel history requires a column input: a row or 1-D vector such as
-Constant `[4 1]` stops with a Unit Delay shape error, so use `[4;1]`.
+The R2026b command API reshapes each history sample to match the input.
+In native mode use a column signal such as `[4;1]` for per-channel history.
 For three coefficients and two channels, `[5 6; 7 8]` and the flattened
 vector `[5 7 6 8]` both start with previous input `[5; 6]` and older
 input `[7; 8]`. In the native builder use `{[5;6], [7;8]}` for this history.
@@ -89,18 +89,19 @@ With an explicit period, the output holds between hits and starts at
 the delays use the model step and the current tap follows the input.
 
 For time-varying weights, set `CoefSource` to `Input port` and connect
-a coefficient column to port 2. A row or 1-D coefficient vector, such as a
-Constant with `Value` `[1 0 -1]`, is rejected with a port-shape error; use
-`[1;0;-1]`. Set `Coefficients` to a vector of the desired length. Octave
-Blocks uses its length to construct the delay line, so the number of taps
-must be known before simulation. For example,
+a coefficient vector to port 2. The R2026b command API infers the tap
+count from the wired row or column vector before simulation. For example,
+both `[1 0 -1]` and `[1;0;-1]` select three taps regardless of the dialog
+coefficients. The data and weight shapes must be statically known.
+Native mode and standalone editor blocks require a column and use the
+length of `Coefficients` to determine the tap count. For example,
 `ob_discrete_fir([0 0 0], 0.5, 0, 0, 'Input port')` accepts three weights.
 At each hit, the new weights multiply the current and stored samples.
 Before the first hit the output is zero. The same weights apply to every
 channel. Changing tap counts and exponential averaging are unsupported.
 
 For frames, set `InputProcessing` to `Columns as channels (frame based)`.
-Octave Blocks requires the additional `FrameSize` parameter, a vector
+The R2026b command API infers the frame size from the data input. Native mode and standalone editor blocks require an explicit `FrameSize` vector
 `[samples channels]`. Each update consumes one matrix, filtering down each
 column and retaining the trailing samples for the next frame. The sample
 period is the interval between frames. Input-port weights apply to a whole

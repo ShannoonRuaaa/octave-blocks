@@ -199,6 +199,12 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
   outputs = {}; deferred = false;
   parent = ob_model_at (model, path(1:end-1));
   block = parent.blocks(path(end));
+  if (isfield (block.value, 'fir_spec'))
+    body = ob_fir_from_ports (block.value.fir_spec, inputs);
+    outputs = inputs(1);
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
   if (isfield (block.value, 'delay_history'))
     if (numel (inputs) < 2 || isempty (inputs{1}))
       deferred = true;

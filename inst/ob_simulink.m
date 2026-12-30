@@ -178,7 +178,7 @@ function varargout = ob_simulink (command, varargin)
     case 'open_system'
       index = require_entry (systems, varargin{1});
       % A model still being wired opens; sim reports what is missing.
-      model = realize_entry (systems(index), false);
+      model = realize_entry (systems(index), false, true, true);
       [config, options] = run_settings (systems(index).params, model);
       try
         % Workspace data for From Workspace and ExternalInput, when defined.
@@ -390,7 +390,7 @@ function varargout = ob_simulink (command, varargin)
     case 'get_model'
       % Octave Blocks model and run settings behind a loaded system.
       index = require_entry (systems, varargin{1});
-      varargout{1} = realize_entry (systems(index));
+      varargout{1} = realize_entry (systems(index), true, true, true);
       [varargout{2}, varargout{3}] = run_settings (systems(index).params, varargout{1});
       % With the workspace data that sim would load (ExternalInput, From Workspace).
       varargout{1} = external_inputs (varargout{1}, systems(index).params, varargout{2}, varargin{1});
@@ -1347,6 +1347,14 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   scratch = add_block (scratch, source, ['ob_library/' strrep(name, '/', '//')], varargin{:});
   model = realize_model (scratch.model);
   block = model.blocks(1);
+  if (isstruct (block.value) && isfield (block.value, 'fir_spec'))
+    % A standalone editor block has no wiring from which to infer sizes.
+    spec = block.value.fir_spec;
+    if (strcmpi (spec.source, 'Input port'))
+      spec.taps = evaluate (block.simulink.Params.Coefficients, 'DiscreteFir', 'Coefficients');
+    endif
+    block.value = ob_fir_from_ports (spec);
+  endif
   params = block.simulink.Params;
   rate = [0 0];
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rate = model.sample_times(1, :); endif
@@ -1754,29 +1762,28 @@ function [type, value, extra] = realize (meta, name)
       if (! strcmpi (p.FilterStructure, 'Direct form'))
         error ('ob_simulink:UnsupportedFeature', 'Discrete FIR Filter supports direct form only');
       endif
-      frame = [];
-      if (strcmpi (p.InputProcessing, 'Columns as channels (frame based)'))
-        frame = E('FrameSize');
-        if (isempty (frame))
-          error ('ob_simulink:InvalidParameter', 'Set FrameSize to [samples channels] for frame processing');
-        endif
-      elseif (! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
+      framed = strcmpi (p.InputProcessing, 'Columns as channels (frame based)');
+      if (! framed && ! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
         error ('ob_simulink:InvalidParameter', 'Unknown FIR InputProcessing mode');
       endif
-      initial = E('InitialStates');
-      taps = E('Coefficients');
-      if (! isscalar (initial))
-        n = numel (taps) - 1;
-        if (n < 1 || isempty (initial) || ndims (initial) > 2 ...
-            || mod (numel (initial), n) != 0 || (! isvector (initial) && rows (initial) != n))
-          error ('ob_simulink:InvalidParameter', ...
-                 'Discrete FIR Filter needs one InitialStates row per delay and one column per channel');
-        endif
-        % Each native delay stores all channels as a column signal.
-        initial = num2cell (reshape (initial, n, []).', 1);
+      [spec.period, spec.offset] = discrete_rate (E('SampleTime'));
+      spec.source = p.CoefSource;
+      spec.framed = framed;
+      spec.frame = [];
+      if (framed), spec.frame = E('FrameSize'); endif
+      spec.initial = E('InitialStates');
+      spec.taps = [];
+      if (! ob_r2026b () || ! strcmpi (spec.source, 'Input port'))
+        spec.taps = E('Coefficients');
       endif
-      [period, offset] = discrete_rate (E('SampleTime'));
-      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource, frame);
+      type = 'Subsystem';
+      if (ob_r2026b ())
+        % Preserve feedthrough and clock visibility until wiring is known.
+        value = ob_discrete_fir ([1 0], spec.period, 0, spec.offset, spec.source);
+        value.fir_spec = spec;
+      else
+        value = ob_fir_from_ports (spec);
+      endif
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
@@ -2976,8 +2983,31 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_entry (entry, strict = true, resolve_clocks = true)
+function model = realize_entry (entry, strict = true, resolve_clocks = true, bind_inputs = false)
   model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
+  % Analysis and state queries also need the actual number of FIR delays.
+  % Simulation and compiled-port queries bind workspace signals first.
+  if (resolve_clocks && ! bind_inputs && ob_r2026b () && has_pending_fir (model))
+    model = ob_expand_initial_outputs (model, [], true);
+    check_fir_dimensions (model);
+  endif
+endfunction
+
+function yes = has_pending_fir (model)
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    body = model.blocks(id).value;
+    if (isfield (body, 'fir_spec') || has_pending_fir (body))
+      yes = true;
+      return;
+    endif
+  endfor
+endfunction
+
+function check_fir_dimensions (model)
+  if (has_pending_fir (model))
+    error ('ob_simulink:RoutingShape', 'Cannot resolve Discrete FIR Filter input dimensions');
+  endif
 endfunction
 
 function [model, needs_clock] = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
@@ -3460,6 +3490,7 @@ function model = external_inputs (model, params, config, name)
   if (! isempty (inputs)), model.inputs = inputs; endif
   if (ob_r2026b () && has_width_routes (model))
     model = ob_expand_initial_outputs (model, [], true);
+    check_fir_dimensions (model);
   endif
 endfunction
 
@@ -3474,7 +3505,7 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
+    if (isfield (block.value, 'fir_spec') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
@@ -4548,7 +4579,7 @@ function value = compiled_ports (systems, paths, dimensions)
   endfor
   for index = unique (indices(:))'
     entry = systems(index);
-    model = realize_entry (entry);
+    model = realize_entry (entry, true, true, true);
     config = run_settings (entry.params, model);
     model = external_inputs (model, entry.params, config, entry.name);
     slots = find (indices == index);
