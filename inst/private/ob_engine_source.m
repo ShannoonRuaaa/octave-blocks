@@ -63,6 +63,16 @@ function text = ob_engine_source ()
     unavailable ('the ode45 table placeholder is missing or repeated');
   endif
   body = strrep (body, placeholder, strjoin (ode45_tables (), "\n"));
+  placeholder = ['/* OB_ENGINE_FIXED_' 'STEPS */'];
+  if (numel (strfind (body, placeholder)) != 1)
+    unavailable ('the fixed-step placeholder is missing or repeated');
+  endif
+  cases = {};
+  for order = [1 2 3 5]
+    cases = [cases {sprintf('case %d: {',10+order)} ...
+             ob_c_fixed_step(sprintf('ode%d',order),'engine') {'  break; }'}];
+  endfor
+  body = strrep (body, placeholder, strjoin (cases, "\n"));
   memo = body;
   text = memo;
 endfunction
@@ -107,7 +117,7 @@ endfunction
  * program is the code struct that ob_engine_program builds (int32 tables
  * hold one record per column):
  *   header      int32 [format solver value_count state_count block_count]
- *               (solver 0 rk4, 1 ode45)
+ *               (solver 0 rk4, 1 ode45, 11/12/13/15 ode1/2/3/5)
  *   ops         int32 10 x op_count records in execution order (see e_eval)
  *   pool        double constants (Constant and Gain values, Step,
  *               Saturation, Dead Zone and Switch parameters, Limited
@@ -119,7 +129,7 @@ endfunction
  *               bounds pool offset}: continuous states (Integrators and
  *               Limited Integrators in id order)
  *   steps       double Step switching times (block id order)
- *   ode         double [reltol abstol maxstep] (rk4 uses maxstep)
+ *   ode         double [reltol abstol maxstep] (fixed methods use maxstep)
  *   clocks      int32 5 x e {block, kind, state offset, count, source value
  *               offset}: blocks with a positive sample period in id order
  *               (kind 0 Unit Delay, 1 Discrete Integrator, 2 Rate Transition)
@@ -330,7 +340,7 @@ typedef struct {
      (input: ob_eval's input[OB_INPUT_STORAGE]; seg_initial, seg_final:
      ob_delay_segment's initial and final; point_*: the ode45 delay
      adapter's values, sample and y; row: ob_delay_record's row). */
-  double *rhs_v, *out_v, *probe_v, *probe_state, *k1, *k2, *k3, *k4, *stage, *ode_state, *ode, *input;
+  double *rhs_v, *out_v, *probe_v, *probe_state, *k1, *k2, *k3, *k4, *k5, *k6, *stage, *ode_state, *ode, *input;
   double *seg_initial, *seg_final, *point_values, *point_state, *point_y, *row;
   unsigned char *hit, *saturated;
   /* User Functions (the per-model ob_external_name, _arity, _rows and _cols
@@ -1107,7 +1117,7 @@ static int e_integrate(const e_program *p, double start, double end, double *sta
   return OB_OK;
 }
 
-/* ---- RK4 with Limited Integrators (ob_codegen limited_integrate_lines) ---- */
+/* ---- Fixed steps with optional Limited Integrators ---- */
 
 /* ob_derivatives: continuous entries in id order. */
 static void e_derivatives(const e_program *p, const double *v, const unsigned char *saturated, double *dy) {
@@ -1156,6 +1166,9 @@ static int e_integrate_limited(const e_program *p, double start, double end, dou
   }
   const double h = end - start;
   int status = OB_OK;
+  double *k5 = p->k5, *k6 = p->k6;
+  switch (p->solver) {
+  case 0:
   if (initial) e_derivatives(p, initial, saturated, k1);
   else { status = e_rhs_limited(p, start, state, k1, 0, saturated); if (status != OB_OK) return status; }
   for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h/2.0*k1[i];
@@ -1165,6 +1178,10 @@ static int e_integrate_limited(const e_program *p, double start, double end, dou
   for (size_t i = 0; i < count; ++i) stage[i] = state[i] + h*k3[i];
   status = e_rhs_limited(p, end, stage, k4, 1, saturated); if (status != OB_OK) return status;
   for (size_t i = 0; i < count; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);
+  break;
+  /* OB_ENGINE_FIXED_STEPS */
+  default: return OB_BAD_ARGUMENT;
+  }
   for (size_t c = 0; c < p->ncont; ++c) {
     const int *e = p->cont + E_CONT_ROWS*c;
     if (!e[4]) continue;
@@ -1428,7 +1445,7 @@ static int ob_delay_near(const e_program *p, double start, double finish, double
   *near_boundary = 0;
   return OB_OK;
 }
-/* One segment: right limits at an interior boundary, RK4 (or the ode45
+/* One segment: right limits at an interior boundary, fixed step (or the ode45
    adapter), left limits at its end. */
 static int ob_delay_segment(const e_program *p, e_model *work, double begin, double end, int first) {
   double *initial = p->seg_initial, *final = p->seg_final;
@@ -1509,7 +1526,7 @@ static int ob_delay_interval_run(const e_program *p, e_model *work, double start
     if (next_jump < jump_count && jumps[next_jump] < next) next = jumps[next_jump];
     if (!isfinite(next) || next <= previous) return OB_BAD_ARGUMENT;
     const double gap = next - previous;
-    const double pieces = ceil(gap/(p->solver == 0 && p->ncont ? fmin(p->delay_shortest,p->maxstep) : p->delay_shortest)*(1.0 - 4.0*DBL_EPSILON));
+    const double pieces = ceil(gap/(p->solver != 1 && p->ncont ? fmin(p->delay_shortest,p->maxstep) : p->delay_shortest)*(1.0 - 4.0*DBL_EPSILON));
     /* ob_run rejects more than 1e6 segments per scheduled interval gap. */
     if (!(pieces <= 1e6)) return OB_DELAY_SEGMENTS;
     const size_t count = pieces > 1.0 ? (size_t)pieces : 1;
@@ -1558,7 +1575,7 @@ static int e_resets(const e_program *p, e_model *m, double time, const unsigned 
     const double memory = m->reset_memory[k];
     switch (e[1]) {
       case E_LEVEL:
-        if (p->solver == 0) fire = signal != 0.0 || (m->reset_valid[k] && m->reset_memory[k] != 0.0);
+        if (p->solver != 1) fire = signal != 0.0 || (m->reset_valid[k] && m->reset_memory[k] != 0.0);
         else fire = signal != 0.0;
         break;
       case E_LEVEL_HOLD: fire = signal != 0.0; break;
@@ -1757,7 +1774,7 @@ static int e_step(const e_program *p, e_model *m, double next_time) {
           if (end-limit > fmin((limit-start)/16, 8*DBL_EPSILON*fmax(DBL_MIN,fmax(fabs(start),fabs(end))))) end=limit;
           if (!(end>start)) return OB_BAD_ARGUMENT;
         }
-        if (p->limited) status = e_integrate_limited(p, start, end, m->state, NULL);
+        if (p->limited || p->solver != 0) status = e_integrate_limited(p, start, end, m->state, NULL);
         else status = e_integrate(p, start, end, m->state);
         if (status != OB_OK) return status;
         m->integration_steps += 1.0;
@@ -2358,7 +2375,8 @@ static void e_load(e_program *p, const mxArray *s) {
   if (mxGetNumberOfElements(ode) != 3) e_fail("ode needs 3 elements");
   const int *h = (const int *)mxGetData(header);
   if (h[0] != E_FORMAT) e_fail("unknown format");
-  if (h[1] != 0 && h[1] != 1) e_fail("unknown solver");
+  if (h[1] != 0 && h[1] != 1 && h[1] != 11 && h[1] != 12 && h[1] != 13 && h[1] != 15)
+    e_fail("unknown solver");
   if (h[2] < 1 || h[2] > E_VALUE_LIMIT) e_fail("value count outside 1..2^27");
   if (h[3] < 0 || h[3] > h[2]) e_fail("state count outside 0..value count");
   if (h[4] < 1 || h[4] > E_VALUE_LIMIT) e_fail("block count outside 1..2^27");
@@ -2457,12 +2475,14 @@ static void e_load(e_program *p, const mxArray *s) {
   if (p->solver == 1 && p->ndelays && p->ncont)
     for (size_t k = 0; k < p->ndelays; ++k)
       if ((size_t)e_delay(p, k)[3] > p->ode_points) p->ode_points = (size_t)e_delay(p, k)[3];
-  double *arena = (double *)mxCalloc(6*p->nvalues + 8*p->storage + 15*nn + ni + p->delay_row + E_VM_STACK,
+  const size_t extra = p->solver == 15 ? p->storage : 0;
+  double *arena = (double *)mxCalloc(6*p->nvalues + 8*p->storage + 2*extra + 15*nn + ni + p->delay_row + E_VM_STACK,
                                       sizeof(double));
   p->rhs_v = arena; p->out_v = p->rhs_v + p->nvalues; p->probe_v = p->out_v + p->nvalues;
   p->probe_state = p->probe_v + p->nvalues;
   p->k1 = p->probe_state + p->storage; p->k2 = p->k1 + p->storage; p->k3 = p->k2 + p->storage;
-  p->k4 = p->k3 + p->storage; p->stage = p->k4 + p->storage; p->ode_state = p->stage + p->storage;
+  p->k4 = p->k3 + p->storage; p->k5 = p->k4 + p->storage; p->k6 = p->k5 + extra;
+  p->stage = p->k6 + extra; p->ode_state = p->stage + p->storage;
   p->ode = p->ode_state + p->storage;
   p->input = p->ode + 14*nn;
   p->seg_initial = p->input + ni; p->seg_final = p->seg_initial + p->nvalues;

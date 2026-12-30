@@ -225,10 +225,14 @@ initial output. It has no direct feedthrough, so it breaks algebraic loops.
   third-order accurate. Simulink interpolates linearly; the smoother form
   lets adaptive solvers take far fewer steps. Only value jumps are stored
   exactly; a kink in the input is smoothed over one sample interval.
-- No integration segment is longer than the shortest delay, so solver
+- In native simulation no integration segment is longer than the shortest delay, so solver
   stages only read recorded history. Very short delays therefore shorten RK4
   steps (more than 10^6 sub-steps per output interval is rejected).
 - History older than `time − T` is discarded.
+
+The [R2026b command interface](MULTIRATE.md#adaptive-output-times) uses
+linear interpolation for adaptive delay feedback and can extrapolate
+when an accepted step is longer than a delay.
 
 **Limited Integrator** is a continuous integrator with optional output
 limits and an external reset. Its value is a numeric initial state, or

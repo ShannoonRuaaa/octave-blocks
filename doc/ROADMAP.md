@@ -1,11 +1,11 @@
 # Roadmap
 
-**1.2.0 is in development.** The current stable download is
-[1.0.0](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.0).
-The [1.1.0 changes](#110) have passed Windows and Linux validation.
-See the [recorded results](../tests/validation/v1.1.0/).
+**1.1.0 is being prepared for release.** The current stable download is
+[1.0.1](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.1).
+The [earlier validation results](../tests/validation/v1.1.0/) cover the
+original routing candidate only. The combined release needs fresh validation.
 
-The 1.2.0 work adds an optional generated Octave loop and optional C
+The 1.1.0 work adds an optional generated Octave loop and optional C
 translation of simple Function blocks. See [NEWS](../NEWS) and the
 [runtime guide](RUNTIME.md) for model coverage and fallback behavior.
 
@@ -322,7 +322,7 @@ size (S/M/L/XL).
   remains part of this milestone. **M**
 - [x] No silent substitutions ([SIMULINK_API.md](SIMULINK_API.md) solvers,
   [CODEGEN.md](CODEGEN.md) fallback; asserted in `test_ob_simulink_api` and
-  `test_ob_accelerate`). Acceptance: when the command API runs `ode23`,
+  `test_ob_accelerate`). Acceptance: when the command API runs
   `ode113`, `ode23s`, `ode23t` or `ode23tb` with another solver, or
   `FixedStepAuto` with RK4, it raises the identified warning
   `ob_simulink:SolverSubstituted` naming the substitute (`ode1`, `ode2` and
@@ -530,12 +530,7 @@ orders it before 1.0.0. Full gates run on the desktop test machine only.
 
 ## 1.1.0
 
-The 2026-12-16 audit found the changes merged and validated. The remote tag and release publication were still outstanding.
-
-1.1.0 was prepared on `development/1.1.0` from
-`v1.0.0` with its own fixture set
-and a gate recorded in `tests/validation/v1.1.0/`. It adds, within the
-1.x rules:
+The combined release includes the routing work from the earlier candidate, the 1.0.1 fixes and the editor and runtime updates described in [NEWS](../NEWS). Routing changes include the following.
 
 - grouped Multiport Switch indices: `ob_multiport_switch`'s `indices`
   argument and `keys` output, and the command API's `DataPortOrder`
@@ -591,9 +586,10 @@ unless noted.
   enforces Multiport Switch `DiagnosticForDefault` (library default
   `Error`) as Simulink does. It stops models that route to the default
   port today, so it waits for a major release; 1.x keeps `off`.
-- Fixed-step `ode1`/`ode2`/`ode3` with a matching `FixedStepAuto`. They need
-  implementing in the interpreter, C and the accelerator; 1.0 keeps rejecting
-  them and warns when `FixedStepAuto` runs RK4.
+- The R2026b profile now supports fixed-step `ode1`, `ode2`, `ode3` and
+  `ode5` with [C export](CODEGEN.md#additional-fixed-step-solvers).
+  The precompiled engine supports these methods for flat models.
+  Automatic solver selection for models with event location remains open.
 - Discrete `SampleTime` on Constant, Step and Sine, full sample-time
   propagation and algebraic-block rate propagation. This is a scheduling
   redesign; discrete source sample times are rejected today
@@ -625,9 +621,9 @@ unless noted.
   C beyond the tested Windows SUNDIALS 7 toolchain; broader Function and
   multi-output signatures in C; build system integration. `'auto'` falls
   back for these today.
-- Precompiled engine (`accelerate = 'engine'`, opt-in in 1.2.0, see
+- Precompiled engine (`accelerate = 'engine'`, opt-in in 1.1.0, see
   [CODEGEN.md](CODEGEN.md#accelerated-simulation)): Stages 1 and 2 cover
-  the whole flat exporter (rk4 and ode45): the stateless blocks, builtin
+  flat models using rk4, ode45 and opt-in ode1/2/3/5, including stateless blocks, builtin
   Functions, Integrators, Limited Integrators, discrete blocks, explicit
   and inherited sample times, Rate Transitions, root input tables,
   Transport Delays, user Functions and `translate_functions`. Later: the

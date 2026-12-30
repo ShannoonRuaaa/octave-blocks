@@ -25,8 +25,14 @@ R+1, adds only the gate evidence and carries the tag.
    anyway, seven of them in the last such run). Run both gates with
    `OB_REFERENCE_DIR` unset, so the suites read the recorded
    `tests/reference` files; the manifest (`ReferenceDirectory`) and
-   `environment.txt` record it. No stage log may report a
-   skipped check (`SKIPPED`, `gcc not found` or `accelerator skipped`).
+   `environment.txt` record it. Windows writes the gate under
+   `%LOCALAPPDATA%\octave-blocks\verification` so scratch caches inherit
+   private permissions. Use a private output directory for smoke tests too.
+   Require the Windows `windows-cache` stage and both Linux engine modes.
+   The Windows manifest classifies the engine's exact POSIX ownership
+   message as platform-inapplicable. Linux records Windows-only checks
+   in `environment.txt`. Unexpected skips fail the stage and appear in
+   `UnexpectedSkips` or `unexpected-skips.txt`. Keep both reports.
    After any fix, commit it, save the fixture set again from that commit
    (when the release saves one) and commit it as the new R; then rerun
    every stage on the new R. Partial reruns do not count.
@@ -62,7 +68,7 @@ The fixtures, gates and smoke tests can run on another machine before
 anything is pushed. Carry the branch that holds the commit to test there
 as a Git bundle and clone it fresh. In the commands, `<branch>` is that
 branch (the release line, whatever its name, for example `release/1.0.0`
-for 1.0.0 or `development/1.1.0` for 1.1.0) and `<commit>` is the commit
+for 1.0.0 or `release/1.1.0` for 1.1.0) and `<commit>` is the commit
 to test:
 
 ```sh

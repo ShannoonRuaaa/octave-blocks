@@ -36,11 +36,14 @@ function [plan, compiled] = ob_accelerate_plan (model, options, translations)
   plan = struct ('exporter', 'flat', 'ids', zeros (1, 0), 'names', {{}}, ...
                  'translations', struct ('id', {}, 'name', {}, 'expression', {}, ...
                                          'inputs', {}, 'digest', {}));
+  if (any (strcmp (options.solver, {'ode1','ode2','ode3','ode5'})) && ! isfield (options,'fixed_step_codegen'))
+    unsupported ('set fixed_step_codegen to true to compile %s',options.solver);
+  endif
   if (typed)
     plan.exporter = 'typed';
     return;
   endif
-  if (! strcmp (options.solver, 'rk4') && ! (isa (options.reltol, 'double') ...
+  if (any (strcmp (options.solver, {'ode23', 'ode45', 'ode15s'})) && ! (isa (options.reltol, 'double') ...
       && isa (options.abstol, 'double') && isa (options.maxstep, 'double')))
     % ob_run takes the Dormand-Prince path that the C port reproduces only
     % for double settings; otherwise Octave's ode45 runs in their class.

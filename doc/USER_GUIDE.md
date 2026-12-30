@@ -259,7 +259,7 @@ info.translated_functions   % Functions compiled to C
 The rules are in [CODEGEN.md](CODEGEN.md#accelerated-simulation) (translated
 user Functions).
 
-From 1.2.0, `accelerate = 'engine'` (opt-in) runs the model on one
+From 1.1.0, `accelerate = 'engine'` (opt-in) runs the model on one
 precompiled engine instead of compiling it: the engine is built once per
 Octave version and compiler, the first time it is needed, and every later
 model and session reuses it, so a new model pays no compile. Its results are

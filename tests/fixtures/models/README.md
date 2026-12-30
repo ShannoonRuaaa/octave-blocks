@@ -13,7 +13,7 @@ folder here, so a new set needs no change to the test.
 | `0.3.0` | tag `v0.3.0` | the same set and a command-API model saved with `save_system` |
 | `0.9.0` | release candidate commit `7c9c534` (tag `v0.9.0` is the next commit, `21ae5ec`, which adds this folder) | the same set |
 | `1.0.0` | release preparation commit `43e2b33` (the release commit adds this folder) | the same set and the 1.x reference cases below |
-| `1.1.0` | release preparation commit `079aca7` (the release commit adds this folder) | the 1.0.0 set and the three 1.1.0 command-API cases |
+| `1.1.0` | release preparation commit `4268dce` (the release commit adds this folder) | the 1.0.0 set and the three 1.1.0 command-API cases |
 
 Each `<name>.mat` is the saved model file; `<name>.expected.mat` holds the
 times, Scope paths and traces, solver and release. The sets up to 0.9.0
@@ -52,7 +52,7 @@ make_fixtures ('/path/to/clone/tests/fixtures/models/1.0.0', '1.0.0', true, true
 
 Besides the 0.9.0 set, the last argument added a root input table, an
 `ode15s` oscillator, a discrete-only command-API model with Zero-Order
-Hold, Memory and Delay, the command-API lag with Solver `ode23`, an
+Hold, Memory and Delay, the command-API lag with a substituted solver, an
 `ExternalInput` model, a From Workspace source sampled at `[0.5 0.125]`,
 Sum `'+-'`, PID Controller and Transfer Fcn inserted as the editor's
 Library... action does, a moving average (Discrete FIR), per-channel
@@ -61,8 +61,8 @@ make_fixtures.m lists the case names.
 
 - `save_system` stores the solver a run uses, so
   `command_api_substituted.mat` records `ode45` and reproduces
-  `command_api_lag`; it only records that a model saved with Solver `ode23`
-  reloads as ode45.
+  `command_api_lag`; the historical fixture used `ode23`. Regeneration uses `ode113`, which
+  still runs as ode45.
 - `save_system` does not store `ExternalInput` or From Workspace data, so
   those two models are saved with `ob_save_model` as
   `ob_simulink ('get_model', ...)` returns them, input tables included.
@@ -78,9 +78,9 @@ make_fixtures.m lists the case names.
 
 1.1.0 saved a further set, so that later 1.x releases also reproduce the
 model content that 1.1.0 adds. Like the 1.0.0 set, it was saved on
-2026-12-14 on the desktop test machine with GNU Octave 11.3.0 for Windows,
+2026-12-29 on the desktop test machine with GNU Octave 11.3.0 for Windows,
 whose SUNDIALS IDA the `ode15s` case needs, in a fresh clone of the release
-preparation commit `079aca7`, the commit just before the release commit.
+preparation commit `4268dce`, the commit just before the release commit.
 The fixtures therefore come from the code that is released, and the
 release commit changes only `tests/fixtures/models/` (doc/RELEASING.md). From a folder without
 `ob_setup.m`:

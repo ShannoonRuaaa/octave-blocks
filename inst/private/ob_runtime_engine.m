@@ -238,7 +238,7 @@ function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = fals
       plan = info.plan;
     endif
   endif
-  if (! isempty (plan) && lite_step (runtime, plan))
+  if (! isempty (plan) && lite_step (runtime, plan) && ! isfield (runtime.event_memory,'mesh_bound'))
     % Without clocks, discrete blocks, conditional bodies, resets, events or
     % unlearned delay shapes, the general loop below makes exactly one
     % integration to next_time and a hit whose only effects are the output
@@ -333,7 +333,9 @@ function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = fals
         error ('ob_run: accepted event limit exceeded; possible control chattering');
       endif
     endif
-    if (reconcile)
+    if ((isfield (runtime.event_memory,'guard_ids') || isfield (runtime.event_memory,'single_step')) && reached < scheduled)
+      event = reached; next_time = reached; at_output = true;
+    elseif (reconcile)
       event = reached; at_output = false;
     elseif (time_equal(reached,scheduled,runtime.start_time,spacing))
       event = scheduled;

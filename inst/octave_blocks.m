@@ -38,9 +38,34 @@ function fig = octave_blocks (initial_model = ob_example ())
   fig = figure ("name", "Octave Blocks", "numbertitle", "off", ...
                 "menubar", "none", "position", [120 100 1100 650], ...
                 "closerequestfcn", @(src, evt) ob_close (src), ...
+                "deletefcn", @ob_close_gpio_panel, ...
                 "windowbuttondownfcn", @ob_pointer_select, ...
+                "windowscrollwheelfcn", @ob_view, ...
+                "windowkeypressfcn", @ob_view, ...
                 "windowbuttonmotionfcn", @(src, evt) ob_drag (src), ...
                 "windowbuttonupfcn", @(src, evt) ob_stop_drag (src));
+  pi_menu = uimenu (fig, "label", "Raspberry Pi");
+  uimenu (pi_menu, "label", "Add digital input", "callback", ...
+          @(src, evt) ob_action (src, "raspi_add", "Inport"));
+  uimenu (pi_menu, "label", "Add digital output", "callback", ...
+          @(src, evt) ob_action (src, "raspi_add", "Outport"));
+  uimenu (pi_menu, "label", "Map pins and run...", "callback", ...
+          @(src, evt) ob_raspi_panel (ancestor (src, "figure")));
+  uimenu (pi_menu, "label", "Button to LED example (offline)", "separator", "on", ...
+          "callback", @(src, evt) ob_action (src, "example_raspi", ""));
+  control = uimenu (fig, "label", "Control and electronics");
+  templates = {"PID Controller", "Discrete PID", "Luenberger Observer", ...
+               "RC Low Pass", "Series RLC", "DC Motor"};
+  for k = 1:numel (templates)
+    uimenu (control, "label", templates{k}, ...
+            "callback", @(src, evt) ob_action (src, "add", templates{k}));
+  endfor
+  uimenu (control, "label", "Sampled feedback demo", "separator", "on", ...
+          "callback", @(src, evt) ob_action (src, "example_hybrid", ""));
+  uimenu (control, "label", "Observer feedback demo", ...
+          "callback", @(src, evt) ob_action (src, "example_observer", ""));
+  uimenu (control, "label", "Check dimensions and direct loops", ...
+          "callback", @(src, evt) ob_action (src, "check_diagram", ""));
   ax = axes ("parent", fig, "position", [0.04 0.08 0.92 0.48], ...
              "xlim", [0 1], "ylim", [0 1], "xtick", [], "ytick", []);
   types = {"Constant", "Time", "Step", "Gain", "Sum", "Product", ...
@@ -70,7 +95,7 @@ function fig = octave_blocks (initial_model = ob_example ())
   endfor
   uicontrol (fig, "style", "pushbutton", "string", "Library...", ...
              "units", "normalized", "position", [0.556 0.76 0.105 0.06], ...
-             "tooltipstring", "Add a block from the Simulink-style library (the add_block paths)", ...
+             "tooltipstring", "Add a library block. Press Ctrl+L to browse by category.", ...
              "callback", @(src, evt) ob_action (src, "library", ""));
   advanced_labels = {"Transport Delay", "Limited Int."};
   advanced_types = {"Transport Delay", "Limited Integrator"};
@@ -131,12 +156,25 @@ function fig = octave_blocks (initial_model = ob_example ())
   ob_draw (fig);
 endfunction
 
+function ob_close_gpio_panel (fig,evt)
+  panel = getappdata (fig,'ob_gpio_panel');
+  if (! isempty (panel) && ishghandle (panel)), delete (panel); endif
+endfunction
+
 function ob_action (src, action, data)
   fig = ancestor (src, "figure");
   state = guidata (fig);
   before = ob_snapshot (state);
   selection_only = strcmp(action,'select') && strcmp(state.mode,'select');
   diagram = ob_model_at (state.model, state.path);
+  gpio = strcmp (action, 'raspi_add');
+  if (gpio)
+    if (! isempty (state.path))
+      errordlg ("GPIO connects to root ports. Return to the top diagram first.");
+      return;
+    endif
+    action = 'add';
+  endif
   switch (action)
     case "enter"
       if (state.selected < 1 || ! strcmp (diagram.blocks(state.selected).type, "Subsystem"))
@@ -170,10 +208,29 @@ function ob_action (src, action, data)
                       "y", 0.77 - 0.17 * mod (floor (numel (diagram.blocks) / 5), 5));
       if (strcmp (data, "Subsystem"))
         block.value = ob_subsystem_template ();
+      elseif (strcmp (data, "PID Controller"))
+        block.value = ob_pid_controller (1, .2, .01, 10);
+      elseif (strcmp (data, "Discrete PID"))
+        block.value = ob_pid_controller (1, .2, .01, 10, struct ('domain','discrete','Ts',.1));
+      elseif (strcmp (data, "Luenberger Observer"))
+        block.value = ob_luenberger_observer (-1, 1, 1, 0, 3);
+      elseif (strcmp (data, "RC Low Pass"))
+        block.value = ob_rc (1, 1);
+      elseif (strcmp (data, "Series RLC"))
+        block.value = ob_rlc ();
+      elseif (strcmp (data, "DC Motor"))
+        block.value = ob_dc_motor ();
       elseif (any (strcmp (data, {"Inport", "Outport"})))
         ids = find (strcmp ({diagram.blocks.type}, data));
         block.value = numel (ids) + 1;
+        if (gpio && strcmp (data, 'Inport'))
+          block.name = sprintf ('Digital input %d', block.value);
+          diagram.inputs{block.value} = ob_input_signal (0, 0);
+        elseif (gpio)
+          block.name = sprintf ('Digital output %d', block.value);
+        endif
       endif
+      if (isstruct (block.value)), block.type = "Subsystem"; endif
       if (any (strcmp (data, {"Transport Delay", "Limited Integrator"})))
         [block.value, accepted] = ob_advanced_dialog (data, []);
         if (! accepted), return; endif
@@ -207,6 +264,12 @@ function ob_action (src, action, data)
         catch err
           errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
+      elseif (any (strcmp (data, {"Goto", "From"})))
+        answer = inputdlg ({"Local tag name:"}, sprintf ("%s Tag", data), 1, {"A"});
+        if (isempty (answer)), return; endif
+        tag = strtrim (answer{1});
+        if (isempty (tag)), errordlg ("Enter a nonempty tag name."); return; endif
+        block.value = tag;
       elseif (strcmp (data, "Function"))
         answer = inputdlg ({"Octave function name on the path:", "Number of outputs (positive integer):"}, ...
                            "Function Block", 1, {"sin", "1"});
@@ -236,8 +299,13 @@ function ob_action (src, action, data)
       state.selected = numel (diagram.blocks);
     case "library"
       % A block from the add_block library, built by ob_simulink itself.
-      [block, rate, accepted] = ob_library_dialog (diagram);
+      [block, rate, accepted] = ob_library_dialog (diagram, strcmp (data, 'categories'));
       if (! accepted), return; endif
+      if (ischar (block))
+        % Diagram ports need the native numbering and subsystem updates.
+        ob_action (src, "add", block);
+        return;
+      endif
       block.x = 0.18 + 0.14 * mod (numel (diagram.blocks), 5);
       block.y = 0.77 - 0.17 * mod (floor (numel (diagram.blocks) / 5), 5);
       diagram.blocks = ob_store_block (diagram.blocks, numel (diagram.blocks) + 1, block);
@@ -364,6 +432,14 @@ function ob_action (src, action, data)
         catch err
           errordlg (err.message, "Invalid Octave Expression"); return;
         end_try_catch
+      elseif (any (strcmp (block.type, {"Goto", "From"})))
+        cur = block.value;
+        if (! ischar (cur)), cur = "A"; endif
+        answer = inputdlg ({"Local tag name:"}, sprintf ("Edit %s Tag", block.type), 1, {cur});
+        if (isempty (answer)), return; endif
+        tag = strtrim (answer{1});
+        if (isempty (tag)), errordlg ("Enter a nonempty tag name."); return; endif
+        diagram.blocks(id).value = tag;
       endif
     case "settings"
       answer = inputdlg ({"Start time", "Stop time", "Output interval / RK4 step", ...
@@ -411,11 +487,35 @@ function ob_action (src, action, data)
       [signals, accepted] = ob_edit_root_inputs (state.model);
       if (! accepted), return; endif
       state.model.inputs = signals;
-    case {"example", "example_nested", "example_inputs", "example_multirate", "example_control"}
+    case "check_diagram"
+      try
+        selected = [];
+        if (state.selected > 0), selected = [state.path state.selected]; endif
+        [unused, dims, inputs] = ob_check_diagram (state.model, selected);
+        message = "Fixed dimensions agree and no direct loops were found.";
+        if (! isempty (dims) || ! isempty (inputs))
+          message = [message sprintf("\n%s", diagram.blocks(state.selected).name)];
+          for port = 1:rows (inputs)
+            message = [message sprintf("\nInput %d   %d x %d", port, inputs(port,:))];
+          endfor
+          for port = 1:rows (dims)
+            message = [message sprintf("\nOutput %d   %d x %d", port, dims(port,:))];
+          endfor
+        endif
+        msgbox (message, "Diagram check");
+      catch err
+        errordlg (err.message, "Diagram check");
+      end_try_catch
+      return;
+    case {"example", "example_nested", "example_inputs", "example_multirate", ...
+          "example_control", "example_hybrid", "example_observer", "example_raspi"}
       if (! ob_discard (state)), return; endif
       state.config = [0 10 0.1]; state.options = ob_solver_options ();
       if (strcmp (action, "example_nested"))
         state.model = ob_subsystem_example ();
+      elseif (strcmp (action, "example_raspi"))
+        state.model = ob_raspi_example ();
+        state.config = [0 1 .25];
       elseif (strcmp (action, "example_inputs"))
         state.model = ob_input_example ();
         state.config = [0 1 0.1];
@@ -425,6 +525,13 @@ function ob_action (src, action, data)
       elseif (strcmp (action, "example_control"))
         state.model = ob_control_example ();
         state.config = [0 4 0.1];
+      elseif (strcmp (action, "example_observer"))
+        state.model = ob_observer_feedback_example ();
+        state.config = [0 8 .05];
+      elseif (strcmp (action, "example_hybrid"))
+        pid = ob_pid_controller (1, .2, .01, 10, struct ('domain','discrete','Ts',.1));
+        state.model = ob_hybrid_loop (ob_rc (1, 1), pid, [.05 0; .2 .05]);
+        state.config = [0 4 .05];
       else
         state.model = ob_oscillator ();
       endif
@@ -560,8 +667,39 @@ function ob_action (src, action, data)
   ob_draw (fig, false, selection_only);
 endfunction
 
-function ob_drag (fig)
+function ob_view (fig, evt)
   state = guidata (fig);
+  if (isempty (state) || state.dragging), return; endif
+  ax = state.axes;
+  origin = [get(ax,'xlim')(1) get(ax,'ylim')(1)];
+  span = [diff(get(ax,'xlim')) diff(get(ax,'ylim'))];
+  if (isfield (evt, 'VerticalScrollCount'))
+    point = get (ax, 'currentpoint')(1,1:2);
+    if (any (! isfinite (point) | point < origin | point > origin + span)), return; endif
+    next = max (1/16, min (1, span * 1.2^evt.VerticalScrollCount));
+    origin = point - (point-origin) .* next ./ span;
+    span = next;
+  elseif (isfield (evt, 'Key'))
+    switch (evt.Key)
+      case 'l'
+        if (any (strcmp (evt.Modifier, 'control'))), ob_action (fig, 'library', 'categories'); endif
+        return;
+      case 'home', origin = [0 0]; span = [1 1];
+      case 'leftarrow', origin(1) -= span(1)/5;
+      case 'rightarrow', origin(1) += span(1)/5;
+      case 'downarrow', origin(2) -= span(2)/5;
+      case 'uparrow', origin(2) += span(2)/5;
+      otherwise, return;
+    endswitch
+  else
+    return;
+  endif
+  origin = max (0, min (1-span, origin));
+  set (ax, 'xlim', origin(1)+[0 span(1)], 'ylim', origin(2)+[0 span(2)]);
+endfunction
+
+function ob_drag (fig)
+  state = get (fig, '__guidata__');
   if (! state.dragging), return; endif
   % A programmatic selection/navigation change must not reuse an old anchor.
   diagram = ob_model_at (state.model, state.path);
@@ -583,13 +721,13 @@ function ob_drag (fig)
   position = state.drag_position + shift;
   position = [max(0.11,min(0.89,position(1))) max(0.06,min(0.94,position(2)))];
   previous_position = [diagram.blocks(state.selected).x diagram.blocks(state.selected).y];
-  if (isequal(position,previous_position)), return; endif
+  if (all (position == previous_position)), return; endif
   diagram.blocks(state.selected).x = position(1);
   diagram.blocks(state.selected).y = position(2);
   state.drag_moved = true;
   state.model = ob_set_model_at (state.model, state.path, diagram);
-  ob_store_state (fig, state);
-  ob_draw (fig, true, false, struct('id',state.selected,'position',previous_position));
+  % Publish the model and its updated scene together, once per motion.
+  ob_draw (fig, true, false, struct('id',state.selected,'position',previous_position), state);
 endfunction
 
 function ob_stop_drag (fig)
@@ -606,8 +744,8 @@ function ob_stop_drag (fig)
   if (moved), ob_draw (fig); endif
 endfunction
 
-function ob_draw (fig, geometry_only = false, selection_only = false, motion = [])
-  state = guidata (fig);
+function ob_draw (fig, geometry_only = false, selection_only = false, motion = [], state = [])
+  if (isempty (state)), state = guidata (fig); endif
   provenance = get(fig,'__appdata__');
   revision = provenance.ob_external_revision;
   trusted_state = provenance.ob_state_listener && ! provenance.ob_external_state;
@@ -637,7 +775,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   endif
   title_text = "Octave Blocks";
   if (dirty), title_text = [title_text " *"]; endif
-  set (fig, "name", title_text);
+  if (! strcmp (get (fig, 'name'), title_text)), set (fig, "name", title_text); endif
   % Rates belong to a single diagram. Reuse only on verified selections.
   rates = [];
   if (cached_selection && isfield (state.graphics, 'rates') && isequal (state.graphics.path, state.path))
@@ -654,7 +792,7 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
   if (isfield(state,'graphics'))
     cache = state.graphics;
     valid = all(isfield(cache,{'incident','path','blocks','handles','diagram','selected', ...
-                              'bodies','edges','wires','inputs','outputs','routes','settled'})) ...
+                              'bodies','edges','wires','inputs','outputs','routes','settled','deferred'})) ...
             && numel(cache.incident)==numel(diagram.blocks) ...
             && isequal(cache.path,state.path) && numel(cache.blocks)==numel(diagram.blocks) ...
             && all(isgraphics(cache.handles));
@@ -687,27 +825,53 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
           delta = [diagram.blocks(id).x-cache.diagram.blocks(id).x ...
                    diagram.blocks(id).y-cache.diagram.blocks(id).y];
           if (any(delta != 0))
-            for object = cache.blocks{id}
-              if (strcmp(get(object,'type'),'text'))
-                point = get(object,'position'); point(1:2) += delta;
-                set(object,'position',point);
-              else
-                set(object,'xdata',get(object,'xdata')+delta(1), ...
-                           'ydata',get(object,'ydata')+delta(2));
-              endif
+            % Port marker/label pairs sit between the body and its label.
+            objects = cache.blocks{id};
+            shapes = objects([1 2:2:end-1]);
+            % Text layout dominates motion on Qt. Keep the title live and
+            % lay out the small port numbers once when the drag settles.
+            if (! cache.deferred(id) && numel (objects) > 2)
+              set (objects(3:2:end-1), 'visible', 'off');
+              cache.deferred(id) = true;
+            endif
+            set (objects(end), 'position', [diagram.blocks(id).x diagram.blocks(id).y 0]);
+            props = {'xdata', 'ydata'};
+            for axis_id = find (delta != 0)
+              prop = props(axis_id);
+              coords = get (shapes(:), prop);
+              for k = 1:numel (shapes)
+                coords{k} += delta(axis_id);
+              endfor
+              set (shapes(:), prop, coords);
             endfor
           endif
         endfor
         % While a block moves, only its own wires are rerouted, around the
         % unchanged routes of the others. The drop routes everything again.
         if (! isempty(moved))
-          incident = unique([cache.incident{moved}]);
-          routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs, ...
-                                  cache.outputs,cache.routes,incident);
+          if (isscalar (moved)), incident = cache.incident{moved};
+          else incident = unique([cache.incident{moved}]); endif
+          if (coherent_motion && ! cache.settled)
+            motion.delta = delta;
+            routes = ob_route_wires ([], cache.edges, [], [], cache.routes, incident, motion);
+          else
+            routes = ob_route_wires (block_centers (diagram), cache.edges, cache.inputs, ...
+                                     cache.outputs, cache.routes, incident);
+          endif
           cache = update_routes(cache,routes,incident);
           cache.settled = false;
         endif
       elseif (! cache.settled)
+        for id = find (cache.deferred)
+          objects = cache.blocks{id};
+          for k = 1:(cache.inputs(id) + cache.outputs(id))
+            marker = objects(2*k);
+            side = 2 * (k > cache.inputs(id)) - 1;
+            pos = [get(marker,'xdata') + side * .012, get(marker,'ydata'), 0];
+            set (objects(2*k+1), 'position', pos, 'visible', 'on');
+          endfor
+        endfor
+        cache.deferred(:) = false;
         routes = ob_route_wires(block_centers(diagram),cache.edges,cache.inputs,cache.outputs);
         cache = update_routes(cache,routes,1:rows(cache.edges));
         cache.settled = true;
@@ -725,17 +889,23 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
       return;
     endif
   endif
+  limits = get (ax, {'xlim', 'ylim'});
+  if (isfield (state, 'graphics') && ! isequal (state.graphics.path, state.path))
+    limits = {[0 1], [0 1]};
+  endif
   cla (ax);
   hold (ax, "on");
-  xlim (ax, [0 1]); ylim (ax, [0 1]);
-  set (ax, "xtick", [], "ytick", [], "box", "on");
+  xlim (ax, limits{1}); ylim (ax, limits{2});
+  set (ax, "xtick", [], "ytick", [], "box", "on", ...
+       "zlimmode", "manual", "climmode", "manual", "alimmode", "manual");
   edges = ob_edges (diagram);
   cache = struct ('path',state.path,'diagram',diagram,'selected',state.selected, ...
                   'blocks',{cell(1,numel(diagram.blocks))},'bodies',zeros(1,numel(diagram.blocks)), ...
                   'wires',zeros(rows(edges),2),'edges',edges,'handles',[], ...
                   'incident',{cell(1,numel(diagram.blocks))},'draw_key',key,'dirty',dirty, ...
                   'inputs',zeros(1,numel(diagram.blocks)),'outputs',zeros(1,numel(diagram.blocks)), ...
-                  'routes',{cell(rows(edges),1)},'settled',true);
+                  'routes',{cell(rows(edges),1)},'settled',true, ...
+                  'deferred',false(1,numel(diagram.blocks)));
   for id = 1:numel(diagram.blocks)
     [inputs,outputs] = ob_block_ports(diagram.blocks(id));
     if (isinf(inputs)), inputs = max(1,max([0;edges(edges(:,3)==id,4)])); endif
@@ -781,6 +951,10 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
     endif
     if (any (strcmp (block.type, {"Inport", "Outport"})))
       label = sprintf ("%s %d", block.type, block.value);
+    elseif (any (strcmp (block.type, {"Goto", "From"})))
+      tag_text = block.value;
+      if (! ischar (tag_text)), tag_text = "?"; endif
+      label = sprintf ("%s\n[%s]", block.type, tag_text);
     endif
     cache.bodies(id) = body; objects = body;
     inputs = cache.inputs(id); outputs = cache.outputs(id);
@@ -802,9 +976,28 @@ function ob_draw (fig, geometry_only = false, selection_only = false, motion = [
                    'hittest', 'on', 'pickableparts', 'all');
     endfor
   endfor
+  % Show connected local Goto -> From endpoints with dashed tag links.
+  tag_links = [];
+  if (! isempty (diagram.blocks))
+    btypes = {diagram.blocks.type};
+    g_ids = find (strcmp (btypes, "Goto"));
+    f_ids = find (strcmp (btypes, "From"));
+    for gi = g_ids
+      gtag = diagram.blocks(gi).value;
+      if (! ischar (gtag)), continue; endif
+      for fi = f_ids
+        if (ischar (diagram.blocks(fi).value) && strcmp (diagram.blocks(fi).value, gtag))
+          gb = diagram.blocks(gi); fb = diagram.blocks(fi);
+          tag_links(end + 1) = line ([gb.x fb.x], [gb.y fb.y], "parent", ax, ...
+                                     "linestyle", "--", "color", [0.45 0.55 0.72], ...
+                                     "linewidth", 1.0, "hittest", "off");
+        endif
+      endfor
+    endfor
+  endif
   hold (ax, "off");
   cache.rates = rates;
-  cache.handles = [cache.wires(:)' cache.blocks{:}];
+  cache.handles = [cache.wires(:)' tag_links cache.blocks{:}];
   state.graphics = cache; ob_store_state(fig,state);
   ob_scene_verified(fig,revision);
   ob_flush_canvas (fig);
@@ -866,11 +1059,14 @@ function ob_store_state (fig, state)
   data = get(fig,'__appdata__'); previous = data.ob_state_guard;
   data.ob_state_guard = true; set(fig,'__appdata__',data);
   unwind_protect
-    guidata(fig,state);
+    set (fig, '__guidata__', state);
   unwind_protect_cleanup
     if (isgraphics(fig))
-      data = get(fig,'__appdata__'); data.ob_state_guard = previous;
-      set(fig,'__appdata__',data);
+      data = get(fig,'__appdata__');
+      if (data.ob_state_guard != previous)
+        data.ob_state_guard = previous;
+        set(fig,'__appdata__',data);
+      endif
     endif
   end_unwind_protect
 endfunction
@@ -891,7 +1087,7 @@ endfunction
 function ob_scene_verified (fig, revision)
   if (isgraphics(fig))
     data = get(fig,'__appdata__');
-    if (data.ob_external_revision==revision)
+    if (data.ob_external_state && data.ob_external_revision==revision)
       data.ob_external_state = false; set(fig,'__appdata__',data);
     endif
   endif
@@ -1019,7 +1215,7 @@ function [signals, accepted] = ob_edit_root_inputs (model)
   signals = staged; accepted = true;
 endfunction
 
-function [block, rate, accepted] = ob_library_dialog (diagram)
+function [block, rate, accepted] = ob_library_dialog (diagram, categorized)
   % Choose an add_block library path, edit its dialog parameters (Simulink
   % names and defaults) and build the block with ob_simulink ('library_block').
   block = []; rate = [0 0]; accepted = false;
@@ -1028,11 +1224,24 @@ function [block, rate, accepted] = ob_library_dialog (diagram)
   % ports, subsystems and From Workspace have their own controls.
   hidden = regexp (paths, '^simulink/(Commonly Used Blocks|Ports & Subsystems)/|/From Workspace$', 'once');
   paths = paths(cellfun (@isempty, hidden));
+  if (categorized)
+    groups = regexprep (paths, '/[^/]+$', '');
+    names = unique (groups);
+    [id, ok] = listdlg ("ListString", names, "SelectionMode", "single", ...
+                        "Name", "Library categories", "PromptString", "Category:");
+    if (! ok || isempty (id)), return; endif
+    paths = paths(strcmp (groups, names{id}));
+  endif
   [choice, ok] = listdlg ("ListString", paths, "SelectionMode", "single", ...
                           "Name", "Add library block", "PromptString", "Library block:", ...
                           "ListSize", [420 360]);
   if (! ok || isempty (choice)), return; endif
   source = paths{choice};
+  if (strcmp (source, 'simulink/Sources/In1'))
+    block = 'Inport'; accepted = true; return;
+  elseif (strcmp (source, 'simulink/Sinks/Out1'))
+    block = 'Outport'; accepted = true; return;
+  endif
   name = regexprep (source, '^.*/', '');
   existing = {diagram.blocks.name}; base = name; counter = 1;
   while (any (strcmp (existing, name))), name = sprintf ("%s%d", base, counter); counter += 1; endwhile
@@ -1249,11 +1458,28 @@ function cache = update_routes (cache, routes, wires)
   % Move only the wires whose route changed; the line and arrow objects
   % are kept.
   for k = reshape (wires, 1, [])
-    if (! isequal (routes{k}, cache.routes{k}))
-      points = routes{k}; corners = arrow_corners (points);
-      set (cache.wires(k,1), 'xdata', points(:,1), 'ydata', points(:,2));
-      set (cache.wires(k,2), 'xdata', corners(:,1), 'ydata', corners(:,2));
+    points = routes{k}; old = cache.routes{k};
+    if (rows (points) == rows (old))
+      changed = any (points != old, 1);
+      if (! any (changed)), continue; endif
+    else
+      changed = [true true];
     endif
+    if (all (changed))
+      set (cache.wires(k,1), 'xdata', points(:,1), 'ydata', points(:,2));
+    elseif (changed(1))
+      set (cache.wires(k,1), 'xdata', points(:,1));
+    else
+      set (cache.wires(k,1), 'ydata', points(:,2));
+    endif
+    % Moving the source usually leaves the destination arrow unchanged.
+    if (all (points(end,:) == old(end,:)) ...
+        && points(end,2) == points(end-1,2) && old(end,2) == old(end-1,2) ...
+        && points(end,1)-points(end-1,1) > .001 && old(end,1)-old(end-1,1) > .001)
+      continue;
+    endif
+    corners = arrow_corners (points);
+    set (cache.wires(k,2), 'xdata', corners(:,1), 'ydata', corners(:,2));
   endfor
   cache.routes = routes;
 endfunction

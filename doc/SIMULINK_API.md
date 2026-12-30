@@ -1,5 +1,70 @@
 # Simulink-style command API
 
+## Experimental extensions in 1.1.0
+
+After `pkg load octave-blocks`, call `ob_simulink_setup ()` to opt into the
+command names and namespaces. In a checkout use `ob_setup ('simulink')`.
+These names may shadow functions in other packages.
+
+```octave
+new_system ('plant');
+add_block ('simulink/Sources/Constant', 'plant/C', 'Value', '2');
+add_block ('simulink/Sinks/Out1', 'plant/Y');
+add_line ('plant', 'C/1', 'Y/1');
+input = Simulink.SimulationInput ('plant');
+input = input.setBlockParameter ('plant/C', 'Value', '3');
+result = sim (input, 'StopOnError', 'on');
+assert (result.yout(end) == 3);
+close_system ('plant', 0);
+```
+
+The extensions cover diagram queries and editing, configuration sets,
+linearization, parameter sweeps, signal comparisons, buses, dictionaries,
+masks, templates, dependency inspection and simulation control.
+
+- `parsim` and `batchsim` execute locally and synchronously. The
+  `Simulation` controller replays from the start on each step.
+- The SDI subset is headless. Time tolerance must be zero. Missing signals
+  and incomplete time coverage fail comparison.
+- Dictionaries and templates use Octave serialization even with `.sldd`
+  and `.sltx` extensions. Keep them separate from MathWorks files.
+  Only use trusted files and expressions.
+- The `coder` helpers support interpreted execution. See [C export](CODEGEN.md)
+  for the separate code generator and its supported model subset.
+
+See the [audit instructions](../tests/audit/README.md) for numerical checks.
+
+### Design data and analysis
+
+With the command wrappers enabled, create a type descriptor and evaluate
+an expression in an independent workspace.
+
+```octave
+format_spec = fixdt (1, 16, 12);
+assert (format_spec.Slope == 2^-12);
+ws = Simulink.ModelWorkspace ();
+ws.assignin ('kp', 2.5);
+assert (ws.evalin ('kp * 2') == 5);
+```
+
+Numeric types, aliases, value types, breakpoints, lookup tables, sample times,
+variant controls, configuration references and coder settings describe data.
+They do not enable fixed-point execution or change the simulation engine.
+`Simulink.defineIntEnumType` places metadata in an `OB_ENUM_<name>` base
+workspace variable. `Simulink.findVars` scans common numeric block
+parameters for base workspace names. Use trusted expressions only.
+
+For a loaded model, `linearize (name)` returns a struct with A, B, C and D.
+`sldiscmdl (name, 0.1, 'zoh')` computes zero-order hold matrices with a
+0.1 second period. `modeladvisor (name).run ()` checks for algebraic loops
+and empty diagrams. `find_mdlrefs` and `libinfo` cover standalone diagrams
+only. External model references and linked libraries remain unsupported.
+
+To verify these extensions from a checkout in a fresh Octave session, run
+`ob_setup ('tests'); ob_simulink_setup (); addpath ('tests/audit'); audit_design_data ()`.
+Run `pwsh -File tests/audit/Compare-DesignData.ps1` with MATLAB and Octave on
+the path to compare ten additional design data records at printed precision.
+
 **Trust model files as you would scripts.** Loading a MAT file restores parameter text. Opening, saving or simulating a model may evaluate it in the base workspace. Only `SrcWorkspace='base'` is supported. Saving preserves command parameters including solver names, automatic steps and external input expressions. Workspace variables themselves are not bundled. Equal start and stop times give one initial sample.
 
 Octave Blocks can be built and run from scripts with Simulink's programmatic
@@ -33,6 +98,10 @@ can be called directly instead without enabling them.
 
 ## Optional R2026b compatibility
 
+The Discrete Filter, Transfer Fcn First Order and Second-Order Limited
+Integrator library paths require this profile. The corresponding Octave
+builders are available regardless of the selected profile.
+
 The default is `native`. The following sections describe that mode unless
 specified otherwise. To compare models with Simulink R2026b, select the
 profile before opening a system or building routing subsystems.
@@ -54,12 +123,25 @@ before reopening a saved model.
 - R2026b enables inherited discrete PID periods, the indexed Fcn
   expression, a two-dimensional built-in lookup default, zero-length
   Delay and a Timeseries view implemented as an Octave struct.
-- Mux and Demux builders accept row vectors in this profile. They
-  flatten wider inputs in column-major order. Deterministic protected
+- Mux and Demux accept row and column vectors. A count uses the connected
+  signal widths. A vector can mix fixed widths with `-1` for inherited
+  ports. With five components, Demux `Outputs = '[1 -1]'` produces
+  widths 1 and 4, while `Outputs = '2'` gives 3 and 2. Earlier inherited
+  ports receive any extra components. The executable copy resolves widths
+  again after binding workspace inputs, so changing a source leaves the
+  original parameter text intact. This requires statically known widths.
+  The profile does not infer dimensions from downstream consumers or
+  change signal sizes during a run. Uneven inherited splits issue an
+  `ob_simulink:NonuniformDemux` warning with the resulting widths.
+- Deterministic protected
   Rate Transition can target a continuous output from a discrete input.
 - Fixed-step runs use grid-aligned times, stage-local integrator limits
   and linear delay history. FixedStepAuto can use the third-order
   Bogacki–Shampine method for continuous models without event location.
+  In the R2026b profile, select `ode1`, `ode2`, `ode3` or `ode5` explicitly
+  to run that method in normal, accelerator or rapid-accelerator mode.
+  The profile enables [fixed-step C generation](CODEGEN.md#additional-fixed-step-solvers)
+  for these methods.
   Adaptive delay and level-reset policies cover a subset of continuous
   models and require interpretation. See `inst/private/ob_simulink_flow_policy.m`
   for the eligibility checks. This profile does not guarantee identical
@@ -95,6 +177,61 @@ Every command that changes a system (`add_block`, `delete_block`,
 `in` counts data inputs only: an enabled subsystem with one In1 reports
 `[1 1 1 0 0 0 0 0 0 0]`, a Resettable Subsystem `[1 1 0 0 0 0 0 0 1 0]`,
 and sinks (Scope, To Workspace, Out1, ...) have no outputs.
+
+`get_param(block, 'CompiledPortWidths')` checks a fresh executable copy
+of the diagram without starting a simulation. `Inport` and `Outport`
+contain element counts in port order. A Demux splitting five elements
+into two outputs reports `Inport = 5` and `Outport = [3 2]`. Absent ports
+return empty arrays. Query the parent subsystem for its separate
+`Enable`, `Trigger` and `Reset` fields. Configure workspace inputs first.
+This query requires a complete diagram supported by the static checker,
+including a dependency order free of direct algebraic cycles. Octave
+compiles on demand, so no separate compile or terminate command is needed.
+
+`CompiledPortDimensions` reports the shape of each port as its rank
+followed by the size of each dimension. The entries appear in port order.
+For example, a Demux with one scalar output and one three-element vector
+reports `Outport = [1 1 1 3]`. A 2-by-3 matrix reports `[2 2 3]` and
+has width 6. A scalar enable input appears separately as `Enable = [1 1]`.
+Both row and column vectors use the default one-dimensional convention.
+Explicit two-dimensional singleton axes and higher-rank signals are
+outside this representation. Use `ob_check_diagram` to see the native
+Octave orientation of a row or column vector.
+
+Both queries accept a cell array of paths and preserve its shape. Each
+model compiles once per call. A later query picks up parameter changes.
+
+```octave
+ports = get_param ({'plant/Join', 'plant/Split'}, 'CompiledPortDimensions');
+disp (ports{1}.Outport);
+disp (ports{2}.Inport);
+```
+
+`get_param(block, 'CompiledSampleTime')` reports a single `[period offset]`
+pair or a column cell array of distinct pairs for a multirate block.
+An inherited single-input discrete PID follows the clock at its input,
+including when the signal comes from a virtual subsystem output.
+In the R2026b profile, Sum and Product with synchronous discrete inputs
+report their [common clock](MULTIRATE.md#mixed-rate-arithmetic).
+An inherited Unit Delay or positive-length Delay follows that clock even
+on a finer solver grid. See [initial outputs and delay chains](MULTIRATE.md#explicit-and-inherited-delay-chains).
+The [Discrete-Time Integrator](MULTIRATE.md#discrete-time-integrator-clocks)
+uses the inherited period for integration. See the
+[integration and accumulation methods](MULTIRATE.md#integration-and-accumulation-methods).
+For example, a sampled hold receiving a continuous Clock and emitting
+every 0.5 s reports `{[0 0]; [.5 0]}`. Query a virtual subsystem for
+the clocks inside it, or pass a cell array of block paths to inspect
+individual clocks with one compilation. Unknown clocks raise
+`ob_simulink:UnresolvedClock`. This query covers explicitly clocked
+sources, supported inherited paths and virtual diagrams. A sampled
+enabled subsystem reports the union of its enable and internal clocks.
+Its data ports retain their own clocks. A triggered subsystem reports
+the trigger clock at its boundary and `[-1 -1]` inside, including on the
+Trigger block. This also applies to combined enabled and triggered
+subsystems, where both control blocks report `[-1 -1]`. A sampled
+resettable subsystem reports the union of the reset and data clocks.
+Its Reset block reports the reset signal's own clock. Arbitrary functions
+remain outside this query.
 
 ### Simulation output
 
@@ -268,7 +405,7 @@ data. Checked by `test_ob_external_inputs`.
 | Parameter | Mapping |
 | --- | --- |
 | `StartTime`, `StopTime` | Simulation interval. |
-| `Solver` | `ode4`/`FixedStepAuto` → RK4; `ode45`/`VariableStepAuto` → ode45; `ode15s` → ode15s. `ode23` and `ode113` run on ode45, `ode23s`, `ode23t` and `ode23tb` on ode15s, as the nearest available solvers. Other Simulink solvers are rejected. |
+| `Solver` | `ode4`/`FixedStepAuto` → RK4; `ode45`/`VariableStepAuto` → ode45; `ode15s` → ode15s. `ode23` uses Bogacki–Shampine 2(3). `ode113` runs on ode45, `ode23s`, `ode23t` and `ode23tb` on ode15s, as the nearest available solvers. Other Simulink solvers are rejected. |
 | `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. A Rate Transition in a transfer mode counts its `OutPortSampleTime`, also when the deterministic slow-to-fast builder holds only its slower input rate (since 1.1.0; 1.0.0 left that output rate out). The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
 | `RelTol`, `AbsTol` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
 | `MaxStep` | Largest internal step. `auto` (the default) leaves `ode45` and `ode15s` unbounded, except in a model where an Integrity-off Rate Transition with a continuous input feeds an Integrator, a Limited Integrator's data port or continuous Gain/Sum/Product in the root diagram or a virtual subsystem: there `sim` uses (stop − start)/50, following Simulink (since 1.1.0; see [MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). `save_system` keeps `auto`, so the bound follows `StopTime`. |
@@ -312,14 +449,15 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Math Operations/Gain`, `Commonly Used Blocks/Gain` | Gain | `Gain` (1), `Multiplication` (`Element-wise(K.*u)`; also `Matrix(K*u)`, `Matrix(u*K)`, `Matrix(K*u) (u vector)`) | Gain for scalar K or `Matrix(K*u)`; otherwise a subsystem: Constant K into a `times` Function (K.*u), a Product (u*K), or a `vec` Function before the Gain (K*u(:)) |
 | `Math Operations/Sum`, `Commonly Used Blocks/Sum` (`|++`); `Math Operations/Add`, `built-in/Sum` (`++`); `Math Operations/Subtract` (`+-`) | Sum | `Inputs` (`'+-+'`, `'|++'`, or a count) | Sum, or a virtual subsystem of Gain(−1) and Sum blocks |
 | `Math Operations/Product`, `Commonly Used Blocks/Product`; `Math Operations/Divide` | Product | `Inputs` (2; `*/`), `Multiplication` (`Element-wise(.*)`) | Element-wise `times`/`rdivide` Functions; `Matrix(*)` with two inputs uses Product |
-| `Math Operations/Abs`, `Sqrt`, `Math Function`, `Trigonometric Function` | Abs, Sqrt, Math, Trigonometry | `Operator` | Function block calling the Octave function of that name; an operator without one (`reciprocal`, `pow`, `hermitian`, `10^u`, `magnitude^2`) is refused (`ob_simulink:InvalidParameter`), and so is Math `square` (Simulink's u.^2 is not the signal package's square wave; a file saved before 1.2.0 with such a block still calls `square` under `ob_load_model`/`ob_run` and in the editor, so reopen it with `load_system` and set another operator). Domain results follow Octave. Sqrt of −0 and atan2 at the origin return +0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)) |
+| `Math Operations/Abs`, `Sqrt`, `Math Function`, `Trigonometric Function` | Abs, Sqrt, Math, Trigonometry | `Operator` | Function block calling the Octave function of that name; an operator without one (`reciprocal`, `pow`, `hermitian`, `10^u`, `magnitude^2`) is refused (`ob_simulink:InvalidParameter`), and so is Math `square` (Simulink's u.^2 is not the signal package's square wave; a file saved before 1.1.0 with such a block still calls `square` under `ob_load_model`/`ob_run` and in the editor, so reopen it with `load_system` and set another operator). Domain results follow Octave. Sqrt of −0 and atan2 at the origin return +0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)) |
 | `User-Defined Functions/MATLAB Fcn`, `Interpreted MATLAB Function`; `User-Defined Functions/Fcn` | MATLABFcn; Fcn | `MATLABFcn` (sin); `Expr` (`sin(u)`) | Function block; the expression must be `name` or `name(u)` |
 | `Continuous/Integrator`, `Commonly Used Blocks/Integrator`; `Continuous/Integrator Limited` | Integrator | `InitialCondition`, `LimitOutput`, `UpperSaturationLimit`, `LowerSaturationLimit`, `ExternalReset` (`none`, `rising`, `falling`, `either`, `level`, `level hold`) | Integrator, or Limited Integrator with limits/reset port |
 | `Continuous/Transport Delay` | TransportDelay | `DelayTime`, `InitialOutput` | Transport Delay |
-| `Discrete/Unit Delay`; `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | UnitDelay; DiscreteIntegrator | `InitialCondition`, `SampleTime` (−1) | Unit Delay, forward-Euler Discrete Integrator |
+| `Discrete/Unit Delay` | UnitDelay | `InitialCondition`, `SampleTime` (−1) | Unit Delay |
+| `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | DiscreteIntegrator | `InitialCondition`, `InitialConditionSource`, `InitialConditionSetting`, `SampleTime` (−1), `IntegratorMethod`, `LimitOutput`, `LowerSaturationLimit`, `UpperSaturationLimit`, `ExternalReset` | Integration or accumulation with forward Euler, backward Euler or trapezoidal updates, [limits](MULTIRATE.md#discrete-integrator-limits), [sampled reset](MULTIRATE.md#discrete-integrator-reset) and [initial state or output](MULTIRATE.md#initial-state-or-initial-output) |
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate; `sim` refuses an inherited (−1) or continuous (0) `SampleTime` (`ob_simulink:InvalidParameter`), so set an explicit `T` or `[T offset]` |
 | `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
-| `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2 for `Discrete/Delay`, 1 for `Commonly Used Blocks/Delay`, as in Simulink R2026b), `InitialCondition` (0.0; 0 for the Commonly Used copy), `SampleTime` (−1) | a chain of `DelayLength` Unit Delays, each starting at `InitialCondition`; a zero or non-integer length is refused (`ob_simulink:InvalidParameter`), and external delay length, reset and other options are unknown parameters |
+| `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2 for Discrete, 1 for Commonly Used), `InitialCondition` (0), `SampleTime` (−1). R2026b adds `DelayLengthSource` and `InitialConditionSource` (Dialog) and `DelayLengthUpperLimit` (100). | In the legacy profile, a zero or non-integer length is refused (`ob_simulink:InvalidParameter`). The R2026b profile supports zero fixed length, per-stage histories, [scalar initial inputs](MULTIRATE.md#external-delay-initialization) and [variable delay length](MULTIRATE.md#variable-delay-length). Reset remains unsupported. |
 | `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension: −1, a numeric input rate, or `auto`) | Native hold by default. A numeric input rate, or `auto` (1.1.0; inferred from the driving block's clock, see [MULTIRATE.md](MULTIRATE.md#rate-transition)), with a positive `OutPortSampleTime` selects the `ob_rate_transition` modes |
 | `Discontinuities/Saturation`, `Commonly Used Blocks/Saturation`; `Discontinuities/Dead Zone` | Saturate; DeadZone | `UpperLimit`/`LowerLimit`; `LowerValue`/`UpperValue` | Native blocks |
 | `Signal Routing/Switch`, `Commonly Used Blocks/Switch` (`u2 > Threshold`); `built-in/Switch` (`u2 >= Threshold`) | Switch | `Criteria` (`u2 >= Threshold`, `u2 > Threshold`, `u2 ~= 0`), `Threshold` (0) | Native Switch for `>=`; the other criteria negate the control (`u2 > T` is `!(−u2 >= −T)`, `u2 ~= 0` is `!(−|u2| >= 0)`) and swap the data inputs of a native Switch, so they export to C |
@@ -347,7 +485,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Signal Routing/Multiport Switch` | MultiPortSwitch | `Inputs` (3), `DataPortOrder` (`One-based contiguous`; also `Zero-based contiguous` or `Specify indices`), `DataPortIndices` (`{1,2,3}`; used with `Specify indices`, one group per data port), `DataPortForDefault` (`Last data port`; also `Additional data port`), `DiagnosticForDefault` (`Error`; also `Warning` or `None`; applied only when the model's `OctaveMultiportDiagnostics` is `on`), `SampleTime` (−1) | `ob_multiport_switch` (control truncated toward zero, as Simulink does); with `Specify indices` the number of data ports is the number of groups in `DataPortIndices` |
 | `Sources/Pulse Generator` | DiscretePulseGenerator | `PulseType` (`Time based`; also `Sample based`), `TimeSource` (`Use simulation time` only), `Amplitude` (1), `Period` (10), `PulseWidth` (5, percent; samples when sample based), `PhaseDelay` (0), `SampleTime` (1, used when sample based) | `ob_pulse_generator`; a sample-based pulse is the time-based pulse with edges at `Period*SampleTime`, `PulseWidth*SampleTime` and `PhaseDelay*SampleTime`, sampled and held at `[SampleTime 0]` by a native Rate Transition, so it has Simulink's discrete rate for `FixedStep` `auto` and for inherited blocks downstream; `PulseWidth` is 1 to `Period` samples (`Period` holds `Amplitude`), as in Simulink |
 | `Sources/Chirp Signal` | SubSystem, MaskType `chirp` | `f1` (0.1), `T` (100), `f2` (1) | `ob_chirp` |
-| `Signal Routing/Mux`, `Commonly Used Blocks/Mux`; `Signal Routing/Demux`, `Commonly Used Blocks/Demux` | Mux; Demux | `Inputs` (2) / `Outputs` (2): a count of scalar signals or a vector of widths; `DisplayOption` (`bar`, cosmetic) | `ob_mux`, `ob_demux` (column vectors; widths must be declared because signal widths are not propagated). A count takes scalars. When a signal does not have the declared shape, `sim` stops with an `ob_simulink:MuxWidth` or `ob_simulink:DemuxWidth` error naming the block (Simulink would infer the width). It also adds the same hint to dimension errors raised in models with Mux or Demux blocks |
+| `Signal Routing/Mux`, `Commonly Used Blocks/Mux`, `Signal Routing/Demux`, `Commonly Used Blocks/Demux` | Mux, Demux | `Inputs` (2) / `Outputs` (2) as a count or vector of widths. `DisplayOption` (`bar`, cosmetic) | Native mode uses declared column widths and a count means scalar signals. The R2026b profile resolves counts and inherited widths from connected vectors. Incompatible declarations raise `ob_simulink:MuxWidth` or `ob_simulink:DemuxWidth`. |
 | `Continuous/Integrator, Second-Order` | SecondOrderIntegrator | `ICX` (0.0), `ICDXDT` (0.0); `ICSourceX`/`ICSourceDXDT` (`internal`), `LimitX`/`LimitDXDT` (`off`), `WrapX` (`off`), `ExternalReset` (`none`) and `ShowOutput` (`both`) only at these values | `ob_second_order_integrator` (outputs x and dx/dt) |
 
 All library paths start with `simulink/`. Simulink has no
@@ -426,7 +564,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:OutputTimesOutOfBounds` | With `OutputOption` set to `SpecifiedOutputTimes`, the requested `OutputTimes` extend outside `StartTime` to `StopTime`. Use a strictly increasing vector inside that interval. |
 | `ob_simulink:InvalidParameter` | a parameter value is invalid or outside what Octave Blocks supports (for example a discrete Step `SampleTime`, an unsupported Gain `Multiplication`, an unevaluable expression) |
 | `ob_simulink:UnsupportedFeature` | a combination the engine does not implement (for example Reset with Enable or Trigger ports, a matrix Product of more than two inputs, a Product whose first input divides) |
-| `ob_simulink:UnsupportedSolver` | `Solver` is not one of the supported or mapped solvers (`ode1`, `ode2`, `ode3`, `ode5`, `ode8`, ...) |
+| `ob_simulink:UnsupportedSolver` | The active profile does not support the selected solver, for example `ode8`. Explicit `ode1`, `ode2`, `ode3` and `ode5` require the R2026b profile. |
 | `ob_simulink:UnsupportedSimulationMode` | `SimulationMode` is SIL, PIL or external |
 | `ob_simulink:UnsupportedFile` | a `.slx`/`.mdl` file is loaded, or a model is saved to a file other than `.mat` |
 | `ob_simulink:NotFound` | a system, block, port or line does not exist or is not an editable subsystem |
@@ -456,6 +594,10 @@ model compiler identify every error they raise (1.1.0). Errors from
 | `ob_rate_transition:InvalidSize` | `signal_size` is not a width or `[rows cols]`, or does not match a nonscalar `initial_condition` |
 | `ob_rate_transition:InvalidFlag` | `deterministic` or `integrity` is not a logical scalar |
 | `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen`, `ob_accelerate` or `sim` compile an unprotected Rate Transition subsystem (`ob_rate_transition (0, T, ...)` with integrity off) that feeds an Integrator or continuous arithmetic, but whose blocks or wiring were edited after it was built, or whose output clock is not positive |
+| `octave_blocks:InvalidGotoTag` | a `Goto` or `From` block has an empty or non-string tag |
+| `octave_blocks:DuplicateGotoTag` | two local `Goto` blocks in the same diagram share a tag |
+| `octave_blocks:MissingGotoTag` | a `From` block references a tag with no local `Goto` writer in the same diagram |
+| `octave_blocks:AlgebraicLoop` | local `Goto`/`From` tags form a direct cycle without state |
 
 ## Differences from Simulink
 
@@ -469,10 +611,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   rejects `.slx`/`.mdl` even when the file exists, and `save_system` writes
   `.mat` files (which Simulink rejects). `save_system` keeps the run
   settings, output format, workspace output preference and simulation mode. A file saved by `ob_save_model` with
-  `accelerate = 'octave'` (1.2.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
+  `accelerate = 'octave'` (1.1.0, [RUNTIME.md](RUNTIME.md#generated-octave-runs))
   loads as `normal` mode, since the generated Octave loop has no
   `SimulationMode`, so `save_system` writes it back with
-  `accelerate = false`. A file saved with `accelerate = 'engine'` (1.2.0)
+  `accelerate = false`. A file saved with `accelerate = 'engine'` (1.1.0)
   loads as `accelerator` mode, like every other accelerated setting: the
   command API runs it with the per-model accelerator (`accelerate = 'auto'`)
   and `save_system` writes it back that way. Commands
@@ -537,7 +679,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   Transition `Integrity` or `Deterministic` `off` with an inherited input
   rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
   and a positive `OutPortSampleTime`), the PID anti-windup, filter and
-  integrator options, Discrete-Time Integrator methods, limits and reset,
+  integrator options, legacy Discrete-Time Integrator `Compatibility` initialization,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
   `ShowSaturationPort`, `IgnoreLimit` and `AbsoluteTolerance`.
@@ -628,10 +770,11 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   `ob_simulink:MuxWidth` where Simulink outputs `[1 2 3]` (recorded,
   scenario `followup`); write `[1;2]` and declare `Inputs` `[2 1]`; `Integrator, Second-Order` covers only its default options, and
   `Integrator, Second-Order Limited` is not supported. Rate Transition uses
-  the native hold by default, because Octave Blocks does not propagate
-  sample times. Set a positive `OutPortSampleTime` and use
+  the native hold by default. Set a positive `OutPortSampleTime` and use
   `OctaveInputSampleTime` = `auto` for a declared clock or a clock inferred
-  through Gain, Sum or Product in the same diagram. Alternatively, give
+  through Gain, Sum, Product, Abs, Saturate, DeadZone, MinMax, Switch or
+  MultiPortSwitch in the same diagram. Clock inference also follows
+  virtual subsystem ports and arithmetic paths. Alternatively, give
   the input rate explicitly to use the Integrity/Deterministic modes
   described in [MULTIRATE.md](MULTIRATE.md#rate-transition). `sim` and
   `get_model` raise `ob_simulink:InvalidParameter` when an `auto` rate
@@ -645,7 +788,7 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 
 **Solvers and numerics**
 
-- `ode23`, `ode113`, `ode23s`, `ode23t` and `ode23tb` are mapped to the
+- `ode113`, `ode23s`, `ode23t` and `ode23tb` are mapped to the
   nearest available solver rather than implemented; other Simulink solvers
   (ode1, ode2, ode3, ode5, ode8, ode14x, ode1be, ...) are rejected. With
   `FixedStepAuto` Octave Blocks runs RK4 (reported as `ode4` when the model

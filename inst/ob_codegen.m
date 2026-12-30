@@ -16,7 +16,8 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   config   [start stop step] output grid for the standalone runner
   %            (default [0 10 0.1]).
   %   options  Optional solver settings struct, as for ob_run. Choose
-  %            rk4 (default) or ode45 with optional zero crossings.
+  %            rk4 (default), ode1, ode2, ode3, ode5, ode23, ode45 or ode15s.
+  %            Enable fixed_step_codegen for ode1, ode2, ode3 and ode5.
   %            Continuous ode15s exports use SUNDIALS IDA for continuous states.
   %   build    Internal build options (see below).
   %
@@ -36,6 +37,10 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %   record_times  host step times used to size Transport Delay histories
   %                 (default: the config output grid)
   %   standalone    false omits the OB_STANDALONE CSV runner (default true)
+  %   ida_mesh      use only continuous input table boundaries for flat
+  %                 ode15s command output (default false)
+  %   ode23_observer, ode45_observer  include the corresponding callback in flat
+  %                 exports (defaults to the standalone setting)
   %   count_steps   true adds ob_model.integration_steps, the number of integration
   %                 steps taken, as ob_run reports it (default false)
   %   capacity_scale  power-of-two factor applied to every Transport Delay
@@ -49,6 +54,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 source does not compile without that host function
   %   event_inventory true adds info.event_inventory, the typed exporter's
   %                 event guard inventory (default false)
+  %   symbol_prefix C identifier prefix replacing 'ob_' (and uppercase for
+  %                 'OB_') so multiple generated models can link together
+  %                 (default 'ob_'; must match ^[A-Za-z][A-Za-z0-9_]*_$)
   %   function_translations struct array (id, expression, inputs, note) of
   %                 external_shapes blocks that ob_accelerate translated to a
   %                 C expression of ob_in[0..inputs-1] (translate_functions;
@@ -69,9 +77,16 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
   options = ob_solver_options (options);
+  if (any (strcmp (options.solver, {'ode1','ode2','ode3','ode5'})) && ! isfield (options,'fixed_step_codegen'))
+    error ('ob_codegen:Unsupported', 'ob_codegen: set fixed_step_codegen to true to export %s', options.solver);
+  endif
   build = build_options (build, config);
+  if ((build.command_mesh && ! any (strcmp (options.solver,{'ode23','ode45'}))) ...
+      || (build.ida_mesh && ! strcmp (options.solver,'ode15s')))
+    error ('ob_codegen:Unsupported', 'ob_codegen: automatic output mode does not match the requested solver');
+  endif
   stiff = strcmp (options.solver, "ode15s");
-  adaptive = stiff || strcmp (options.solver, "ode45");
+  adaptive = stiff || any (strcmp (options.solver, {"ode45", "ode23"}));
   if (! ischar (file) || rows (file) != 1 || isempty (file) || any (file == 0))
     error ('ob_codegen:InvalidOutput', "ob_codegen: supply a C source file path");
   endif
@@ -90,7 +105,21 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
-  if (isfield (flat, 'simulink_delay45') || isfield (flat, 'simulink_level45'))
+  requested_delay = ! build.command_mesh && isfield (flat, 'simulink_delay45');
+  if (requested_delay)
+    % Use the command controller but keep the caller's output schedule.
+    % Its default MaxStep depends on the simulation span, not the dummy
+    % CSV configuration supplied by the accelerator.
+    bound = flat.simulink_delay45;
+    if (! any (strcmp (options.solver,{'ode23','ode45'})) || ! isscalar (bound) ...
+        || ! isnumeric (bound) || ! isreal (bound) || ! isfinite (bound) || bound <= 0 ...
+        || ! any (strcmp ({flat.blocks.type},'Transport Delay')))
+      error ('ob_codegen:Unsupported','ob_codegen: invalid adaptive delay settings');
+    endif
+    options.maxstep = min (options.maxstep, bound);
+    build.command_mesh = true;
+  endif
+  if (isfield (flat, 'simulink_level45'))
     error ('ob_codegen:Unsupported', 'ob_codegen: adaptive Simulink stage history needs the interpreter');
   endif
   try
@@ -165,6 +194,18 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         ! isempty (continuous), build.count_steps && ! adaptive, ...
                         build.capacity_scale * (1 + 3 * adaptive));
     delay.maxstep = Inf;
+    delay.command_mesh = build.command_mesh;
+    if (build.command_mesh)
+      % Recheck the graph even if a caller supplied a policy flag.
+      % Only the compatibility interface opts into a left-continuous
+      % initial boundary. Native adaptive logging needs smooth history.
+      command_history = isfield (flat,'simulink_delay45');
+      if (command_history), flat = rmfield (flat,'simulink_delay45'); endif
+      checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll', ! command_history);
+      if (! isfield (checked,'simulink_delay45') || ! isempty (external.ids))
+        error ('ob_codegen:Unsupported','ob_codegen: unsupported delay input graph or initial history for adaptive logging');
+      endif
+    endif
     if (! adaptive && ! isempty (continuous)), delay.maxstep = double (options.maxstep); endif
   endif
   lines = {};
@@ -174,6 +215,10 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     if (! isempty (continuous))
       method = 'ode15s (SUNDIALS IDA, dense BDF)';
     endif
+  elseif (strcmp (options.solver, 'ode23'))
+    method = 'adaptive ode23 (Bogacki-Shampine 2(3))';
+  elseif (! strcmp (options.solver, 'rk4'))
+    method = ['fixed-step ' options.solver];
   elseif (adaptive)
     method = 'adaptive ode45 (Dormand-Prince 5(4))';
   endif
@@ -204,6 +249,15 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (! isempty (translated.ids)), lines = [lines translation_helpers(translated.expressions)]; endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('declarations', delay)]; endif
   if (! isempty (resettable)), add (sprintf ('#define OB_RESET_STORAGE %d', numel (resettable))); endif
+  % The fixed-output accelerator shares the uninstrumented ode45
+  % kernel with the precompiled engine. Only logging hosts need callbacks.
+  requested = build.ode45_observer;
+  if (strcmp (options.solver,'ode23')), requested = build.ode23_observer; endif
+  observe = adaptive && ! isempty (continuous) && (stiff || requested || build.command_mesh);
+  if (observe)
+    observer = ob_c_step_observer (options.solver);
+    add (observer.type);
+  endif
   add ('typedef int (*ob_input_provider)(double time, int left, double *values, size_t count, void *user);', ...
        'typedef double (*ob_input_event)(double after, double before, void *user);', ...
        'typedef struct {', '  double state[OB_STATE_STORAGE];', ...
@@ -211,6 +265,21 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  double tick[OB_BLOCK_COUNT];', '  double start_time;', ...
        '  double value[OB_VALUE_COUNT];', '  double time;', '  int initialized;', ...
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
+  mesh_jumps = []; mesh_endings = [];
+  if (observe)
+    add (observer.fields);
+    if (build.command_mesh)
+      if (stiff || ! isempty (limited))
+        error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
+      endif
+      add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
+      if (isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+        mesh_endings = model.ob_mesh_events.endings(:)';
+        mesh_jumps = unique (model.ob_mesh_events.jumps(:)');
+        add ('  double recovery, last_trial, mesh_horizon;', '  int has_recovery;');
+      endif
+    endif
+  endif
   if (! isempty (resettable))
     % Previous sampled reset signal of each resettable Limited Integrator.
     add ('  double reset_memory[OB_RESET_STORAGE];', '  unsigned char reset_valid[OB_RESET_STORAGE];');
@@ -219,7 +288,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Delay histories come last: rollback saves everything before delay_t.
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('fields', delay)]; endif
   ode_points = 0;
-  if (adaptive && ! isempty (delays) && ! isempty (continuous))
+  if (adaptive && ! build.command_mesh && ! isempty (delays) && ! isempty (continuous))
     % Accepted adaptive points of one segment, recorded after it (scratch, zero
     % between calls, after the histories so rollback never copies it).
     ode_points = max (delay.capacity);
@@ -267,7 +336,14 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
          '        out[r + c*ar] = value;', '      }', '    }', '  }', '}');
   endif
   % Delay intervals split at input knots even without continuous states.
-  lines = [lines ob_c_input_lines(inputs, ! isempty(continuous) || ! isempty(delays), ode4)];
+  split_inputs = ! build.command_mesh && (! isempty (continuous) || ! isempty (delays));
+  boundaries = 1:numel (inputs);
+  if (stiff && build.ida_mesh && ! isempty (inputs))
+    sampled = strcmp (types,'Rate Transition') & rates(:,1)' > 0;
+    boundaries = ob_continuous_input_ports (flat, edges, sampled);
+    split_inputs = split_inputs && ! isempty (boundaries);
+  endif
+  lines = [lines ob_c_input_lines(inputs, split_inputs, ode4, boundaries)];
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('support', delay)]; endif
   add ('static int ob_eval(const ob_model *model, double time, const double *state, double *v, int side, const unsigned char *hit, double *sampled_state) {', ...
        '  const int left = side > 0;', ...
@@ -466,9 +542,31 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   endif
   add ('int ob_model_init(ob_model *model, double start_time) {', ...
        '  return ob_model_init_inputs(model, start_time, NULL, NULL, NULL);', '}');
+  if (observe)
+    add (observer.setter{:});
+  endif
   if (adaptive && ! isempty (continuous))
     ode = adaptive_info (continuous, types, parameters, sources_by_block, offsets, ...
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
+    ode.observe_step = observe;
+    ode.command_mesh = build.command_mesh;
+    if (build.command_mesh)
+      if (ode.delays)
+        if (! command_history), ode.maxstep = min ([ode.maxstep delay.delay(:)']); endif
+        inputs_to_delay = [sources_by_block{delays}];
+        if (all (strcmp (types(inputs_to_delay), 'Integrator')))
+          ode.delay_offsets = state_offsets(inputs_to_delay);
+          ode.delay_widths = delay.input_width;
+        endif
+      endif
+      ode.command_jumps = ! isempty (mesh_jumps);
+      if (ode.command_jumps)
+        is_ending = double (ismember (mesh_jumps, mesh_endings));
+        add (sprintf ('enum { OB_MESH_JUMP_COUNT = %d };', numel (mesh_jumps)), ...
+             ['static const double ob_mesh_jumps[OB_MESH_JUMP_COUNT] = {' number_list(mesh_jumps) '};'], ...
+             ['static const unsigned char ob_mesh_is_ending[OB_MESH_JUMP_COUNT] = {' integer_list(is_ending) '};']);
+      endif
+    endif
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -480,22 +578,26 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
       add (sprintf ('  memcpy(dy + %d, v + %d, %d * sizeof(double));', state_offsets(id), offsets(source), sizes(id)));
     endfor
     add ('  return OB_OK;', '}', ...
-         'static int ob_integrate(const ob_model *model, double start, double end, double *state) {', ...
-         '  double k1[OB_STATE_STORAGE], k2[OB_STATE_STORAGE], k3[OB_STATE_STORAGE], k4[OB_STATE_STORAGE];', ...
-         '  double stage[OB_STATE_STORAGE];', '  const double h = end - start;', ...
-         '  int status = ob_rhs(model, start, state, k1, 0); if (status != OB_OK) return status;', ...
-         '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k1[i];', ...
-         '  status = ob_rhs(model, start + h/2.0, stage, k2, 0); if (status != OB_OK) return status;', ...
-         '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k2[i];', ...
-         '  status = ob_rhs(model, start + h/2.0, stage, k3, 0); if (status != OB_OK) return status;', ...
-         '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h*k3[i];', ...
-         '  status = ob_rhs(model, end, stage, k4, 1); if (status != OB_OK) return status;', ...
-         '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);', ...
-         '  return OB_OK;', '}');
+         'static int ob_integrate(const ob_model *model, double start, double end, double *state) {');
+    if (strcmp (options.solver, 'rk4'))
+      add ('  double k1[OB_STATE_STORAGE], k2[OB_STATE_STORAGE], k3[OB_STATE_STORAGE], k4[OB_STATE_STORAGE];', ...
+           '  double stage[OB_STATE_STORAGE];', '  const double h = end - start;', ...
+           '  int status = ob_rhs(model, start, state, k1, 0); if (status != OB_OK) return status;', ...
+           '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k1[i];', ...
+           '  status = ob_rhs(model, start + h/2.0, stage, k2, 0); if (status != OB_OK) return status;', ...
+           '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k2[i];', ...
+           '  status = ob_rhs(model, start + h/2.0, stage, k3, 0); if (status != OB_OK) return status;', ...
+           '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h*k3[i];', ...
+           '  status = ob_rhs(model, end, stage, k4, 1); if (status != OB_OK) return status;', ...
+           '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);');
+    else
+      lines = [lines ob_c_fixed_step(options.solver, 'flat')];
+    endif
+    add ('  return OB_OK;', '}');
   elseif (! isempty (continuous))
     period = [];
     if (ode4 && ! isempty (limited) && isfield (flat, 'ode4_period')), period = flat.ode4_period; endif
-    lines = [lines limited_integrate_lines(continuous, limited, parameters, sources_by_block, offsets, state_offsets, sizes, types, ode4, period)];
+    lines = [lines limited_integrate_lines(continuous, limited, parameters, sources_by_block, offsets, state_offsets, sizes, types, ode4, period, options.solver)];
   endif
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('interval', delay)]; endif
   step_head = {'int ob_model_step(ob_model *model, double next_time) {', ...
@@ -552,7 +654,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
         event = c_number (flat.blocks(id).value(1));
         add (sprintf ('    if (%s > start && %s < end) end = %s;', event, event, event));
       endfor
-      if (! isempty (inputs))
+      if (split_inputs && ! isempty (inputs))
         add ('    status = ob_next_input_boundary(&work, start, &end);', ...
              '    if (status != OB_OK) return status;');
       endif
@@ -606,6 +708,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     lines = [lines ob_c_csv_runner(number_list(times), runner_model, true)];
   endif
   text = [strjoin(lines, char(10)) char(10)];
+  text = ob_c_apply_prefix (text, build.symbol_prefix);
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
     fid = fopen (temporary, 'wb');
@@ -631,6 +734,10 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
   if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
+  if (! strcmp (build.symbol_prefix, 'ob_')), info.symbol_prefix = build.symbol_prefix; endif
+  if (build.command_mesh && adaptive && ! isempty (continuous))
+    info.mesh_jump_count = numel (mesh_jumps);
+  endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -666,8 +773,10 @@ function build = build_options (build, config)
   if (! isstruct (build) || ! isscalar (build))
     error ('ob_codegen:InvalidOption', 'ob_codegen: build options must be a scalar struct');
   endif
-  defaults = struct ('record_times', [], 'standalone', true, 'count_steps', false, 'capacity_scale', 1, ...
-                     'external_shapes', [], 'event_inventory', false, 'function_translations', []);
+  defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], 'ode23_observer', [], ...
+                     'count_steps', false, 'capacity_scale', 1, ...
+                     'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
+                     'command_mesh', false, 'ida_mesh', false, 'symbol_prefix', 'ob_');
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});
@@ -683,6 +792,16 @@ function build = build_options (build, config)
     error ('ob_codegen:InvalidOption', 'ob_codegen: record_times must be finite real times');
   endif
   build.standalone = logical (build.standalone);
+  if (isempty (build.ode45_observer))
+    build.ode45_observer = build.standalone;
+  elseif (! islogical (build.ode45_observer) || ! isscalar (build.ode45_observer))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: ode45_observer must be a logical scalar');
+  endif
+  if (isempty (build.ode23_observer))
+    build.ode23_observer = build.ode45_observer;
+  elseif (! islogical (build.ode23_observer) || ! isscalar (build.ode23_observer))
+    error ('ob_codegen:InvalidOption', 'ob_codegen: ode23_observer must be a logical scalar');
+  endif
   build.count_steps = logical (build.count_steps);
   scale = build.capacity_scale;
   if (! isnumeric (scale) || ! isscalar (scale) || ! isreal (scale) || ! (scale >= 1) ...
@@ -890,11 +1009,11 @@ function lines = delay_record_lines (delays)
            '    if (delay_status != OB_OK) return delay_status;', '  }'};
 endfunction
 
-function lines = limited_integrate_lines (continuous, limited, parameters, sources, offsets, state_offsets, sizes, types, ode4, period)
-  % RK4 with Limited Integrator saturation decided from the step's initial
-  % state (ob_runtime_integrate saturation_at): a saturated component stops
-  % integrating outward, a nonzero level reset holds the whole state, and
-  % the result is clamped.  ob_integrate accepts the values already
+function lines = limited_integrate_lines (continuous, limited, parameters, sources, offsets, state_offsets, sizes, types, ode4, period, solver = 'rk4')
+  % Fixed-step integration with Limited Integrator saturation decided from
+  % the step's initial state (ob_runtime_integrate saturation_at): a saturated
+  % component stops integrating outward, a nonzero level reset holds the whole
+  % state, and the result is clamped.  ob_integrate accepts the values already
   % evaluated at the step start, as the Transport Delay segment loop does.
   lines = {'static void ob_derivatives(const double *v, const unsigned char *saturated, double *dy) {', ...
            '  (void)saturated;', '  memset(dy, 0, OB_STATE_STORAGE * sizeof(double));'};
@@ -922,11 +1041,19 @@ function lines = limited_integrate_lines (continuous, limited, parameters, sourc
   lines = [lines {'}', ...
     'static int ob_rhs(const ob_model *model, double time, const double *state, double *dy, int left, const unsigned char *saturated) {', ...
     '  double v[OB_VALUE_COUNT];', '  int status = ob_eval(model, time, state, v, left ? 1 : -1, NULL, NULL);', ...
-    '  if (status != OB_OK) return status;', '  ob_derivatives(v, saturated, dy);', '  return OB_OK;', '}', ...
-    'static int ob_integrate(const ob_model *model, double start, double end, double *state, const double *initial) {', ...
-    '  double k1[OB_STATE_STORAGE], k2[OB_STATE_STORAGE], k3[OB_STATE_STORAGE], k4[OB_STATE_STORAGE];', ...
-    '  double stage[OB_STATE_STORAGE];', '  unsigned char saturated[OB_STATE_STORAGE];', ...
-    '  memset(saturated, 0, sizeof(saturated));'}];
+    '  if (status != OB_OK) return status;', '  ob_derivatives(v, saturated, dy);', '  return OB_OK;', '}'}];
+  if (strcmp (solver, 'rk4'))
+    lines = [lines { ...
+      'static int ob_integrate(const ob_model *model, double start, double end, double *state, const double *initial) {', ...
+      '  double k1[OB_STATE_STORAGE], k2[OB_STATE_STORAGE], k3[OB_STATE_STORAGE], k4[OB_STATE_STORAGE];', ...
+      '  double stage[OB_STATE_STORAGE];', '  unsigned char saturated[OB_STATE_STORAGE];', ...
+      '  memset(saturated, 0, sizeof(saturated));'}];
+  else
+    lines = [lines { ...
+      'static int ob_integrate(const ob_model *model, double start, double end, double *state, const double *initial) {', ...
+      '  unsigned char saturated[OB_STATE_STORAGE];', ...
+      '  memset(saturated, 0, sizeof(saturated));'}];
+  endif
   for id = limited
     o = state_offsets(id);
     lines = [lines {sprintf('  for (size_t i = 0; i < %d; ++i)', sizes(id)), ...
@@ -936,16 +1063,21 @@ function lines = limited_integrate_lines (continuous, limited, parameters, sourc
   if (! isempty (period))
     h = sprintf ('  const double period = %.17g, h = fabs((end-start)-period) <= 8.0*DBL_EPSILON*fmax(fabs(start),fabs(end)) ? period : end-start;', period);
   endif
-  lines = [lines {h, '  int status = OB_OK;', ...
-    '  if (initial) ob_derivatives(initial, saturated, k1);', ...
-    '  else { status = ob_rhs(model, start, state, k1, 0, saturated); if (status != OB_OK) return status; }', ...
-    '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k1[i];', ...
-    '  status = ob_rhs(model, start + h/2.0, stage, k2, 0, saturated); if (status != OB_OK) return status;', ...
-    '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k2[i];', ...
-    '  status = ob_rhs(model, start + h/2.0, stage, k3, 0, saturated); if (status != OB_OK) return status;', ...
-    '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h*k3[i];', ...
-    '  status = ob_rhs(model, end, stage, k4, 1, saturated); if (status != OB_OK) return status;', ...
-    '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);'}];
+  lines = [lines {h, '  int status = OB_OK;'}];
+  if (strcmp (solver, 'rk4'))
+    lines = [lines { ...
+      '  if (initial) ob_derivatives(initial, saturated, k1);', ...
+      '  else { status = ob_rhs(model, start, state, k1, 0, saturated); if (status != OB_OK) return status; }', ...
+      '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k1[i];', ...
+      '  status = ob_rhs(model, start + h/2.0, stage, k2, 0, saturated); if (status != OB_OK) return status;', ...
+      '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h/2.0*k2[i];', ...
+      '  status = ob_rhs(model, start + h/2.0, stage, k3, 0, saturated); if (status != OB_OK) return status;', ...
+      '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = state[i] + h*k3[i];', ...
+      '  status = ob_rhs(model, end, stage, k4, 1, saturated); if (status != OB_OK) return status;', ...
+      '  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += h/6.0*(k1[i] + 2.0*k2[i] + 2.0*k3[i] + k4[i]);'}];
+  else
+    lines = [lines ob_c_fixed_step(solver, 'limited')];
+  endif
   for id = limited
     o = state_offsets(id);
     lines = [lines {sprintf('  for (size_t i = 0; i < %d; ++i) {', sizes(id)), ...
