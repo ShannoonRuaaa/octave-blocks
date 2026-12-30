@@ -418,7 +418,7 @@ single-rate transfer inference and output-schedule timing for inherited delays.
 ### External Delay initialization
 
 In the R2026b profile, set `InitialConditionSource` to `Input port`
-to seed a scalar Delay from another signal. Connect the initial value to
+to seed a Delay from another signal. Connect the initial value to
 port 2 for a fixed length or port 3 when port 2 supplies the length.
 The first sample hit fills the history with the value at that instant.
 Later changes to the initial input do not affect the stored samples.
@@ -426,8 +426,23 @@ Later changes to the initial input do not affect the stored samples.
 For example, a three-stage Delay driven by a constant 9, with a Clock
 as its initial input and sample time `[.5 .25]`, emits zero until .25 s.
 It then emits .25 until 1.75 s, when the first 9 arrives. The history
-capacity must be positive. Use dialog initialization for distinct values
-per stage or multichannel histories.
+capacity must be positive.
+
+For a scalar input, a row or column vector supplies one sample per
+stage. For a column signal, use a matrix with one row per channel and
+one column per stage, oldest first. A three-stage Delay initialized
+with `[1 2 3; 4 5 6]` emits `[1;4]`, `[2;5]` and `[3;6]` on its first
+three hits. A variable Delay with the same upper limit and a requested
+length of two starts with `[2;5]`. A scalar initial value fills all
+channels and stages. A scalar data input expands to the history's
+channel count.
+
+These layouts need statically known dimensions. The
+[external history comparison](../tests/audit/test_ob_delay_port_history.m)
+covers changing history and length inputs, offset clocks, compiled widths
+and sparse output requests. Each stage selects its initial column with
+a separate projection vector, so the total number of projection
+coefficients grows quadratically with the delay capacity.
 
 ### Variable delay length
 
