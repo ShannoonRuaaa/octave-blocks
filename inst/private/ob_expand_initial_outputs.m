@@ -68,6 +68,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   endfor
   sizes = cell (1, n); ports = cell (1, n);
   routing = struct ();
+  pending = {};
   for id = reshape (order, 1, [])
     block = flat.blocks(id);
     in = sizes(sources{id});
@@ -105,7 +106,8 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
             routing.(key).inputs{port} = sizes{id};
           elseif (isfield (routing, key))
             if (! isfield (routing.(key), 'outputs'))
-              [model, routing.(key).outputs] = resolve_route (model, path, routing.(key).inputs);
+              [model, routing.(key).outputs, deferred] = resolve_route (model, path, routing.(key).inputs);
+              if (deferred), pending(end+1,:) = {key, path}; endif
             endif
             if (! isempty (routing.(key).outputs))
               sizes{id} = routing.(key).outputs{port};
@@ -160,6 +162,19 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         % the shape is only known by evaluating the block.
     endswitch
   endfor
+  % A fixed Delay can publish before its data input has been visited.
+  % Finish those bodies with the complete input table. Recompute downstream
+  % widths only if a delay_history marker was consumed, ensuring progress.
+  resolved = false;
+  for k = 1:rows (pending)
+    entry = routing.(pending{k,1});
+    [model, result] = resolve_route (model, pending{k,2}, entry.inputs);
+    resolved |= ! isempty (result);
+  endfor
+  if (resolved)
+    [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes, infer_routes);
+    return;
+  endif
   if (nargout >= 3)
     for item = signal_map
       if (isscalar (item.path) && ! isempty (item.outputs))
@@ -180,10 +195,21 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   endfor
 endfunction
 
-function [model, outputs] = resolve_route (model, path, inputs)
-  outputs = {};
+function [model, outputs, deferred] = resolve_route (model, path, inputs)
+  outputs = {}; deferred = false;
   parent = ob_model_at (model, path(1:end-1));
   block = parent.blocks(path(end));
+  if (isfield (block.value, 'delay_history'))
+    if (numel (inputs) < 2 || isempty (inputs{1}))
+      deferred = true;
+      return;
+    endif
+    if (isempty (inputs{end})), return; endif
+    [body, shape] = delay_history (block, inputs{1}, inputs{end});
+    outputs = {shape};
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
   if (isfield (block.value, 'external_initial_storage'))
     % The data and external initial condition determine the state size.
     % Reset detection and first-hit flags stay scalar.
@@ -253,6 +279,63 @@ function [model, outputs] = resolve_route (model, path, inputs)
     endif
   endif
   model = ob_set_model_at (model, path, body);
+endfunction
+
+function [body, shape] = delay_history (block, data, initial)
+  body = block.value;
+  spec = body.delay_history;
+  body = rmfield (body, 'delay_history');
+  n = numel (spec.states);
+  shape = data;
+  if (prod (initial) == 1)
+    if (prod (data) > 1)
+      body = expand_scalar (body, spec.seed, data, 'Expand initial');
+    endif
+  else
+    % A vector supplies one channel's history. For multiple channels
+    % each column contains one sample, oldest first.
+    column = n > 1 && isequal (initial, [n 1]);
+    if (column)
+      shape = [1 1];
+    elseif (initial(2) == n)
+      shape = [initial(1) 1];
+    else
+      error ('ob_simulink:InvalidParameter', 'Delay %s needs one initial history column per stage', block.name);
+    endif
+    if (prod (data) == 1 && prod (shape) > 1)
+      body = expand_scalar (body, spec.data, shape, 'Expand data');
+    elseif (! isequal (shape, data))
+      error ('ob_simulink:InvalidParameter', 'Delay %s history must match the data channels', block.name);
+    endif
+    if (n > 1)
+      for k = 1:n
+        % Stage one is nearest the data input and takes the newest sample.
+        basis = zeros (n, 1);
+        basis(n+1-k) = 1;
+        x = .1 + .8*k/(n+1);
+        if (column)
+          [body, sample] = ob_builder_block (body, 'Gain', basis.', sprintf ('History%d', k), x, .25, spec.seed);
+        else
+          [body, index] = ob_builder_block (body, 'Constant', basis, sprintf ('Column%d', k), x, .1);
+          [body, sample] = ob_builder_block (body, 'Product', [], sprintf ('History%d', k), x, .25, [spec.seed index]);
+        endif
+        edge = body.edges(:,3) == spec.selectors(k) & body.edges(:,4) == 3;
+        body.edges(edge,1) = sample;
+      endfor
+    endif
+  endif
+  for id = [spec.states spec.hold]
+    body.blocks(id).value = zeros (shape);
+  endfor
+  if (isfield (body, 'sample_times'))
+    body.sample_times(end+1:numel (body.blocks),:) = 0;
+  endif
+endfunction
+
+function body = expand_scalar (body, source, shape, name)
+  edges = find (body.edges(:,1) == source);
+  [body, expanded] = ob_builder_block (body, 'Gain', ones (shape), name, .2, .2, source);
+  body.edges(edges,1) = expanded;
 endfunction
 
 function shape = product (a, b)

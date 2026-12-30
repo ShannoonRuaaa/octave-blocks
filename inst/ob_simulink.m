@@ -2470,11 +2470,13 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
   initial = x0;
   taps = zeros (1,n+1);
   taps(1) = previous;
+  if (external), storage = zeros (1, n); endif
   for k = 1:n
     if (iscell (x0)), initial = x0{k}; endif
     [model, previous] = ob_builder_block (model, kind, initial, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
     if (external)
+      storage(k) = previous;
       if (k == 1)
         % Sample the initial input once at the first hit. Feed the
         % selected sample into the next stage so history then shifts.
@@ -2503,6 +2505,11 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
     % the first sample hit. Use the same hold in Octave and generated C.
     [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (initial)), ...
                                           'Sample', 0.8, 0.5, previous);
+  endif
+  if (external)
+    % Resolve data and history dimensions once the parent is wired.
+    model.delay_history = struct ('data', taps(1), 'seed', seed, ...
+      'states', storage, 'selectors', taps(2:end), 'hold', previous);
   endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)
@@ -3467,7 +3474,7 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (isfield (block.value, 'external_initial_storage') ...
+    if (isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
