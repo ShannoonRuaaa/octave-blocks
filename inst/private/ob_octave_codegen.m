@@ -78,7 +78,7 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % states all real full double scalars, or at least one
   % non-scalar (adaptive arrays require matching delay history shapes);
   % Step values real full double triples; External Inputs
-  % without repeat_step or zero_after; no Function named like a file in
+  % with double times; no Function named like a file in
   % this private folder; output times strictly increasing as doubles; a
   % model the fingerprint below can serialize.  See RUNTIME.md (Generated
   % Octave runs).
@@ -161,7 +161,8 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   info.generate_time = toc (clock);
   clock = tic ();
   helpers = struct ('TD', @ob_transport_delay, 'DO', @ob_delay_output, ...
-                    'CO', @ob_control_output, 'CHK', @ob_check_port_shape);
+                    'CO', @ob_control_output, 'CHK', @ob_check_port_shape, ...
+                    'input', @ob_input_value, 'knots', @ob_repeat_knots);
   % ACTIVE counts generated runs in progress (a Function block may start a
   % nested ob_run), so that an eviction never clears a running function.
   active += 1;
@@ -318,6 +319,7 @@ function stamps = source_stamps ()
            fullfile(folder, 'ob_runtime_integrate.m'), fullfile(folder, 'ob_runtime_engine.m'), ...
            fullfile(folder, 'ob_delay_output.m'), fullfile(folder, 'ob_transport_delay.m'), ...
            fullfile(folder, 'ob_function_source.m'), fullfile(folder, 'ob_function_translate.m'), ...
+           fullfile(folder, 'ob_repeat_knots.m'), fullfile(fileparts (folder), 'ob_input_value.m'), ...
            fullfile(fileparts (folder), 'ob_run.m')};
   stamps = -ones (numel (files), 2);
   for k = 1:numel (files)
@@ -536,10 +538,10 @@ function [reason, m] = analyze (runtime, options)
   endif
   for p = 1:numel (model.inputs)
     signal = model.inputs{p};
-    if (! isstruct (signal) || ! isscalar (signal) || isfield (signal, 'repeat_step') ...
-        || isfield (signal, 'zero_after') || ! all (isfield (signal, {'t', 'values', 'method', 'shape'})) ...
+    if (! isstruct (signal) || ! isscalar (signal) ...
+        || ! all (isfield (signal, {'t', 'values', 'method', 'shape'})) ...
         || ! isa (signal.t, 'double'))
-      reason = sprintf ('external input %d repeats, ends at zero or has non-double times', p); return;
+      reason = sprintf ('external input %d has an invalid table or non-double times', p); return;
     endif
   endfor
   folder = fileparts (mfilename ('fullpath'));
@@ -739,6 +741,11 @@ function [reason, m] = analyze (runtime, options)
   for id = m.hoist.N, W.N{id} = blocks(id).name; endfor
   for id = m.hoist.I, W.I{id} = model.inputs{blocks(id).value}; endfor
   W.inputs = model.inputs;
+  m.repeating = find (cellfun (@(s) isfield (s, 'repeat_step'), model.inputs));
+  m.special = false (1, count);
+  for id = m.hoist.I
+    m.special(id) = isfield (W.I{id}, 'repeat_step') || isfield (W.I{id}, 'zero_after');
+  endfor
   W.reltol = runtime.options.reltol; W.abstol = runtime.options.abstol;
   W.maxstep = runtime.options.maxstep;
   m.bounded = m.nint > 0 && ! m.adaptive && isfinite (W.maxstep);
@@ -856,6 +863,7 @@ function [reason, name, texts, names] = generate (m)
   % advance: the output evaluation at the output time, then the delays'
   % right-limit records.
   site = make_site ('G_b1', 'false', state_names ('S', m.nint), m.live_all, false (1, m.count));
+  site.output = true;
   c = emit_site (c, 2, m, site);
   for id = m.lcols
     c = put (c, 2, sprintf ('L(G_s, %d) = %s;', m.lcol(id), expr (m, site, id)));
@@ -941,6 +949,9 @@ function c = integration (c, d, m, dp)
     c = put (c, d+1, 'G_kn{G_pt} = G_tt(G_lo:G_hi)'';');
     c = put (c, d, 'endfor');
     c = put (c, d, 'G_b = [G_b G_kn{:}];');
+    for port = reshape (m.repeating, 1, [])
+      c = put (c, d, sprintf ('G_b = [G_b H.knots(G_ins{%d}, G_b0, G_b1)];', port));
+    endfor
   endif
   if (! isempty (m.steps) || m.has_inputs)
     c = put (c, d, 'if (numel (G_b) != 2 || ! (G_b(1) < G_b(2))), G_b = unique (G_b); endif');
@@ -1309,6 +1320,7 @@ function site = make_site (T, LL, held, live, shared)
   % One program evaluation: time and left-limit expressions, the held
   % states' variables, the ops to run and the delays whose outputs are
   % already in their O variables.
+  site.output = false;
   site.T = T; site.LL = LL; site.held = held; site.live = live; site.shared = shared;
 endfunction
 
@@ -1346,7 +1358,7 @@ function c = emit_op (c, d, m, site, k, id, op)
   args = strjoin (arrayfun (@(b) expr (m, site, b), reshape (m.inputs{k}, 1, []), 'UniformOutput', false), ', ');
   switch (op)
     case 1
-      c = emit_input (c, d, site, id);
+      c = emit_input (c, d, m, site, id);
     case 4
       % Step
       if (m.step_endpoint || strcmp (site.LL, 'false'))
@@ -1450,12 +1462,21 @@ function c = emit_control (c, d, id, op, args)
   c = put (c, d, 'endif');
 endfunction
 
-function c = emit_input (c, d, site, id)
+function c = emit_input (c, d, m, site, id)
   % ob_program_eval's External Input branch for a finite real double
   % scalar time (always the case here), with its expressions.
   O = sprintf ('O%d', id);
   T = site.T; LL = site.LL;
   c = put (c, d, sprintf ('G_sig = I%d;', id));
+  if (m.special(id))
+    % Only outgoing flow sees zero at the exact final knot. Logged outputs
+    % use the original table. Preserve the shared evaluator's tick tolerance.
+    if (! site.output && isfield (m.W.I{id}, 'zero_after'))
+      c = put (c, d, 'G_sig.flow_read = true;');
+    endif
+    c = put (c, d, [O ' = H.input (G_sig, ' T ', ' LL ');']);
+    return;
+  endif
   c = put (c, d, 'G_knots = G_sig.t;');
   c = put (c, d, ['if (' T ' < G_knots(1))']);
   c = put (c, d+1, 'G_row = G_sig.values(1, :);');

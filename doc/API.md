@@ -71,6 +71,11 @@ virtual subsystems. For adaptive array states, give each
 Transport Delay an initial output with the same shape as its input. For
 example, use `struct ('delay', 0.2, 'initial', zeros (2, 3))` for a 2-by-3
 signal. Scalar expansion in this case uses the interpreter.
+Generated loops also support repeating zero-order hold inputs and the
+`zero_after` option for held or interpolated tables. At the last knot,
+the logged signal retains its final sample. Integration after the knot
+uses zero. Repeating clocks advance even across sparse output requests.
+
 For example, set `opts = struct ('solver', 'ode23', 'accelerate', 'octave')`
 and call `[result, info] = ob_run (model, t, opts)`. Check `info.mode` and
 `info.reason` for fallback. Models that carry adaptive controller state

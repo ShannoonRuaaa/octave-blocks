@@ -275,7 +275,7 @@ jobs:
           # The Linux accelerator passes the smoke test, so the accelerated cases
           # run too (OB_SKIP_ACCELERATOR is not set), and test_ob_engine exercises
           # the engine's POSIX paths (worker thread, -pthread, private cache).
-          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_octave_ode23(); test_ob_adaptive_arrays(); test_ob_adaptive_array_history(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_octave_ode23(); test_ob_adaptive_arrays(); test_ob_adaptive_array_history(); test_ob_generated_input_boundaries(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
       - name: Require POSIX cache rejection evidence
         run: |
           grep -Fx 'Engine private cache: ok (shared folder and planted file refused)' /tmp/ob-ci/suites.log
