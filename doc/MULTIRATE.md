@@ -403,8 +403,16 @@ result from time zero. A 0.5 s output samples the current result at each hit.
 
 The [transfer comparison](../tests/audit/test_ob_mixed_transfers.m) checks
 clock queries and outputs against Simulink, including a third input that
-changes the common period. Use an explicit input period when mixed clocks
-must be combined across virtual boundaries. Native mode retains its
+changes the common period. In a virtual, enabled or resettable subsystem,
+the arithmetic inputs can arrive through different parent ports. For
+example, feed the 0.5 s and 0.75 s signals through two Inports and connect
+their Product through a Gain to an internal transfer. The transfer inherits
+0.25 s. Changing the second source to 1 s updates the clock to 0.5 s.
+See the [subsystem comparison](../tests/audit/test_ob_inner_mixed_transfers.m)
+for the model and sparse output checks.
+
+If the transfer lives outside the subsystem and receives the mixed result
+directly from its Outport, specify the input period. Native mode retains its
 single-rate transfer inference and output-schedule timing for inherited delays.
 
 ### External Delay initialization
