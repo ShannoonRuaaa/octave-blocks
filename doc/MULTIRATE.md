@@ -392,9 +392,20 @@ without a known external discrete clock needs an explicit rate for
 independent scheduling. This inference does not solve instantaneous
 algebraic loops.
 
-A Rate Transition connected
-directly to mixed arithmetic still requires an explicit input period.
-Native mode retains output-schedule timing for inherited delays.
+### Rate Transition after local arithmetic
+
+In the R2026b profile, set `OctaveInputSampleTime` to `'auto'` on a Rate
+Transition fed by a Sum or Product in the same diagram. With input periods
+of 0.5 s and 0.75 s, the transfer sees the common 0.25 s clock. For a
+deterministic 0.125 s output with integrity enabled, the first two samples
+hold the initial condition. At 0.25 s the transfer publishes the arithmetic
+result from time zero. A 0.5 s output samples the current result at each hit.
+
+The [transfer comparison](../tests/audit/test_ob_mixed_transfers.m) checks
+clock queries and outputs against Simulink, including a third input that
+changes the common period. Use an explicit input period when mixed clocks
+must be combined across virtual boundaries. Native mode retains its
+single-rate transfer inference and output-schedule timing for inherited delays.
 
 ### External Delay initialization
 
@@ -1269,8 +1280,9 @@ Rate Transition, in this order of rules:
   Each output keeps its own clock. Constants impose no timing constraint,
   matching discrete periods and offsets pass through unchanged, and a
   continuous input makes the arithmetic continuous.
-- Everything else is unresolved: different discrete clocks meeting in one
-  block, constant-only paths, Step, Sine Wave and Ramp sources (realized
+- In the R2026b profile, local Sum and Product blocks combine different
+  discrete periods using the [common clock](#rate-transition-after-local-arithmetic).
+- Unresolved cases include other mixed discrete clocks, constant-only paths, Step, Sine Wave and Ramp sources (realized
   as subsystems), root Inports, From Workspace blocks with an inherited
   `SampleTime`, arbitrary Function blocks, inputs inside triggered bodies and unresolved
   feedback. Specify the input rate explicitly for these.

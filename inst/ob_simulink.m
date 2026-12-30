@@ -3369,7 +3369,13 @@ function model = infer_transfer_rates (model, strict, resolver, prefix)
     if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
     source = edges(edges(:, 3) == id, 1);
     if (isempty (source)), continue; endif
-    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges, true); endif
+    if (isempty (clocks))
+      % Use the same local arithmetic clock as inherited states and
+      % CompiledSampleTime. Cross-diagram clocks still use the resolver.
+      merge_rates = [];
+      if (ob_r2026b ()), merge_rates = @common_clock; endif
+      clocks = ob_signal_clocks (model, edges, true, [], [], merge_rates);
+    endif
     input = clocks(source, :);
     if (isnan (input(1)))
       port = edges(edges(:,3) == id, 2);
