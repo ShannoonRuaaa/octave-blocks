@@ -297,7 +297,7 @@ identifier and message.
 Supported models are flat models that the scheduler steps without sample
 hits: Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone, Switch,
 Function (also with multiple outputs), Transport Delay, Integrator, External
-Input (without `repeat_step` or `zero_after`), Scope, Inport and Outport
+Input (including `repeat_step` and `zero_after`), Scope, Inport and Outport
 blocks, and subsystems that flatten to them, with solver `rk4`, or `ode23` and `ode45`
 with double tolerances and `maxstep`. For scalar-only models, Integrator
 states must be real full doubles. For mixed shapes, the adaptive loop packs
