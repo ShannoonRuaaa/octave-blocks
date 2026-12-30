@@ -41,7 +41,7 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % cannot fail on such inputs; every other Function block is called with
   % feval at every evaluation the interpreter makes, in the same order.
   % Derivatives are checked as flat_derivatives checks them, with its error
-  % for the first failing Integrator, and ode45 right-hand sides pack
+  % for the first failing Integrator, and adaptive right-hand sides pack
   % derivatives that are not double scalars as pack_states does.  RK4 keeps
   % scalar double states packed only when every derivative is statically a
   % double scalar; otherwise it uses the flat branch's per-integrator
@@ -74,7 +74,7 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % block) that ob_runtime_engine steps with its single-hit branch (no
   % Unit Delay, Discrete Integrator, resettable or Limited Integrator,
   % sample clock or zero crossings, and learned Transport Delay shapes);
-  % solver rk4, or ode45 with double tolerances and maxstep; Integrator
+  % solver rk4, or ode23/ode45 with double tolerances and maxstep; Integrator
   % states all real full double scalars, or (rk4 only) at least one
   % non-scalar; Step values real full double triples; External Inputs
   % without repeat_step or zero_after; no Function named like a file in
@@ -205,7 +205,7 @@ endfunction
 
 function [memo, recent] = remember (memo, recent, key, entry, active)
   % A bounded LRU, as ob_accelerate's memo: a full memo forgets the entry
-  % used longest ago, and its generated functions (the loop, the ode45
+  % used longest ago, and its generated functions (the loop, the adaptive
   % norm, the delay slope) unless another entry uses the same name (the
   % same text) or a generated run is in progress (ACTIVE > 0; it may be
   % one of them).
@@ -490,13 +490,17 @@ function [reason, m] = analyze (runtime, options)
   if (runtime.embedded || ! isempty (runtime.nested_clocks))
     reason = 'the model has nested clocks'; return;
   endif
+  if (isfield (model, 'simulink_delay45') || isfield (model, 'simulink_level45'))
+    reason = 'persistent adaptive step control requires interpreted execution';
+    return;
+  endif
   solver = options.solver;
-  if (! any (strcmp (solver, {'rk4','ode45'})))
+  if (! any (strcmp (solver, {'rk4','ode23','ode45'})))
     reason = ['solver ' solver ' is not supported']; return;
   endif
-  if (strcmp (solver, 'ode45') && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
+  if (! strcmp (solver, 'rk4') && ! (isa (options.reltol, 'double') && isa (options.abstol, 'double') ...
                                      && isa (options.maxstep, 'double')))
-    reason = 'ode45 needs double reltol, abstol and maxstep'; return;
+    reason = [solver ' needs double reltol, abstol and maxstep']; return;
   endif
   if (plan.limited), reason = 'the model has a Limited Integrator'; return; endif
   program = plan.program;
@@ -515,7 +519,7 @@ function [reason, m] = analyze (runtime, options)
     mode = 'packed';
   elseif (any (cellfun ('prodofsize', states) != 1))
     if (! strcmp (solver, 'rk4'))
-      reason = 'ode45 with non-scalar Integrator states is not supported'; return;
+      reason = [solver ' with non-scalar Integrator states is not supported']; return;
     endif
     mode = 'generic';
   else
@@ -625,7 +629,7 @@ function [reason, m] = analyze (runtime, options)
   % (a Function's, say, which may return single) could change a state's
   % class: such models take the per-integrator (generic) RK4 code, whose
   % arithmetic is the flat branch's (bitwise the packed one's for double
-  % scalars) and which types nothing held.  ode45 states always come from
+  % scalars) and which types nothing held.  adaptive states always come from
   % its double solution vector (pack_states converts), so they stay packed.
   for pass = 1:2
     ds = false (1, count);
@@ -689,7 +693,8 @@ function [reason, m] = analyze (runtime, options)
   m.count = count; m.slots = slots; m.ops = ops; m.first = program.first; m.second = program.second;
   m.inputs = program.inputs; m.deps = deps; m.kind = kind; m.root = root; m.slot_of = slot_of;
   m.jof = jof; m.ds = ds; m.kept = kept;
-  m.ints = ints; m.nint = numel (ints); m.mode = mode; m.ode45 = strcmp (solver, 'ode45');
+  m.ints = ints; m.nint = numel (ints); m.mode = mode;
+  m.adaptive = ! strcmp (solver, 'rk4'); m.solver = solver;
   m.routes = routes;
   m.delays = delays; m.dsrc = dsrc; m.shapes = shapes;
   m.inline_text = inline_text; m.fn_ids = reshape (slots(inlined), 1, []);
@@ -731,7 +736,7 @@ function [reason, m] = analyze (runtime, options)
   W.inputs = model.inputs;
   W.reltol = runtime.options.reltol; W.abstol = runtime.options.abstol;
   W.maxstep = runtime.options.maxstep;
-  m.bounded = m.nint > 0 && ! m.ode45 && isfinite (W.maxstep);
+  m.bounded = m.nint > 0 && ! m.adaptive && isfinite (W.maxstep);
   if (m.bounded), W.refine = @ob_rk4_boundaries; endif
   m.W = W;
 endfunction
@@ -795,8 +800,8 @@ function [reason, name, texts, names] = generate (m)
   % calls), named after a digest of the text.
   reason = ''; name = ''; texts = {}; names = {};
   dp = [];
-  if (m.ode45 && m.nint > 0)
-    [dp, reason] = dormand_prince_parts ();
+  if (m.adaptive && m.nint > 0)
+    [dp, reason] = dormand_prince_parts (m.solver);
     if (! isempty (reason)), return; endif
   endif
   c = {};
@@ -853,7 +858,7 @@ function [reason, name, texts, names] = generate (m)
   for id = m.ccols
     c = put (c, 2, sprintf ('C{G_s, %d} = %s;', m.ccol(id), expr (m, site, id)));
   endfor
-  if (m.reuse && m.nint > 0 && ! m.ode45)
+  if (m.reuse && m.nint > 0 && ! m.adaptive)
     % ob_run's fresh output evaluation, the next step's first stage.
     for j = 1:m.nint
       c = put (c, 2, sprintf ('F%d = %s;', j, expr (m, site, m.routes(j))));
@@ -909,10 +914,10 @@ function c = integration (c, d, m, dp)
     % without the loop (integrators only, so G_seg would always be 1).
     c = put (c, d, 'G_beg = G_b0;');
     c = put (c, d, 'G_fin = G_b1;');
-    if (! m.ode45)
+    if (! m.adaptive)
       c = rk4_segment (c, d, m, true);
     else
-      c = ode45_segment (c, d, m, dp);
+      c = adaptive_segment (c, d, m, dp);
     endif
     return;
   endif
@@ -980,18 +985,18 @@ function c = integration (c, d, m, dp)
       c = records (c, d+2, m, site, 'G_beg', 'right');
       c = put (c, d+1, 'endif');
     endif
-  elseif (! m.ode45)
+  elseif (! m.adaptive)
     c = rk4_segment (c, d+1, m, false);
   else
-    c = ode45_segment (c, d+1, m, dp);
+    c = adaptive_segment (c, d+1, m, dp);
   endif
   if (! isempty (m.delays))
     % The left-limit record at the segment end.  packed_rk4 reuses its
     % endpoint's delay outputs; outputs are pure functions of the same
     % history, time and side, so the flat branch's recomputed values equal
-    % them, and only the ode45 and delay-only paths evaluate them again.
+    % them, and only the adaptive and delay-only paths evaluate them again.
     shared = none;
-    if (m.nint > 0 && ! m.ode45), shared = shared_delays (m, m.live_r); endif
+    if (m.nint > 0 && ! m.adaptive), shared = shared_delays (m, m.live_r); endif
     site = make_site ('G_fin', 'true', S, m.live_d, shared);
     c = emit_site (c, d+1, m, site);
     c = records (c, d+1, m, site, 'G_fin', 'left');
@@ -1076,7 +1081,7 @@ function c = rk4_segment (c, d, m, single)
   c = put (c, d, 'G_steps += 1;');
 endfunction
 
-function c = ode45_segment (c, d, m, dp)
+function c = adaptive_segment (c, d, m, dp)
   % adaptive_segment with ob_dormand_prince's own body, its right-hand side
   % calls replaced by adaptive_rhs inline, then the interior right-limit
   % records of the accepted points.
@@ -1115,7 +1120,7 @@ function c = ode45_segment (c, d, m, dp)
   c = put (c, d, 'G_tol = 8 * eps (1) * max ([realmin() abs(G_beg) abs(G_fin)]);');
   c = put (c, d, ['if (numel (times) < 2 || ! isfinite (times(end)) || times(end) <= G_beg ' ...
                   '|| abs (times(end) - G_fin) > G_tol || any (! isfinite (solution(end, :))))']);
-  c = put (c, d+1, 'error (''ob_run: %s failed to reach time %.17g with finite states'', ''ode45'', G_fin);');
+  c = put (c, d+1, 'error (''ob_run: %s failed to reach time %.17g with finite states'', method, G_fin);');
   c = put (c, d, 'endif');
   for j = 1:m.nint, c = put (c, d, sprintf ('S%d = solution(end, %d);', j, j)); endfor
   c = put (c, d, 'G_steps += numel (times) - 1;');
@@ -1687,12 +1692,12 @@ endfunction
 
 %% ob_dormand_prince's text
 
-function [dp, reason] = dormand_prince_parts ()
+function [dp, reason] = dormand_prince_parts (solver)
   % ob_dormand_prince.m, read as text: the main body with its persistent
   % tables as plain assignments (DP.constants), every line 'LHS = fcn (A, B);'
   % marked for the inline right-hand side (DP.calls), abs_rel_norm renamed
   % to @@NORM@@, and abs_rel_norm itself (DP.norm).  An unexpected layout
-  % or a name the generated code also uses leaves ode45 interpreted.
+  % or a name the generated code also uses leaves adaptive runs interpreted.
   dp = []; reason = '';
   bad = 'ob_dormand_prince.m has an unexpected layout';
   file = fullfile (fileparts (mfilename ('fullpath')), 'ob_dormand_prince.m');
@@ -1713,8 +1718,8 @@ function [dp, reason] = dormand_prince_parts ()
   if (isempty (main_end) || isempty (norm_end) || norm < main_end)
     reason = bad; return;
   endif
-  % The generated Octave backend only inlines the ode45 controller.
-  constants = {'method = "ode45";'}; body = {}; calls = {};
+  % The generated Octave backend shares the interpreter's default adaptive controller.
+  constants = {sprintf('method = "%s";', solver)}; body = {}; calls = {};
   k = main + 1;
   while (k < main_end)
     line = lines{k};
