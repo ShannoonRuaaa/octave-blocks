@@ -75,8 +75,9 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % Unit Delay, Discrete Integrator, resettable or Limited Integrator,
   % sample clock or zero crossings, and learned Transport Delay shapes);
   % solver rk4, or ode23/ode45 with double tolerances and maxstep; Integrator
-  % states all real full double scalars, or (rk4 or no Transport Delay) at least one
-  % non-scalar; Step values real full double triples; External Inputs
+  % states all real full double scalars, or at least one
+  % non-scalar (adaptive arrays require matching delay history shapes);
+  % Step values real full double triples; External Inputs
   % without repeat_step or zero_after; no Function named like a file in
   % this private folder; output times strictly increasing as doubles; a
   % model the fingerprint below can serialize.  See RUNTIME.md (Generated
@@ -518,9 +519,6 @@ function [reason, m] = analyze (runtime, options)
   elseif (all (cellfun (@is_ds, states)))
     mode = 'packed';
   elseif (any (cellfun ('prodofsize', states) != 1))
-    if (! strcmp (solver, 'rk4') && ! isempty (plan.delay_blocks))
-      reason = [solver ' with array Integrators and Transport Delay requires interpreted history']; return;
-    endif
     mode = 'generic';
   else
     reason = 'scalar Integrator states that are not all real full double'; return;
@@ -581,6 +579,11 @@ function [reason, m] = analyze (runtime, options)
     shapes{k} = runtime.states{id}.shape;
     if (isempty (shapes{k}))
       reason = sprintf ('Transport Delay block %d has not learned its input shape', id); return;
+    endif
+    if (! strcmp (solver, 'rk4') && strcmp (mode, 'generic') ...
+        && ! isequal (size (params.initial), shapes{k}))
+      reason = sprintf ('Transport Delay block %d requires initial output expansion with adaptive array states', id);
+      return;
     endif
     dsrc(k) = plan.sources{id};
   endfor
@@ -1136,24 +1139,31 @@ function c = adaptive_segment (c, d, m, dp)
                   '|| abs (times(end) - G_fin) > G_tol || any (! isfinite (solution(end, :))))']);
   c = put (c, d+1, 'error (''ob_run: %s failed to reach time %.17g with finite states'', method, G_fin);');
   c = put (c, d, 'endif');
-  for j = 1:m.nint
-    if (arrays)
-      c = put (c, d, sprintf ('S%d = reshape (solution(end, %d:%d), size (S%d));', ...
-                              j, m.offsets(j)+1, m.offsets(j+1), j));
-    else
-      c = put (c, d, sprintf ('S%d = solution(end, %d);', j, j));
-    endif
-  endfor
+  c = solution_states (c, d, m, 'S', 'end');
   c = put (c, d, 'G_steps += numel (times) - 1;');
   if (! isempty (m.delays))
     c = put (c, d, 'for G_p = 2:numel (times)-1');
     c = put (c, d+1, 'G_tp = times(G_p);');
-    for j = 1:m.nint, c = put (c, d+1, sprintf ('Y%d = solution(G_p, %d);', j, j)); endfor
+    c = solution_states (c, d+1, m, 'Y', 'G_p');
     site = make_site ('G_tp', 'false', Y, m.live_d, none);
     c = emit_site (c, d+1, m, site);
     c = records (c, d+1, m, site, 'G_tp', 'right');
     c = put (c, d, 'endfor');
   endif
+endfunction
+
+function c = solution_states (c, d, m, prefix, row)
+  % Delay records at interior accepted steps use the same column ranges
+  % and state shapes as the final row, without overwriting the endpoint.
+  for j = 1:m.nint
+    if (strcmp (m.mode, 'generic'))
+      line = sprintf ('%s%d = reshape (solution(%s, %d:%d), size (S%d));', ...
+                      prefix, j, row, m.offsets(j)+1, m.offsets(j+1), j);
+    else
+      line = sprintf ('%s%d = solution(%s, %d);', prefix, j, row, j);
+    endif
+    c = put (c, d, line);
+  endfor
 endfunction
 
 function c = capture (c, d, m, site, prefix)

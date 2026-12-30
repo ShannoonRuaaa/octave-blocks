@@ -302,9 +302,10 @@ blocks, and subsystems that flatten to them, with solver `rk4`, or `ode23` and `
 with double tolerances and `maxstep`. For scalar-only models, Integrator
 states must be real full doubles. For mixed shapes, the adaptive loop packs
 each state in column-major order and restores its shape at every stage.
-It checks each derivative against that shape before packing. Adaptive
-array states with Transport Delay and models that carry step control
-across output requests use the interpreter. Anything else
+It checks each derivative against that shape before packing. For Transport Delay, the loop
+restores each array at every interior accepted step before recording its
+history. Adaptive array models that expand a scalar delay initial output
+and models that carry step control across output requests use the interpreter. Anything else
 (algebraic loops, conditional subsystems, Unit Delay, Discrete Integrator,
 Limited or resettable Integrators, Rate Transitions, sample clocks,
 `zero_crossings = true`, `ode15s`, more than 2000 evaluated blocks, a
