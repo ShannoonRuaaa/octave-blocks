@@ -17,8 +17,14 @@ function model = ob_discrete_derivative (gain_val = 1, x0 = 0, sample_time = 1)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is y).
 %
 %   Example:
-%     model = ob_discrete_derivative (1, 0, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Subsystem', 'Scope'}, ...
+%       'value', {[], ob_discrete_derivative(1, 0, 0.5), []}, ...
+%       'name', {'t', 'Discrete Derivative', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.5:2);
+%     y = ob_scope_data (result, 3);  % 0, then the slope 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/discretederivative.html

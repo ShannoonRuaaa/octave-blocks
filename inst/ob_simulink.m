@@ -602,9 +602,23 @@ endfunction
 
 function parts = split_path (path)
   % Simulink escapes a literal slash in a name as '//'.
+  % Every command splits paths several times, so avoid strsplit's option
+  % parsing. No two separators are adjacent once '//' is replaced.
   marker = char (1);
-  parts = strsplit (strrep (path, '//', marker), '/');
-  parts = strrep (parts, marker, '/');
+  text = strrep (path, '//', marker);
+  if (! ischar (text) || rows (text) != 1)
+    parts = strrep (strsplit (text, '/'), marker, '/');   % reports bad paths
+    return;
+  endif
+  slashes = find (text == '/');
+  if (isempty (slashes))
+    parts = {text};
+  else
+    first = [1, slashes + 1]; last = [slashes - 1, numel(text)];
+    parts = cell (1, numel (first));
+    for k = 1:numel (first), parts{k} = text(first(k):last(k)); endfor
+  endif
+  if (any (text == marker)), parts = strrep (parts, marker, '/'); endif
 endfunction
 
 function [index, levels, id] = resolve (systems, path)
@@ -2865,8 +2879,11 @@ endfunction
 function meta = block_meta (block)
   meta = [];
   if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink))
-    meta = upgrade_meta (block.simulink);
-    meta = add_new_params (meta);
+    meta = block.simulink;
+    if (! isfield (meta, 'Kind')), meta = upgrade_meta (meta); endif
+    if (any (strcmp (meta.Kind, {'MultiPortSwitch', 'DiscreteIntegrator'})))
+      meta = add_new_params (meta);
+    endif
   endif
 endfunction
 
@@ -2941,11 +2958,6 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
   if (isfield (extra, 'inherit_state')), block.simulink.InheritState = extra.inherit_state; endif
-  old_inputs = []; old_outputs = [];
-  try
-    [old_inputs, old_outputs] = ob_block_ports (block);
-  catch
-  end_try_catch
   block.type = type; block.value = value;
   if (strcmp (type, 'Function'))
     % Octave Blocks keys Function blocks by name; keep the display name in
@@ -2966,7 +2978,6 @@ function diagram = realize_block (diagram, id)
     if (! isfield (diagram, 'sample_times')), diagram.sample_times = zeros (numel (diagram.blocks), 2); endif
     diagram.sample_times(id, :) = rate;
   endif
-  ob_block_ports (diagram.blocks(id));
   % Drop wires to ports that no longer exist.
   [inputs, outputs] = ob_block_ports (diagram.blocks(id));
   if (! isempty (diagram.edges))
@@ -4184,9 +4195,11 @@ endfunction
 
 function names = display_names (diagram)
   names = {diagram.blocks.name};
-  for id = 1:numel (diagram.blocks)
-    meta = block_meta (diagram.blocks(id));
-    if (! isempty (meta) && isfield (meta, 'DisplayName')), names{id} = meta.DisplayName; endif
+  if (! isfield (diagram.blocks, 'simulink')), return; endif
+  % Metadata upgrades never add or change DisplayName, so read it directly.
+  metas = {diagram.blocks.simulink};
+  for id = 1:numel (metas)
+    if (isfield (metas{id}, 'DisplayName') && ! isempty (metas{id})), names{id} = metas{id}.DisplayName; endif
   endfor
 endfunction
 

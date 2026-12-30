@@ -17,8 +17,14 @@ function model = ob_compare_to_constant (op = '<=', const_val = 3)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is 0/1 result).
 %
 %   Example:
-%     model = ob_compare_to_constant ('>', 5);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Subsystem', 'Scope'}, ...
+%       'value', {[], ob_compare_to_constant('>', 2), []}, ...
+%       'name', {'t', 'Compare To Constant', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:4);
+%     y = ob_scope_data (result, 3);  % 0, 0, 0, 1, 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/comparetoconstant.html

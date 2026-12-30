@@ -17,8 +17,15 @@ function model = ob_repeating_sequence_interpolated (out_values = [0 2 1 0], tim
 %     model  virtual subsystem model (no Inports, Outport 1 is y).
 %
 %   Example:
-%     model = ob_repeating_sequence_interpolated ([0 1 0], [0 1 2], 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_interpolated([0 2 0], [0 1 2], 0.5), ...
+%                 []}, ...
+%       'name', {'Repeating Sequence Interpolated', 'y'}, ...
+%       'x', {0.5, 0.9}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:0.5:2);
+%     y = ob_scope_data (result, 2);  % 0, 1, 2, 1, 0
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/repeatingsequenceinterpolated.html

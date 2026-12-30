@@ -16,8 +16,14 @@ function model = ob_repeating_sequence_stair (out_values = [3 1 4 2 1], sample_t
 %     model  virtual subsystem model (no Inports, Outport 1 is y).
 %
 %   Example:
-%     model = ob_repeating_sequence_stair ([0 1 2 1], 0.25);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([3 1 4], 1), []}, ...
+%       'name', {'Repeating Sequence Stair', 'y'}, ...
+%       'x', {0.5, 0.9}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:5);
+%     y = ob_scope_data (result, 2);  % 3, 1, 4, 3, 1, 4
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/repeatingsequencestair.html

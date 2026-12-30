@@ -18,8 +18,17 @@ function model = ob_second_order_integrator_limited (x0 = 0, dxdt0 = 0, lower_x 
 %     upper_dxdt  real scalar upper bound on dx/dt > lower_dxdt (default Inf)
 %
 %   Example:
-%     model = ob_second_order_integrator_limited (0, 0, -1, 1, -2, 2);
-%     octave_blocks (model);
+%     % Constant acceleration with the position limited to [0, 1]
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope', 'Scope'}, ...
+%       'value', {1, ...
+%                 ob_second_order_integrator_limited(0, 0, 0, 1), [], []}, ...
+%       'name', {'d2x', 'Second-Order Limited', 'x', 'dxdt'}, ...
+%       'x', {0.1, 0.5, 0.9, 0.9}, 'y', {0.5, 0.5, 0.3, 0.7});
+%     m.edges = [1 1 2 1; 2 1 3 1; 2 2 4 1];
+%     result = ob_run (m, 0:0.1:3);
+%     x = ob_scope_data (result, 3);  % position, stops at 1
+%     dxdt = ob_scope_data (result, 4);  % velocity
 %
 %   Outputs:
 %     model  virtual subsystem model (Inport 1 is d^2x/dt^2, Outport 1 is x,

@@ -17,8 +17,15 @@ function model = ob_polynomial (coeffs = [1 0])
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is polyval(coeffs, u)).
 %
 %   Example:
-%     model = ob_polynomial ([2 -3 1]);
-%     octave_blocks (model);
+%     % t^2 - 1
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Subsystem', 'Scope'}, ...
+%       'value', {[], ob_polynomial([1 0 -1]), []}, ...
+%       'name', {'t', 'Polynomial', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 3);  % -1, 0, 3, 8
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/polynomial.html

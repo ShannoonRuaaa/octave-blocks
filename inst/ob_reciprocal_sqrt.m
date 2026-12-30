@@ -11,8 +11,14 @@ function model = ob_reciprocal_sqrt ()
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is 1./sqrt(u)).
 %
 %   Example:
-%     model = ob_reciprocal_sqrt ();
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[4; 16], ob_reciprocal_sqrt(), []}, ...
+%       'name', {'u', 'Reciprocal Sqrt', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 3);  % 0.5 and 0.25
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/sqrt.html

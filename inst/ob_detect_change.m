@@ -16,8 +16,15 @@ function model = ob_detect_change (x0 = 0, sample_time = 1)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is 0/1 result).
 %
 %   Example:
-%     model = ob_detect_change (0, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([0 2 2 5]), ...
+%                 ob_detect_change(), []}, ...
+%       'name', {'u', 'Detect Change', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 3);  % 0, 1, 0, 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/detectchange.html

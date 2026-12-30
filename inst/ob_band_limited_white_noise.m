@@ -17,8 +17,15 @@ function model = ob_band_limited_white_noise (noise_power = 0.1, sample_time = 0
 %     model  virtual subsystem model (no Inports, Outport 1 is y).
 %
 %   Example:
-%     model = ob_band_limited_white_noise (0.01, 0.1, 42);
-%     octave_blocks (model);
+%     % Variance 0.1 / 0.1 = 1
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Scope'}, ...
+%       'value', {ob_band_limited_white_noise(0.1, 0.1, 1), []}, ...
+%       'name', {'Band-Limited White Noise', 'y'}, ...
+%       'x', {0.5, 0.9}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:0.1:100);
+%     y = ob_scope_data (result, 2);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/bandlimitedwhitenoise.html
