@@ -1336,9 +1336,16 @@ from the second output to 0.25 s uses the previous 0.75 s sample.
 Changing the first signal to 1 s leaves the second path unchanged.
 In the R2026b profile a discrete PID with inherited sample time also
 uses its connected port's clock. A second automatic transfer after that
-controller inherits the same producer clock. For the clock query and
-simulation comparisons, see the paired MATLAB and Octave example
-is in [test_ob_virtual_clocks.m](../tests/audit/test_ob_virtual_clocks.m).
+controller inherits the same producer clock. See the paired MATLAB and
+Octave [virtual clock comparison](../tests/audit/test_ob_virtual_clocks.m).
+
+When a virtual output combines a 0.5 s signal and a 0.75 s signal in a
+Sum, a discrete PID with `SampleTime = -1` updates its integral, derivative
+filter and output every 0.25 s. A downstream automatic Rate Transition
+uses this 0.25 s period. Setting the PID period to 0.5 s overrides the
+inherited rate for both execution and `CompiledSampleTime`. Set it back
+to `-1` to follow the input again. The [mixed PID comparison](../tests/audit/test_ob_mixed_pid_clocks.m)
+checks both outputs, including sparse interpreter and compiled C runs.
 
 The inferred rate selects the same Integrity/Deterministic mode as an
 explicit rate. `sim` and `get_model` refuse an `'auto'` block with

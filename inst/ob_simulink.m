@@ -3177,7 +3177,11 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
     endif
     model.blocks(id).value = child;
   endfor
-  model = inherit_pid_rates (model, resolver, prefix);
+  % Inherited discrete PID states and their output hold must follow the
+  % selected port's arithmetic clock, just like CompiledSampleTime.
+  pid_resolver = resolver;
+  if (! isempty (arithmetic)), pid_resolver = arithmetic; endif
+  model = inherit_pid_rates (model, pid_resolver, prefix);
   model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic);
 endfunction
 
@@ -3226,8 +3230,7 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
         % The output hold follows the history clock, including initialization.
         state = find (strcmp ({parent.blocks.type}, 'Unit Delay'), 1);
         if (! isempty (state)), clock_parent(k) = k - p(end) + state; endif
-      elseif (! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
-          && strcmpi (meta.Params.TimeDomain, 'Discrete-time'))
+      elseif (is_discrete_pid (meta))
         % The single-input PID builder contains only leaf blocks. The
         % input owns the clock even when a filter feeds back internally.
         port = find (strcmp ({parent.blocks.type}, 'Inport'));
@@ -3326,12 +3329,16 @@ function rate = graph_output_rate (graph, path, port)
   endfor
 endfunction
 
+function yes = is_discrete_pid (meta)
+  yes = ! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
+        && strcmpi (meta.Params.TimeDomain, 'Discrete-time');
+endfunction
+
 function model = inherit_pid_rates (model, resolver, prefix)
   edges = []; clocks = [];
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
-    if (isempty (meta) || ! strcmp (meta_kind (meta), 'PIDController') ...
-        || ! strcmpi (meta.Params.TimeDomain, 'Discrete-time')), continue; endif
+    if (! is_discrete_pid (meta)), continue; endif
     child = model.blocks(id).value;
     if (any (child.sample_times(:,1) > 0)), continue; endif
     if (isempty (clocks))
@@ -3382,12 +3389,11 @@ function model = infer_transfer_rates (model, strict, resolver, prefix, arithmet
     input = clocks(source, :);
     if (isnan (input(1)))
       port = edges(edges(:,3) == id, 2);
-      % An internal arithmetic producer can have operands on different
-      % parent clocks. Resolve those paths on the flattened graph without
-      % changing how an opaque subsystem output is treated.
+      % Arithmetic and sampled PID outputs can depend on several parent
+      % clocks. Use the same graph that assigns the PID's internal rates.
       producer = block_meta (model.blocks(source));
       if (! isempty (arithmetic) && ! isempty (producer) ...
-          && any (strcmp (meta_kind (producer), {'Sum','Product','Gain'})))
+          && (is_discrete_pid (producer) || any (strcmp (meta_kind (producer), {'Sum','Product','Gain'}))))
         input = arithmetic ([prefix source], port);
       else
         input = resolver ([prefix source], port);
@@ -4498,7 +4504,8 @@ function value = compiled_times (systems, paths)
       meta = [];
       if (target(end) > 0), meta = block_meta (diagram.blocks(target(end))); endif
       if (ob_r2026b () && ! isempty (meta) ...
-          && any (strcmp (meta_kind (meta), {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'})))
+          && (is_discrete_pid (meta) || any (strcmp (meta_kind (meta), ...
+              {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'}))))
         % These library blocks can expand to a virtual diagram. Report
         % the output clock without including its internal Inport rate.
         clocks = graph_output_rate (graph, target, 1);
