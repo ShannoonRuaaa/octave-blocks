@@ -291,8 +291,9 @@ function [body, shape] = delay_history (block, data, initial)
   body = block.value;
   spec = body.delay_history;
   body = rmfield (body, 'delay_history');
-  n = numel (spec.states);
+  n = numel (spec.stages);
   shape = data;
+  captured = [];
   if (prod (initial) == 1)
     if (prod (data) > 1)
       body = expand_scalar (body, spec.seed, data, 'Expand initial');
@@ -314,25 +315,32 @@ function [body, shape] = delay_history (block, data, initial)
       error ('ob_simulink:InvalidParameter', 'Delay %s history must match the data channels', block.name);
     endif
     if (n > 1)
-      for k = 1:n
-        % Stage one is nearest the data input and takes the newest sample.
-        basis = zeros (n, 1);
-        basis(n+1-k) = 1;
-        x = .1 + .8*k/(n+1);
-        if (column)
-          [body, sample] = ob_builder_block (body, 'Gain', basis.', sprintf ('History%d', k), x, .25, spec.seed);
-        else
-          [body, index] = ob_builder_block (body, 'Constant', basis, sprintf ('Column%d', k), x, .1);
-          [body, sample] = ob_builder_block (body, 'Product', [], sprintf ('History%d', k), x, .25, [spec.seed index]);
-        endif
-        edge = body.edges(:,3) == spec.selectors(k) & body.edges(:,4) == 3;
-        body.edges(edge,1) = sample;
-      endfor
+      % One hit reads one column, oldest first. Project the captured
+      % history on 1 - min (abs (column - position), 1), which is exactly
+      % one at that column and zero elsewhere, so storage and work grow
+      % linearly with the number of stages.
+      captured = initial;
+      index = spec.first + (0:n-1);
+      if (! column), index = index.'; endif
+      B = @ob_builder_block;
+      [body, index] = B (body, 'Constant', index, 'Columns', .4, .1);
+      [body, one] = B (body, 'Constant', 1, 'Unit', .4, .02);
+      [body, weight] = B (body, 'Function', [], 'minus', .5, .1, [index spec.position]);
+      [body, weight] = B (body, 'Function', [], 'abs', .55, .1, weight);
+      [body, weight] = B (body, 'Function', [], 'min', .6, .1, [weight one]);
+      [body, weight] = B (body, 'Function', [], 'minus', .65, .1, [one weight]);
+      factors = [spec.history weight];
+      if (column), factors = fliplr (factors); endif
+      [body, sample] = B (body, 'Product', [], 'Sample', .7, .2, factors);
+      edge = body.edges(:,3) == spec.select & body.edges(:,4) == 3;
+      body.edges(edge,1) = sample;
     endif
   endif
-  for id = [spec.states spec.hold]
+  if (isempty (captured)), captured = shape; endif
+  for id = [spec.stages spec.hold]
     body.blocks(id).value = zeros (shape);
   endfor
+  body.blocks(spec.captured).value = zeros (captured);
   if (isfield (body, 'sample_times'))
     body.sample_times(end+1:numel (body.blocks),:) = 0;
   endif

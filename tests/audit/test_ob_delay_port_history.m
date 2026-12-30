@@ -101,7 +101,49 @@ function test_ob_delay_port_history ()
   out = sim (name);
   assert (isequal (out.yout, expected));
   if octave, check_compiled (name, expected); end
+  if octave, check_growth (); end
   disp ('External delay histories passed');
+end
+
+function check_growth ()
+  % Stored coefficients grow linearly with the capacity, and a long
+  % history still leaves in order, for fixed and variable lengths.
+  name = 'ob_delay_growth';
+  counts = zeros (2, 2);
+  lengths = [20 40];
+  ids = {'Fixed','Variable'};
+  for k = 1:2
+    n = lengths(k);
+    new_system (name);
+    cleanup = onCleanup (@() close_system (name, 0));
+    add = @(lib,id,varargin) add_block (['simulink/' lib], [name '/' id], varargin{:});
+    add ('Sources/Constant', 'Data', 'Value', '-1');
+    add ('Sources/Constant', 'Seed', 'Value', mat2str ([1:n; 101:100+n]));
+    add ('Sources/Constant', 'Length', 'Value', num2str (n-5));
+    add ('Discrete/Delay', 'Fixed', 'InitialConditionSource', 'Input port', ...
+         'DelayLength', num2str (n), 'SampleTime', '1');
+    add ('Discrete/Delay', 'Variable', 'InitialConditionSource', 'Input port', ...
+         'DelayLengthSource', 'Input port', 'DelayLengthUpperLimit', num2str (n), 'SampleTime', '1');
+    add ('Sinks/Out1', 'Y');
+    add ('Sinks/Out1', 'Z');
+    for pair = {'Data/1','Fixed/1'; 'Seed/1','Fixed/2'; 'Data/1','Variable/1'; ...
+                'Length/1','Variable/2'; 'Seed/1','Variable/3'; 'Fixed/1','Y/1'; 'Variable/1','Z/1'}.'
+      add_line (name, pair{1}, pair{2});
+    end
+    set_param (name, 'StopTime', num2str (n+1), 'Solver', 'ode4', 'FixedStep', '1', 'SaveFormat', 'Array');
+    out = sim (name);
+    fixed = [[1:n; 101:100+n], -ones(2,2)]';
+    variable = [[6:n; 106:100+n], -ones(2,7)]';
+    assert (isequal (out.yout, [fixed variable]));
+    model = ob_simulink ('get_model', name);
+    for j = 1:2
+      block = model.blocks(strcmp ({model.blocks.name}, ids{j}));
+      values = {block.value.blocks.value};
+      counts(k,j) = sum (cellfun (@numel, values(cellfun (@isnumeric, values))));
+    end
+    clear cleanup;
+  end
+  assert (all (counts(2,:) < 2.1 * counts(1,:)));
 end
 
 function finish_test (name, octave, previous)
