@@ -14,8 +14,14 @@ function model = ob_product_of_elements (width = 2)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is prod(u)).
 %
 %   Example:
-%     model = ob_product_of_elements (4);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[2; 3; 4], ob_product_of_elements(3), []}, ...
+%       'name', {'u', 'Product of Elements', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 3);  % 24
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/productofelements.html

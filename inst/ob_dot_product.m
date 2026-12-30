@@ -13,8 +13,14 @@ function model = ob_dot_product ()
 %            Outport 1 is scalar dot(u1, u2)).
 %
 %   Example:
-%     model = ob_dot_product ();
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[1; 2; 3], [4; 5; 6], ob_dot_product(), []}, ...
+%       'name', {'u1', 'u2', 'Dot Product', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 4);  % 32
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/dotproduct.html

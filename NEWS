@@ -126,6 +126,9 @@ Octave Blocks 1.1.0 (2026-12-29)
     reset timing, and vector routing. The default remains 'native'.
     See doc/SIMULINK_API.md for the supported subset and limitations.
 
+ ** Command API calls such as get_param, set_param, find_system and
+    add_line avoid repeated metadata upgrades during block lookup.
+
  ** Add linmod-style saturation linearization, rounding operations and
     specified adaptive output times. Preserve native settings edited
     after loading a command API model. Compiled execution now rejects

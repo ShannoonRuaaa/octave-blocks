@@ -18,8 +18,15 @@ function model = ob_prelookup (breakpoints = [0 1 2 3])
 %            index k, Outport 2 is fraction f).
 %
 %   Example:
-%     model = ob_prelookup ([0 10 20]);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope', 'Scope'}, ...
+%       'value', {15, ob_prelookup([0 10 20]), [], []}, ...
+%       'name', {'u', 'Prelookup', 'k', 'f'}, ...
+%       'x', {0.1, 0.5, 0.9, 0.9}, 'y', {0.5, 0.5, 0.3, 0.7});
+%     m.edges = [1 1 2 1; 2 1 3 1; 2 2 4 1];
+%     result = ob_run (m, 0:1);
+%     k = ob_scope_data (result, 3);  % index 1
+%     f = ob_scope_data (result, 4);  % fraction 0.5
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/prelookup.html

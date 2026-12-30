@@ -20,8 +20,16 @@ function model = ob_minmax_running_resettable (func = 'min', x0 = 0, sample_time
 %            Outport 1 is running min/max y).
 %
 %   Example:
-%     model = ob_minmax_running_resettable ('max', 0, 0.1);
-%     octave_blocks (model);
+%     % Largest sample so far; the reset input stays at 0
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([1 4 2 3]), 0, ...
+%                 ob_minmax_running_resettable('max', 0, 1), []}, ...
+%       'name', {'u', 'R', 'MinMax Running Resettable', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 4);  % 1, 4, 4, 4
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/minmaxrunningresettable.html

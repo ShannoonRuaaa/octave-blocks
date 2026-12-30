@@ -20,8 +20,15 @@ function model = ob_tapped_delay (num_delays = 4, x0 = 0, sample_time = 1, delay
 %     model  virtual subsystem model (Inport 1 is scalar u, Outport 1 is N-by-1 y).
 %
 %   Example:
-%     model = ob_tapped_delay (3, 0, 0.1, 'oldest');
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([1 2 3 4]), ...
+%                 ob_tapped_delay(2, 0, 1), []}, ...
+%       'name', {'u', 'Tapped Delay', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 3);  % last row: 2 and 3
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/tappeddelay.html

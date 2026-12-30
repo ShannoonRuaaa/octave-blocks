@@ -15,8 +15,15 @@ function model = ob_index_vector (num_inputs = 2)
 %            Outport 1 is selected signal).
 %
 %   Example:
-%     model = ob_index_vector (3);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Constant', 'Constant', 'Subsystem', 'Scope'}, ...
+%                 ...
+%       'value', {2, 10, 20, ob_index_vector(2), []}, ...
+%       'name', {'index', 'u1', 'u2', 'Index Vector', 'y'}, ...
+%       'x', {0.1, 0.1, 0.1, 0.5, 0.9}, 'y', {0.2, 0.5, 0.8, 0.5, 0.5});
+%     m.edges = [1 1 4 1; 2 1 4 2; 3 1 4 3; 4 1 5 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 5);  % 20
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/indexvector.html

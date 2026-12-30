@@ -16,8 +16,15 @@ function model = ob_difference (x0 = 0, sample_time = 1)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is u[k]-u[k-1]).
 %
 %   Example:
-%     model = ob_difference (0, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([1 4 9 16]), ...
+%                 ob_difference(), []}, ...
+%       'name', {'u', 'Difference', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 3);  % 1, 3, 5, 7
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/difference.html

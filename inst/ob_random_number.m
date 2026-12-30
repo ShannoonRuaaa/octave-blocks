@@ -20,8 +20,15 @@ function model = ob_random_number (mean_val = 0, variance = 1, seed = 0, sample_
 %     model  virtual subsystem model (no Inports, Outport 1 is y).
 %
 %   Example:
-%     model = ob_random_number (0, 0.25, 42, 0.01);
-%     octave_blocks (model);
+%     % Mean 5 and variance 4; seed 1 repeats the same samples
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Scope'}, ...
+%       'value', {ob_random_number(5, 4, 1, 0.1), []}, ...
+%       'name', {'Random Number', 'y'}, ...
+%       'x', {0.5, 0.9}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:0.1:100);
+%     y = ob_scope_data (result, 2);
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/randomnumber.html

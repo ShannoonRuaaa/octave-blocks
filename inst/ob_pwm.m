@@ -16,8 +16,15 @@ function model = ob_pwm (period = 1, amplitude = 1, carrier = 'sawtooth')
 %     carrier    'sawtooth' (default) or 'triangle'
 %
 %   Example:
-%     model = ob_pwm (0.02, 1, 'sawtooth');
-%     octave_blocks (model);
+%     % On for the first 25% of each period
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {0.25, ob_pwm(1, 5), []}, ...
+%       'name', {'duty', 'Pulse-Width Modulator', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.1:0.9);
+%     y = ob_scope_data (result, 3);  % 5, 5, 5, then 0
 %
 %   Outputs:
 %     model  virtual subsystem model (Inport 1 is duty u, Outport 1 is PWM y).
