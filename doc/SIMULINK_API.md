@@ -571,6 +571,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:NameInUse` | a system or block name is already taken |
 | `ob_simulink:InvalidName` | a system name is not a valid identifier |
 | `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
+| `ob_simulink:RoutingShape` | The R2026b profile cannot infer a routing width or FIR input shape. Connect fixed-size data and use a row or column vector for external FIR weights. |
 | `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
 | `ob_simulink:MultiportDefault` | with the model parameter `OctaveMultiportDiagnostics` `on` (1.1.0), a recorded Multiport Switch control selects the default port after truncation: an error for `DiagnosticForDefault` `Error`, a warning with this identifier for `Warning` |
 | `ob_simulink:MuxWidth`, `ob_simulink:DemuxWidth`, `ob_simulink:RoutingWidth` | a Mux or Demux width does not match its signals |
