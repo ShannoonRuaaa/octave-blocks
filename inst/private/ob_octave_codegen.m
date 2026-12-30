@@ -75,7 +75,7 @@ function [runtime, values, first, fresh, info] = ob_octave_codegen (model, t, op
   % Unit Delay, Discrete Integrator, resettable or Limited Integrator,
   % sample clock or zero crossings, and learned Transport Delay shapes);
   % solver rk4, or ode23/ode45 with double tolerances and maxstep; Integrator
-  % states all real full double scalars, or (rk4 only) at least one
+  % states all real full double scalars, or (rk4 or no Transport Delay) at least one
   % non-scalar; Step values real full double triples; External Inputs
   % without repeat_step or zero_after; no Function named like a file in
   % this private folder; output times strictly increasing as doubles; a
@@ -518,8 +518,8 @@ function [reason, m] = analyze (runtime, options)
   elseif (all (cellfun (@is_ds, states)))
     mode = 'packed';
   elseif (any (cellfun ('prodofsize', states) != 1))
-    if (! strcmp (solver, 'rk4'))
-      reason = [solver ' with non-scalar Integrator states is not supported']; return;
+    if (! strcmp (solver, 'rk4') && ! isempty (plan.delay_blocks))
+      reason = [solver ' with array Integrators and Transport Delay requires interpreted history']; return;
     endif
     mode = 'generic';
   else
@@ -694,6 +694,8 @@ function [reason, m] = analyze (runtime, options)
   m.inputs = program.inputs; m.deps = deps; m.kind = kind; m.root = root; m.slot_of = slot_of;
   m.jof = jof; m.ds = ds; m.kept = kept;
   m.ints = ints; m.nint = numel (ints); m.mode = mode;
+  % Column ranges match pack_states and unpack_states in ob_runtime_integrate.
+  m.offsets = [0 cumsum(reshape (cellfun ('numel', states), 1, []))];
   m.adaptive = ! strcmp (solver, 'rk4'); m.solver = solver;
   m.routes = routes;
   m.delays = delays; m.dsrc = dsrc; m.shapes = shapes;
@@ -1096,7 +1098,12 @@ function c = adaptive_segment (c, d, m, dp)
   endif
   c = put (c, d, 't0 = G_beg;');
   c = put (c, d, 'tf = G_fin;');
-  c = put (c, d, ['x0 = [' strjoin(S, '; ') '];']);
+  arrays = strcmp (m.mode, 'generic');
+  if (arrays)
+    c = put (c, d, ['x0 = ' pack_arrays(S) ';']);
+  else
+    c = put (c, d, ['x0 = [' strjoin(S, '; ') '];']);
+  endif
   c = put (c, d, 'maxstep = min (G_mx, G_fin - G_beg);');
   c = put (c, d, 'monitor = [];');
   pad = repmat (' ', 1, 2 * d);
@@ -1111,7 +1118,14 @@ function c = adaptive_segment (c, d, m, dp)
     c = put (c, e, ['G_rx = ' call.state ';']);
     c = put (c, e, 'G_lt = G_rt >= G_fin;');
     c = put (c, e, 'if (G_lt), G_rt = G_fin; endif');
-    for j = 1:m.nint, c = put (c, e, sprintf ('Y%d = G_rx(%d);', j, j)); endfor
+    for j = 1:m.nint
+      if (arrays)
+        c = put (c, e, sprintf ('Y%d = reshape (G_rx(%d:%d), size (S%d));', ...
+                                j, m.offsets(j)+1, m.offsets(j+1), j));
+      else
+        c = put (c, e, sprintf ('Y%d = G_rx(%d);', j, j));
+      endif
+    endfor
     site = make_site ('G_rt', 'G_lt', Y, m.live_r, none);
     c = emit_site (c, e, m, site);
     c = capture (c, e, m, site, 'Ka');
@@ -1122,7 +1136,14 @@ function c = adaptive_segment (c, d, m, dp)
                   '|| abs (times(end) - G_fin) > G_tol || any (! isfinite (solution(end, :))))']);
   c = put (c, d+1, 'error (''ob_run: %s failed to reach time %.17g with finite states'', method, G_fin);');
   c = put (c, d, 'endif');
-  for j = 1:m.nint, c = put (c, d, sprintf ('S%d = solution(end, %d);', j, j)); endfor
+  for j = 1:m.nint
+    if (arrays)
+      c = put (c, d, sprintf ('S%d = reshape (solution(end, %d:%d), size (S%d));', ...
+                              j, m.offsets(j)+1, m.offsets(j+1), j));
+    else
+      c = put (c, d, sprintf ('S%d = solution(end, %d);', j, j));
+    endif
+  endfor
   c = put (c, d, 'G_steps += numel (times) - 1;');
   if (! isempty (m.delays))
     c = put (c, d, 'for G_p = 2:numel (times)-1');
@@ -1187,6 +1208,11 @@ function c = finite_guard (c, d, K, ids)
   c = put (c, d, 'endif');
 endfunction
 
+function text = pack_arrays (names)
+  parts = cellfun (@(x) ['double (' x '(:))'], names, 'UniformOutput', false);
+  text = ['vertcat (' strjoin(parts, ', ') ')'];
+endfunction
+
 function c = rhs_value (c, d, m, prefix, held, lhs)
   % adaptive_rhs's value, assigned to LHS, from the captured derivatives:
   % flat_derivatives' row when its fast test passes, otherwise its
@@ -1196,6 +1222,12 @@ function c = rhs_value (c, d, m, prefix, held, lhs)
   % from the solver's double vectors, so statically double scalar
   % derivatives only need isfinite.
   K = state_names (prefix, m.nint);
+  if (strcmp (m.mode, 'generic'))
+    % Validate shapes before flattening so a transposed rate cannot pass.
+    c = check (c, d, m, prefix, held, false);
+    c = put (c, d, [lhs ' = ' pack_arrays(K) ';']);
+    return;
+  endif
   typed = m.ds(m.root(m.routes));
   fast = cell (1, m.nint);
   for j = 1:m.nint
@@ -1224,7 +1256,7 @@ function c = rhs_value (c, d, m, prefix, held, lhs)
   c = put (c, d+1, ['if (' doubles ')']);
   c = put (c, d+2, ['G_rf = [' strjoin(K, ', ') '].'';']);
   c = put (c, d+1, 'else');
-  c = put (c, d+2, ['G_rf = vertcat (' strjoin(cellfun (@(x) ['double (' x '(:))'], K, 'UniformOutput', false), ', ') ');']);
+  c = put (c, d+2, ['G_rf = ' pack_arrays(K) ';']);
   c = put (c, d+1, 'endif');
   c = put (c, d, 'endif');
   c = put (c, d, [lhs ' = G_rf;']);

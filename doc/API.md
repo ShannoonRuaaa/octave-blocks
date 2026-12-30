@@ -65,7 +65,10 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.1.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
 
 With `accelerate = 'octave'`, the generated loop supports `ode23` and `ode45`
-for eligible scalar double Integrators with double tolerances and step bounds.
+for eligible Integrators with double tolerances and step bounds. Row vectors,
+column vectors and matrices retain their shapes, including in flattened
+virtual subsystems. Adaptive array states combined with Transport Delay
+still use the interpreter.
 For example, set `opts = struct ('solver', 'ode23', 'accelerate', 'octave')`
 and call `[result, info] = ob_run (model, t, opts)`. Check `info.mode` and
 `info.reason` for fallback. Models that carry adaptive controller state
