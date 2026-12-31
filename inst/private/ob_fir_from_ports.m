@@ -52,6 +52,11 @@ function body = ob_fir_from_ports (spec, inputs = {})
     initial = repmat (initial, shape);
   endif
   body = ob_discrete_fir (taps, spec.period, initial, spec.offset, spec.source, frame);
+  if (spec.period > 0 && ob_r2026b ())
+    % Simulink publishes zero, not the filtered history, before the first hit.
+    hold = find (strcmp ({body.blocks.type}, 'Rate Transition'));
+    body.blocks(hold).value = zeros (size (body.blocks(hold).value));
+  endif
   if (row_weights)
     % The native selectors consume a column. Normalize once for all taps.
     body.port_shapes{2} = inputs{2};

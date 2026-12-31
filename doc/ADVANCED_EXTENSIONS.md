@@ -73,7 +73,8 @@ In native mode use a column signal such as `[4;1]` for per-channel history.
 For three coefficients and two channels, `[5 6; 7 8]` and the flattened
 vector `[5 7 6 8]` both start with previous input `[5; 6]` and older
 input `[7; 8]`. In the native builder use `{[5;6], [7;8]}` for this history.
-Before a positive offset the current tap repeats the newest history sample.
+Before a positive offset the native builder's current tap repeats the
+newest history sample.
 
 Use `ob_discrete_fir(b, Ts, x0, offset)` as a Subsystem value. The first
 coefficient multiplies the current sample and later coefficients multiply
@@ -87,6 +88,11 @@ as a matrix input to filter each element independently across time.
 With an explicit period, the output holds between hits and starts at
 `sum(b)*x0` before a positive offset. With an inherited period (0 or -1),
 the delays use the model step and the current tap follows the input.
+
+The R2026b command API follows Simulink instead. A filter with
+`SampleTime` -1 runs at the period and offset of its data input, or at
+the base rate for continuous data, and its output is zero before the
+first hit. See [inherited FIR clocks](MULTIRATE.md#inherited-fir-clocks).
 
 For time-varying weights, set `CoefSource` to `Input port` and connect
 a coefficient vector to port 2. The R2026b command API infers the tap
