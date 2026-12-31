@@ -10,6 +10,7 @@ Description: Build continuous and discrete block diagrams, run ordinary
  cached C acceleration.
 Categories: Simulation
 Depends: octave (>= 11.1.0)
+Suggests: control
 License: GPL-3.0-or-later
 Url: https://github.com/ShannoonRuaaa/octave-blocks
 Tracker: https://github.com/ShannoonRuaaa/octave-blocks/issues

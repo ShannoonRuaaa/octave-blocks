@@ -157,6 +157,8 @@
 ##   ob_band_limited_white_noise - Build a band-limited white noise source
 ## Analysis
 ##   ob_linearize                - Linearize a continuous model
+##   ob_import_control           - Import an optional Control package LTI system
+##   ob_export_control           - Export an exact realization or a linearization
 ##   ob_findop                   - Find a steady-state operating point
 ##   ob_bode                     - Calculate frequency response and margins
 ##   ob_stepinfo                 - Measure sampled step-response characteristics

@@ -50,6 +50,7 @@ Signal routing and source builders
  ob_uniform_random_number ob_random_number ob_band_limited_white_noise
 Analysis
  ob_linearize ob_findop ob_bode ob_stepinfo
+ ob_import_control ob_export_control
 C export
  ob_codegen
 Examples
