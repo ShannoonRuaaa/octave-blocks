@@ -1410,7 +1410,8 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   if (isempty (name)), name = regexprep (regexprep (strtrim (source), '\s+', ' '), '^.*/', ''); endif
   scratch = new_entry ('ob_library', empty_model (), default_params (), '');
   scratch = add_block (scratch, source, ['ob_library/' strrep(name, '/', '//')], varargin{:});
-  model = realize_model (scratch.model);
+  % A Merge block has no branches to check before it is wired.
+  model = realize_model (scratch.model, ! strcmp (meta_kind (meta), 'Merge'));
   block = model.blocks(1);
   if (isstruct (block.value) && isfield (block.value, 'fir_spec'))
     % A standalone editor block has no wiring from which to infer sizes.
