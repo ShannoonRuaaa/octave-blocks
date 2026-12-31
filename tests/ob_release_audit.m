@@ -39,12 +39,17 @@ function ob_release_audit (group)
       test_ob_control_clocks ();
       test_ob_inner_clocks ();
       test_ob_mixed_clocks ();
+      test_ob_mixed_transfers ();
+      test_ob_inner_mixed_transfers ();
+      test_ob_mixed_pid_clocks ();
       test_ob_offset_arithmetic ();
       test_ob_feedback_clocks ();
       test_ob_offset_delays ();
       test_ob_delay_history ();
       test_ob_variable_delay ();
       test_ob_delay_initial_port ();
+      test_ob_delay_port_history ();
+      test_ob_fir_port_shapes ();
       test_ob_integrator_clocks ();
       test_ob_integrator_methods ();
       test_ob_integrator_limits ();

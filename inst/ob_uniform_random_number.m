@@ -20,8 +20,15 @@ function model = ob_uniform_random_number (min_val = -1, max_val = 1, seed = 0, 
 %     model  virtual subsystem model (no Inports, Outport 1 is y).
 %
 %   Example:
-%     model = ob_uniform_random_number (0, 1, 42, 0.01);
-%     octave_blocks (model);
+%     % Seed 1 gives the same samples in every run
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Scope'}, ...
+%       'value', {ob_uniform_random_number(0, 10, 1, 0.1), []}, ...
+%       'name', {'Uniform Random Number', 'y'}, ...
+%       'x', {0.5, 0.9}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:0.1:10);
+%     y = ob_scope_data (result, 2);  % between 0 and 10
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/uniformrandomnumber.html

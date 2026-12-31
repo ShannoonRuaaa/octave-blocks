@@ -17,8 +17,14 @@ function model = ob_interval_test_dynamic (lower_closed = true, upper_closed = t
 %            Inport 3 is lo, Outport 1 is 0/1 result).
 %
 %   Example:
-%     model = ob_interval_test_dynamic (true, false);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Time', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {3, [], 1, ob_interval_test_dynamic(), []}, ...
+%       'name', {'up', 't', 'lo', 'Interval Test Dynamic', 'y'}, ...
+%       'x', {0.1, 0.1, 0.1, 0.5, 0.9}, 'y', {0.2, 0.5, 0.8, 0.5, 0.5});
+%     m.edges = [1 1 4 1; 2 1 4 2; 3 1 4 3; 4 1 5 1];
+%     result = ob_run (m, 0:4);
+%     y = ob_scope_data (result, 5);  % 0, 1, 1, 1, 0
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/intervaltestdynamic.html

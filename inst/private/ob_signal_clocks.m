@@ -31,6 +31,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
     arithmetic |= elementwise;
   endif
+  combine = elementwise | ismember (types, {'Sum', 'Product'});
   if (infer_transfer)
     % In flattened virtual bodies an Inport is a wired pass-through.
     % A root input is an External Input and has no incoming wire.
@@ -67,6 +68,10 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         else clocks(id,:) = NaN; endif
       elseif (isfield (meta, 'Kind') && any (strcmp (meta.Kind, inherited)))
         arithmetic(id) = true;
+        % Elementwise Product and signed Sum can be virtual library bodies.
+        if (! isempty (merge_rates) && any (strcmp (meta.Kind, {'Sum','Product'})))
+          combine(id) = true;
+        endif
       endif
     endif
   endfor
@@ -116,7 +121,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       if (next > numel (groups)), break; endif
       ids = groups{next};
       next += 1;
-      rate = feedback_clock (ids, membership, sources, remaining, clocks, types, elementwise, merge_rates);
+      rate = feedback_clock (ids, membership, sources, remaining, clocks, combine, merge_rates);
       if (isempty (rate)), continue; endif
       clocks(ids,:) = repmat (rate, numel (ids), 1);
       queue(tail+(1:numel (ids))) = ids;
@@ -140,10 +145,9 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         clocks(id,:) = [continuous_step(id) 0];
       elseif (all (all (inputs == inputs(1,:))))
         clocks(id,:) = inputs(1,:);
-      elseif (! isempty (merge_rates) ...
-              && (elementwise(id) || any (strcmp (types{id}, {'Sum','Product'}))))
+      elseif (! isempty (merge_rates) && combine(id))
         % Synchronous discrete arithmetic runs on the common sample grid.
-        % Rate Transition auto inference keeps its stricter single-rate rule.
+        % Callers without a merge policy keep the single-rate rule.
         clocks(id,:) = merge_rates (inputs);
       else
         % Different discrete clocks: unresolved, so the output-rate hold.
@@ -172,7 +176,7 @@ function [groups, membership] = feedback_groups (n, edges, pending, state_nodes)
   endfor
 endfunction
 
-function rate = feedback_clock (ids, membership, sources, remaining, clocks, types, elementwise, merge_rates)
+function rate = feedback_clock (ids, membership, sources, remaining, clocks, combine, merge_rates)
   % Only a complete, externally clocked state loop can seed a rate.
   % Constants impose no constraint. Unconnected and unknown inputs
   % must not be mistaken for feedback from the same component.
@@ -187,7 +191,7 @@ function rate = feedback_clock (ids, membership, sources, remaining, clocks, typ
     inputs = inputs(! isinf (inputs(:,1)),:);
     if (isempty (inputs)), continue; endif
     if (any (! isfinite (inputs(:,1)) | inputs(:,1) <= 0)), return; endif
-    if (! elementwise(id) && ! any (strcmp (types{id}, {'Sum','Product'}))), return; endif
+    if (! combine(id)), return; endif
     count += 1;
     anchors(count,:) = merge_rates (inputs);
   endfor

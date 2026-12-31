@@ -178,7 +178,7 @@ function varargout = ob_simulink (command, varargin)
     case 'open_system'
       index = require_entry (systems, varargin{1});
       % A model still being wired opens; sim reports what is missing.
-      model = realize_entry (systems(index), false);
+      model = realize_entry (systems(index), false, true, true);
       [config, options] = run_settings (systems(index).params, model);
       try
         % Workspace data for From Workspace and ExternalInput, when defined.
@@ -390,7 +390,7 @@ function varargout = ob_simulink (command, varargin)
     case 'get_model'
       % Octave Blocks model and run settings behind a loaded system.
       index = require_entry (systems, varargin{1});
-      varargout{1} = realize_entry (systems(index));
+      varargout{1} = realize_entry (systems(index), true, true, true);
       [varargout{2}, varargout{3}] = run_settings (systems(index).params, varargout{1});
       % With the workspace data that sim would load (ExternalInput, From Workspace).
       varargout{1} = external_inputs (varargout{1}, systems(index).params, varargout{2}, varargin{1});
@@ -602,9 +602,23 @@ endfunction
 
 function parts = split_path (path)
   % Simulink escapes a literal slash in a name as '//'.
+  % Every command splits paths several times, so avoid strsplit's option
+  % parsing. No two separators are adjacent once '//' is replaced.
   marker = char (1);
-  parts = strsplit (strrep (path, '//', marker), '/');
-  parts = strrep (parts, marker, '/');
+  text = strrep (path, '//', marker);
+  if (! ischar (text) || rows (text) != 1)
+    parts = strrep (strsplit (text, '/'), marker, '/');   % reports bad paths
+    return;
+  endif
+  slashes = find (text == '/');
+  if (isempty (slashes))
+    parts = {text};
+  else
+    first = [1, slashes + 1]; last = [slashes - 1, numel(text)];
+    parts = cell (1, numel (first));
+    for k = 1:numel (first), parts{k} = text(first(k):last(k)); endfor
+  endif
+  if (any (text == marker)), parts = strrep (parts, marker, '/'); endif
 endfunction
 
 function [index, levels, id] = resolve (systems, path)
@@ -1347,6 +1361,14 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   scratch = add_block (scratch, source, ['ob_library/' strrep(name, '/', '//')], varargin{:});
   model = realize_model (scratch.model);
   block = model.blocks(1);
+  if (isstruct (block.value) && isfield (block.value, 'fir_spec'))
+    % A standalone editor block has no wiring from which to infer sizes.
+    spec = block.value.fir_spec;
+    if (strcmpi (spec.source, 'Input port'))
+      spec.taps = evaluate (block.simulink.Params.Coefficients, 'DiscreteFir', 'Coefficients');
+    endif
+    block.value = ob_fir_from_ports (spec);
+  endif
   params = block.simulink.Params;
   rate = [0 0];
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rate = model.sample_times(1, :); endif
@@ -1754,29 +1776,28 @@ function [type, value, extra] = realize (meta, name)
       if (! strcmpi (p.FilterStructure, 'Direct form'))
         error ('ob_simulink:UnsupportedFeature', 'Discrete FIR Filter supports direct form only');
       endif
-      frame = [];
-      if (strcmpi (p.InputProcessing, 'Columns as channels (frame based)'))
-        frame = E('FrameSize');
-        if (isempty (frame))
-          error ('ob_simulink:InvalidParameter', 'Set FrameSize to [samples channels] for frame processing');
-        endif
-      elseif (! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
+      framed = strcmpi (p.InputProcessing, 'Columns as channels (frame based)');
+      if (! framed && ! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
         error ('ob_simulink:InvalidParameter', 'Unknown FIR InputProcessing mode');
       endif
-      initial = E('InitialStates');
-      taps = E('Coefficients');
-      if (! isscalar (initial))
-        n = numel (taps) - 1;
-        if (n < 1 || isempty (initial) || ndims (initial) > 2 ...
-            || mod (numel (initial), n) != 0 || (! isvector (initial) && rows (initial) != n))
-          error ('ob_simulink:InvalidParameter', ...
-                 'Discrete FIR Filter needs one InitialStates row per delay and one column per channel');
-        endif
-        % Each native delay stores all channels as a column signal.
-        initial = num2cell (reshape (initial, n, []).', 1);
+      [spec.period, spec.offset] = discrete_rate (E('SampleTime'));
+      spec.source = p.CoefSource;
+      spec.framed = framed;
+      spec.frame = [];
+      if (framed), spec.frame = E('FrameSize'); endif
+      spec.initial = E('InitialStates');
+      spec.taps = [];
+      if (! ob_r2026b () || ! strcmpi (spec.source, 'Input port'))
+        spec.taps = E('Coefficients');
       endif
-      [period, offset] = discrete_rate (E('SampleTime'));
-      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource, frame);
+      type = 'Subsystem';
+      if (ob_r2026b ())
+        % Preserve feedthrough and clock visibility until wiring is known.
+        value = ob_discrete_fir ([1 0], spec.period, 0, spec.offset, spec.source);
+        value.fir_spec = spec;
+      else
+        value = ob_fir_from_ports (spec);
+      endif
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
@@ -2470,23 +2491,27 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
   initial = x0;
   taps = zeros (1,n+1);
   taps(1) = previous;
+  if (external), storage = zeros (1, n); endif
   for k = 1:n
     if (iscell (x0)), initial = x0{k}; endif
     [model, previous] = ob_builder_block (model, kind, initial, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
-    if (external)
-      if (k == 1)
-        % Sample the initial input once at the first hit. Feed the
-        % selected sample into the next stage so history then shifts.
-        [model, seed] = ob_builder_block (model, 'Inport', 2+variable, 'Initial', .1, .15);
-        [model, one] = ob_builder_block (model, 'Constant', 1, 'One', .3, .15);
-        [model, ready] = ob_builder_block (model, 'Unit Delay', 0, 'Initialized', .5, .15, one);
-      endif
-      [model, previous] = ob_builder_block (model, 'Switch', .5, sprintf ('Initialize%d', k), ...
-        .1 + .8*k/(n+1), .32, [previous ready seed]);
-    endif
+    if (external), storage(k) = previous; endif
     taps(k+1) = previous;
   endfor
+  if (external)
+    % Capture the initial input once, at the first hit, and count the hits.
+    % The stages start at zero. Until a sample has crossed the requested
+    % number of stages, the output reads the captured history instead.
+    [model, seed] = ob_builder_block (model, 'Inport', 2+variable, 'Initial', .1, .15);
+    [model, one] = ob_builder_block (model, 'Constant', 1, 'One', .1, .05);
+    [model, hits] = ob_builder_block (model, 'Unit Delay', 0, 'Hits', .3, .05);
+    [model, next] = ob_builder_block (model, 'Sum', [], 'Next', .2, .05, [hits one]);
+    [model, kept] = ob_builder_block (model, 'Unit Delay', 0, 'Captured', .2, .25);
+    [model, history] = ob_builder_block (model, 'Switch', .5, 'History', .3, .15, [kept hits seed]);
+    model.edges(end+1:end+2,:) = [next 1 hits 1; history 1 kept 1];
+    storage(n+1) = kept;
+  endif
   if (variable)
     % A request in [k,k+1) selects tap k. Outside the range the
     % threshold chain naturally selects the current input or last tap.
@@ -2498,11 +2523,33 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
         .1 + .65*k/(n+1), .75, [taps(k+1) request previous]);
     endfor
   endif
+  if (external)
+    position = hits; first = 0;
+    if (variable)
+      % Count from the hit at which the requested tap holds real data.
+      [model, zero] = ob_builder_block (model, 'Constant', 0, 'Zero', .1, .95);
+      [model, limit] = ob_builder_block (model, 'Constant', n, 'Limit', .2, .95);
+      [model, tap] = ob_builder_block (model, 'Function', [], 'max', .2, .85, [request zero]);
+      [model, tap] = ob_builder_block (model, 'Function', [], 'min', .3, .85, [tap limit]);
+      [model, tap] = ob_builder_block (model, 'Function', [], 'floor', .4, .85, tap);
+      [model, position] = ob_builder_block (model, 'Function', [], 'minus', .5, .85, [hits tap]);
+      first = -n;
+    endif
+    [model, previous] = ob_builder_block (model, 'Switch', first+n-.5, 'Select', .75, .5, ...
+                                          [previous position history]);
+    chosen = previous;
+  endif
   if (hold_output)
     % The state starts at x0, but the output port stays zero until
     % the first sample hit. Use the same hold in Octave and generated C.
     [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (initial)), ...
                                           'Sample', 0.8, 0.5, previous);
+  endif
+  if (external)
+    % Resolve data and history dimensions once the parent is wired.
+    model.delay_history = struct ('data', taps(1), 'seed', seed, ...
+      'stages', storage(1:n), 'captured', kept, 'history', history, ...
+      'position', position, 'first', first, 'select', chosen, 'hold', previous);
   endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)
@@ -2858,8 +2905,11 @@ endfunction
 function meta = block_meta (block)
   meta = [];
   if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink))
-    meta = upgrade_meta (block.simulink);
-    meta = add_new_params (meta);
+    meta = block.simulink;
+    if (! isfield (meta, 'Kind')), meta = upgrade_meta (meta); endif
+    if (any (strcmp (meta.Kind, {'MultiPortSwitch', 'DiscreteIntegrator'})))
+      meta = add_new_params (meta);
+    endif
   endif
 endfunction
 
@@ -2934,11 +2984,6 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
   if (isfield (extra, 'inherit_state')), block.simulink.InheritState = extra.inherit_state; endif
-  old_inputs = []; old_outputs = [];
-  try
-    [old_inputs, old_outputs] = ob_block_ports (block);
-  catch
-  end_try_catch
   block.type = type; block.value = value;
   if (strcmp (type, 'Function'))
     % Octave Blocks keys Function blocks by name; keep the display name in
@@ -2959,7 +3004,6 @@ function diagram = realize_block (diagram, id)
     if (! isfield (diagram, 'sample_times')), diagram.sample_times = zeros (numel (diagram.blocks), 2); endif
     diagram.sample_times(id, :) = rate;
   endif
-  ob_block_ports (diagram.blocks(id));
   % Drop wires to ports that no longer exist.
   [inputs, outputs] = ob_block_ports (diagram.blocks(id));
   if (! isempty (diagram.edges))
@@ -2969,8 +3013,31 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_entry (entry, strict = true, resolve_clocks = true)
+function model = realize_entry (entry, strict = true, resolve_clocks = true, bind_inputs = false)
   model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
+  % Analysis and state queries also need the actual number of FIR delays.
+  % Simulation and compiled-port queries bind workspace signals first.
+  if (resolve_clocks && ! bind_inputs && ob_r2026b () && has_pending_fir (model))
+    model = ob_expand_initial_outputs (model, [], true);
+    check_fir_dimensions (model);
+  endif
+endfunction
+
+function yes = has_pending_fir (model)
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    body = model.blocks(id).value;
+    if (isfield (body, 'fir_spec') || has_pending_fir (body))
+      yes = true;
+      return;
+    endif
+  endfor
+endfunction
+
+function check_fir_dimensions (model)
+  if (has_pending_fir (model))
+    error ('ob_simulink:RoutingShape', 'Cannot resolve Discrete FIR Filter input dimensions');
+  endif
 endfunction
 
 function [model, needs_clock] = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
@@ -3157,25 +3224,32 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
   endfor
 endfunction
 
-function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [])
+function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [], arithmetic = [])
   % All producers must have their current parameters before an inner
   % transfer can depend on a source outside its own diagram.
-  if (isempty (resolver)), resolver = virtual_clock_resolver (model); endif
+  if (isempty (resolver))
+    resolver = virtual_clock_resolver (model);
+    if (ob_r2026b ()), arithmetic = virtual_clock_resolver (model, @common_clock, strict); endif
+  endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
-      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id]);
+      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id], arithmetic);
     else
       % Triggered bodies execute on events, not on the producer clock.
       child = resolve_hierarchy_rates (child, strict);
     endif
     model.blocks(id).value = child;
   endfor
-  model = inherit_pid_rates (model, resolver, prefix);
-  model = infer_transfer_rates (model, strict, resolver, prefix);
+  % Inherited discrete PID states and their output hold must follow the
+  % selected port's arithmetic clock, just like CompiledSampleTime.
+  pid_resolver = resolver;
+  if (! isempty (arithmetic)), pid_resolver = arithmetic; endif
+  model = inherit_pid_rates (model, pid_resolver, prefix);
+  model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic);
 endfunction
 
 function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_clocks (model, input_rates, merge_rates)
@@ -3223,8 +3297,7 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
         % The output hold follows the history clock, including initialization.
         state = find (strcmp ({parent.blocks.type}, 'Unit Delay'), 1);
         if (! isempty (state)), clock_parent(k) = k - p(end) + state; endif
-      elseif (! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
-          && strcmpi (meta.Params.TimeDomain, 'Discrete-time'))
+      elseif (is_discrete_pid (meta))
         % The single-input PID builder contains only leaf blocks. The
         % input owns the clock even when a filter feeds back internally.
         port = find (strcmp ({parent.blocks.type}, 'Inport'));
@@ -3323,12 +3396,16 @@ function rate = graph_output_rate (graph, path, port)
   endfor
 endfunction
 
+function yes = is_discrete_pid (meta)
+  yes = ! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
+        && strcmpi (meta.Params.TimeDomain, 'Discrete-time');
+endfunction
+
 function model = inherit_pid_rates (model, resolver, prefix)
   edges = []; clocks = [];
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
-    if (isempty (meta) || ! strcmp (meta_kind (meta), 'PIDController') ...
-        || ! strcmpi (meta.Params.TimeDomain, 'Discrete-time')), continue; endif
+    if (! is_discrete_pid (meta)), continue; endif
     child = model.blocks(id).value;
     if (any (child.sample_times(:,1) > 0)), continue; endif
     if (isempty (clocks))
@@ -3350,7 +3427,7 @@ function model = inherit_pid_rates (model, resolver, prefix)
   endfor
 endfunction
 
-function model = infer_transfer_rates (model, strict, resolver, prefix)
+function model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic)
   % STRICT (sim, get_model) rejects an automatic input rate that cannot be
   % inferred.  Otherwise (save_system, open_system, port renumbering on a
   % model still being wired) such a block stays the native hold.
@@ -3369,11 +3446,25 @@ function model = infer_transfer_rates (model, strict, resolver, prefix)
     if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
     source = edges(edges(:, 3) == id, 1);
     if (isempty (source)), continue; endif
-    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges, true); endif
+    if (isempty (clocks))
+      % Use the same local arithmetic clock as inherited states and
+      % CompiledSampleTime. Cross-diagram clocks still use the resolver.
+      merge_rates = [];
+      if (ob_r2026b ()), merge_rates = @common_clock; endif
+      clocks = ob_signal_clocks (model, edges, true, [], [], merge_rates);
+    endif
     input = clocks(source, :);
     if (isnan (input(1)))
       port = edges(edges(:,3) == id, 2);
-      input = resolver ([prefix source], port);
+      % Arithmetic and sampled PID outputs can depend on several parent
+      % clocks. Use the same graph that assigns the PID's internal rates.
+      producer = block_meta (model.blocks(source));
+      if (! isempty (arithmetic) && ! isempty (producer) ...
+          && (is_discrete_pid (producer) || any (strcmp (meta_kind (producer), {'Sum','Product','Gain'}))))
+        input = arithmetic ([prefix source], port);
+      else
+        input = resolver ([prefix source], port);
+      endif
     endif
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');
@@ -3429,6 +3520,7 @@ function model = external_inputs (model, params, config, name)
   if (! isempty (inputs)), model.inputs = inputs; endif
   if (ob_r2026b () && has_width_routes (model))
     model = ob_expand_initial_outputs (model, [], true);
+    check_fir_dimensions (model);
   endif
 endfunction
 
@@ -3443,7 +3535,7 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (isfield (block.value, 'external_initial_storage') ...
+    if (isfield (block.value, 'fir_spec') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
@@ -4153,9 +4245,11 @@ endfunction
 
 function names = display_names (diagram)
   names = {diagram.blocks.name};
-  for id = 1:numel (diagram.blocks)
-    meta = block_meta (diagram.blocks(id));
-    if (! isempty (meta) && isfield (meta, 'DisplayName')), names{id} = meta.DisplayName; endif
+  if (! isfield (diagram.blocks, 'simulink')), return; endif
+  % Metadata upgrades never add or change DisplayName, so read it directly.
+  metas = {diagram.blocks.simulink};
+  for id = 1:numel (metas)
+    if (isfield (metas{id}, 'DisplayName') && ! isempty (metas{id})), names{id} = metas{id}.DisplayName; endif
   endfor
 endfunction
 
@@ -4480,7 +4574,8 @@ function value = compiled_times (systems, paths)
       meta = [];
       if (target(end) > 0), meta = block_meta (diagram.blocks(target(end))); endif
       if (ob_r2026b () && ! isempty (meta) ...
-          && any (strcmp (meta_kind (meta), {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'})))
+          && (is_discrete_pid (meta) || any (strcmp (meta_kind (meta), ...
+              {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'}))))
         % These library blocks can expand to a virtual diagram. Report
         % the output clock without including its internal Inport rate.
         clocks = graph_output_rate (graph, target, 1);
@@ -4516,7 +4611,7 @@ function value = compiled_ports (systems, paths, dimensions)
   endfor
   for index = unique (indices(:))'
     entry = systems(index);
-    model = realize_entry (entry);
+    model = realize_entry (entry, true, true, true);
     config = run_settings (entry.params, model);
     model = external_inputs (model, entry.params, config, entry.name);
     slots = find (indices == index);

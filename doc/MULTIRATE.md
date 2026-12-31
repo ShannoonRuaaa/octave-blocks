@@ -392,14 +392,33 @@ without a known external discrete clock needs an explicit rate for
 independent scheduling. This inference does not solve instantaneous
 algebraic loops.
 
-A Rate Transition connected
-directly to mixed arithmetic still requires an explicit input period.
-Native mode retains output-schedule timing for inherited delays.
+### Rate Transition after local arithmetic
+
+In the R2026b profile, set `OctaveInputSampleTime` to `'auto'` on a Rate
+Transition fed by a Sum or Product in the same diagram. With input periods
+of 0.5 s and 0.75 s, the transfer sees the common 0.25 s clock. For a
+deterministic 0.125 s output with integrity enabled, the first two samples
+hold the initial condition. At 0.25 s the transfer publishes the arithmetic
+result from time zero. A 0.5 s output samples the current result at each hit.
+
+The [transfer comparison](../tests/audit/test_ob_mixed_transfers.m) checks
+clock queries and outputs against Simulink, including a third input that
+changes the common period. In a virtual, enabled or resettable subsystem,
+the arithmetic inputs can arrive through different parent ports. For
+example, feed the 0.5 s and 0.75 s signals through two Inports and connect
+their Product through a Gain to an internal transfer. The transfer inherits
+0.25 s. Changing the second source to 1 s updates the clock to 0.5 s.
+See the [subsystem comparison](../tests/audit/test_ob_inner_mixed_transfers.m)
+for the model and sparse output checks.
+
+If the transfer lives outside the subsystem and receives the mixed result
+directly from its Outport, specify the input period. Native mode retains its
+single-rate transfer inference and output-schedule timing for inherited delays.
 
 ### External Delay initialization
 
 In the R2026b profile, set `InitialConditionSource` to `Input port`
-to seed a scalar Delay from another signal. Connect the initial value to
+to seed a Delay from another signal. Connect the initial value to
 port 2 for a fixed length or port 3 when port 2 supplies the length.
 The first sample hit fills the history with the value at that instant.
 Later changes to the initial input do not affect the stored samples.
@@ -407,8 +426,24 @@ Later changes to the initial input do not affect the stored samples.
 For example, a three-stage Delay driven by a constant 9, with a Clock
 as its initial input and sample time `[.5 .25]`, emits zero until .25 s.
 It then emits .25 until 1.75 s, when the first 9 arrives. The history
-capacity must be positive. Use dialog initialization for distinct values
-per stage or multichannel histories.
+capacity must be positive.
+
+For a scalar input, a row or column vector supplies one sample per
+stage. For a column signal, use a matrix with one row per channel and
+one column per stage, oldest first. A three-stage Delay initialized
+with `[1 2 3; 4 5 6]` emits `[1;4]`, `[2;5]` and `[3;6]` on its first
+three hits. A variable Delay with the same upper limit and a requested
+length of two starts with `[2;5]`. A scalar initial value fills all
+channels and stages. A scalar data input expands to the history's
+channel count.
+
+These layouts need statically known dimensions. The
+[external history comparison](../tests/audit/test_ob_delay_port_history.m)
+covers changing history and length inputs, offset clocks, compiled widths
+and sparse output requests. The block keeps one copy of the initial
+history, captured at the first hit, and reads one column of it per hit
+until the data input has crossed the delay. Its stored coefficients and
+block count therefore grow linearly with the delay capacity.
 
 ### Variable delay length
 
@@ -1269,8 +1304,9 @@ Rate Transition, in this order of rules:
   Each output keeps its own clock. Constants impose no timing constraint,
   matching discrete periods and offsets pass through unchanged, and a
   continuous input makes the arithmetic continuous.
-- Everything else is unresolved: different discrete clocks meeting in one
-  block, constant-only paths, Step, Sine Wave and Ramp sources (realized
+- In the R2026b profile, local Sum and Product blocks combine different
+  discrete periods using the [common clock](#rate-transition-after-local-arithmetic).
+- Unresolved cases include other mixed discrete clocks, constant-only paths, Step, Sine Wave and Ramp sources (realized
   as subsystems), root Inports, From Workspace blocks with an inherited
   `SampleTime`, arbitrary Function blocks, inputs inside triggered bodies and unresolved
   feedback. Specify the input rate explicitly for these.
@@ -1316,9 +1352,16 @@ from the second output to 0.25 s uses the previous 0.75 s sample.
 Changing the first signal to 1 s leaves the second path unchanged.
 In the R2026b profile a discrete PID with inherited sample time also
 uses its connected port's clock. A second automatic transfer after that
-controller inherits the same producer clock. For the clock query and
-simulation comparisons, see the paired MATLAB and Octave example
-is in [test_ob_virtual_clocks.m](../tests/audit/test_ob_virtual_clocks.m).
+controller inherits the same producer clock. See the paired MATLAB and
+Octave [virtual clock comparison](../tests/audit/test_ob_virtual_clocks.m).
+
+When a virtual output combines a 0.5 s signal and a 0.75 s signal in a
+Sum, a discrete PID with `SampleTime = -1` updates its integral, derivative
+filter and output every 0.25 s. A downstream automatic Rate Transition
+uses this 0.25 s period. Setting the PID period to 0.5 s overrides the
+inherited rate for both execution and `CompiledSampleTime`. Set it back
+to `-1` to follow the input again. The [mixed PID comparison](../tests/audit/test_ob_mixed_pid_clocks.m)
+checks both outputs, including sparse interpreter and compiled C runs.
 
 The inferred rate selects the same Integrity/Deterministic mode as an
 explicit rate. `sim` and `get_model` refuse an `'auto'` block with

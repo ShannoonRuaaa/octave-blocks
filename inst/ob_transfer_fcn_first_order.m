@@ -18,8 +18,14 @@ function model = ob_transfer_fcn_first_order (pole = 0.95, x0 = 0, sample_time =
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is y).
 %
 %   Example:
-%     model = ob_transfer_fcn_first_order (0.8, 0, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {1, ob_transfer_fcn_first_order(0.5, 0, 1), []}, ...
+%       'name', {'u', 'Transfer Fcn First Order', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:2);
+%     y = ob_scope_data (result, 3);  % 0.5, 0.75, 0.875
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/transferfcnfirstorder.html

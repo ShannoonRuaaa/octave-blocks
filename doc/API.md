@@ -64,6 +64,23 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `accelerated` | true when compiled C produced the result |
 | `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.1.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
 
+With `accelerate = 'octave'`, the generated loop supports `ode23` and `ode45`
+for eligible Integrators with double tolerances and step bounds. Row vectors,
+column vectors and matrices retain their shapes, including in flattened
+virtual subsystems. For adaptive array states, give each
+Transport Delay an initial output with the same shape as its input. For
+example, use `struct ('delay', 0.2, 'initial', zeros (2, 3))` for a 2-by-3
+signal. Scalar expansion in this case uses the interpreter.
+Generated loops also support repeating zero-order hold inputs and the
+`zero_after` option for held or interpolated tables. At the last knot,
+the logged signal retains its final sample. Integration after the knot
+uses zero. Repeating clocks advance even across sparse output requests.
+
+For example, set `opts = struct ('solver', 'ode23', 'accelerate', 'octave')`
+and call `[result, info] = ob_run (model, t, opts)`. Check `info.mode` and
+`info.reason` for fallback. Models that carry adaptive controller state
+across requested outputs use the interpreter.
+
 From 1.1.0, `[result, info] = ob_run (...)` also returns how the run was
 made: `mode` (`'interpreted'`, `'c'`, `'octave'` or `'engine'`), `function` (the
 generated function, MEX or engine name), `reused` (session cache hit), `defined`

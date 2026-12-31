@@ -15,8 +15,14 @@ function model = ob_compare_to_zero (op = '<=')
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is 0/1 result).
 %
 %   Example:
-%     model = ob_compare_to_zero ('>=');
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[-1; 0; 2], ob_compare_to_zero('>'), []}, ...
+%       'name', {'u', 'Compare To Zero', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 3);  % 0, 0 and 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/comparetozero.html

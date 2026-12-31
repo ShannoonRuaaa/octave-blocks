@@ -17,8 +17,15 @@ function model = ob_combinatorial_logic (truth_table = [0; 0; 0; 1; 0; 1; 1; 0])
 %     model  virtual subsystem model (Inport 1 is N-by-1 u, Outport 1 is y).
 %
 %   Example:
-%     model = ob_combinatorial_logic ([0; 0; 0; 1]);
-%     octave_blocks (model);
+%     % Two-input AND
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[1; 1], ob_combinatorial_logic([0; 0; 0; 1]), []}, ...
+%       'name', {'u', 'Combinatorial Logic', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 3);  % 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/combinatoriallogic.html
