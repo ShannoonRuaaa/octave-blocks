@@ -17,8 +17,14 @@ function model = ob_slider_gain (gain = 1, low = 0, high = 2)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is gain * u).
 %
 %   Example:
-%     model = ob_slider_gain (1.5, 0, 3);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Subsystem', 'Scope'}, ...
+%       'value', {[], ob_slider_gain(1.5, 0, 2), []}, ...
+%       'name', {'t', 'Slider Gain', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.5:2);
+%     y = ob_scope_data (result, 3);  % 1.5 * t
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/slidergain.html

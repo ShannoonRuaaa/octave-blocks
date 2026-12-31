@@ -16,8 +16,14 @@ function model = ob_counter_limited (upper_limit = 7, sample_time = 1)
 %     model  virtual subsystem model (no Inports, Outport 1 is counter y).
 %
 %   Example:
-%     model = ob_counter_limited (9, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Scope'}, ...
+%       'value', {ob_counter_limited(2, 1), []}, ...
+%       'name', {'Counter Limited', 'y'}, ...
+%       'x', {0.5, 0.9}, 'y', {0.5, 0.5});
+%     m.edges = [1 1 2 1];
+%     result = ob_run (m, 0:5);
+%     y = ob_scope_data (result, 2);  % 0, 1, 2, 0, 1, 2
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/counterlimited.html

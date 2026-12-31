@@ -1,4 +1,4 @@
-function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, board)
+function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, board, stop = [])
   % Drive the ordinary interpreted runtime; never access GPIO in a solver stage.
   % A package-internal seam lets tests check physical-call ordering with a fake.
   if (! isnumeric (t) || ! isreal (t) || ! isvector (t) || isempty (t))
@@ -32,11 +32,18 @@ function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, bo
   log = struct ('mode', 'mock', 't', t, 'inputs', zeros (numel (t), ni), ...
                 'outputs', zeros (numel (t), no), 'input_pins', input_pins, ...
                 'output_pins', output_pins, 'elapsed', []);
+  log.stopped = false;
+  log.release_errors = {};
+  if (! isempty (stop) && stop_now (stop))
+    log = truncate_log (log,0,live);
+    return;
+  endif
   acquired = [];
   release_errors = {};
   completed = false;
   unwind_protect
     if (live)
+      if (isa (board,'ob_gpiod_board')), connect (board); endif
       if (! all (ismember (mapped, board.AvailableDigitalPins)))
         error ('octave_blocks:RaspiPins', 'A mapped BCM pin is unavailable on this board.');
       endif
@@ -53,14 +60,22 @@ function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, bo
       clock = tic ();
     endif
     for k = 1:numel (t)
-      if (live)
-        % Do not emit catch-up bursts after a delayed network round trip.
-        if (k > 1)
+      cancelled = false;
+      if (live && k > 1)
+        % Poll a stop request during long waits, never during a pin write.
+        wait = t(k) - t(k-1) - (toc (clock) - log.elapsed(k-1));
+        while (wait > 0)
+          if (isempty (stop)), pause (wait); break; endif
+          if (stop_now (stop)), cancelled = true; break; endif
+          pause (min (.05,wait));
           wait = t(k) - t(k-1) - (toc (clock) - log.elapsed(k-1));
-          if (wait > 0), pause (wait); endif
-        endif
-        log.elapsed(k) = toc (clock);
+        endwhile
       endif
+      if (cancelled || (k > 1 && ! isempty (stop) && stop_now (stop)))
+        log = truncate_log (log,k-1,live);
+        break;
+      endif
+      if (live), log.elapsed(k) = toc (clock); endif
       rows = max (1, k-1):k;
       for p = 1:ni
         if (live), value = readDigitalPin (board, input_pins(p));
@@ -103,6 +118,7 @@ function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, bo
       end_try_catch
     endfor
     % Finish every release attempt even if warnings are treated as errors.
+    log.release_errors = release_errors;
     if (! isempty (release_errors))
       try
         warning ('octave_blocks:RaspiRelease', 'Could not release %s', strjoin (release_errors, ', '));
@@ -113,6 +129,21 @@ function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, bo
       end_try_catch
     endif
   end_unwind_protect
+endfunction
+
+function yes = stop_now (stop)
+  yes = stop ();
+  if (! islogical (yes) || ! isscalar (yes))
+    error ('octave_blocks:RaspiOptions','stop_requested must return one logical value.');
+  endif
+endfunction
+
+function log = truncate_log (log,n,live)
+  log.stopped = true;
+  if (live), log.mode = 'live'; log.elapsed = reshape (log.elapsed(1:n),n,1); endif
+  log.t = log.t(1:n,:);
+  log.inputs = log.inputs(1:n,:);
+  log.outputs = log.outputs(1:n,:);
 endfunction
 
 function v = pins (v)

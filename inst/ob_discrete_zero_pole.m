@@ -21,8 +21,15 @@ function model = ob_discrete_zero_pole (zeros_val = [1], poles_val = [0 0.5], ga
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is y).
 %
 %   Example:
-%     model = ob_discrete_zero_pole ([], [0.8], 0.2, 0.1);
-%     octave_blocks (model);
+%     % H(z) = 0.5 / (z - 0.5)
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {1, ob_discrete_zero_pole([], 0.5, 0.5, 1), []}, ...
+%       'name', {'u', 'Discrete Zero-Pole', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 3);  % 0, 0.5, 0.75, 0.875
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/discretezeropole.html

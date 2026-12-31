@@ -20,8 +20,14 @@ function model = ob_shift_arithmetic (bit_shift = 0, direction = 'left', bin_pt_
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is shifted y).
 %
 %   Example:
-%     model = ob_shift_arithmetic (2, 'left', 0);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {3, ob_shift_arithmetic(2, 'left'), []}, ...
+%       'name', {'u', 'Shift Arithmetic', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 3);  % 12
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/shiftarithmetic.html

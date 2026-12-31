@@ -496,7 +496,12 @@ folded and the run-time value differ under MinGW-w64 gcc 15.2 (found by a
 literal-versus-volatile C probe). With the rule off those six probes
 differ from `accelerate = true` in 2 of 15 values; with it on they are
 refused, and their `x + t` variants are identical, which the probe step
-now asserts for every accepted probe. Outside Windows the engine is used
+now asserts for every accepted probe. On Windows, `test_ob_windows_cache`
+builds a private engine and checks rejection of a shared directory and
+a writable planted binary. Windows PowerShell checks local drive paths,
+owner SIDs and allow rules before loading compiled code. Reparse points,
+unreadable ACLs and untrusted write grants are refused, even when a deny
+rule might offset a grant. Outside Windows the engine is used
 only in a cache private to the user (checked in WSL 2 Ubuntu, Octave
 11.1.0 without mkoctfile: a shared 777 cache, a private folder under one,
 a symbolic link to it and a planted engine file writable by others are

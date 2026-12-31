@@ -8,7 +8,7 @@ on:
     # Release tags get a recorded run on the exact tagged commit (ROADMAP.md).
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,61 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  current-release:
+    # Exercise the current sources AND current fixtures independently of
+    # the pinned 1.0.1 maintenance suites. Do not cancel sibling groups.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: blocks
+            stages: block-library block-parity builders
+          - group: runtime
+            stages: engine conditional events systems
+          - group: contracts
+            stages: audit performance embedded api release-contract
+          - group: references
+            stages: reference-conditional reference-extended reference-benchmarks reference-edge
+          - group: generated-c
+            stages: c-codegen c-combined c-input c-event c-edges c-hierarchy package
+          - group: acceleration
+            stages: accelerator
+    container:
+      image: ghcr.io/gnu-octave/octave:11.3.0@sha256:185db7993e000d4f3f6e7bbbf7fb3f999f52e799ea52231ad8a15353381e0dcb
+    env:
+      OB_REQUIRE_IDA: '1'
+      STAGES: ${{ matrix.stages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Run current release stages
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          src=$(mktemp -d /tmp/ob-current.XXXXXXXX)
+          git worktree add --detach "$src" "$GITHUB_SHA"
+          cd "$src"
+          read -ra stages <<< "$STAGES"
+          bash tests/run-tests-linux.sh "$src" /tmp/ob-current-results 2 "${stages[@]}"
+      - name: Report stage results
+        if: always()
+        shell: bash
+        run: |
+          cd /tmp/ob-current-results
+          cat summary.txt >> "$GITHUB_STEP_SUMMARY"
+          while read -r stage result rest; do
+            if [[ "$result" != exit=0 ]]; then tail -n 60 "$stage.log"; fi
+          done < summary.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: current-release-${{ matrix.group }}
+          path: |
+            /tmp/ob-current-results/*.log
+            /tmp/ob-current-results/*.txt
+
   maintenance-regressions:
     # Run the original 1.0.1 behavioral suites against the current sources.
     # Keep the old fixtures and assertions together, including suites that
@@ -37,7 +92,7 @@ jobs:
       OB_REQUIRE_IDA: '1'
       BASELINE: 6a000bbd2adaddd2b1aa2874f7f8e36d8cf66b65
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Run maintenance suites with the original fixtures
@@ -56,7 +111,7 @@ jobs:
             engine conditional events systems performance embedded api builders \
             reference-conditional reference-extended reference-benchmarks accelerator \
             c-codegen c-combined c-input c-event c-edges c-hierarchy
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: maintenance-regressions
@@ -70,7 +125,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # GitHub's test merge commit and its parents; HEAD^1 is the base.
           fetch-depth: 2
@@ -113,7 +168,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record toolchain and archive the checked-out revision
         run: |
           set -euo pipefail
@@ -142,22 +197,9 @@ jobs:
           set -euo pipefail
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_widths(); test_ob_compiled_dimensions();" 2>&1 | tee /tmp/ob-ci/inherited-widths.log
           octave-cli -qf --eval "addpath(fullfile(pwd,'tests','audit')); run_audit()" 2>&1 | tee /tmp/ob-ci/audit.log
-          octave-cli -qf --eval "ob_setup('tests'); ob_simulink_setup(); addpath(fullfile(pwd,'tests','audit')); audit_design_data(); test_ob_routing_clocks(); test_ob_hybrid()" 2>&1 | tee /tmp/ob-ci/design-data.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_virtual_clocks(); test_ob_gated_clocks(); test_ob_control_clocks(); test_ob_inner_clocks();" 2>&1 | tee /tmp/ob-ci/virtual-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_mixed_clocks();" 2>&1 | tee /tmp/ob-ci/mixed-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_offset_arithmetic();" 2>&1 | tee /tmp/ob-ci/offset-arithmetic.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_feedback_clocks();" 2>&1 | tee /tmp/ob-ci/feedback-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_offset_delays();" 2>&1 | tee /tmp/ob-ci/offset-delays.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_clocks();" 2>&1 | tee /tmp/ob-ci/integrator-clocks.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_methods();" 2>&1 | tee /tmp/ob-ci/integrator-methods.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_limits();" 2>&1 | tee /tmp/ob-ci/integrator-limits.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_channels();" 2>&1 | tee /tmp/ob-ci/integrator-channels.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_integrator_reset();" 2>&1 | tee /tmp/ob-ci/integrator-reset.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_reset_rates();" 2>&1 | tee /tmp/ob-ci/reset-rates.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_irregular_reset();" 2>&1 | tee /tmp/ob-ci/irregular-reset.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_step();" 2>&1 | tee /tmp/ob-ci/inherited-step.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_trigger_step();" 2>&1 | tee /tmp/ob-ci/trigger-step.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_nested_trigger();" 2>&1 | tee /tmp/ob-ci/nested-trigger.log
+          octave-cli -qf --eval "ob_setup('tests'); ob_release_audit('design');" 2>&1 | tee /tmp/ob-ci/design-data.log
+          # Share the clock suite with both release runners so new cases run on every PR.
+          octave-cli -qf --eval "ob_setup('tests'); ob_release_audit('clocks');" 2>&1 | tee /tmp/ob-ci/hybrid-clocks.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_cascade();" 2>&1 | tee /tmp/ob-ci/event-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_adaptive_cascade();" 2>&1 | tee /tmp/ob-ci/adaptive-cascade.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_auto_integrator();" 2>&1 | tee /tmp/ob-ci/auto-integrator.log
@@ -168,13 +210,32 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_cycles();" 2>&1 | tee /tmp/ob-ci/stiff-cycles.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ida_observer();" 2>&1 | tee /tmp/ob-ci/ida-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ida_conditional();" 2>&1 | tee /tmp/ob-ci/ida-conditional.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ida_offsets();" 2>&1 | tee /tmp/ob-ci/ida-offsets.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_observer();" 2>&1 | tee /tmp/ob-ci/ode45-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode23_observer();" 2>&1 | tee /tmp/ob-ci/ode23-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_accelerator();" 2>&1 | tee /tmp/ob-ci/ode45-accelerator.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode23_mesh();" 2>&1 | tee /tmp/ob-ci/ode23-mesh.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode23_delay();" 2>&1 | tee /tmp/ob-ci/ode23-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_delay();" 2>&1 | tee /tmp/ob-ci/ode45-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_compiled_delay_mesh();" 2>&1 | tee /tmp/ob-ci/compiled-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_requested_delay();" 2>&1 | tee /tmp/ob-ci/requested-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_boundary();" 2>&1 | tee /tmp/ob-ci/delay-boundary.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_broadcast();" 2>&1 | tee /tmp/ob-ci/delay-broadcast.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_expression();" 2>&1 | tee /tmp/ob-ci/delay-expression.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_sources();" 2>&1 | tee /tmp/ob-ci/delay-sources.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_workspace_events();" 2>&1 | tee /tmp/ob-ci/delay-workspace-events.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_cascade();" 2>&1 | tee /tmp/ob-ci/delay-cascade.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_clocked_delay();" 2>&1 | tee /tmp/ob-ci/clocked-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_inherited_delay_clock();" 2>&1 | tee /tmp/ob-ci/inherited-delay-clock.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_conditional_delay();" 2>&1 | tee /tmp/ob-ci/conditional-delay.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delay_crossings();" 2>&1 | tee /tmp/ob-ci/delay-crossings.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_delayed_controls();" 2>&1 | tee /tmp/ob-ci/delayed-controls.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_solver_dispatch();" 2>&1 | tee /tmp/ob-ci/solver-dispatch.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_fixed_step_codegen(); test_ob_fixed_step_engine();" 2>&1 | tee /tmp/ob-ci/fixed-step-codegen.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_conditional();" 2>&1 | tee /tmp/ob-ci/ode45-conditional.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ode45_offsets();" 2>&1 | tee /tmp/ob-ci/ode45-offsets.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_ida_offsets();" 2>&1 | tee /tmp/ob-ci/ida-offsets.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_mesh_accelerator();" 2>&1 | tee /tmp/ob-ci/event-mesh-accelerator.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_codegen_prefix();" 2>&1 | tee /tmp/ob-ci/codegen-prefix.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_conditional_observer();" 2>&1 | tee /tmp/ob-ci/conditional-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_event_observer();" 2>&1 | tee /tmp/ob-ci/event-observer.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_stiff_accelerator();" 2>&1 | tee /tmp/ob-ci/stiff-accelerator.log
@@ -197,9 +258,7 @@ jobs:
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_accelerator();" 2>&1 | tee /tmp/ob-ci/workspace-accelerator.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_jumps();" 2>&1 | tee /tmp/ob-ci/workspace-jumps.log
           octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_workspace_endings();" 2>&1 | tee /tmp/ob-ci/workspace-endings.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_equal_periods();" 2>&1 | tee /tmp/ob-ci/equal-periods.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_external_initial();" 2>&1 | tee /tmp/ob-ci/external-initial.log
-          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_initial_setting();" 2>&1 | tee /tmp/ob-ci/initial-setting.log
+          octave-cli -qf --eval "ob_setup('tests'); addpath(fullfile(pwd,'tests','audit')); test_ob_rapid_workspace();" 2>&1 | tee /tmp/ob-ci/rapid-workspace.log
       - name: Run the contributor quick check
         run: |
           set -euo pipefail
@@ -216,8 +275,11 @@ jobs:
           # The Linux accelerator passes the smoke test, so the accelerated cases
           # run too (OB_SKIP_ACCELERATOR is not set), and test_ob_engine exercises
           # the engine's POSIX paths (worker thread, -pthread, private cache).
-          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
-      - uses: actions/upload-artifact@v4
+          octave-cli --quiet --no-window-system --eval "ob_setup('tests'); test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_nonlinear_builders(); test_ob_routing_builders(); test_ob_octave_accelerate(); test_ob_octave_ode23(); test_ob_adaptive_arrays(); test_ob_adaptive_array_history(); test_ob_generated_input_boundaries(); test_ob_engine();" 2>&1 | tee /tmp/ob-ci/suites.log
+      - name: Require POSIX cache rejection evidence
+        run: |
+          grep -Fx 'Engine private cache: ok (shared folder and planted file refused)' /tmp/ob-ci/suites.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: linux-release-preparation
@@ -228,12 +290,41 @@ jobs:
 
   windows-launcher:
     runs-on: windows-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check quoting under PowerShell 7
         shell: pwsh
         run: ./tests/Test-Launcher.ps1
       - name: Check quoting under Windows PowerShell 5.1
         shell: powershell
         run: ./tests/Test-Launcher.ps1
+      - name: Require Windows cache ACL checks with Octave 11.3.0
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'octave.exe'
+          curl.exe -fL --retry 3 https://ftp.gnu.org/gnu/octave/windows/octave-11.3.0-w64-installer.exe -o $installer
+          if ($LASTEXITCODE -or (Get-FileHash $installer).Hash -ne '251DB7F300E6A1227BB11D029B97C489FDED9D0618EAE106FA704B5B641A8AA3') { throw 'Invalid Octave installer' }
+          $install = Start-Process $installer -ArgumentList '/S','/CurrentUser' -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode) { throw 'Octave installation failed' }
+          try { ./tests/Run-Tests.ps1 -Stages windows-cache }
+          catch {
+            Get-Content "$env:LOCALAPPDATA/octave-blocks/verification/gate-*/windows-cache*.log"
+            $dir = New-Item -ItemType Directory (Join-Path $env:LOCALAPPDATA ([guid]::NewGuid().ToString()))
+            while ($dir) {
+              Get-Acl -LiteralPath $dir.FullName | Format-List Path,Owner,AccessToString
+              $dir = $dir.Parent
+            }
+            throw
+          }
+      - name: Check pole placement and Kalman design with the bundled control package
+        shell: pwsh
+        run: ./tests/Run-Tests.ps1 -Stages observer-design
+      - name: Save Windows verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-cache
+          path: |
+            ~/AppData/Local/octave-blocks/verification/gate-*/*.log
+            ~/AppData/Local/octave-blocks/verification/gate-*/manifest.json

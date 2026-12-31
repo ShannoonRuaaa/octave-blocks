@@ -14,8 +14,14 @@ function model = ob_manual_switch (sw = 1)
 %     model  virtual subsystem model (Inports 1 and 2 are u1 and u2, Outport 1 is y).
 %
 %   Example:
-%     model = ob_manual_switch (0);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {1, 2, ob_manual_switch(0), []}, ...
+%       'name', {'u1', 'u2', 'Manual Switch', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 4);  % 2
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/manualswitch.html

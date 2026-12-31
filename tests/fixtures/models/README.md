@@ -13,7 +13,7 @@ folder here, so a new set needs no change to the test.
 | `0.3.0` | tag `v0.3.0` | the same set and a command-API model saved with `save_system` |
 | `0.9.0` | release candidate commit `7c9c534` (tag `v0.9.0` is the next commit, `21ae5ec`, which adds this folder) | the same set |
 | `1.0.0` | release preparation commit `43e2b33` (the release commit adds this folder) | the same set and the 1.x reference cases below |
-| `1.1.0` | release preparation commit `079aca7` (the release commit adds this folder) | the 1.0.0 set and the three 1.1.0 command-API cases |
+| `1.1.0` | release preparation commit `4268dce` (the release commit adds this folder) | the 1.0.0 set and the three 1.1.0 command-API cases |
 
 Each `<name>.mat` is the saved model file; `<name>.expected.mat` holds the
 times, Scope paths and traces, solver and release. The sets up to 0.9.0
@@ -78,9 +78,9 @@ make_fixtures.m lists the case names.
 
 1.1.0 saved a further set, so that later 1.x releases also reproduce the
 model content that 1.1.0 adds. Like the 1.0.0 set, it was saved on
-2026-12-14 on the desktop test machine with GNU Octave 11.3.0 for Windows,
+2026-12-29 on the desktop test machine with GNU Octave 11.3.0 for Windows,
 whose SUNDIALS IDA the `ode15s` case needs, in a fresh clone of the release
-preparation commit `079aca7`, the commit just before the release commit.
+preparation commit `4268dce`, the commit just before the release commit.
 The fixtures therefore come from the code that is released, and the
 release commit changes only `tests/fixtures/models/` (doc/RELEASING.md). From a folder without
 `ob_setup.m`:

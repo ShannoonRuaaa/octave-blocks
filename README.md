@@ -4,7 +4,7 @@
 
 **Build block diagrams. Run ordinary Octave functions. Export C99.**
 
-[![Release: 1.0.1](https://img.shields.io/badge/release-1.0.1-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.1)
+[![Release: 1.1.0](https://img.shields.io/badge/release-1.1.0-2b8a65)](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.1.0)
 [![GNU Octave](https://img.shields.io/badge/GNU%20Octave-11.3.0-0790c0)](https://octave.org/)
 [![License: GPL--3.0--or--later](https://img.shields.io/badge/license-GPL--3.0--or--later-2b8a65)](LICENSE)
 
@@ -14,16 +14,16 @@ functions and inspect scalar, vector or matrix signals in a Scope.
 Models use Octave Blocks' own `.mat` format. Simulink `.slx` and `.mdl`
 files cannot be opened.
 
-**1.1.0 release candidate** · [Release notes](NEWS) · [Source branch](https://github.com/ShannoonRuaaa/octave-blocks/tree/release/1.1.0)
+**New in 1.1.0** · [Release notes](NEWS) · [Multirate examples](doc/MULTIRATE.md)
 
-This candidate combines editor improvements, selective signal logging,
-native acceleration, more blocks and experimental command APIs.
-Use the stable downloads below for the published package.
+Build feedback loops with independent clocks, changing references and
+Kalman observers. Export supported fixed-step models to C99 and compare
+simulations with selective signal logging.
 
-**Download Octave Blocks 1.0.1**
-· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.zip)
-· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.tar.gz)
-· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.0.1)
+**Download Octave Blocks 1.1.0**
+· [Source ZIP](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/octave-blocks-1.1.0.zip)
+· [Octave package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/octave-blocks-1.1.0.tar.gz)
+· [Release notes and checksums](https://github.com/ShannoonRuaaa/octave-blocks/releases/tag/v1.1.0)
 
 With GNU Octave 11.1 or newer and Qt installed, extract the ZIP, open
 Octave in the folder containing `ob_setup.m` and run the following.
@@ -75,12 +75,12 @@ See the [user guide](doc/USER_GUIDE.md) for input data and subsystem editing.
 
 ## Install as an Octave package
 
-Download the [1.0.1 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.0.1/octave-blocks-1.0.1.tar.gz)
+Download the [1.1.0 package](https://github.com/ShannoonRuaaa/octave-blocks/releases/download/v1.1.0/octave-blocks-1.1.0.tar.gz)
 and run these commands in Octave from the download folder. Install once
 and repeat the load command in each new session.
 
 ```octave
-pkg install octave-blocks-1.0.1.tar.gz
+pkg install octave-blocks-1.1.0.tar.gz
 pkg load octave-blocks;
 octave_blocks();
 ```
@@ -178,7 +178,9 @@ verification, not for ordinary interpreted simulation.
 
 ### Experimental Raspberry Pi GPIO
 
-Build a diagram with Inport and Outport blocks, then bind them to BCM pins.
+Choose **Raspberry Pi → Map pins and run...** to preview digital signals,
+review a connected board's pin mapping and stop a live run.
+Linux and WSL can use libgpiod 2.x locally or over SSH. The optional Octave raspi driver remains available.
 [Run the offline button-to-LED example or connect a supported Pi](doc/RASPBERRY_PI.md).
 
 ## Documentation and verification
