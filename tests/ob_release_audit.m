@@ -36,6 +36,11 @@ function ob_release_audit (group)
     case 'clocks'
       test_ob_virtual_clocks ();
       test_ob_gated_clocks ();
+      test_ob_action_subsystems ();
+      test_ob_merge ();
+      test_ob_atomic_subsystems ();
+      test_ob_unit_feedback ();
+      test_ob_function_calls ();
       test_ob_control_clocks ();
       test_ob_inner_clocks ();
       test_ob_mixed_clocks ();
@@ -103,6 +108,7 @@ function ob_release_audit (group)
       test_ob_workspace_endings ();
       test_ob_rapid_workspace ();
     case 'crossings'
+      test_ob_control_crossings ();
       test_ob_event_cascade ();
       test_ob_adaptive_cascade ();
       test_ob_stiff_roots ();

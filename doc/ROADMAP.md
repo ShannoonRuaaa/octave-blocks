@@ -635,10 +635,17 @@ unless noted.
   above twice Simulink's Normal-mode medians, which `test_ob_engine`
   asserts with `OB_ENGINE_TIMING_GATE=1`); a Linux and
   installed-package gate.
-- Function-call subsystems, atomic subsystems with feedthrough scheduling and
+- Function calls beyond periodic generators, atomic subsystems with feedthrough scheduling and
   state-broken feedback across atomic boundaries, Reset ports combined with
   Enable or Trigger ports on one subsystem, vector enable/trigger controls,
-  and If/Switch Case/For Each/Merge. All are new execution semantics.
+  and For Each. All are new execution semantics. The R2026b command profile
+  now supports
+  [If, Switch Case and Merge](CONDITIONAL.md#if-and-switch-case-subsystems),
+  [atomic subsystems](CONDITIONAL.md#atomic-subsystems),
+  [state-broken feedback](CONDITIONAL.md#feedback-through-a-subsystem)
+  through enabled, action and periodic atomic subsystems, and
+  [function-call subsystems](CONDITIONAL.md#function-call-subsystems) driven
+  by Function-Call Generators.
 - Algebraic loops: broader loop blocks, atomic hierarchy analysis,
   sparse/analytic Jacobians and large-loop performance. The current smooth
   fixed-shape solver and its diagnostics are the 1.x contract.

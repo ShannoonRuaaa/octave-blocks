@@ -26,8 +26,10 @@ For a Limited Integrator with an external reset, the derivative input
 affects the next interval. The reset input can change the output on the
 current hit. With ports ordered as derivative, reset and one output,
 `paths` is `logical([0; 1])`. A positive Transport Delay reads past input
-history, so its data path is indirect. The scheduler still treats an
-atomic subsystem as a dependency when checking feedback loops.
+history, so its data path is indirect. The native scheduler still treats an
+atomic subsystem as a dependency when checking feedback loops. The R2026b
+command profile splits the subsystems in such a loop
+([accepted loops](CONDITIONAL.md#feedback-through-a-subsystem)).
 
 ## Simulink library builders (0.3.0)
 

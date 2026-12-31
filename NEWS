@@ -7,6 +7,42 @@ Octave Blocks 1.1.0 (2026-12-29)
  ** Simulink.BlockDiagram.getChecksum works for models with subsystems and
     library blocks such as Transfer Fcn. Sample times now also count.
 
+ ** The R2026b profile supports If and Switch Case blocks with action
+    subsystems, in simulation, the accelerator and C export. See
+    doc/CONDITIONAL.md for the timing rules and an example.
+
+ ** In the R2026b profile, variable-step runs now locate the instants at
+    which continuous signals enable, trigger or reset a subsystem. This
+    changes the results of such models, which used to test these controls
+    at output times only, and they take longer to run. Set the ZeroCross
+    parameter of the Enable, Trigger or Reset port to off, or
+    ZeroCrossControl to DisableAll, for the previous behavior.
+
+ ** The R2026b profile supports the Merge block for action, enabled and
+    triggered subsystems.
+
+ ** The R2026b profile supports atomic subsystems, including their own
+    SystemSampleTime.
+
+ ** The R2026b profile runs feedback that leaves and re-enters an enabled,
+    action or periodic atomic subsystem when a Unit Delay, Integrator or
+    Discrete-Time Integrator inside it breaks the loop. Direct loops are
+    still rejected. See doc/CONDITIONAL.md for the remaining limits.
+
+ ** Periodic atomic and action subsystems with a clocked state no longer
+    update their other outputs between sample hits.
+
+ ** The R2026b profile runs function-call subsystems driven by
+    Function-Call Generator and Function-Call Split blocks, in
+    simulation, the accelerator and C export. See doc/CONDITIONAL.md for
+    the supported callers and bodies.
+
+ ** add_block can copy a subsystem from an open model.
+
+ ** The R2026b profile evaluates enabled and resettable subsystems without
+    states at every solver stage, as Simulink does. An Integrator fed by
+    such a subsystem no longer has a first-order error.
+
  ** Fixed and variable Delay blocks can capture an external scalar
     initial condition at the first sample hit. Set individual initial
     samples in the R2026b profile using one history column per hit.
@@ -136,15 +172,15 @@ Octave Blocks 1.1.0 (2026-12-29)
  ** Command API calls such as get_param, set_param, find_system and
     add_line avoid repeated metadata upgrades during block lookup.
 
- ** Delay blocks with a vector or matrix initial condition input use
-    storage that grows linearly, not quadratically, with the delay
-    length. Long histories simulate and export faster.
-
  ** Changed results (bug fix): in the R2026b profile, a Discrete FIR
     Filter with an inherited sample time runs at the period and offset
     of its data input instead of the solver step. Its output is zero
     before a positive first offset, also with an explicit sample time.
     Weights sampled ahead of the data are rejected.
+
+ ** Delay blocks with a vector or matrix initial condition input use
+    storage that grows linearly, not quadratically, with the delay
+    length. Long histories simulate and export faster.
 
  ** Add linmod-style saturation linearization, rounding operations and
     specified adaptive output times. Preserve native settings edited

@@ -7,6 +7,8 @@ is `'sampled'`, preserving the existing rules in [CONDITIONAL.md](CONDITIONAL.md
 
 This is an explicit Octave Blocks configuration. It does not implement
 Simulink's automatic sample-time propagation or establish full subsystem parity.
+The R2026b command profile selects continuous timing itself for variable-step
+runs; see [located controls](CONDITIONAL.md#located-controls).
 
 ## Run the example
 
