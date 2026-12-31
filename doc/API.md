@@ -52,7 +52,7 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `flat_values` | cell array of every compiled (flattened) block's first output, one row per time |
 | `order` | execution order of the compiled blocks |
 | `solver` | name of the solver used |
-| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, or from 1.2.0 `'octave'` or `'engine'`); from 1.2.0 also `translate_functions`, only when it is true) |
+| `solver_options` | normalized options (`solver`, `reltol`, `abstol`, `maxstep`, `zero_crossings`, `accelerate` (`false`, `true`, `'auto'`, or from 1.1.0 `'octave'` or `'engine'`); from 1.1.0 also `translate_functions`, only when it is true) |
 | `integration_steps` | integration intervals, summed across solver restarts |
 | `signal_map` | struct array mapping hierarchy paths to `flat_values` columns |
 | `block_paths` | hierarchy path of each compiled block |
@@ -62,9 +62,9 @@ output-rate hold ([MODEL_FORMAT.md](MODEL_FORMAT.md#fields-added-in-110)).
 | `sample_times` | `[period offset]` of each compiled block |
 | `events` | located zero-crossing events (empty unless `zero_crossings`) |
 | `accelerated` | true when compiled C produced the result |
-| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.2.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
+| `accelerate_fallback` | empty, or the `identifier` and `message` of the accelerator error after `accelerate = 'auto'` interpreted the model; always empty with `accelerate = 'octave'` (1.1.0), whose result equals the interpreted one (the second output, `info`, says how it ran) |
 
-From 1.2.0, `[result, info] = ob_run (...)` also returns how the run was
+From 1.1.0, `[result, info] = ob_run (...)` also returns how the run was
 made: `mode` (`'interpreted'`, `'c'`, `'octave'` or `'engine'`), `function` (the
 generated function, MEX or engine name), `reused` (session cache hit), `defined`
 (the generated Octave function was defined by this call), `generate_time`,
@@ -137,6 +137,7 @@ release.
 | `ob_atomic_feedthrough` | experimental | `inst/` |
 | `ob_backlash` | stable | `inst/` |
 | `ob_bode` | stable | `inst/` |
+| `ob_bias` | stable | `inst/` |
 | `ob_c2d_state_space` | stable | `inst/` |
 | `ob_chirp` | stable | `inst/` |
 | `ob_codegen` | stable | `inst/` |
@@ -144,7 +145,9 @@ release.
 | `ob_coulomb_viscous_friction` | stable | `inst/` |
 | `ob_dead_zone_dynamic` | stable | `inst/` |
 | `ob_demux` | stable | `inst/` |
+| `ob_digital_clock` | stable | `inst/` |
 | `ob_disconnect` | stable | `inst/` |
+| `ob_discrete_filter` | stable | `inst/` |
 | `ob_discrete_fir` | experimental | `inst/` |
 | `ob_discrete_state_space` | stable | `inst/` |
 | `ob_discrete_transfer_function` | stable | `inst/` |
@@ -153,27 +156,83 @@ release.
 | `ob_findop` | stable | `inst/` |
 | `ob_first_order_filter` | stable | `inst/` |
 | `ob_import_control` | candidate | `inst/` |
+| `ob_hit_crossing` | stable | `inst/` |
+| `ob_unary_minus` | stable | `inst/` |
+| `ob_slider_gain` | stable | `inst/` |
+| `ob_polynomial` | stable | `inst/` |
+| `ob_dot_product` | stable | `inst/` |
+| `ob_reciprocal_sqrt` | stable | `inst/` |
+| `ob_signed_sqrt` | stable | `inst/` |
+| `ob_sum_of_elements` | stable | `inst/` |
+| `ob_product_of_elements` | stable | `inst/` |
+| `ob_minmax_running_resettable` | stable | `inst/` |
+| `ob_sine_wave_function` | stable | `inst/` |
+| `ob_compare_to_constant` | stable | `inst/` |
+| `ob_compare_to_zero` | stable | `inst/` |
+| `ob_interval_test` | stable | `inst/` |
+| `ob_interval_test_dynamic` | stable | `inst/` |
+| `ob_detect_change` | stable | `inst/` |
+| `ob_detect_increase` | stable | `inst/` |
+| `ob_detect_decrease` | stable | `inst/` |
+| `ob_detect_rise_positive` | stable | `inst/` |
+| `ob_detect_rise_nonnegative` | stable | `inst/` |
+| `ob_detect_fall_negative` | stable | `inst/` |
+| `ob_detect_fall_nonpositive` | stable | `inst/` |
+| `ob_combinatorial_logic` | stable | `inst/` |
+| `ob_shift_arithmetic` | stable | `inst/` |
+| `ob_counter_free_running` | stable | `inst/` |
+| `ob_counter_limited` | stable | `inst/` |
+| `ob_wrap_to_zero` | stable | `inst/` |
+| `ob_discrete_zero_pole` | stable | `inst/` |
+| `ob_transfer_fcn_first_order` | stable | `inst/` |
+| `ob_transfer_fcn_lead_or_lag` | stable | `inst/` |
+| `ob_transfer_fcn_real_zero` | stable | `inst/` |
+| `ob_difference` | stable | `inst/` |
+| `ob_discrete_derivative` | stable | `inst/` |
+| `ob_tapped_delay` | stable | `inst/` |
+| `ob_first_order_hold` | stable | `inst/` |
+| `ob_unit_delay_enabled` | stable | `inst/` |
+| `ob_unit_delay_resettable` | stable | `inst/` |
+| `ob_repeating_sequence_stair` | stable | `inst/` |
+| `ob_repeating_sequence_interpolated` | stable | `inst/` |
+| `ob_uniform_random_number` | stable | `inst/` |
+| `ob_random_number` | stable | `inst/` |
+| `ob_band_limited_white_noise` | stable | `inst/` |
+| `ob_derivative` | stable | `inst/` |
+| `ob_second_order_integrator_limited` | stable | `inst/` |
+| `ob_pwm` | stable | `inst/` |
+| `ob_vector_concatenate` | stable | `inst/` |
+| `ob_assignment` | stable | `inst/` |
+| `ob_manual_switch` | stable | `inst/` |
+| `ob_index_vector` | stable | `inst/` |
+| `ob_prelookup` | stable | `inst/` |
+| `ob_interpolation_prelookup` | stable | `inst/` |
 | `ob_input_signal` | stable | `inst/` |
 | `ob_input_value` | stable | `inst/` |
 | `ob_linearize` | stable | `inst/` |
 | `ob_load_model` | stable | `inst/` |
 | `ob_logical_operator` | stable | `inst/` |
 | `ob_lookup_table_1d` | stable | `inst/` |
+| `ob_lookup_table_2d` | stable | `inst/` |
 | `ob_minmax` | stable | `inst/` |
 | `ob_model_at` | stable | `inst/` |
 | `ob_moving_average` | experimental | `inst/` |
 | `ob_multiport_switch` | stable | `inst/` |
 | `ob_mux` | stable | `inst/` |
 | `ob_pid_controller` | stable | `inst/` |
+| `ob_pid_controller_2dof` | stable | `inst/` |
 | `ob_pulse_generator` | stable | `inst/` |
 | `ob_quantizer` | stable | `inst/` |
 | `ob_rate_limiter` | stable | `inst/` |
 | `ob_rate_transition` | stable | `inst/` |
 | `ob_relational_operator` | stable | `inst/` |
 | `ob_relay` | stable | `inst/` |
+| `ob_repeating_sequence` | stable | `inst/` |
 | `ob_run` | stable | `inst/` |
 | `ob_runtime_init` | stable | `inst/` |
 | `ob_runtime_outputs` | stable | `inst/` |
+| `ob_raspi_run` | experimental | `inst/` |
+| `ob_raspi_example` | experimental | `inst/examples/` |
 | `ob_runtime_step` | stable | `inst/` |
 | `ob_saturation_dynamic` | stable | `inst/` |
 | `ob_save_model` | stable | `inst/` |
@@ -182,8 +241,10 @@ release.
 | `ob_scope_csv` | candidate | `inst/` |
 | `ob_scope_paths` | stable | `inst/` |
 | `ob_second_order_integrator` | stable | `inst/` |
+| `ob_selector` | stable | `inst/` |
 | `ob_set_model_at` | stable | `inst/` |
 | `ob_sign` | stable | `inst/` |
+| `ob_signal_generator` | stable | `inst/` |
 | `ob_signal_values` | stable | `inst/` |
 | `ob_simulink_setup` | stable | `inst/` |
 | `ob_simulink_atan2` | experimental | `inst/` |
@@ -199,6 +260,12 @@ release.
 | `ob_simulink_sqrt` | experimental | `inst/` |
 | `ob_simulink` | stable | `inst/` |
 | `ob_state_space` | stable | `inst/` |
+| `ob_hybrid_loop` | experimental | `inst/` |
+| `ob_check_diagram` | experimental | `inst/` |
+| `ob_luenberger_observer` | experimental | `inst/` |
+| `ob_rc` | experimental | `inst/` |
+| `ob_rlc` | experimental | `inst/` |
+| `ob_dc_motor` | experimental | `inst/` |
 | `ob_stepinfo` | stable | `inst/` |
 | `ob_subsystem_template` | stable | `inst/` |
 | `ob_transfer_function` | stable | `inst/` |
@@ -223,11 +290,13 @@ release.
 | `ob_linear_system_example` | experimental | `inst/examples/` |
 | `ob_multioutput_example` | experimental | `inst/examples/` |
 | `ob_multirate_example` | experimental | `inst/examples/` |
+| `ob_observer_feedback_example` | experimental | `inst/examples/` |
 | `ob_oscillator` | experimental | `inst/examples/` |
 | `ob_scalar_initial_example` | experimental | `inst/examples/` |
 | `ob_staggered_enables_example` | experimental | `inst/examples/` |
 | `ob_subsystem_example` | experimental | `inst/examples/` |
 | `ob_tutorial` | experimental | `inst/examples/` |
+| `ob_two_channel_controller_example` | experimental | `inst/examples/` |
 | `ob_zero_crossing_example` | experimental | `inst/examples/` |
 | `add_block` | stable | `inst/simulink/` |
 | `add_line` | stable | `inst/simulink/` |
@@ -239,6 +308,47 @@ release.
 | `find_system` | stable | `inst/simulink/` |
 | `get_param` | stable | `inst/simulink/` |
 | `load_system` | stable | `inst/simulink/` |
+| `add_param` | experimental | `inst/simulink/` |
+| `addterms` | experimental | `inst/simulink/` |
+| `attachConfigSet` | experimental | `inst/simulink/` |
+| `batchsim` | experimental | `inst/simulink/` |
+| `bdIsDirty` | experimental | `inst/simulink/` |
+| `bdIsLibrary` | experimental | `inst/simulink/` |
+| `bdIsSubsystem` | experimental | `inst/simulink/` |
+| `bdroot` | experimental | `inst/simulink/` |
+| `delete_param` | experimental | `inst/simulink/` |
+| `detachConfigSet` | experimental | `inst/simulink/` |
+| `dlinmod` | experimental | `inst/simulink/` |
+| `findop` | experimental | `inst/simulink/` |
+| `gcb` | experimental | `inst/simulink/` |
+| `gcbh` | experimental | `inst/simulink/` |
+| `gcs` | experimental | `inst/simulink/` |
+| `getActiveConfigSet` | experimental | `inst/simulink/` |
+| `getConfigSet` | experimental | `inst/simulink/` |
+| `getConfigSets` | experimental | `inst/simulink/` |
+| `getfullname` | experimental | `inst/simulink/` |
+| `getSimulationJobs` | experimental | `inst/simulink/` |
+| `getSimulinkBlockHandle` | experimental | `inst/simulink/` |
+| `isSimulinkStarted` | experimental | `inst/simulink/` |
+| `linmod` | experimental | `inst/simulink/` |
+| `parsim` | experimental | `inst/simulink/` |
+| `replace_block` | experimental | `inst/simulink/` |
+| `setActiveConfigSet` | experimental | `inst/simulink/` |
+| `slbuild` | experimental | `inst/simulink/` |
+| `slCharacterEncoding` | experimental | `inst/simulink/` |
+| `sldiagnostics` | experimental | `inst/simulink/` |
+| `slIsFileChangedOnDisk` | experimental | `inst/simulink/` |
+| `sltrace` | experimental | `inst/simulink/` |
+| `start_simulink` | experimental | `inst/simulink/` |
+| `trim` | experimental | `inst/simulink/` |
+| `Simulation` | experimental | `inst/simulink/` |
+| `find_mdlrefs` | experimental | `inst/simulink/` |
+| `fixdt` | experimental | `inst/simulink/` |
+| `libinfo` | experimental | `inst/simulink/` |
+| `linearize` | experimental | `inst/simulink/` |
+| `modeladvisor` | experimental | `inst/simulink/` |
+| `sldiscmdl` | experimental | `inst/simulink/` |
+| `slexpr` | experimental | `inst/simulink/` |
 | `new_system` | stable | `inst/simulink/` |
 | `open_system` | stable | `inst/simulink/` |
 | `save_system` | stable | `inst/simulink/` |
@@ -297,8 +407,8 @@ identifier; the complete lists are in
 | `octave_blocks:accelerate_unavailable` | Compiler, build, cache or MEX loading is unavailable. |
 | `octave_blocks:accelerate_capacity` | Compiled delay history exceeded all retried capacities. |
 | `octave_blocks:accelerate_runtime` | The compiled model reported a runtime failure. |
-| `octave_blocks:accelerate_engine_program` | The precompiled engine (`accelerate = 'engine'`) was given a program that fails its validation (internal error; 1.2.0). |
-| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (1.2.0; raised by every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor). |
+| `octave_blocks:accelerate_engine_program` | The precompiled engine (`accelerate = 'engine'`) was given a program that fails its validation (internal error; 1.1.0). |
+| `octave_blocks:InvalidOption` | The solver option `translate_functions` is not a scalar 0 or 1, or `accelerate` is not `false`, `true`, `'auto'`, `'octave'` or `'engine'` (1.1.0; raised by every function that normalizes solver options: `ob_run`, `ob_accelerate`, `ob_codegen`, `ob_save_model`, `ob_load_model`, `ob_runtime_init`, the command API and the editor). |
 | `octave_blocks:PortShape` | A root dataset or a signal entering a subsystem Inport differs from the shape declared in `port_shapes`. |
 | `octave_blocks:UnprotectedTransfer` | `ob_run`, `ob_codegen` or `ob_accelerate` compiles an unprotected Rate Transition subsystem that feeds an Integrator or continuous arithmetic but whose block list or wiring differs from what `ob_rate_transition` built, or whose internal hold has no positive output clock (1.1.0). |
 | `ob_multiport_switch:InvalidIndices` | `ob_multiport_switch` `indices` are invalid for `'Specify indices'`, or given with a contiguous order (1.1.0). |
@@ -309,6 +419,10 @@ identifier; the complete lists are in
 | `ob_rate_transition:Deterministic` | A deterministic `ob_rate_transition` has offsets or periods that are not integer multiples (1.1.0). |
 | `ob_rate_transition:InvalidSize` | `ob_rate_transition` `signal_size` is invalid or disagrees with `initial_condition` (1.1.0). |
 | `ob_rate_transition:InvalidFlag` | `ob_rate_transition` `deterministic` or `integrity` is not a logical scalar (1.1.0). |
+| `octave_blocks:InvalidGotoTag` | A `Goto` or `From` block has an empty or non-string tag (1.1.0). |
+| `octave_blocks:DuplicateGotoTag` | Two local `Goto` blocks in the same diagram share a tag (1.1.0). |
+| `octave_blocks:MissingGotoTag` | A `From` block references a tag with no local `Goto` writer in the same diagram (1.1.0). |
+| `octave_blocks:AlgebraicLoop` | Local `Goto`/`From` tags form a direct cycle without state (1.1.0). |
 
 This list is not an exhaustive error contract. Some operations still raise
 unidentified errors, and `validateattributes` checks in the builders keep

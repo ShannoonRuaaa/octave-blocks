@@ -38,7 +38,7 @@ function y = ob_delay_output (params, history, time, left_limit = false, ode4 = 
   tau = max (time - delay, start);
   if (at_start), tau = start; endif
   if (ode4)
-    % Simulink fixed-step Transport Delay uses the committed history.
+    % Both fixed and adaptive Simulink command paths use committed history.
     % Exclude provisional records for the instant being evaluated.
     past = n;
     while (past > 1 && t(past) >= time), past -= 1; endwhile

@@ -1,10 +1,13 @@
 function [inputs, outputs, minimum] = ob_block_ports (block)
   outputs = 1;
   switch (block.type)
-    case {"Constant", "Time", "Step", "Inport"}
+    case {"Constant", "Time", "Step", "Inport", "From"}
       inputs = 0;
     case {"Gain", "Scope", "Unit Delay", "Integrator", "Discrete Integrator", "Rate Transition", "Outport", "Saturation", "Dead Zone"}
       inputs = 1;
+    case "Goto"
+      inputs = 1;
+      outputs = 0;
     case {"Sum", "Product"}
       inputs = 2;
     case "Switch"

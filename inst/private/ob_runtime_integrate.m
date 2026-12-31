@@ -33,7 +33,7 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     if (ischar (plan)), plan = runtime_plan (model); endif
     if (isempty (plan)), delays = ob_runtime_type_ids (model, 'delay_ids', 'Transport Delay');
     else delays = plan.delay_blocks; endif
-    if (isempty (ids) && ! event_mode && isempty (delays))
+    if (isempty (ids) && ! event_mode && isempty (delays) && ! isfield (memory,'mesh_bound'))
       states = refresh_endpoint (model, edges, order, states, end_time, plan);
       return;
     endif
@@ -43,7 +43,9 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
   if (isempty (plan) || ! isempty (plan.boundary_blocks))
     boundaries = [boundaries enabled_boundaries(model, states, start_time, end_time)];
   endif
-  if (!isempty(model.inputs))
+  % R2026b automatic ode45 output samples ordinary workspace tables at
+  % solver stages. A table knot alone does not force an accepted step.
+  if (!isempty(model.inputs) && ! isfield (memory, 'mesh_bound'))
     % Gather every input signal's interior knots, in port order, by binary
     % search.  The time tables are nondecreasing (ob_input_signal and
     % ob_model_inputs normalize them; ob_conditional_inputs uses a scalar t),
@@ -87,9 +89,12 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     states = refresh_endpoint (model, edges, order, states, reached, plan);
     return;
   endif
+  fixed = any (strcmp (options.solver, {'rk4', 'ode1', 'ode2', 'ode3', 'ode5'}));
   bound = Inf;
-  if (! isempty (ids) && strcmp (options.solver, 'rk4')), bound = double (options.maxstep); endif
-  if (! isempty (delays))
+  if (! isempty (ids) && fixed), bound = double (options.maxstep); endif
+  % The command solver controls retries across delay boundaries. Its
+  % single-step mesh uses accepted history even for sub-step delays.
+  if (! isempty (delays) && ! isfield (memory,'single_step'))
     boundaries = delay_boundaries (model, states, delays, boundaries, plan, bound);
   elseif (isfinite (bound) && end_time - start_time > bound)
     boundaries = ob_rk4_boundaries (boundaries, bound);
@@ -132,13 +137,13 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
       initial = evaluate (model, edges, order, program, plan, begin, states, false);
       states = record_delays (model, delays, states, initial, begin, 'right', plan);
     endif
-    if (isempty (ids))
+    if (isempty (ids) && ! isfield (memory,'mesh_bound'))
       % Only delay histories advance; no state is integrated.
-    elseif (! strcmp (options.solver, "rk4"))
+    elseif (! fixed)
       [states, count, times, solution, memory] = adaptive_segment (model, edges, order, ids, routes, limits, ...
                                                                    states, begin, finish, options, program, plan, memory);
       accepted += count;
-      if (! isempty (delays))
+      if (! isempty (delays) && numel (times) > 2)
         % Accepted interior solver points refine the delayed signal history.
         % Flat scalar double states unpack directly, as adaptive_rhs does.
         direct = flat && ! isempty (scalar_row (states(flat_ids)));
@@ -153,24 +158,11 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
           states = record_delays (model, delays, states, evaluated, times(point), 'right', plan);
         endfor
       endif
-    elseif (isfield (model, 'simulink_ode3') && model.simulink_ode3)
-      % Fixed-step Bogacki-Shampine (Simulink FixedStepAuto). Use the
-      % third-order weights only. No embedded estimate or endpoint stage.
-      accepted += 1;
-      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
-      k1 = derivatives (initial, ids, routes, limits);
-      stage = set_integrator_states (states, ids, k1, h / 2);
-      middle = evaluate (model, edges, order, program, plan, begin + h / 2, stage, false);
-      k2 = derivatives (middle, ids, routes, limits);
-      stage = set_integrator_states (states, ids, k2, 3 * h / 4);
-      middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 4, stage, false);
-      k3 = derivatives (middle, ids, routes, limits);
-      for j = 1:numel (ids)
-        value = get_state (states, ids{j});
-        value += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
-        states = put_state (states, ids{j}, value);
-      endfor
-      states = clamp_states (states, ids, limits);
+      if ((isfield (memory,'guard_ids') || isfield (memory,'single_step')) && times(end) < finish)
+        reached = times(end);
+        states = refresh_endpoint (model, edges, order, states, reached, plan);
+        return;
+      endif
     % The condition below is scalar_row (states(flat_ids)) inlined, with the
     % same tests in the same short-circuit order (flat_ids is nonempty here,
     % since the isempty (ids) branch comes first).  It also assigns values,
@@ -178,10 +170,106 @@ function [states, accepted, events, memory, reached, dispatch_flow, prep_out] = 
     elseif (flat && ! isempty (program) && all (cellfun ('isclass', (values = states(flat_ids)), 'double')) ...
             && all (cellfun ('prodofsize', values) == 1) && ! issparse (packed = [values{:}]) && isreal (packed))
       accepted += 1;
-      % shared is the step's endpoint evaluation, at finish with left_limit
-      % true; the left-limit record below reuses its Transport Delay outputs.
-      [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
-                                     initial, begin, finish, h);
+      if (isfield (model, 'simulink_ode3') && model.simulink_ode3)
+        [states, shared] = packed_fixed_step ('ode3', model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                              initial, begin, finish, h);
+      elseif (strcmp (options.solver, 'rk4'))
+        % shared is the step's endpoint evaluation, at finish with left_limit
+        % true; the left-limit record below reuses its Transport Delay outputs.
+        [states, shared] = packed_rk4 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                       initial, begin, finish, h);
+      elseif (strcmp (options.solver, 'ode5'))
+        [states, shared] = packed_ode5 (model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                        initial, begin, finish, h);
+      else
+        [states, shared] = packed_fixed_step (options.solver, model, program, plan.parameters, states, flat_ids, routes, packed, ...
+                                              initial, begin, finish, h);
+      endif
+    elseif (strcmp (options.solver, 'ode1'))
+      % Fixed-step explicit Euler (1 stage).
+      accepted += 1;
+      step_limits = fixed_limits (model, states, ids, limits);
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, step_limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * k1{j};
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    elseif (strcmp (options.solver, 'ode2'))
+      % Fixed-step Heun (2 stages).
+      accepted += 1;
+      step_limits = fixed_limits (model, states, ids, limits);
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, step_limits);
+      stage = set_integrator_states (states, ids, k1, h);
+      endpoint = evaluate (model, edges, order, program, plan, finish, stage, true);
+      k2 = derivatives (endpoint, ids, routes, step_limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h / 2 * (k1{j} + k2{j});
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    elseif (strcmp (options.solver, 'ode3') || (isfield (model, 'simulink_ode3') && model.simulink_ode3))
+      % Fixed-step Bogacki-Shampine (3 stages; also Simulink FixedStepAuto).
+      % Use the third-order weights only. No embedded estimate or endpoint stage.
+      accepted += 1;
+      step_limits = fixed_limits (model, states, ids, limits);
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, step_limits);
+      stage = set_integrator_states (states, ids, k1, h / 2);
+      middle = evaluate (model, edges, order, program, plan, begin + h / 2, stage, false);
+      k2 = derivatives (middle, ids, routes, step_limits);
+      stage = set_integrator_states (states, ids, k2, 3 * h / 4);
+      middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 4, stage, false);
+      k3 = derivatives (middle, ids, routes, step_limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
+    elseif (strcmp (options.solver, 'ode5'))
+      % Fixed-step Dormand-Prince (6 stages, 5th-order weights).
+      accepted += 1;
+      step_limits = fixed_limits (model, states, ids, limits);
+      if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
+      k1 = derivatives (initial, ids, routes, step_limits);
+      stage = set_integrator_states (states, ids, k1, h / 5);
+      middle = evaluate (model, edges, order, program, plan, begin + h / 5, stage, false);
+      k2 = derivatives (middle, ids, routes, step_limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (3/40 * k1{j} + 9/40 * k2{j}));
+      endfor
+      middle = evaluate (model, edges, order, program, plan, begin + 3 * h / 10, stage, false);
+      k3 = derivatives (middle, ids, routes, step_limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (44/45 * k1{j} - 56/15 * k2{j} + 32/9 * k3{j}));
+      endfor
+      middle = evaluate (model, edges, order, program, plan, begin + 4 * h / 5, stage, false);
+      k4 = derivatives (middle, ids, routes, step_limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (19372/6561 * k1{j} - 25360/2187 * k2{j} + 64448/6561 * k3{j} - 212/729 * k4{j}));
+      endfor
+      middle = evaluate (model, edges, order, program, plan, begin + 8 * h / 9, stage, false);
+      k5 = derivatives (middle, ids, routes, step_limits);
+      stage = states;
+      for j = 1:numel (ids)
+        stage = put_state (stage, ids{j}, get_state (states, ids{j}) + h * (9017/3168 * k1{j} - 355/33 * k2{j} + 46732/5247 * k3{j} + 49/176 * k4{j} - 5103/18656 * k5{j}));
+      endfor
+      endpoint = evaluate (model, edges, order, program, plan, finish, stage, true);
+      k6 = derivatives (endpoint, ids, routes, step_limits);
+      for j = 1:numel (ids)
+        value = get_state (states, ids{j});
+        value += h * (35/384 * k1{j} + 500/1113 * k3{j} + 125/192 * k4{j} - 2187/6784 * k5{j} + 11/84 * k6{j});
+        states = put_state (states, ids{j}, value);
+      endfor
+      states = clamp_states (states, ids, limits);
     elseif (flat)
       accepted += 1;
       if (isempty (initial)), initial = evaluate (model, edges, order, program, plan, begin, states, false); endif
@@ -372,6 +460,112 @@ function [states, endpoint] = packed_rk4 (model, program, parameters, states, id
   endif
 endfunction
 
+function [states, endpoint] = packed_fixed_step (solver, model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
+  % Packed scalar-double fast path for flat fixed-step ode1, ode2, and ode3
+  % with a prepared program (same stage times, arithmetic, and error checks
+  % as the generic fixed-step branches).  ENDPOINT is returned for solvers
+  % whose final stage evaluates at FINISH with left_limit true (ode2) so
+  % Transport Delay recording can reuse its delay outputs.
+  endpoint = [];
+  if (isempty (initial))
+    initial = ob_program_eval (program, parameters, model, begin, states, false, []);
+  endif
+  [k1, v1] = flat_derivatives (initial, ids, routes, true);
+  if (strcmp (solver, 'ode1'))
+    if (! isempty (v1))
+      states(ids) = num2cell (packed + h * v1);
+    else
+      for j = 1:numel (ids)
+        states{ids(j)} += h * k1{j};
+      endfor
+    endif
+  elseif (strcmp (solver, 'ode2'))
+    stage = flat_stage (states, ids, packed, k1, v1, h);
+    endpoint = ob_program_eval (program, parameters, model, finish, stage, true, []);
+    [k2, v2] = flat_derivatives (endpoint, ids, routes, true);
+    if (! isempty (v1) && ! isempty (v2))
+      states(ids) = num2cell (packed + h / 2 * (v1 + v2));
+    else
+      for j = 1:numel (ids)
+        states{ids(j)} += h / 2 * (k1{j} + k2{j});
+      endfor
+    endif
+  else
+    stage = flat_stage (states, ids, packed, k1, v1, h / 2);
+    middle = ob_program_eval (program, parameters, model, begin + h / 2, stage, false, []);
+    [k2, v2] = flat_derivatives (middle, ids, routes, true);
+    stage = flat_stage (states, ids, packed, k2, v2, 3 * h / 4);
+    middle = ob_program_eval (program, parameters, model, begin + 3 * h / 4, stage, false, []);
+    [k3, v3] = flat_derivatives (middle, ids, routes, true);
+    if (! isempty (v1) && ! isempty (v2) && ! isempty (v3))
+      states(ids) = num2cell (packed + h * (2*v1 + 3*v2 + 4*v3) / 9);
+    else
+      for j = 1:numel (ids)
+        states{ids(j)} += h * (2*k1{j} + 3*k2{j} + 4*k3{j}) / 9;
+      endfor
+    endif
+  endif
+endfunction
+
+function [states, endpoint] = packed_ode5 (model, program, parameters, states, ids, routes, packed, initial, begin, finish, h)
+  % Packed scalar-double fast path for flat fixed-step ode5 (Dormand-Prince
+  % 5th-order, 6 stages) with a prepared program.
+  if (isempty (initial))
+    initial = ob_program_eval (program, parameters, model, begin, states, false, []);
+  endif
+  [k1, v1] = flat_derivatives (initial, ids, routes, true);
+  stage = flat_stage (states, ids, packed, k1, v1, h / 5);
+  middle = ob_program_eval (program, parameters, model, begin + h / 5, stage, false, []);
+  [k2, v2] = flat_derivatives (middle, ids, routes, true);
+  if (! isempty (v1) && ! isempty (v2))
+    stage = states; stage(ids) = num2cell (packed + h * (3/40 * v1 + 9/40 * v2));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (3/40 * k1{j} + 9/40 * k2{j});
+    endfor
+  endif
+  middle = ob_program_eval (program, parameters, model, begin + 3 * h / 10, stage, false, []);
+  [k3, v3] = flat_derivatives (middle, ids, routes, true);
+  if (! isempty (v1) && ! isempty (v2) && ! isempty (v3))
+    stage = states; stage(ids) = num2cell (packed + h * (44/45 * v1 - 56/15 * v2 + 32/9 * v3));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (44/45 * k1{j} - 56/15 * k2{j} + 32/9 * k3{j});
+    endfor
+  endif
+  middle = ob_program_eval (program, parameters, model, begin + 4 * h / 5, stage, false, []);
+  [k4, v4] = flat_derivatives (middle, ids, routes, true);
+  if (! isempty (v1) && ! isempty (v2) && ! isempty (v3) && ! isempty (v4))
+    stage = states; stage(ids) = num2cell (packed + h * (19372/6561 * v1 - 25360/2187 * v2 + 64448/6561 * v3 - 212/729 * v4));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (19372/6561 * k1{j} - 25360/2187 * k2{j} + 64448/6561 * k3{j} - 212/729 * k4{j});
+    endfor
+  endif
+  middle = ob_program_eval (program, parameters, model, begin + 8 * h / 9, stage, false, []);
+  [k5, v5] = flat_derivatives (middle, ids, routes, true);
+  if (! isempty (v1) && ! isempty (v2) && ! isempty (v3) && ! isempty (v4) && ! isempty (v5))
+    stage = states; stage(ids) = num2cell (packed + h * (9017/3168 * v1 - 355/33 * v2 + 46732/5247 * v3 + 49/176 * v4 - 5103/18656 * v5));
+  else
+    stage = states;
+    for j = 1:numel (ids)
+      stage{ids(j)} = states{ids(j)} + h * (9017/3168 * k1{j} - 355/33 * k2{j} + 46732/5247 * k3{j} + 49/176 * k4{j} - 5103/18656 * k5{j});
+    endfor
+  endif
+  endpoint = ob_program_eval (program, parameters, model, finish, stage, true, []);
+  [k6, v6] = flat_derivatives (endpoint, ids, routes, true);
+  if (! isempty (v1) && ! isempty (v3) && ! isempty (v4) && ! isempty (v5) && ! isempty (v6))
+    states(ids) = num2cell (packed + h * (35/384 * v1 + 500/1113 * v3 + 125/192 * v4 - 2187/6784 * v5 + 11/84 * v6));
+  else
+    for j = 1:numel (ids)
+      states{ids(j)} += h * (35/384 * k1{j} + 500/1113 * k3{j} + 125/192 * k4{j} - 2187/6784 * k5{j} + 11/84 * k6{j});
+    endfor
+  endif
+endfunction
+
 function [k, row] = flat_derivatives (current, ids, routes, scalar)
   % Derivatives of flat, unlimited integrators.  row packs them when all are
   % finite full real double scalars and every state is scalar (the caller's
@@ -430,7 +624,8 @@ function boundaries = delay_boundaries (model, states, delays, boundaries, plan,
   endfor
   % The incoming boundaries are already sorted and unique.
   if (added), boundaries = unique (boundaries); endif
-  refined = boundaries(1);
+  chunks = cell (1, numel (boundaries));
+  chunks{1} = boundaries(1);
   for k = 2:numel (boundaries)
     gap = boundaries(k) - boundaries(k-1);
     pieces = ceil (gap / shortest * (1 - 4*eps));
@@ -438,11 +633,12 @@ function boundaries = delay_boundaries (model, states, delays, boundaries, plan,
       if (pieces > 1e6)
         error ('ob_run: Transport Delay of %.17g needs more than 1e6 segments per output interval', shortest);
       endif
-      refined = [refined boundaries(k-1) + (1:pieces-1) * (gap / pieces)];
+      chunks{k} = [boundaries(k-1) + (1:pieces-1) * (gap / pieces), boundaries(k)];
+    else
+      chunks{k} = boundaries(k);
     endif
-    refined(end+1) = boundaries(k);
   endfor
-  boundaries = refined;
+  boundaries = [chunks{:}];
 endfunction
 
 function states = record_delays (model, delays, states, current, time, side, plan)
@@ -473,6 +669,14 @@ function states = record_delays (model, delays, states, current, time, side, pla
     params = ob_runtime_parameters (model, id);
     states{id} = ob_transport_delay ('record', params, states{id}, time, current{source}, side, id);
   endfor
+endfunction
+
+function limits = fixed_limits (model, states, ids, limits)
+  % The R2026b fixed-step policy checks limits at each stage. Native
+  % models freeze the saturation mask at the beginning of each step.
+  if (! (isfield (model,'simulink_ode4') && model.simulink_ode4))
+    limits = saturation_at (states, ids, limits);
+  endif
 endfunction
 
 function limits = saturation_at (states, ids, limits)
@@ -613,8 +817,69 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       && ! isempty (scalar_row (states([ids{:}]))))
     flat_ids = [ids{:}];
   endif
-  rhs = @(time, y) adaptive_rhs (time, y, model, edges, order, ids, routes, limits, packed_ids, states, end_time, flat_ids, program, plan);
-  if (isfield (model, 'simulink_level45'))
+  left_boundary = end_time;
+  mesh = isfield (memory, 'mesh_bound');
+  stiff_mesh = mesh && strcmp (options.solver,'ode15s');
+  flow_model = model;
+  if (stiff_mesh)
+    % Keep the final sample at its timestamp, then start the outgoing
+    % flow at zero. The scheduler already split the interval there.
+    for port = 1:numel (model.inputs)
+      signal = model.inputs{port};
+      if (isfield (signal,'zero_after') && start_time >= signal.t(end))
+        flow_model.inputs{port}.flow_read = true;
+      endif
+    endfor
+  endif
+  if (mesh && ! stiff_mesh && ! isempty (model.inputs))
+    % Evaluate workspace tables at the trial stage, including the final
+    % timestamp. Periodic holds still commit only at scheduler hits.
+    left_boundary = Inf;
+  endif
+  rhs = @(time, y) adaptive_rhs (time, y, flow_model, edges, order, ids, routes, limits, packed_ids, states, left_boundary, flat_ids, program, plan);
+  if (mesh)
+    if (isempty (ids))
+      % A disabled plant can leave no active states. Advance the adaptive
+      % clock with zero slope, without committing any dormant child state.
+      initial = 0;
+      rhs = @(time, y) 0;
+    endif
+    maxstep = min (maxstep,memory.mesh_bound);
+  endif
+  if (mesh && ! stiff_mesh)
+    if (isempty (plan) || plan.conditional)
+      if (isfield (memory,'single_step') && (! isfield (memory,'paths') || ! isequal (memory.paths, ids)))
+        memory = delay_scales (memory, ids, states, initial, options);
+      elseif (isfield (memory,'paths') && ! isequal (memory.paths, ids))
+        % The packed vector can change length or refer to a different body.
+        % Keep the proposed step but rebuild the error weights for this set.
+        memory.adaptive.scale = max (abs (initial), options.abstol / options.reltol);
+      endif
+      memory.paths = ids;
+    endif
+    watching = isfield (memory,'guard_ids') && ! isempty (memory.guard_ids);
+    delayed_body = isfield (memory,'single_step') && (isempty (plan) || plan.conditional);
+    if (delayed_body)
+      % Commit error weights from the post-hit state. A reset can replace
+      % the candidate endpoint before the next step begins.
+      committed_scale = max (memory.adaptive.scale, abs (initial));
+      memory.adaptive.scale = committed_scale;
+    endif
+    if (watching)
+      guards = memory.guard_ids;
+      memory.adaptive.guard = @(t,y) control_signs (model, edges, order, program, plan, ...
+                                                     t, states, ids, y, guards);
+      memory.adaptive.turns = guard_turns (model, plan, order, states, ids, guards);
+    endif
+    [times, solution, memory.adaptive] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
+      options.reltol, options.abstol, memory.mesh_bound, [], memory.adaptive, options.solver);
+    if (delayed_body), memory.adaptive.scale = committed_scale; endif
+    if (isfield (memory,'single_step')), end_time = times(end); endif
+    if (watching)
+      memory.adaptive = rmfield (memory.adaptive, {'guard','turns'});
+      if (memory.adaptive.crossed), end_time = times(end); endif
+    endif
+  elseif (isfield (model, 'simulink_level45'))
     control = struct ();
     if (isfield (memory, 'adaptive')), control = memory.adaptive; endif
     params = ob_runtime_parameters (model, ids{1});
@@ -628,12 +893,15 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     id = find (strcmp ({model.blocks.type}, 'Transport Delay'), 1);
     control = struct ();
     if (isfield (states{id}, 'control')), control = states{id}.control; endif
+    % Land on the requested hit even if rounding leaves a tiny remainder.
+    % Otherwise that remainder seeds the next trial and alters history.
+    control.align_hits = true;
     [times, solution, control] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
-      options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control);
+      options.reltol, options.abstol, min (maxstep, model.simulink_delay45), [], control, options.solver);
     states{id}.control = control;
   elseif (lean_ode45 (options, maxstep))
     [times, solution] = ob_dormand_prince (rhs, start_time, end_time, initial, ...
-                                           options.reltol, options.abstol, maxstep);
+                                           options.reltol, options.abstol, maxstep, [], [], options.solver);
   else
     settings = ob_ode_settings ("RelTol", options.reltol, "AbsTol", options.abstol, ...
                                 "MaxStep", maxstep, "Refine", 1);
@@ -644,7 +912,15 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
     % IDA rejects endpoints separated by only a few ulps at a large
     % origin. Keep the solver, the physical RHS times and the jump intact.
     duration = end_time - start_time;
-    if (strcmp (options.solver, "ode15s") ...
+    if (stiff_mesh && isfield (memory,'guard_ids') && ! isempty (memory.guard_ids))
+      guards = memory.guard_ids;
+      guard = @(t,y) control_signs (model, edges, order, program, plan, ...
+                                    t, states, ids, y, guards);
+      turns = guard_turns (model, plan, order, states, ids, guards);
+      [times, solution, crossed] = ob_stiff_crossing (rhs, start_time, end_time, ...
+                                                    initial, settings, guard, turns);
+      if (crossed), end_time = times(end); endif
+    elseif (strcmp (options.solver, "ode15s") ...
         && duration <= 1024 * eps (1) * max (abs ([start_time end_time])))
       [elapsed, solution] = ode15s (@(s,y) rhs (start_time + s, y), [0 duration], initial, settings);
       times = start_time + elapsed;
@@ -658,8 +934,127 @@ function [states, accepted, times, solution, memory] = adaptive_segment (model, 
       || any (! isfinite (solution(end, :))))
     error ("ob_run: %s failed to reach time %.17g with finite states", options.solver, end_time);
   endif
+  if (mesh)
+    % IDA can return repeated times after translating very short spans.
+    points = find (times > start_time & times < end_time & [diff(times) > 0; true]);
+    memory.times = times(points);
+    memory.values = cell (numel (points), numel (states));
+    for j = 1:numel (points)
+      frame = unpack_states (solution(points(j),:)', states, ids);
+      memory.values(j,:) = evaluate (model, edges, order, program, plan, memory.times(j), frame, false);
+    endfor
+  endif
   states = clamp_states (unpack_states (solution(end, :)', states, ids), ids, limits);
   accepted = numel (times) - 1;
+endfunction
+
+function callback = guard_turns (model, plan, order, states, ids, groups)
+  callbacks = {};
+  for group = groups
+    f = local_turns (model, plan, order, states, ids, group);
+    if (! isempty (f)), callbacks{end+1} = f; endif
+  endfor
+  callback = [];
+  if (numel (callbacks) == 1)
+    callback = callbacks{1};
+  elseif (! isempty (callbacks))
+    callback = @(t,h,x,d) merged_turns (callbacks,t,h,x,d);
+  endif
+endfunction
+
+function turns = merged_turns (callbacks,t,h,x,d)
+  turns = [];
+  for f = callbacks
+    turns = [turns f{1}(t,h,x,d)];
+  endfor
+  % A 0-by-1 array would run the solver's column loop once with z=[].
+  turns = reshape (unique (turns), 1, []);
+endfunction
+
+function callback = local_turns (model, plan, order, states, ids, group)
+  % Extract only the scalar arithmetic feeding the watched ports. The
+  % active state vector can be repacked when a subsystem changes mode.
+  callback = [];
+  if (isempty (plan)), return; endif
+  % Build a read-only graph for this control and its ancestors. Each
+  % child input aliases the parent wire, not the single-row sample
+  % stored in the child runtime at the previous major hit.
+  blocks = model.blocks; sources = plan.sources; frame = states;
+  bases = 0;
+  for core = group.prefix
+    inputs = sources{bases(end)+core};
+    child = frame{core}.child;
+    layout = runtime_plan (child.model);
+    if (isempty (layout)), return; endif
+    base = numel (blocks); bases(end+1) = base;
+    blocks = [blocks child.model.blocks];
+    order = [order(:)' base+child.order(:)'];
+    for j = 1:numel (child.model.blocks)
+      if (strcmp (blocks(base+j).type,'External Input'))
+        blocks(base+j).type = 'Inport';
+        sources{base+j} = inputs(blocks(base+j).value);
+      else
+        sources{base+j} = base+layout.sources{j};
+      endif
+    endfor
+    frame = child.states;
+  endfor
+  guards = bases(end)+group.ids;
+  needed = false (1,numel (blocks)); needed(guards) = true;
+  tables = [];
+  slots = zeros (size (needed)); offset = 0;
+  for path = ids
+    width = numel (get_state (states,path{1}));
+    depth = numel (path{1});
+    if (width == 1 && depth <= numel (bases) ...
+        && all (path{1}(1:end-1) == group.prefix(1:depth-1)))
+      slots(bases(depth)+path{1}(end)) = offset+1;
+    endif
+    offset += width;
+  endfor
+  for id = fliplr (order(:)')
+    if (! needed(id)), continue; endif
+    block = blocks(id);
+    switch block.type
+      case 'Integrator'
+        if (! slots(id)), return; endif
+      case 'Time'
+        continue;
+      case 'External Input'
+        tables(end+1) = id;
+        blocks(id).value = model.inputs{block.value};
+      case 'Transport Delay'
+        % Watch the committed history, including the initial-output jump.
+        if (id > numel (states) || columns (states{id}.u) != 1), return; endif
+        params = ob_runtime_parameters (model,id);
+        tables(end+1) = id;
+        blocks(id).value = struct ('method','delay','params',params, ...
+          'history',states{id},'t',states{id}.t);
+      case 'Constant'
+        if (! isscalar (block.value)), return; endif
+      case {'Gain','Product','Sum','Inport','Outport','Function'}
+        if (strcmp (block.type,'Gain') && ! isscalar (block.value)), return; endif
+        if (strcmp (block.type,'Function') && ! strcmp (block.name,'times')), return; endif
+        needed(sources{id}) = true;
+      otherwise
+        return;
+    endswitch
+  endfor
+  steps = order(needed(order));
+  callback = @(t,h,x,d) ob_guard_turns (blocks, sources, steps, slots, guards, tables, t,h,x,d);
+endfunction
+
+function signs = control_signs (model, edges, order, program, plan, t, states, ids, y, guards)
+  frame = unpack_states (y, states, ids);
+  values = evaluate (model, edges, order, program, plan, t, frame, false);
+  signs = [];
+  for group = guards
+    local = values;
+    for core = group.prefix
+      local = local{core}.child.current;
+    endfor
+    signs = [signs sign([local{group.ids}])];
+  endfor
 endfunction
 
 function yes = level_gate (model, edges, order, states, t, source)
@@ -671,7 +1066,7 @@ function yes = lean_ode45 (options, maxstep)
   % ob_dormand_prince (Octave 11.3's ode45 algorithm, which C export also
   % uses) runs for double tolerances and step bounds on every Octave
   % version; other classes keep ode45's own validation and arithmetic.
-  yes = strcmp (options.solver, "ode45") && isa (options.reltol, "double") ...
+  yes = any (strcmp (options.solver, {"ode45", "ode23"})) && isa (options.reltol, "double") ...
         && isa (options.abstol, "double") && isa (maxstep, "double");
 endfunction
 
@@ -686,6 +1081,10 @@ function value = adaptive_rhs (time, y, model, edges, order, ids, routes, limits
   % Keep every such stage on the left side of this segment's discontinuity.
   left_limit = time >= end_time;
   if (left_limit), time = end_time; endif
+  % At a shifted clock hit the command solver sees the committed right
+  % sample, even in an endpoint stage. The original history boundary
+  % still uses InitialOutput, as handled by ob_delay_output.
+  if (left_limit && isfield (model,'simulink_delay45')), left_limit = false; endif
   % evaluate (), inlined: this runs at every adaptive stage.
   if (isempty (program))
     current = ob_runtime_eval (model, edges, order, time, states, left_limit);
@@ -699,6 +1098,36 @@ function value = adaptive_rhs (time, y, model, edges, order, ids, routes, limits
     if (! isempty (row)), value = row.'; return; endif
   endif
   value = pack_states (k, packed_ids);
+endfunction
+
+function memory = delay_scales (memory, ids, states, initial, options)
+  % A gate changes the packed vector. Keep error scales by full state
+  % path so a sleeping subsystem cannot shift another state's weights.
+  if (! isfield (memory,'paths'))
+    memory.saved_scales = struct ();
+  else
+    offset = 0;
+    for k = 1:numel (memory.paths)
+      key = sprintf ('x%d_',memory.paths{k});
+      width = memory.widths(k);
+      memory.saved_scales.(key) = memory.adaptive.scale(offset+(1:width));
+      offset += width;
+    endfor
+  endif
+  memory.widths = zeros (size (ids));
+  scale = max (abs (initial), options.abstol / options.reltol);
+  offset = 0;
+  for k = 1:numel (ids)
+    key = sprintf ('x%d_',ids{k});
+    width = numel (get_state (states,ids{k}));
+    memory.widths(k) = width;
+    if (isfield (memory.saved_scales,key) && numel (memory.saved_scales.(key)) == width)
+      range = offset+(1:width);
+      scale(range) = max (scale(range), memory.saved_scales.(key));
+    endif
+    offset += width;
+  endfor
+  memory.adaptive.scale = scale;
 endfunction
 
 function y = pack_states (states, ids)

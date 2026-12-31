@@ -17,7 +17,8 @@ function [result, info] = ob_run (model, t, options = struct ())
   %            vector (default 0:0.1:10).  The run starts at t(1).
   %   options  Optional scalar struct of solver settings; omitted fields
   %            take their defaults and unknown fields are an error:
-  %     solver          'rk4' (default, fixed-step), 'ode45' or 'ode15s'.
+  %     solver          'rk4' (default), 'ode1', 'ode2', 'ode3', 'ode5'
+  %                     (fixed), 'ode23', 'ode45' or 'ode15s' (adaptive).
   %     reltol          Relative tolerance of adaptive solvers (1e-6).
   %     abstol          Absolute tolerance of adaptive solvers (1e-9).
   %     maxstep         Largest internal step, positive or Inf (Inf); it
@@ -27,12 +28,12 @@ function [result, info] = ob_run (model, t, options = struct ())
   %                     as compiled C (ob_accelerate) and raises an error if
   %                     that is impossible; 'auto' compiles when supported
   %                     and otherwise falls back to interpretation.
-  %                     'octave' (1.2.0, opt-in) runs the model in a
+  %                     'octave' (1.1.0, opt-in) runs the model in a
   %                     generated, cached model-specific Octave function
   %                     whose result is bit-identical to the interpreted
   %                     run (no compiler); models outside its subset are
   %                     interpreted, with the same result, and the second
-  %                     output says why (see RUNTIME.md).  'engine' (1.2.0,
+  %                     output says why (see RUNTIME.md).  'engine' (1.1.0,
   %                     opt-in) runs the model like true, but in a
   %                     precompiled model-independent engine (one build per
   %                     installation, no per-model compile) whose result is
@@ -171,18 +172,5 @@ function [result, info] = ob_run (model, t, options = struct ())
     values(sample, :) = runtime.current;
   endfor
   info.run_time += toc (clock);
-  result = struct ('t', t(:), 'values', {values}, 'order', runtime.order, ...
-                  'solver', options.solver, 'solver_options', options, ...
-                  'integration_steps', runtime.integration_steps);
-  result.flat_values = values;
-  result.signal_map = runtime.signal_map;
-  result.block_paths = runtime.block_paths;
-  result.compiled_model = runtime.model;
-  result.inputs = runtime.model.inputs;
-  result.sample_hits = runtime.sample_hits;
-  result.sample_times = runtime.rates;
-  result.events = runtime.events;
-  result.values = ob_root_values (values, runtime.signal_map, numel (model.blocks));
-  result.accelerated = false;
-  result.accelerate_fallback = fallback;
+  result = ob_runtime_result (runtime, t, values, options, fallback);
 endfunction

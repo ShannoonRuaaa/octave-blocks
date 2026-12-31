@@ -3,6 +3,7 @@
 ## Using Octave Blocks
 
 - [User guide](USER_GUIDE.md): editor, diagrams, inputs and examples.
+- [Raspberry Pi GPIO](RASPBERRY_PI.md): build, simulate and bind digital I/O.
 - [Runtime](RUNTIME.md): simulation and resumable state.
 - [Inputs](INPUTS.md), [controls](CONTROLS.md), [linear systems](LINEAR_SYSTEMS.md).
 - [Subsystems](CONDITIONAL.md), [continuous controls](CONTINUOUS_CONTROLS.md),
@@ -14,6 +15,7 @@
   Simulink library builders, the experimental
   [sampled FIR filters](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development) and the
   [linearization and analysis functions](ADVANCED_EXTENSIONS.md#linearization-and-analysis).
+- [Compatibility API roadmap](SIMULINK_API_ROADMAP.md)
 - [Simulink-style command API](SIMULINK_API.md), including
   [Dataset output](SIMULINK_API.md#dataset-output).
 - [Simulink cross-reference](SIMULINK_REFERENCE.md): Simulink concepts and
@@ -22,7 +24,7 @@
 ## Release plans
 
 The [1.0.1 release notes](../NEWS) cover the maintenance line. This branch
-includes the 1.1.0 [command API](API.md) and 1.2.0 [selective logging](RUNTIME.md),
+includes the 1.1.0 [command API](API.md) and [selective logging](RUNTIME.md),
 CSV export and [compiled engine](CODEGEN.md). The 1.3.0 plan is TBD.
 
 ### Reproducing 1.0.1 results
@@ -30,8 +32,9 @@ CSV export and [compiled engine](CODEGEN.md). The 1.3.0 plan is TBD.
 Set `OB_SOLVER_COMPATIBILITY=1.0.1` before launching Octave and leave
 the command profile at `native`. This restores continuous-only step
 counts, the RK4 left limit at Step transitions, mixed-rate automatic
-fixed steps and the earlier built-in Zero Order Hold and From Workspace
-defaults. Leave the variable unset for ordinary 1.2.0 runs. Restart
+fixed steps, the historical `ode23` substitution with `ode45`, and
+the earlier built-in Zero Order Hold and From Workspace
+defaults. Leave the variable unset for ordinary 1.1.0 runs. Restart
 Octave when changing the setting so existing systems keep one convention.
 
 CI runs the maintenance regression suites from commit `6a000bb` against
@@ -40,6 +43,16 @@ fixtures and assertions together even where both releases use the same
 test filename. The development suite runs independently with its defaults.
 
 ## Developing and reviewing
+
+Run `pwsh -File tests/Run-UI.ps1` from a signed-in Windows desktop with
+Octave installed. Use `-LibraryOnly` to run just the toolbar and library
+sweep or `-Benchmark` to include editor timing. The complete run exercises
+real Qt callbacks, drag and wire routing, subsystem navigation, settings,
+file round trips, undo and redo, execution and compiled C exports.
+The library sweep checks both profiles, including selection through every
+drawn block part. Dialog answers are scripted. These checks do not cover
+physical mouse events, display scaling or visual clipping. The Qt editor
+workflow runs the same suites on a Linux virtual display.
 
 - [Licensing and solver provenance](LICENSING.md): GPL distribution and retained MIT notices.
 - [Package layout](PACKAGE_LAYOUT.md): where code belongs and why.
