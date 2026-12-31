@@ -17,8 +17,15 @@ function model = ob_unit_delay_resettable (x0 = 0, sample_time = 1)
 %     model  virtual subsystem model (Inport 1 is u, Inport 2 is R, Outport 1 is y).
 %
 %   Example:
-%     model = ob_unit_delay_resettable (0, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([1 2 3 4]), 0, ...
+%                 ob_unit_delay_resettable(), []}, ...
+%       'name', {'u', 'R', 'Unit Delay Resettable', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 4);  % 0, 1, 2, 3
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/unitdelayresettable.html

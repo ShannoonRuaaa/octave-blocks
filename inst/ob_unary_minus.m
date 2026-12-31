@@ -12,8 +12,14 @@ function model = ob_unary_minus ()
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is -u).
 %
 %   Example:
-%     model = ob_unary_minus ();
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {[3; -4], ob_unary_minus(), []}, ...
+%       'name', {'u', 'Unary Minus', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 3);  % -3 and 4
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/unaryminus.html

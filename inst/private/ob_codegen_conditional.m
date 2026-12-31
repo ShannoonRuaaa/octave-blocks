@@ -26,13 +26,16 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   unit.maxstep = options.maxstep;
   unit.count_steps = build.count_steps;
   unit.standalone = build.standalone;
+  unit.solver_name = options.solver;
   unit.ida_mesh = isfield (build,'ida_mesh') && build.ida_mesh;
   unit.command_mesh = isfield (build,'command_mesh') && build.command_mesh;
   if (unit.ida_mesh || unit.command_mesh)
-    if (! unit.continuous_count || options.zero_crossings)
-      error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states and sampled controls');
+    if (! unit.continuous_count)
+      error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs continuous states');
     endif
-    validate_mesh (unit,unit.ida_mesh);
+    if (! options.zero_crossings)
+      validate_mesh (unit);
+    endif
   endif
   if (options.zero_crossings && ob_has_continuous_control (model) && ! isempty (unit.flat.major_holds))
     % The interpreter refreshes such a hold at every stop of a continuous
@@ -49,6 +52,9 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   endif
   lines = ob_emit_c_conditional (unit, ob_time_grid(config(1),config(2),config(3)));
   text = [strjoin(lines, char(10)) char(10)];
+  prefix = 'ob_';
+  if (isfield (build, 'symbol_prefix')), prefix = build.symbol_prefix; endif
+  text = ob_c_apply_prefix (text, prefix);
   folder = fileparts(file); if (isempty(folder)), folder = pwd(); endif
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
@@ -76,19 +82,17 @@ function [info, guards] = ob_codegen_conditional (model, file, config, options =
   info.link_flags = unit.link_flags;
   info.event_guard_count = 0;
   if (options.zero_crossings), info.event_guard_count = numel(unit.event_inventory); endif
+  if (! strcmp (prefix, 'ob_')), info.symbol_prefix = prefix; endif
 endfunction
 
-function validate_mesh (unit,stiff)
+function validate_mesh (unit)
   delayed = ismember (unit.types,{'Unit Delay','Discrete Integrator','Rate Transition'});
-  if (stiff && any (unit.flat.sample_times(:,2)>0))
-    error ('ob_codegen:Unsupported','ob_codegen: automatic offset-clock output retains interpreter timing');
-  endif
   if (any (unit.flat.sample_times(delayed,1)<=0) || ! isempty (unit.flat.major_holds) ...
       || any (strcmp (unit.types,'Step')))
     error ('ob_codegen:Unsupported','ob_codegen: adaptive subsystem logging needs explicit clocks and smooth inputs');
   endif
   for id = find (strcmp (unit.types,'Conditional Subsystem'))
-    validate_mesh (unit.children{id},stiff);
+    validate_mesh (unit.children{id});
   endfor
 endfunction
 

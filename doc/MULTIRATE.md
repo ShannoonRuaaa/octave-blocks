@@ -87,14 +87,27 @@ to inspect its gains and states. Use the builders for custom parameters.
 | --- | --- | --- |
 | `ob_rc(R,C,v0)` | Source voltage to capacitor voltage | Voltage |
 | `ob_rlc(R,L,C,x0)` | Series circuit source voltage to capacitor voltage | Current, capacitor voltage |
-| `ob_dc_motor(R,L,J,b,Kt,Ke,x0)` | Armature voltage to angular speed in rad/s at zero load torque | Current, speed |
+| `ob_dc_motor(R,L,J,b,Kt,Ke,x0,ports)` | Armature voltage and optional load torque to angular speed in rad/s | Current, speed |
 | `ob_pid_controller(P,I,D,N,options)` | Error to control signal | Set via options |
 | `ob_luenberger_observer(A,B,C,D,L,x0,rate)` | Stacked column of controls and measurements to estimated states | State estimate |
 
 Use SI units and column vectors for states. For a continuous observer,
 omit the rate or use `[0 0]`. For a discrete predictor, supply discrete
 matrices, the predictor gain and a positive period with its offset.
-The following scalar example supplies two channels at one root port.
+The motor defaults to one voltage input and zero load. Choose `'split'`
+for separate voltage and load inputs or `'stacked'` for one column vector
+`[voltage; load]`. Positive load torque opposes positive rotation, so
+`J * dω/dt = Kt * i - b * ω - load`. A negative load assists the motor.
+This example applies a 0.02 N m load after 0.17 seconds.
+
+```octave
+motor = ob_dc_motor (2, .5, .02, .08, .04, .03, [0; 0], 'split');
+motor.inputs = {ob_input_signal(0, 3), ob_input_signal([0 .17], [0; .02])};
+r = ob_run (motor, 0:.01:1, struct ('solver', 'ode45'));
+speed = cell2mat (r.values(:,end));
+```
+
+The following scalar observer example supplies two channels at one root port.
 
 ```octave
 obs = ob_luenberger_observer (-1, 2, 1, .5, 3);
@@ -102,6 +115,187 @@ obs.inputs = {ob_input_signal([0 1], [2 4; 2 4], [2 1])};
 estimate = ob_run (obs, 0:.01:1);
 disp (estimate.values{end,end});
 ```
+
+### Design an observer from desired poles
+
+With the optional Octave control package loaded, supply one pole per
+state. The builder calls `place(A.', C.', poles).'` once and returns the
+numeric gain as a second output. Simulation and generated C use that
+gain directly. You can still supply a numeric gain without installing
+the control package.
+
+```octave
+pkg load control
+A = [0 1; 0 0];
+C = [1 0];
+design = struct ('poles', [-2+1i -2-1i]);
+[obs, L] = ob_luenberger_observer (A, [0;1], C, 0, design);
+disp (eig (A - L*C));
+```
+
+Use an observable pair and complex poles in conjugate pairs. For a
+decaying error choose poles in the open left half-plane for continuous
+models or inside the unit circle for discrete predictors. Supply discrete
+matrices and discrete poles directly when the sample period is positive.
+See the [Octave control package reference](https://gnu-octave.github.io/pkg-control/place.html).
+
+### Steady-state Kalman gains
+
+When you know the noise statistics, pass a covariance structure in the
+gain position. The optional Octave control package computes the gain once.
+The resulting subsystem contains numeric matrices and runs without the
+package. The following example has one state and a known input.
+
+```octave
+pkg load control
+noise = struct ('Q', .875, 'R', 1);
+[pred, L, P] = ob_luenberger_observer (.5, .2, 1, 0, noise, [], [.1 0]);
+pred.inputs = {ob_input_signal(0, [1 1], [2 1])};
+r = ob_run (pred, [0 .1 .2]);
+disp (cell2mat (r.values(:,end)));  % 0, 0.45, 0.5625
+```
+
+By default a discrete observer reports the estimate before processing
+the current measurement. Here the predictor gain is 0.25 and the prior
+error variance is 1. The measurement at time zero first affects the
+output at 0.1 seconds. Continuous models use the continuous estimator.
+The third output is empty for explicit gains and pole placement.
+
+The design assumes process noise `w` enters the state equation through
+`G*w` and measurement noise enters the output through `H*w + v`. Use
+`Q` for the covariance of `w`, `R` for that of `v` and optional `N` for
+their cross covariance. By default `G` is identity and `H` and `N` are
+zero. The joint covariance must be positive semidefinite and the
+effective measurement covariance positive definite. Use noise intensities
+for continuous designs and per-step covariances for sampled designs,
+including `'track-input'`. The builder does not inject random noise or
+update the covariance during simulation.
+
+Set `noise.type = 'current'` to correct the reported state at each
+measurement hit. The internal predictor still uses `L` to advance once
+per hit. The fourth output `Mx` maps the current innovation to the state
+correction. For the example above, `L = 0.25`, `Mx = 0.5` and the first
+reported estimate changes from zero to 0.5.
+
+```octave
+noise.type = 'current';
+[obs, L, P, Mx] = ob_luenberger_observer (.5, .2, 1, 0, noise, [], [.1 0]);
+obs.inputs = pred.inputs;
+r = ob_run (obs, [0 .1 .2]);
+disp (cell2mat (r.values(:,end)));  % 0.5, 0.725, 0.78125
+```
+
+The output holds the initial state until the first hit, then holds each
+corrected value until the next hit. This mode supports both standard and
+tracked inputs. It introduces direct dependence on the measurement and,
+when `D` is nonzero, the command. Use the default `'delayed'` mode to
+break an instantaneous feedback loop. `P` remains the prior covariance.
+`Mx` is empty for delayed, continuous and explicit-gain designs.
+
+### Continuous covariance dynamics
+
+For a continuous Kalman–Bucy observer, supply an initial covariance
+`P0` and leave the sample rate at `[0 0]`. The continuous solver advances
+the estimate and the **Error covariance** Integrator together. The
+builder returns the initial gain and covariance. This mode works without
+the control package.
+
+```octave
+noise = struct ('P0', 0, 'Q', 1, 'R', 1);
+[obs, L, P] = ob_luenberger_observer (0, 1, 1, 0, noise);
+obs.inputs = {ob_input_signal(0, [0 1], [2 1])};
+r = ob_run (obs, 0:.05:2, struct ('solver', 'ode45', 'maxstep', .02));
+estimate = cell2mat (r.values(:,end));
+plot (r.t, estimate, r.t, 1-sech(r.t));
+```
+
+In this example the covariance is `tanh(t)` and the estimate is
+`1-sech(t)`. In general the covariance derivative is
+`A*P + P*A' + W - L*(C*P + S')`, where `W` is the process intensity,
+`S` is the process and measurement cross intensity and
+`L = (P*C' + S)/V` uses the effective measurement intensity `V`.
+Noise statistics are constant by default. Large integration steps can cause
+loss of positive semidefiniteness. Check convergence with smaller steps
+or tighter tolerances for poorly conditioned systems.
+
+### Recursive covariance for sampled observers
+
+Add `P0` to the noise structure to start from a known prior covariance
+and recompute the gains at each sample. Use a symmetric positive
+semidefinite matrix with one row and column per state. This mode
+requires a positive sample period. It uses ordinary Octave Blocks
+operations and works without the control package.
+
+```octave
+noise = struct ('P0', 0, 'Q', 1, 'R', 1, 'type', 'current');
+[obs, L, P, Mx] = ob_luenberger_observer (1, 1, 1, 0, noise, [], [.2 0]);
+obs.inputs = {ob_input_signal(0, [0 1], [2 1])};
+r = ob_run (obs, [0 .2 .4]);
+disp (cell2mat (r.values(:,end)));  % 0, 0.5, 0.8
+```
+
+Here the initial estimate has zero uncertainty. The first measurement
+therefore has no effect. Process noise increases the uncertainty before
+the next measurement. The current gain rises from 0 to 0.5 to 0.6.
+The builder returns the initial gains and prior covariance. The
+subsystem's **Prior covariance** Unit Delay stores the evolving matrix.
+
+The implementation conditions a joint prediction on one sensor at a
+time, retaining correlations between sensors, process noise and
+measurements. Current and delayed outputs, separate and stacked ports,
+and `'track-input'` are supported. Plant matrices remain fixed.
+This covariance update uses subtraction and can lose
+precision for ill-conditioned measurements. It is not a square-root filter.
+
+### Change noise statistics during simulation
+
+With `P0` set, add an `alternate` structure containing a second `Q` and
+`R` and optionally `N` (defaults to zero). Both profiles share `G` and
+`H`. This adds a scalar input after the existing ports, port 2 for
+stacked inputs or port 3 for split inputs. Connect a sensor quality
+signal or supply a schedule as shown below.
+
+```octave
+alt = struct ('Q', 2, 'R', 4);
+noise = struct ('P0', 0, 'Q', 1, 'R', 1, 'alternate', alt);
+obs = ob_luenberger_observer (0, 1, 1, 0, noise);
+obs.inputs = {ob_input_signal(0, [0 1], [2 1]), ...
+              ob_input_signal([0 1], [0; 1], [], 'linear')};
+r = ob_run (obs, 0:.01:1, struct ('solver', 'ode45'));
+```
+
+The input saturates to the interval [0, 1]. Zero selects the base
+profile and one selects the alternate. Intermediate values interpolate
+the joint covariance before calculating the gain. Both endpoints are
+validated when the model is built. Continuous observers evaluate the
+blend at solver stages. Sampled observers read it at each measurement
+hit, including when tracking a continuous command. The builder's gain
+outputs describe the base profile at the initial covariance.
+
+### Drive a hybrid loop with external signals
+
+Pass an `ob_input_signal` as the fourth argument for a changing reference.
+Use a column shape such as `[2 1]` for a two-state target. With a split
+observer configured for two noise profiles, supply a scalar signal as
+the seventh argument. For example, increase measurement noise while
+tracking a ramp on an RC circuit.
+
+```octave
+d = struct ('P0',1,'Q',.1,'R',1,'alternate',struct('Q',.1,'R',4));
+obs = ob_luenberger_observer (-1, 1, 1, 0, d, [], [0 0], 'split');
+target = ob_input_signal ([0 1 2], [0;1;1], [], 'linear');
+blend = ob_input_signal ([0 .75 1.5], [0;1;0]);
+m = ob_hybrid_loop (ob_rc (1,1), 2, [.05 0; .1 0], target, 0, obs, blend);
+r = ob_run (m, 0:.05:2, struct ('solver','ode45'));
+plot (r.t, ob_scope_data (r, 8), r.t, ob_scope_data (r, 12));
+legend ('Plant voltage', 'Estimated voltage');
+```
+
+The reference and blend appear in `m.inputs` in that order. With a constant
+reference the blend alone occupies port 1. Replace those signals with
+same-shaped inputs to replay a different scenario. The actuator still
+holds its command between hits. The blend follows the observer clock,
+independently of the sensor and actuator clocks.
 
 ### Feedback from estimated states
 
@@ -126,11 +320,37 @@ and port 2 receives the sampled measurement. The controller multiplies
 the state reference minus the estimate by its gain. Choose the reference
 for the desired equilibrium, accounting for steady-state error.
 
-A discrete predictor uses the command at its own hit for the whole
-prediction interval. An actuator change between predictor hits can
-introduce estimation error. Align actuator hits with predictor hits
-when using a zero-order-hold discretization, or use a continuous observer
-to account for each change in the held command.
+### Track commands between predictor hits
+
+The default discrete predictor uses the command at its own hit for the
+whole prediction interval. When the actuator can change sooner, use
+`'track-input'` with **continuous** plant matrices and a **discrete**
+predictor gain or discrete poles. In this example the actuator runs
+every 70 ms with a 30 ms offset. The observer updates every 200 ms.
+
+```octave
+obs = ob_luenberger_observer (-1, 1, 1, 0, .3, [], [.2 0], 'split', 'track-input');
+m = ob_hybrid_loop (ob_rc (1, 1), 2, [.2 0; .07 .03], 1, 0, obs);
+r = ob_run (m, 0:.01:1, struct ('solver', 'ode45'));
+plot (r.t, ob_scope_data (r, 8), r.t, ob_scope_data (r, 12));
+```
+
+The estimate is the sum of a sampled continuous response and a discrete
+correction. Before a delayed first hit the output holds the initial
+estimate while the input response accumulates. At each hit the predictor
+uses the new measurement to correct the next estimate. The continuous
+solver follows the command between hits.
+
+To keep the two terms bounded on unstable plants, the builder computes
+the sampled transition `Ad` and held-input map `Gamma` for the pair
+`(A, I)` using `ob_c2d_state_space`. During each interval the continuous
+response follows `z' = A*z + B*u - K*z[k]`. The builder chooses
+`K = pinv(Gamma, tolerance)*Ad` and adds `Gamma*K*z[k]` to the next
+discrete correction. This cancels the effect of the internal feedback
+on the estimate while removing accumulated response in directions
+reachable by held inputs. Near resonance the pseudoinverse drops weak
+directions. Very long periods or poorly scaled systems can still lose
+precision. Use a shorter period when growth within one interval is large.
 
 ## Mixed-rate arithmetic
 
@@ -172,18 +392,100 @@ without a known external discrete clock needs an explicit rate for
 independent scheduling. This inference does not solve instantaneous
 algebraic loops.
 
-A Rate Transition connected
-directly to mixed arithmetic still requires an explicit input period.
-Native mode retains output-schedule timing for inherited delays.
+### Rate Transition after local arithmetic
+
+In the R2026b profile, set `OctaveInputSampleTime` to `'auto'` on a Rate
+Transition fed by a Sum or Product in the same diagram. With input periods
+of 0.5 s and 0.75 s, the transfer sees the common 0.25 s clock. For a
+deterministic 0.125 s output with integrity enabled, the first two samples
+hold the initial condition. At 0.25 s the transfer publishes the arithmetic
+result from time zero. A 0.5 s output samples the current result at each hit.
+
+The [transfer comparison](../tests/audit/test_ob_mixed_transfers.m) checks
+clock queries and outputs against Simulink, including a third input that
+changes the common period. In a virtual, enabled or resettable subsystem,
+the arithmetic inputs can arrive through different parent ports. For
+example, feed the 0.5 s and 0.75 s signals through two Inports and connect
+their Product through a Gain to an internal transfer. The transfer inherits
+0.25 s. Changing the second source to 1 s updates the clock to 0.5 s.
+See the [subsystem comparison](../tests/audit/test_ob_inner_mixed_transfers.m)
+for the model and sparse output checks.
+
+If the transfer lives outside the subsystem and receives the mixed result
+directly from its Outport, specify the input period. Native mode retains its
+single-rate transfer inference and output-schedule timing for inherited delays.
+
+### External Delay initialization
+
+In the R2026b profile, set `InitialConditionSource` to `Input port`
+to seed a Delay from another signal. Connect the initial value to
+port 2 for a fixed length or port 3 when port 2 supplies the length.
+The first sample hit fills the history with the value at that instant.
+Later changes to the initial input do not affect the stored samples.
+
+For example, a three-stage Delay driven by a constant 9, with a Clock
+as its initial input and sample time `[.5 .25]`, emits zero until .25 s.
+It then emits .25 until 1.75 s, when the first 9 arrives. The history
+capacity must be positive.
+
+For a scalar input, a row or column vector supplies one sample per
+stage. For a column signal, use a matrix with one row per channel and
+one column per stage, oldest first. A three-stage Delay initialized
+with `[1 2 3; 4 5 6]` emits `[1;4]`, `[2;5]` and `[3;6]` on its first
+three hits. A variable Delay with the same upper limit and a requested
+length of two starts with `[2;5]`. A scalar initial value fills all
+channels and stages. A scalar data input expands to the history's
+channel count.
+
+These layouts need statically known dimensions. The
+[external history comparison](../tests/audit/test_ob_delay_port_history.m)
+covers changing history and length inputs, offset clocks, compiled widths
+and sparse output requests. Each stage selects its initial column with
+a separate projection vector, so the total number of projection
+coefficients grows quadratically with the delay capacity.
+
+### Variable delay length
+
+In the R2026b command profile, use the second port of a Delay block to
+select how many samples back to read. For example, in an open model
+with sources named `Data` and `Length`:
+
+```octave
+add_block ('simulink/Discrete/Delay', [m '/D'], ...
+           'DelayLengthSource', 'Input port', 'DelayLengthUpperLimit', '3', ...
+           'InitialCondition', '[10 20 30]', 'SampleTime', '[.5 .25]');
+add_line (m, 'Data/1', 'D/1');
+add_line (m, 'Length/1', 'D/2');
+```
+
+At 0.25 seconds and every 0.5 seconds thereafter, the block truncates
+the scalar request toward zero and clamps it to the range 0 through 3.
+At the first hit, lengths 0, 1, 2 and 3 select the current input, 30,
+20 and 10 respectively. The output holds between hits. The history
+advances even when the selected length is zero. With inherited timing,
+the data input supplies the clock. Use an explicit period when the
+length input alone carries the desired clock.
+
+The upper limit must be a positive integer and defaults to 100. Choose
+the smallest limit that covers the required history. Model size and
+per-hit work grow linearly with the limit because each sample uses
+one Unit Delay and one Switch. Fractional requests truncate silently.
 
 ### Explicit and inherited delay chains
 
 In the R2026b command profile, Unit Delay and positive-length Delay
 blocks emit zero before a positive first offset. At the first hit the
-port publishes its initial condition. A three-sample Delay publishes
-that condition for three hits, then publishes the first captured input
+port publishes its initial condition. A three-sample Delay repeats a
+scalar condition for three hits, then publishes the first captured input
 on the fourth. A discrete sample time inherited from an upstream delay
 applies to every stage of the chain.
+
+For a Delay of length N greater than one, supply N initial samples in
+output order. A row or column vector such as `[1 2 3]` initializes a
+scalar signal. For column signals, put one sample in each column of an
+initial history matrix. For example, `[1 2 3; 4 5 6]` emits `[1;4]`,
+`[2;5]`, then `[3;6]`. Repeat a column for uniform vector initialization. This
+interpretation applies only to the R2026b command profile.
 
 For example, a Unit Delay with initial condition 4 and sample time
 `[0.5 0.375]` contributes zero to a downstream continuous Integrator
@@ -276,13 +578,141 @@ the values at each solver's output times.
 
 ### Adaptive output times
 
-With `Solver = ode45` in the R2026b profile, smooth continuous models
+With `Solver = ode23` or `ode45` in the R2026b profile, smooth continuous models
 with explicit discrete clocks log accepted integration steps and every
 scheduled hit. At a hit, the logged sample includes the discrete update.
 For example, a 3 s run with a 0.5 s integrator and `MaxStep = 0.4` can
 log at 0.5, 0.9 and 1 s. Changing the initial slope or tolerance can
 change the number of output rows. Use `SpecifiedOutputTimes` for a
 fixed set of timestamps.
+
+The [ode23 audit](../tests/audit/test_ob_ode23_mesh.m) compares all nine
+times and states of a Simulink R2026b decay run in normal, accelerator
+and rapid-accelerator modes. The explicit Bogacki–Shampine method uses
+four stages and cubic interpolation inside a trial. Rejected trials
+do not add output samples. The audit also checks an offset hold,
+a repeated workspace timestamp and two continuous control events.
+
+For continuous feedback through Transport Delay, the R2026b `ode23` and `ode45`
+solvers record the delay input at each accepted step before the next trial.
+The input may come from an Integrator or from Gain, Sum and Product
+expressions on continuous states and constants, including through virtual
+subsystem ports. For example, a delay fed by `x^2 + 0.25` interpolates
+between stored values of the entire expression. The interpreter and
+generated C discard rejected trial samples. See the
+[nonlinear feedback audit](../tests/audit/test_ob_delay_expression.m).
+
+Clock and continuous From Workspace inputs with linear interpolation
+can also feed the delay. The delay interpolates between accepted samples
+of the source. For a table with a corner between two accepted steps,
+this can give a different value from looking up the table at the
+shifted time. The [source audit](../tests/audit/test_ob_delay_sources.m)
+checks both automatic and specified output times. It also checks a
+workspace trigger that crosses zero between accepted delay samples.
+Simulink can log an extra exact-zero row at that trigger.
+
+With zero crossings enabled, a continuous From Workspace block with
+linear interpolation brackets repeated timestamps. A final switch to
+zero also adds internal samples. With interpolation off, the solver
+samples the held value at accepted steps. A requested output can
+therefore change the recorded history. The [workspace event audit](../tests/audit/test_ob_delay_workspace_events.m)
+checks a change at 0.31 s, a 0.23 s delay and both automatic and
+specified output grids, including an output exactly at the change.
+
+The delayed jump at 0.54 s is sensitive to rounding. In a separate
+R2026b comparison using the same model and output times
+`[0 .07 .41 .73 1]`, ode45 ended at 1.46000019 versus 1.46009370
+in Simulink for a repeated timestamp. For a switch to zero the values
+were 1.30997355 and 1.31007033 respectively. The interpreter and
+compiled worker agreed with each other.
+
+Cascaded delays keep separate histories. Each delay samples its input
+at the same accepted instant before any history advances. Combining
+the delays into one longer delay can change the result, especially when
+their initial outputs differ.
+
+Unit Delay, Discrete Integrator and Rate Transition blocks (including
+Zero-Order Hold) can run on explicit clocks alongside Transport Delay.
+Each clock updates at its own hits, including hits between requested
+outputs. A sampled input that changes at a hit contributes both its
+old and new values to the delay history. For example, a jump at 0.17 s
+delayed by 0.23 s appears at 0.40 s. The value at that instant is the
+new sample. The [clocked delay audit](../tests/audit/test_ob_clocked_delay.m)
+checks this boundary, a hold with a 0.03 s offset and a feedback loop
+with independent 0.11 s and 0.17 s clocks.
+
+Transport Delay reports a continuous output clock `[0 0]` even when its
+input is sampled. An inherited Unit Delay or positive-length Delay on
+this output uses the model base period. With no periodic task, a
+variable-step run uses the smaller of `MaxStep` and one fiftieth of the
+simulation duration. A fixed-step run uses the fixed period. For example,
+a one-second run with `MaxStep = 0.1` samples every 0.02 s. Adding a
+0.11 s periodic task instead gives an inherited period of 0.11 s. Changing
+the requested output grid does not change either clock. The
+[inheritance audit](../tests/audit/test_ob_inherited_delay_clock.m)
+checks one and three stages against Simulink.
+
+The interpreter can also run a feedback loop through a sampled Enabled,
+Resettable or Triggered Subsystem when the Transport Delay is outside
+the conditional body. The delay keeps recording at accepted steps while
+the body is disabled. When the active set changes, each Integrator keeps
+its own error scale. At a reset hit, the next trial uses the state after
+the reset. The [conditional delay audit](../tests/audit/test_ob_conditional_delay.m)
+checks a 0.23 s delay and a control that changes sign every 0.25 s against
+Simulink. Accelerator requests for these models use the interpreter.
+
+With local zero crossings enabled, a scalar Transport Delay can drive
+Enable, Trigger or Reset directly. The interpreter checks the shifted
+history samples within each trial and both sides of the initial-output
+boundary. The [delayed control audit](../tests/audit/test_ob_delayed_controls.m)
+checks a ramp crossing at 0.375 s that reaches the subsystem at 0.605 s
+and a jump at 0.23 s when the initial output expires. The delay stays
+outside the conditional body. Conditional C export remains unsupported.
+
+With local zero crossings enabled, a continuous state can control the
+subsystem between scheduled hits. The interpreter brackets the first
+sign change within the accepted trial and records the incoming delay
+sample before switching. Specified output grids hide those internal
+samples. The [crossing audit](../tests/audit/test_ob_delay_crossings.m)
+uses a ramp crossing zero at 0.375 s and checks both sides of the event.
+Automatic logging can differ by an exact-zero row. For the ode23 reset
+example, Simulink R2026b logged 51 rows including zero and Octave Blocks
+logged 50 with negative and positive samples bracketing zero. Compare
+signal values at the event or request a common output grid.
+Transport Delay inside a conditional body, a delayed signal used
+directly as a continuous guard and unresolved clocks remain outside
+this adaptive path.
+
+A scalar initial output expands to every state
+element. Conversely, a scalar input fills every element of a vector
+history once the delay expires. Two nonscalar values must have the same
+shape. The [scalar expansion audit](../tests/audit/test_ob_delay_broadcast.m)
+checks both directions against Simulink. At the exact delay boundary,
+the output still uses the initial history. After that point it uses the
+recorded input. The solver can reject and retry steps across this jump.
+When a step exceeds a delay, the R2026b interface extrapolates linearly
+from the last two accepted samples, holding the first sample until a
+second is available. This can overshoot near a jump. Reduce `MaxStep`
+below the shortest delay to avoid extrapolation. Specified output times
+can change the history samples and therefore the solution. The
+[cascade audit](../tests/audit/test_ob_delay_cascade.m) checks the state
+and both delay outputs against Simulink.
+The [ode23 audit](../tests/audit/test_ob_ode23_delay.m) and
+[ode45 audit](../tests/audit/test_ob_ode45_delay.m) compare both output
+modes to Simulink. The step bound caps the trial without forcing a sample
+at each multiple of the bound. For automatic output, `SimulationMode`
+`accelerator` compiles this continuous feedback.
+The [compiled audit](../tests/audit/test_ob_compiled_delay_mesh.m)
+also covers vector states and history capacity retries. With
+`SpecifiedOutputTimes`, both `accelerator` and `rapid-accelerator` compile
+this feedback. Each requested time ends an integration interval. Interior
+accepted steps update delay history without adding rows to the result.
+The [requested output audit](../tests/audit/test_ob_requested_delay.m)
+checks irregular grids against Simulink. With automatic output,
+`rapid-accelerator` still uses the interpreter for these models.
+The [history audit](../tests/audit/test_ob_delay_boundary.m) covers a jump
+on and between requested hits. Direct native `ob_accelerate` calls with
+automatic output still require matching initial values.
 
 This applies to arithmetic, continuous Integrators, periodic delays,
 discrete integrators and holds, including virtual subsystems. User
@@ -328,8 +758,17 @@ checks held signals, delayed samples and the integral between hits.
 For [enabled and resettable subsystems](../tests/audit/test_ob_ida_conditional.m)
 with sampled controls, compiled logging preserves the held output while
 disabled and records the post-reset state at a reset hit. Explicit child
-clocks still schedule hits while the body is disabled. Offset clocks,
-continuous control crossings and inherited major-step holds use the
+clocks still schedule hits while the body is disabled.
+
+For [explicit offset clocks](../tests/audit/test_ob_ida_offsets.m), both
+accelerator modes compile sampled models with one continuous state.
+With multiple continuous states, use `sim(name,'SimulationMode','rapid-accelerator')`
+to request compiled logging. Ordinary accelerator mode keeps interpreter
+timing for these models, even after a rapid run. The state count includes
+child subsystems. A decimal tick such as `0.1 + 3*0.3` at a stop time of
+`1` produces one final row at exactly `1`.
+
+Continuous control crossings and inherited major-step holds use the
 interpreter for automatic stiff output through `sim`. Check
 `SimulationMetadata.Accelerated` to see which path ran.
 Specified output times bypass automatic logging.
@@ -570,12 +1009,17 @@ quartic interpolation within the accepted step to estimate the state at
 the boundary. The [workspace ending comparison](../tests/audit/test_ob_workspace_endings.m)
 checks both interpolation modes, offset clocks and cyclic sequences.
 
-In accelerator and rapid-accelerator modes, both sampled and continuous
-workspace inputs run in the compiled worker with automatic `ode45` times,
-including repeated-timestamp linear jumps and final switches to zero
-(using the quartic Dormand–Prince continuous extension and recovery step
-doubling to match the interpreter). Direct linear control tables and
-state-dependent control crossings still use the interpreter through `sim`.
+In accelerator and rapid-accelerator modes, sampled workspace inputs
+can run in the compiled worker with automatic `ode45` times. The worker
+reads the table on the sample clock and preserves the held value
+between hits. Ordinary accelerator mode keeps continuous inputs on the
+interpreter. For flat models, use `sim(name,'SimulationMode','rapid-accelerator')`
+to compile continuous tables too. The command API supplies the jump times
+and final switches to zero. The worker brackets them on both sides and
+resumes integration with the previous trial step. The
+[rapid-mode audit](../tests/audit/test_ob_rapid_workspace.m) compares every
+logged row, including jumps coincident with a downstream hold. Conditional
+models requiring workspace jump location still use the interpreter.
 
 For enabled and resettable subsystems with sampled controls and explicit
 clocks, the compiled `ode45` worker chooses the steps and logs accepted
@@ -590,11 +1034,11 @@ output row at the stop time.
 
 For direct compiled evaluation of continuous tables, call
 `ob_accelerate (model, [start stop], options, 8, true)` with `ode45`.
-This evaluates each trial stage at its own time and brackets repeated
-linear timestamps and final switches to zero.
+This evaluates each trial stage at its own time. Continuous linear
+tables with repeated timestamps and continuous inputs that switch to
+zero before the end of the run require jump location and are rejected.
 The [compiled workspace comparison](../tests/audit/test_ob_workspace_accelerator.m)
-checks both interpolation methods, offset sampling, repeated timestamps
-and coincident jumps.
+checks both interpolation methods, offset sampling and coincident jumps.
 
 Solver stages can skip short pulses. In the [workspace comparison](../tests/audit/test_ob_workspace_mesh.m),
 both Simulink and the compatibility profile integrate a continuous
@@ -859,8 +1303,9 @@ Rate Transition, in this order of rules:
   Each output keeps its own clock. Constants impose no timing constraint,
   matching discrete periods and offsets pass through unchanged, and a
   continuous input makes the arithmetic continuous.
-- Everything else is unresolved: different discrete clocks meeting in one
-  block, constant-only paths, Step, Sine Wave and Ramp sources (realized
+- In the R2026b profile, local Sum and Product blocks combine different
+  discrete periods using the [common clock](#rate-transition-after-local-arithmetic).
+- Unresolved cases include other mixed discrete clocks, constant-only paths, Step, Sine Wave and Ramp sources (realized
   as subsystems), root Inports, From Workspace blocks with an inherited
   `SampleTime`, arbitrary Function blocks, inputs inside triggered bodies and unresolved
   feedback. Specify the input rate explicitly for these.
@@ -906,9 +1351,16 @@ from the second output to 0.25 s uses the previous 0.75 s sample.
 Changing the first signal to 1 s leaves the second path unchanged.
 In the R2026b profile a discrete PID with inherited sample time also
 uses its connected port's clock. A second automatic transfer after that
-controller inherits the same producer clock. For the clock query and
-simulation comparisons, see the paired MATLAB and Octave example
-is in [test_ob_virtual_clocks.m](../tests/audit/test_ob_virtual_clocks.m).
+controller inherits the same producer clock. See the paired MATLAB and
+Octave [virtual clock comparison](../tests/audit/test_ob_virtual_clocks.m).
+
+When a virtual output combines a 0.5 s signal and a 0.75 s signal in a
+Sum, a discrete PID with `SampleTime = -1` updates its integral, derivative
+filter and output every 0.25 s. A downstream automatic Rate Transition
+uses this 0.25 s period. Setting the PID period to 0.5 s overrides the
+inherited rate for both execution and `CompiledSampleTime`. Set it back
+to `-1` to follow the input again. The [mixed PID comparison](../tests/audit/test_ob_mixed_pid_clocks.m)
+checks both outputs, including sparse interpreter and compiled C runs.
 
 The inferred rate selects the same Integrity/Deterministic mode as an
 explicit rate. `sim` and `get_model` refuse an `'auto'` block with

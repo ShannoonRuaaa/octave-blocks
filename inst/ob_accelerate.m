@@ -5,9 +5,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   [result, info] = ob_accelerate (...)
   %   result = ob_accelerate (model, [start stop], options, 8, true)
   %
-  % The fifth argument requests accepted ode45 or ode15s steps for
+  % The fifth argument requests accepted ode23, ode45 or ode15s steps for
   % continuous arithmetic graphs with optional explicit sample clocks.
-  % The ode45 path samples workspace tables at solver stages. Continuous
+  % With ode23 or ode45 it also accepts continuous Transport Delay
+  % feedback from Integrators with matching initial values and no clocks.
+  % The ode23 or ode45 path samples workspace tables at solver stages. Continuous
   % jumps needing location require the interpreter. The default returns
   % only requested times.
   %
@@ -48,7 +50,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   %   plot (result.t, ob_scope_data (result, 4));
   %   info.cache_hit      % true when an earlier build was reused
   %
-  % Covered: flat models with rk4, ode45 or ode15s (ob_codegen's flat path,
+  % Covered: flat models with rk4, ode23, ode45 or ode15s (ob_codegen's flat path,
   % including Transport Delay and Limited Integrator), and models that
   % need the typed recursive exporter (conditional subsystems, multiple-
   % output Functions, zero_crossings=true) with all three solvers.
@@ -130,13 +132,14 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   % the compiler file it resolves to, its version and target, recorded in
   % ob_engine_compiler_<key>.txt in the cache) and engine source, with the
   % same flags and build machinery as above, and is reused by every later
-  % model and session.  Outside Windows the cache folder, and every folder
-  % above it that root does not own, must be private to the user, or the
+  % model and session.  The cache must be private to the user (Windows
+  % ACLs checked via Windows PowerShell, POSIX ownership and mode elsewhere), or the
   % run raises octave_blocks:accelerate_unavailable (the engine's name is
   % the same for every model).  Tests on the same toolchain check
   % bit identity with accelerate = true (compiler constant folding can vary), except
   % result.solver_options.accelerate ('engine').  The engine covers flat
-  % rk4 and ode45 models of Constant, Time, Step, Gain, Product, Sum,
+  % models using rk4, ode45 or (with fixed_step_codegen = true) ode1,
+  % ode2, ode3 and ode5. Blocks include Constant, Time, Step, Gain, Product, Sum,
   % Saturation, Dead Zone, Switch, builtin Functions with a C mapping,
   % user Functions, Integrator, Limited Integrator, Unit Delay, Discrete
   % Integrator, Rate Transition, Transport Delay, Scope, Inport and Outport
@@ -199,15 +202,32 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     kinds = {flat.blocks.type};
     conditional = ismember (kinds,{'Conditional Subsystem','Conditional Output'});
     sampled = ismember (kinds,{'Unit Delay','Discrete Integrator','Rate Transition'});
-    if (numel (t) != 2 || ! any (strcmp (options.solver,{'ode15s','ode45'})) || options.zero_crossings ...
+    requested_jumps = isfield (model,'simulink_delay45') && isfield (model,'ob_mesh_events') ...
+                      && isfield (model.ob_mesh_events,'requested') && model.ob_mesh_events.requested;
+    if ((! requested_jumps && numel (t) != 2) || ! any (strcmp (options.solver,{'ode15s','ode45','ode23'})) ...
         || strcmp (options.accelerate,'engine') ...
         || ! any (conditional | strcmp (kinds,'Integrator')) ...
-        || (any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
+        || (! options.zero_crossings && any (sampled) && (! isfield (flat,'sample_times') || any (flat.sample_times(sampled,1) <= 0))) ...
         || ! all (conditional | sampled | ismember (kinds,{'Time','Constant','Gain','Sum','Product', ...
-                                   'Integrator','Scope','Inport','External Input','Outport'})))
+                                   'Integrator','Scope','Inport','External Input','Outport','Transport Delay', ...
+                                   'Step','Saturation','Dead Zone','Switch','Function','Multiple Function','Function Output'})))
       unsupported ('automatic adaptive logging requires continuous arithmetic and explicit discrete clocks');
     endif
-    if (strcmp (options.solver,'ode45'))
+    if (any (strcmp (kinds,'Transport Delay')) && ! any (strcmp (options.solver,{'ode23','ode45'})))
+      unsupported ('adaptive delay logging requires ode23 or ode45');
+    endif
+    if (any (strcmp (options.solver,{'ode23','ode45'})))
+      % Only sim supplies a schedule with the source sample times and
+      % zero-crossing policy. Preserve the direct API's fallback otherwise.
+      for id = find (strcmp (kinds,'External Input') & ! isfield (model,'ob_mesh_events'))
+        targets = flat.edges(flat.edges(:,1)==id,3);
+        if (all (strcmp (kinds(targets),'Rate Transition'))), continue; endif
+        signal = flat.inputs{flat.blocks(id).value};
+        if ((strcmp (signal.method,'linear') && any (diff (signal.t)==0)) ...
+            || (isfield (signal,'zero_after') && signal.zero_after && signal.t(end)<t(end)))
+          unsupported ('continuous workspace jump location requires the interpreter');
+        endif
+      endfor
       if (! isfinite (options.maxstep)), options.maxstep = diff (t)/50; endif
     endif
   endif
@@ -254,6 +274,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     info.reused_export = true;
   endif
   info.generate_time = toc (clock);
+  % Auto and explicit acceleration share a binary. Apply the fallback
+  % policy even when a rapid run has already populated the export cache.
+  if (adaptive_mesh && strcmp (options.accelerate,'auto') && entry.multi_state_offset)
+    unsupported ('automatic multi-state offset-clock output retains interpreter timing');
+  endif
 
   while (true)
     info.mex = entry.name; info.source = entry.source; info.delay_capacity = entry.delay_capacity;
@@ -278,7 +303,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     if (! isempty (entry.calls.names)), inputs{2} = @ob_accelerate_call; endif
     try
       try
-        [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        if (adaptive_mesh && entry.events)
+          [values, ticks, status, failed, steps, message, call, event_log, mesh_log] = feval (entry.name, inputs{:});
+        else
+          [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        endif
       catch err
         % A new build needs no rehash: a name that is not found makes Octave
         % rescan the load-path folders whose time stamps changed, which
@@ -289,7 +318,11 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
           rethrow (err);
         endif
         rehash ();
-        [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        if (adaptive_mesh && entry.events)
+          [values, ticks, status, failed, steps, message, call, event_log, mesh_log] = feval (entry.name, inputs{:});
+        else
+          [values, ticks, status, failed, steps, message, call, event_log] = feval (entry.name, inputs{:});
+        endif
       end_try_catch
     catch err
       if (!isempty(regexpi(err.message,'failed to load|invalid mex|access is denied|permission denied','once')))
@@ -361,10 +394,18 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
   records = [];
   if (entry.events), records = ob_accelerate_events (event_log, entry.guards); endif
   if (adaptive_mesh)
-    t = event_log(1,:);
+    if (entry.events), mesh_data = mesh_log; else mesh_data = event_log; endif
+    if (requested_jumps)
+      [found,indices] = ismember (t,mesh_data(1,:));
+      if (! all (found))
+        error ('octave_blocks:accelerate_runtime', 'ob_accelerate: missing requested delay output');
+      endif
+      mesh_data = mesh_data(:,indices);
+    endif
+    t = mesh_data(1,:);
     count = nnz (entry.generated.sample_times(:,1) > 0);
-    values = event_log(2:end-count,:);
-    ticks = event_log(end-count+1:end,:);
+    values = mesh_data(2:end-count,:);
+    ticks = mesh_data(end-count+1:end,:);
   endif
   result = assemble (model, t, options, entry.statics, entry.generated, values, ticks, steps, records);
   if (adaptive_mesh), result.compiled_mesh = options.solver; endif
@@ -553,7 +594,7 @@ function [engine, info] = engine_binary (cache, info)
   % (build: recorded direct commands or mkoctfile, published by hard
   % link), only when it does not exist.  Old engines are never deleted.
   %
-  % Outside Windows the engine's name is the same for every model, and
+  % The engine's name is the same for every model, and
   % anyone with the same toolchain can compute it, so a file planted under
   % that name in a shared folder (say /tmp/octave-blocks/..., the fallback
   % when ~/.cache is not writable) would be loaded.  The engine is
@@ -629,6 +670,7 @@ function identity = engine_compiler (cache)
   chain_key = toolchain_key (compile_flags (), {});
   record = fullfile (cache, ['ob_engine_compiler_' chain_key(1:16) '.txt']);
   lines = {};
+  if (ispc () && exist (record, 'file')), ob_require_private (cache, record, 'file'); endif
   try
     if (exist (record, 'file') && (ispc () || private_to_user (stat (record))))
       lines = regexp (fileread (record), '\r?\n', 'split');
@@ -744,11 +786,8 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   build = struct ('record_times', t, 'standalone', false, 'count_steps', true, ...
                   'capacity_scale', scale, 'event_inventory', true);
   if (isfield (plan,'adaptive_mesh'))
-    build.command_mesh = strcmp (options.solver,'ode45');
+    build.command_mesh = any (strcmp (options.solver,{'ode23','ode45'}));
     build.ida_mesh = strcmp (options.solver,'ode15s');
-    if (build.command_mesh && isfield (model,'ob_mesh_events'))
-      build.mesh_events = model.ob_mesh_events;
-    endif
   endif
   if (! isempty (plan.ids))
     % Output shapes of user Functions: their values at t(1) in an
@@ -806,11 +845,16 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
   mesh = isfield (plan,'adaptive_mesh');
   periodic = mesh && any (generated.sample_times(:,1) > 0);
   typed_mesh = mesh && strcmp (plan.exporter,'typed');
-  nested = typed_mesh && generated.clock_count > nnz (generated.sample_times(:,1) > 0);
-  mesh_jumps = mesh && isfield (generated, 'mesh_jump_count') && generated.mesh_jump_count > 0;
+  nested = typed_mesh && ((events && generated.clock_count > 0) ...
+           || (! events && generated.clock_count > nnz (generated.sample_times(:,1) > 0)));
+  mesh_jumps = mesh && isfield (generated,'mesh_jump_count') && generated.mesh_jump_count > 0;
+  if (mesh && ! mesh_jumps && isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+    unsupported ('this exporter cannot schedule workspace jumps');
+  endif
   gateway = ob_accelerate_gateway (! isempty (calls.ids), events, mesh, periodic, options.solver, typed_mesh, nested, mesh_jumps);
   source = hide_export_symbols (source, generated.link_flags);
-  key = hash ('sha1', [source gateway compile_flags() strjoin(generated.link_flags) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
+  [flags, libraries] = build_options (generated.link_flags);
+  key = hash ('sha1', [source gateway flags strjoin(libraries) OCTAVE_VERSION computer() engine_compiler(cache) 'ob-accelerate-v4']);
   name = ['ob_accel_' key(1:32)];
   entry = struct ('name', name, 'source', fullfile (cache, [name '.c']), ...
                   'binary', fullfile (cache, [name '.' mexext()]), 'text', [source gateway], ...
@@ -821,6 +865,12 @@ function entry = generate (model, options, t, cache, scale, plan, statics)
                   'plan', plan, 'calls', calls, 'translated', {plan.names(compiled)}, ...
                   'external', {plan.names(! compiled)}, ...
                   'statics', statics, 'events', events, 'guards', guards);
+  if (mesh)
+    % The exporter counts states and clocks across the full hierarchy.
+    entry.multi_state_offset = build.ida_mesh && ! events ...
+      && generated.continuous_state_count > 1 ...
+      && any (arrayfun (@(clock) clock.rate(2) > 0, generated.clocks));
+  endif
 endfunction
 
 function source = hide_export_symbols (source, link_flags)
@@ -1105,6 +1155,45 @@ function flags = compile_flags ()
   if (! ispc ()), flags = [flags ' -pthread -DOB_ACCEL_PTHREAD']; endif
 endfunction
 
+function [flags, libraries] = build_options (libraries)
+  flags = compile_flags ();
+  if (ispc () || ! any (strcmp (libraries, '-lsundials_ida'))), return; endif
+  % Share the resolved options between the MEX cache key and both compilers.
+  persistent mpi
+  if (isempty (mpi)), mpi = detect_sundials_mpi (); endif
+  if (! isempty (mpi.compile)), flags = [flags ' ' mpi.compile]; endif
+  libraries = [libraries mpi.link];
+endfunction
+
+function mpi = detect_sundials_mpi ()
+  mpi = struct ('compile', '', 'link', {{}});
+  % Respect the configured C compiler's include order, including CPATH.
+  [~, compiler, ~, ~, args] = probe_compiler ();
+  if (isempty (compiler)), return; endif
+  probe = ['"' compiler '" ' args ' -E -dM -x c -include sundials/sundials_config.h /dev/null 2>/dev/null'];
+  [status, macros] = system (probe);
+  if (status != 0), return; endif
+  enabled = regexp (macros, '(?m)^#define SUNDIALS_MPI_ENABLED[ \t]+([01])\>', 'tokens', 'once');
+  if (isempty (enabled))
+    % Older headers may include mpi.h without providing a feature macro.
+    [~, diagnostic] = system (['"' compiler '" ' args ...
+      ' -E -x c -include sundials/sundials_types.h /dev/null 2>&1 >/dev/null']);
+    if (isempty (strfind (diagnostic, 'mpi.h'))), return; endif
+  elseif (strcmp (enabled{1}, '0'))
+    return;
+  endif
+  [cs, cout] = system ('mpicc --showme:compile 2>/dev/null');
+  [ls, lout] = system ('mpicc --showme:link 2>/dev/null');
+  if (cs != 0 || ls != 0)
+    [cs, cout] = system ('pkg-config --cflags mpi-c 2>/dev/null');
+    [ls, lout] = system ('pkg-config --libs mpi-c 2>/dev/null');
+  endif
+  if (cs == 0 && ls == 0)
+    mpi.compile = strtrim (cout);
+    mpi.link = regexp (lout, '\S+', 'match');
+  endif
+endfunction
+
 function [compiler, note] = build (entry, cache)
   % Compile entry.text into entry.binary.  compiler is 'direct' when the
   % recorded compile and link commands built it in one shell call, and
@@ -1119,8 +1208,7 @@ function [compiler, note] = build (entry, cache)
   % compiled code is the same.  Whenever the commands are unknown, cannot be
   % recorded or fail, compile builds with mkoctfile as before (its errors
   % unchanged).  OB_ACCELERATOR_DIRECT=0 always uses compile.
-  flags = compile_flags ();
-  libraries = entry.link_flags;
+  [flags, libraries] = build_options (entry.link_flags);
   compiler = 'mkoctfile';
   if (strcmp (getenv ('OB_ACCELERATOR_DIRECT'), '0'))
     compile (entry.source, entry.binary, entry.text, flags, libraries);
@@ -1182,7 +1270,7 @@ function chain = toolchain (cache, flags, libraries)
     toolchain_memo (slot, chain);
     return;
   endif
-  % The record holds commands that the shell runs: on POSIX use it only in a
+  % The record holds commands that the shell runs: use it only in a
   % folder that no other user can write to (not, say, a folder that another
   % user created under /tmp).
   [details, err] = stat (cache);
@@ -1194,6 +1282,7 @@ function chain = toolchain (cache, flags, libraries)
   endif
   [details, err] = stat (chain.record);
   if (err != 0), return; endif
+  if (ispc ()), ob_require_private (cache, chain.record, 'file'); endif
   if (! ispc () && ! private_to_user (details))
     chain.state = 'none';
     chain.note = 'the toolchain record is not private to this user';
@@ -1408,6 +1497,7 @@ function ok = direct_build (entry, cache, chain)
   % them); the result is published like compile's.  False when the commands
   % fail (compile then builds with mkoctfile).
   ok = false;
+  if (ispc ()), ob_require_private (cache, fullfile (cache, chain.object), 'file'); endif
   [unused, base] = fileparts (entry.binary);
   temporary = sprintf ('%s_%d_%d', base, getpid (), floor (rand () * 1e9));
   object = [temporary '.o'];

@@ -278,7 +278,7 @@ Delays outside the case below call the interpreter's helpers.
 (indices into `result.compiled_model.blocks`). Checks are merged only where
 nothing between them can fail or call user code: the derivatives of
 scalar double states are tested once per RK4 step (or per stage, when a
-later stage can fail) and per `ode45` right-hand side, and a failure still
+later stage can fail) and per adaptive right-hand side, and a failure still
 raises the error of the first failing Integrator in the interpreter's order.
 Models without Step blocks, inputs and delays skip the segment loop, and the
 Dormand-Prince error norm is inlined into the stepper.
@@ -287,20 +287,25 @@ nonfinite, complex or wrongly shaped derivative raises the interpreter's
 error at the same evaluation, and a Function that returns single or integer
 values into an Integrator gets the interpreter's arithmetic for them (RK4
 models whose derivatives are not statically double scalars use the
-per-integrator code throughout; `ode45` converts them to double as the
+per-integrator code throughout; both adaptive solvers convert them to double as the
 interpreter does). The generated loop never hands part of a run back to the
 interpreter. Errors raised inside it (a Function error, a control block's
-nonfinite output, an `ode45` segment that does not reach its end, a
+nonfinite output, an adaptive segment that does not reach its end, a
 Transport Delay that needs more than 1e6 segments) have the interpreter's
 identifier and message.
 
 Supported models are flat models that the scheduler steps without sample
 hits: Constant, Time, Step, Gain, Sum, Product, Saturation, Dead Zone, Switch,
 Function (also with multiple outputs), Transport Delay, Integrator, External
-Input (without `repeat_step` or `zero_after`), Scope, Inport and Outport
-blocks, and subsystems that flatten to them, with solver `rk4`, or `ode45`
-with double tolerances and `maxstep`. Integrator states must be real full
-double scalars, or, with `rk4` only, include a non-scalar state. Anything else
+Input (including `repeat_step` and `zero_after`), Scope, Inport and Outport
+blocks, and subsystems that flatten to them, with solver `rk4`, or `ode23` and `ode45`
+with double tolerances and `maxstep`. For scalar-only models, Integrator
+states must be real full doubles. For mixed shapes, the adaptive loop packs
+each state in column-major order and restores its shape at every stage.
+It checks each derivative against that shape before packing. For Transport Delay, the loop
+restores each array at every interior accepted step before recording its
+history. Adaptive array models that expand a scalar delay initial output
+and models that carry step control across output requests use the interpreter. Anything else
 (algebraic loops, conditional subsystems, Unit Delay, Discrete Integrator,
 Limited or resettable Integrators, Rate Transitions, sample clocks,
 `zero_crossings = true`, `ode15s`, more than 2000 evaluated blocks, a

@@ -178,7 +178,7 @@ function varargout = ob_simulink (command, varargin)
     case 'open_system'
       index = require_entry (systems, varargin{1});
       % A model still being wired opens; sim reports what is missing.
-      model = realize_entry (systems(index), false);
+      model = realize_entry (systems(index), false, true, true);
       [config, options] = run_settings (systems(index).params, model);
       try
         % Workspace data for From Workspace and ExternalInput, when defined.
@@ -390,7 +390,7 @@ function varargout = ob_simulink (command, varargin)
     case 'get_model'
       % Octave Blocks model and run settings behind a loaded system.
       index = require_entry (systems, varargin{1});
-      varargout{1} = realize_entry (systems(index));
+      varargout{1} = realize_entry (systems(index), true, true, true);
       [varargout{2}, varargout{3}] = run_settings (systems(index).params, varargout{1});
       % With the workspace data that sim would load (ExternalInput, From Workspace).
       varargout{1} = external_inputs (varargout{1}, systems(index).params, varargout{2}, varargin{1});
@@ -529,7 +529,11 @@ function params = params_from_settings (params, config, options)
   params.StartTime = num2str (config(1), 17); params.StopTime = num2str (config(2), 17);
   params.FixedStep = num2str (config(3), 17);
   solvers = struct ('rk4', 'ode4', 'ode23', 'ode23', 'ode45', 'ode45', 'ode15s', 'ode15s');
-  params.Solver = solvers.(options.solver);
+  if (ob_r2026b () && fixed_solver (options.solver) && ! strcmp (options.solver,'rk4'))
+    params.Solver = options.solver;
+  else
+    params.Solver = solvers.(options.solver);
+  endif
   params.RelTol = num2str (options.reltol, 17); params.AbsTol = num2str (options.abstol, 17);
   if (isfinite (options.maxstep)), params.MaxStep = num2str (options.maxstep, 17); endif
   if (options.zero_crossings), params.ZeroCrossControl = 'EnableAll';
@@ -598,9 +602,23 @@ endfunction
 
 function parts = split_path (path)
   % Simulink escapes a literal slash in a name as '//'.
+  % Every command splits paths several times, so avoid strsplit's option
+  % parsing. No two separators are adjacent once '//' is replaced.
   marker = char (1);
-  parts = strsplit (strrep (path, '//', marker), '/');
-  parts = strrep (parts, marker, '/');
+  text = strrep (path, '//', marker);
+  if (! ischar (text) || rows (text) != 1)
+    parts = strrep (strsplit (text, '/'), marker, '/');   % reports bad paths
+    return;
+  endif
+  slashes = find (text == '/');
+  if (isempty (slashes))
+    parts = {text};
+  else
+    first = [1, slashes + 1]; last = [slashes - 1, numel(text)];
+    parts = cell (1, numel (first));
+    for k = 1:numel (first), parts{k} = text(first(k):last(k)); endfor
+  endif
+  if (any (text == marker)), parts = strrep (parts, marker, '/'); endif
 endfunction
 
 function [index, levels, id] = resolve (systems, path)
@@ -1058,6 +1076,11 @@ function meta = library_block (source)
       error ('ob_simulink:UnsupportedBlock', 'add_block: There is no block named ''%s'' (see SIMULINK_API.md for the supported library paths)', ...
              source);
   endswitch
+  if (strcmp (kind, 'Delay') && ob_r2026b ())
+    params.DelayLengthSource = 'Dialog';
+    params.DelayLengthUpperLimit = '100';
+    params.InitialConditionSource = 'Dialog';
+  endif
   if (strncmp (path, 'built-in/', 9)), params = builtin_defaults (path, params); endif
   if (isempty (block_type)), block_type = kind; endif
   meta = struct ('BlockType', block_type, 'MaskType', mask_type, 'Kind', kind, 'Params', params);
@@ -1338,6 +1361,14 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   scratch = add_block (scratch, source, ['ob_library/' strrep(name, '/', '//')], varargin{:});
   model = realize_model (scratch.model);
   block = model.blocks(1);
+  if (isstruct (block.value) && isfield (block.value, 'fir_spec'))
+    % A standalone editor block has no wiring from which to infer sizes.
+    spec = block.value.fir_spec;
+    if (strcmpi (spec.source, 'Input port'))
+      spec.taps = evaluate (block.simulink.Params.Coefficients, 'DiscreteFir', 'Coefficients');
+    endif
+    block.value = ob_fir_from_ports (spec);
+  endif
   params = block.simulink.Params;
   rate = [0 0];
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rate = model.sample_times(1, :); endif
@@ -1529,7 +1560,23 @@ function [type, value, extra] = realize (meta, name)
       type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = [0 0];
     case {'UnitDelay','Delay'}
       n = 1;
-      if (strcmp (bt, 'Delay')), n = E('DelayLength'); endif
+      variable = false;
+      if (strcmp (bt, 'Delay'))
+        if (ob_r2026b () && isfield (p, 'DelayLengthSource'))
+          variable = strcmp (p.DelayLengthSource, 'Input port');
+          if (! variable && ! strcmp (p.DelayLengthSource, 'Dialog'))
+            error ('ob_simulink:InvalidParameter', 'DelayLengthSource must be Dialog or Input port');
+          endif
+        endif
+        if (variable)
+          n = E('DelayLengthUpperLimit');
+          if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || ! isfinite (n) || n < 1 || n != fix (n))
+            error ('ob_simulink:InvalidParameter', 'DelayLengthUpperLimit must be a positive integer');
+          endif
+        else
+          n = E('DelayLength');
+        endif
+      endif
       if (! ob_r2026b () && (! isnumeric (n) || ! isscalar (n) || ! isreal (n) ...
           || ! isfinite (n) || n < 1 || n != fix (n)))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a positive integer', name);
@@ -1537,10 +1584,35 @@ function [type, value, extra] = realize (meta, name)
       if (! isnumeric (n) || ! isscalar (n) || ! isreal (n) || ! isfinite (n) || n < 0 || n != fix (n))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Delay %s DelayLength must be a nonnegative integer', name);
       endif
-      x0 = E('InitialCondition'); timing = E('SampleTime');
+      external = ob_r2026b () && strcmp (bt, 'Delay') && isfield (p, 'InitialConditionSource') ...
+                 && strcmp (p.InitialConditionSource, 'Input port');
+      if (strcmp (bt, 'Delay') && isfield (p, 'InitialConditionSource') ...
+          && ! external && ! strcmp (p.InitialConditionSource, 'Dialog'))
+        error ('ob_simulink:InvalidParameter', 'InitialConditionSource must be Dialog or Input port');
+      endif
+      if (external)
+        x0 = 0;
+        if (n == 0)
+          error ('ob_simulink:UnsupportedFeature', 'External initialization needs a positive delay capacity');
+        endif
+      else
+        x0 = E('InitialCondition');
+      endif
+      timing = E('SampleTime');
+      if (ob_r2026b () && n > 1 && ! isscalar (x0))
+        % The first history sample leaves the last delay on the first hit.
+        if (isvector (x0)), x0 = x0(:).'; endif
+        if (! ismatrix (x0) || columns (x0) != n || isempty (x0))
+          error ('ob_simulink:InvalidParameter', ...
+                 'Delay %s needs one initial history column per delay stage', name);
+        endif
+        x0 = num2cell (fliplr (x0), 1);
+      endif
       rate = sample_rate (timing);
       if (ob_r2026b ()), extra.inherit_state = n > 0 && timing(1) == -1; endif
-      if (n == 0 && rate(1) > 0), type = 'Rate Transition'; value = 0; extra.rate = rate;
+      if (variable || external)
+        type = 'Subsystem'; value = sampled_chain (n, x0, rate, true, 'Unit Delay', variable, external);
+      elseif (n == 0 && rate(1) > 0), type = 'Rate Transition'; value = 0; extra.rate = rate;
       elseif (n == 0), type = 'Gain'; value = 1;
       elseif (ob_r2026b () && rate(2) > 0)
         type = 'Subsystem'; value = sampled_chain (n, x0, rate, true);
@@ -1704,29 +1776,28 @@ function [type, value, extra] = realize (meta, name)
       if (! strcmpi (p.FilterStructure, 'Direct form'))
         error ('ob_simulink:UnsupportedFeature', 'Discrete FIR Filter supports direct form only');
       endif
-      frame = [];
-      if (strcmpi (p.InputProcessing, 'Columns as channels (frame based)'))
-        frame = E('FrameSize');
-        if (isempty (frame))
-          error ('ob_simulink:InvalidParameter', 'Set FrameSize to [samples channels] for frame processing');
-        endif
-      elseif (! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
+      framed = strcmpi (p.InputProcessing, 'Columns as channels (frame based)');
+      if (! framed && ! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
         error ('ob_simulink:InvalidParameter', 'Unknown FIR InputProcessing mode');
       endif
-      initial = E('InitialStates');
-      taps = E('Coefficients');
-      if (! isscalar (initial))
-        n = numel (taps) - 1;
-        if (n < 1 || isempty (initial) || ndims (initial) > 2 ...
-            || mod (numel (initial), n) != 0 || (! isvector (initial) && rows (initial) != n))
-          error ('ob_simulink:InvalidParameter', ...
-                 'Discrete FIR Filter needs one InitialStates row per delay and one column per channel');
-        endif
-        % Each native delay stores all channels as a column signal.
-        initial = num2cell (reshape (initial, n, []).', 1);
+      [spec.period, spec.offset] = discrete_rate (E('SampleTime'));
+      spec.source = p.CoefSource;
+      spec.framed = framed;
+      spec.frame = [];
+      if (framed), spec.frame = E('FrameSize'); endif
+      spec.initial = E('InitialStates');
+      spec.taps = [];
+      if (! ob_r2026b () || ! strcmpi (spec.source, 'Input port'))
+        spec.taps = E('Coefficients');
       endif
-      [period, offset] = discrete_rate (E('SampleTime'));
-      type = 'Subsystem'; value = ob_discrete_fir (taps, period, initial, offset, p.CoefSource, frame);
+      type = 'Subsystem';
+      if (ob_r2026b ())
+        % Preserve feedthrough and clock visibility until wiring is known.
+        value = ob_discrete_fir ([1 0], spec.period, 0, spec.offset, spec.source);
+        value.fir_spec = spec;
+      else
+        value = ob_fir_from_ports (spec);
+      endif
     case 'DiscreteTransferFcn'
       [period, offset] = discrete_rate (E('SampleTime'));
       type = 'Subsystem'; value = ob_discrete_transfer_function (E('Numerator'), E('Denominator'), period, [], offset);
@@ -2413,24 +2484,59 @@ function body = limit_integrator_input (body, target, lo, hi, label, port = 1)
   body.sample_times(id,:) = [0 0];
 endfunction
 
-function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit Delay')
+function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit Delay', variable = false, external = false)
   % A delay line or a single discrete integrator at a shared clock.
   model = ob_builder_block ();
   [model, previous] = ob_builder_block (model, 'Inport', 1, 'u', 0.1, 0.5);
+  initial = x0;
+  taps = zeros (1,n+1);
+  taps(1) = previous;
+  if (external), storage = zeros (1, n); endif
   for k = 1:n
-    [model, previous] = ob_builder_block (model, kind, x0, sprintf ('z%d', k), ...
+    if (iscell (x0)), initial = x0{k}; endif
+    [model, previous] = ob_builder_block (model, kind, initial, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
+    if (external)
+      storage(k) = previous;
+      if (k == 1)
+        % Sample the initial input once at the first hit. Feed the
+        % selected sample into the next stage so history then shifts.
+        [model, seed] = ob_builder_block (model, 'Inport', 2+variable, 'Initial', .1, .15);
+        [model, one] = ob_builder_block (model, 'Constant', 1, 'One', .3, .15);
+        [model, ready] = ob_builder_block (model, 'Unit Delay', 0, 'Initialized', .5, .15, one);
+      endif
+      [model, previous] = ob_builder_block (model, 'Switch', .5, sprintf ('Initialize%d', k), ...
+        .1 + .8*k/(n+1), .32, [previous ready seed]);
+    endif
+    taps(k+1) = previous;
   endfor
+  if (variable)
+    % A request in [k,k+1) selects tap k. Outside the range the
+    % threshold chain naturally selects the current input or last tap.
+    [model, request] = ob_builder_block (model, 'Inport', 2, 'Length', .1, .85);
+    model.port_shapes = {[], [1 1]};
+    previous = taps(1);
+    for k = 1:n
+      [model, previous] = ob_builder_block (model, 'Switch', k, sprintf ('Tap%d', k), ...
+        .1 + .65*k/(n+1), .75, [taps(k+1) request previous]);
+    endfor
+  endif
   if (hold_output)
     % The state starts at x0, but the output port stays zero until
     % the first sample hit. Use the same hold in Octave and generated C.
-    [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (x0)), ...
+    [model, previous] = ob_builder_block (model, 'Rate Transition', zeros (size (initial)), ...
                                           'Sample', 0.8, 0.5, previous);
+  endif
+  if (external)
+    % Resolve data and history dimensions once the parent is wired.
+    model.delay_history = struct ('data', taps(1), 'seed', seed, ...
+      'states', storage, 'selectors', taps(2:end), 'hold', previous);
   endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)
     model.sample_times = zeros (numel (model.blocks), 2);
-    model.sample_times(2:previous, :) = repmat (rate, previous-1, 1);
+    clocked = find (ismember ({model.blocks.type}, {kind,'Rate Transition'}));
+    model.sample_times(clocked, :) = repmat (rate, numel (clocked), 1);
   endif
 endfunction
 
@@ -2780,8 +2886,11 @@ endfunction
 function meta = block_meta (block)
   meta = [];
   if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink))
-    meta = upgrade_meta (block.simulink);
-    meta = add_new_params (meta);
+    meta = block.simulink;
+    if (! isfield (meta, 'Kind')), meta = upgrade_meta (meta); endif
+    if (any (strcmp (meta.Kind, {'MultiPortSwitch', 'DiscreteIntegrator'})))
+      meta = add_new_params (meta);
+    endif
   endif
 endfunction
 
@@ -2856,11 +2965,6 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
   if (isfield (extra, 'inherit_state')), block.simulink.InheritState = extra.inherit_state; endif
-  old_inputs = []; old_outputs = [];
-  try
-    [old_inputs, old_outputs] = ob_block_ports (block);
-  catch
-  end_try_catch
   block.type = type; block.value = value;
   if (strcmp (type, 'Function'))
     % Octave Blocks keys Function blocks by name; keep the display name in
@@ -2881,7 +2985,6 @@ function diagram = realize_block (diagram, id)
     if (! isfield (diagram, 'sample_times')), diagram.sample_times = zeros (numel (diagram.blocks), 2); endif
     diagram.sample_times(id, :) = rate;
   endif
-  ob_block_ports (diagram.blocks(id));
   % Drop wires to ports that no longer exist.
   [inputs, outputs] = ob_block_ports (diagram.blocks(id));
   if (! isempty (diagram.edges))
@@ -2891,8 +2994,31 @@ function diagram = realize_block (diagram, id)
   endif
 endfunction
 
-function model = realize_entry (entry, strict = true, resolve_clocks = true)
+function model = realize_entry (entry, strict = true, resolve_clocks = true, bind_inputs = false)
   model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
+  % Analysis and state queries also need the actual number of FIR delays.
+  % Simulation and compiled-port queries bind workspace signals first.
+  if (resolve_clocks && ! bind_inputs && ob_r2026b () && has_pending_fir (model))
+    model = ob_expand_initial_outputs (model, [], true);
+    check_fir_dimensions (model);
+  endif
+endfunction
+
+function yes = has_pending_fir (model)
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    body = model.blocks(id).value;
+    if (isfield (body, 'fir_spec') || has_pending_fir (body))
+      yes = true;
+      return;
+    endif
+  endfor
+endfunction
+
+function check_fir_dimensions (model)
+  if (has_pending_fir (model))
+    error ('ob_simulink:RoutingShape', 'Cannot resolve Discrete FIR Filter input dimensions');
+  endif
 endfunction
 
 function [model, needs_clock] = realize_model (model, strict = true, root = true, resolve_clocks = true, params = [])
@@ -2916,7 +3042,9 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
         needs_clock = true;
         model.blocks(id).simulink.ContinuousInputStep = 0;
       endif
-      if (strcmp (meta_kind (meta), 'DiscreteIntegrator') && ob_r2026b ())
+      if (ob_r2026b () && any (strcmp (meta_kind (meta), {'DiscreteIntegrator','UnitDelay','Delay'})))
+        % A positive-length delay driven by continuous data samples at
+        % the model base rate, independently of requested output times.
         needs_clock |= model.blocks(id).simulink.InheritState;
         model.blocks(id).simulink.ContinuousInputStep = 0;
         model.blocks(id).simulink.ConstantInputRate = [0 0];
@@ -2937,7 +3065,7 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
     % and outer diagrams. Solver substeps do not clock discrete states.
     [config, options] = run_settings (params, model);
     [periods, fastest] = discrete_times (model);
-    if (strcmp (options.solver, 'rk4'))
+    if (fixed_solver (options.solver))
       step = config(3);
     elseif (! isempty (periods))
       step = common_step (periods);
@@ -3021,9 +3149,20 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
       endif
       if (! isfinite (rate(1)) || rate(1) <= 0), continue; endif
       if (strcmp (block.type, 'Subsystem'))
+        params = block.simulink.Params;
+        if ((isfield (params, 'DelayLengthSource') && strcmp (params.DelayLengthSource, 'Input port')) ...
+            || (isfield (params, 'InitialConditionSource') && strcmp (params.InitialConditionSource, 'Input port')))
+          % The selector is combinational. Clock the history and output hold.
+          child = block.value;
+          clocked = find (ismember ({child.blocks.type}, {'Unit Delay','Rate Transition'}));
+          child.sample_times = zeros (numel (child.blocks), 2);
+          child.sample_times(clocked,:) = repmat (rate, numel (clocked), 1);
+          model.blocks(id).value = child;
+          continue;
+        endif
         % The unclocked chain contains only In1, N states and Out1.
         states = block.value.blocks(2:end-1);
-        model.blocks(id).value = sampled_chain (numel (states), states(1).value, rate, rate(2) > 0);
+        model.blocks(id).value = sampled_chain (numel (states), {states.value}, rate, rate(2) > 0);
       elseif (rate(2) > 0)
         model.blocks(id).type = 'Subsystem';
         model.blocks(id).value = sampled_chain (1, block.value, rate, true, block.type);
@@ -3066,25 +3205,32 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
   endfor
 endfunction
 
-function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [])
+function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix = [], arithmetic = [])
   % All producers must have their current parameters before an inner
   % transfer can depend on a source outside its own diagram.
-  if (isempty (resolver)), resolver = virtual_clock_resolver (model); endif
+  if (isempty (resolver))
+    resolver = virtual_clock_resolver (model);
+    if (ob_r2026b ()), arithmetic = virtual_clock_resolver (model, @common_clock, strict); endif
+  endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
     child = model.blocks(id).value;
     mode = ob_execution_mode (child);
     if (any (strcmp (mode, {'virtual','enabled'})) || ob_is_resettable_mode (mode))
-      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id]);
+      child = resolve_hierarchy_rates (child, strict, resolver, [prefix id], arithmetic);
     else
       % Triggered bodies execute on events, not on the producer clock.
       child = resolve_hierarchy_rates (child, strict);
     endif
     model.blocks(id).value = child;
   endfor
-  model = inherit_pid_rates (model, resolver, prefix);
-  model = infer_transfer_rates (model, strict, resolver, prefix);
+  % Inherited discrete PID states and their output hold must follow the
+  % selected port's arithmetic clock, just like CompiledSampleTime.
+  pid_resolver = resolver;
+  if (! isempty (arithmetic)), pid_resolver = arithmetic; endif
+  model = inherit_pid_rates (model, pid_resolver, prefix);
+  model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic);
 endfunction
 
 function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_clocks (model, input_rates, merge_rates)
@@ -3127,8 +3273,12 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
         && any (strcmp (block.type, {'Discrete Integrator','Rate Transition'})))
       container = ob_model_at (model, p(1:end-2));
       meta = block_meta (container.blocks(p(end-1)));
-      if (! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
-          && strcmpi (meta.Params.TimeDomain, 'Discrete-time'))
+      if (! isempty (meta) && strcmp (meta_kind (meta), 'Delay') ...
+          && isfield (meta, 'InheritState') && meta.InheritState)
+        % The output hold follows the history clock, including initialization.
+        state = find (strcmp ({parent.blocks.type}, 'Unit Delay'), 1);
+        if (! isempty (state)), clock_parent(k) = k - p(end) + state; endif
+      elseif (is_discrete_pid (meta))
         % The single-input PID builder contains only leaf blocks. The
         % input owns the clock even when a filter feeds back internally.
         port = find (strcmp ({parent.blocks.type}, 'Inport'));
@@ -3227,12 +3377,16 @@ function rate = graph_output_rate (graph, path, port)
   endfor
 endfunction
 
+function yes = is_discrete_pid (meta)
+  yes = ! isempty (meta) && strcmp (meta_kind (meta), 'PIDController') ...
+        && strcmpi (meta.Params.TimeDomain, 'Discrete-time');
+endfunction
+
 function model = inherit_pid_rates (model, resolver, prefix)
   edges = []; clocks = [];
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
-    if (isempty (meta) || ! strcmp (meta_kind (meta), 'PIDController') ...
-        || ! strcmpi (meta.Params.TimeDomain, 'Discrete-time')), continue; endif
+    if (! is_discrete_pid (meta)), continue; endif
     child = model.blocks(id).value;
     if (any (child.sample_times(:,1) > 0)), continue; endif
     if (isempty (clocks))
@@ -3254,7 +3408,7 @@ function model = inherit_pid_rates (model, resolver, prefix)
   endfor
 endfunction
 
-function model = infer_transfer_rates (model, strict, resolver, prefix)
+function model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic)
   % STRICT (sim, get_model) rejects an automatic input rate that cannot be
   % inferred.  Otherwise (save_system, open_system, port renumbering on a
   % model still being wired) such a block stays the native hold.
@@ -3273,11 +3427,25 @@ function model = infer_transfer_rates (model, strict, resolver, prefix)
     if (! ischar (setting) || ! strcmpi (strtrim (setting), 'auto')), continue; endif
     source = edges(edges(:, 3) == id, 1);
     if (isempty (source)), continue; endif
-    if (isempty (clocks)), clocks = ob_signal_clocks (model, edges, true); endif
+    if (isempty (clocks))
+      % Use the same local arithmetic clock as inherited states and
+      % CompiledSampleTime. Cross-diagram clocks still use the resolver.
+      merge_rates = [];
+      if (ob_r2026b ()), merge_rates = @common_clock; endif
+      clocks = ob_signal_clocks (model, edges, true, [], [], merge_rates);
+    endif
     input = clocks(source, :);
     if (isnan (input(1)))
       port = edges(edges(:,3) == id, 2);
-      input = resolver ([prefix source], port);
+      % Arithmetic and sampled PID outputs can depend on several parent
+      % clocks. Use the same graph that assigns the PID's internal rates.
+      producer = block_meta (model.blocks(source));
+      if (! isempty (arithmetic) && ! isempty (producer) ...
+          && (is_discrete_pid (producer) || any (strcmp (meta_kind (producer), {'Sum','Product','Gain'}))))
+        input = arithmetic ([prefix source], port);
+      else
+        input = resolver ([prefix source], port);
+      endif
     endif
     integrity = strcmp (meta.Params.Integrity, 'on');
     deterministic = strcmp (meta.Params.Deterministic, 'on');
@@ -3333,6 +3501,7 @@ function model = external_inputs (model, params, config, name)
   if (! isempty (inputs)), model.inputs = inputs; endif
   if (ob_r2026b () && has_width_routes (model))
     model = ob_expand_initial_outputs (model, [], true);
+    check_fir_dimensions (model);
   endif
 endfunction
 
@@ -3347,7 +3516,7 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (isfield (block.value, 'external_initial_storage') ...
+    if (isfield (block.value, 'fir_spec') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
@@ -4057,9 +4226,11 @@ endfunction
 
 function names = display_names (diagram)
   names = {diagram.blocks.name};
-  for id = 1:numel (diagram.blocks)
-    meta = block_meta (diagram.blocks(id));
-    if (! isempty (meta) && isfield (meta, 'DisplayName')), names{id} = meta.DisplayName; endif
+  if (! isfield (diagram.blocks, 'simulink')), return; endif
+  % Metadata upgrades never add or change DisplayName, so read it directly.
+  metas = {diagram.blocks.simulink};
+  for id = 1:numel (metas)
+    if (isfield (metas{id}, 'DisplayName') && ! isempty (metas{id})), names{id} = metas{id}.DisplayName; endif
   endfor
 endfunction
 
@@ -4114,6 +4285,7 @@ function value = canonical_enum (kind, field, value)
                       'InitialConditionSetting', {{'Auto','Output'}}, ...
                       'ExternalReset', {{'none','rising','falling','either','level'}});
     case 'Signum', table = struct ('ZeroCross', {on_off});
+    case 'Delay', table = struct ('InitialConditionSource', {{'Dialog','Input port'}});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
     case 'SecondOrderIntegrator'
@@ -4383,7 +4555,8 @@ function value = compiled_times (systems, paths)
       meta = [];
       if (target(end) > 0), meta = block_meta (diagram.blocks(target(end))); endif
       if (ob_r2026b () && ! isempty (meta) ...
-          && any (strcmp (meta_kind (meta), {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'})))
+          && (is_discrete_pid (meta) || any (strcmp (meta_kind (meta), ...
+              {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'}))))
         % These library blocks can expand to a virtual diagram. Report
         % the output clock without including its internal Inport rate.
         clocks = graph_output_rate (graph, target, 1);
@@ -4419,7 +4592,7 @@ function value = compiled_ports (systems, paths, dimensions)
   endfor
   for index = unique (indices(:))'
     entry = systems(index);
-    model = realize_entry (entry);
+    model = realize_entry (entry, true, true, true);
     config = run_settings (entry.params, model);
     model = external_inputs (model, entry.params, config, entry.name);
     slots = find (indices == index);
@@ -4594,6 +4767,10 @@ function substitution_warning (solver, substitute, model)
   endif
 endfunction
 
+function fixed = fixed_solver (solver)
+  fixed = any (strcmp (solver, {'rk4','ode1','ode2','ode3','ode5'}));
+endfunction
+
 function [config, options] = run_settings (params, model = [])
   % MODEL (realized) resolves FixedStep 'auto'; without it only the
   % parameters are validated.
@@ -4607,16 +4784,22 @@ function [config, options] = run_settings (params, model = [])
                 'VariableStepAuto', 'ode45', 'FixedStepAuto', 'rk4');
   % Preserve the historical substitution only in the 1.0.1 profile.
   if (ob_legacy_solver ()), map.ode23 = 'ode45'; endif
+  if (ob_r2026b () && fixed_solver (solver) && ! strcmp (solver,'rk4'))
+    map.(solver) = solver;
+  endif
   if (! isfield (map, solver))
     error ('ob_simulink:UnsupportedSolver', ['ob_simulink: Solver ''%s'' is not supported (ode4, ode45, ode15s, ode23, ode113, ' ...
             'ode23s, ode23t, ode23tb, VariableStepAuto, FixedStepAuto)'], solver);
   endif
   options = struct ('solver', map.(solver));
+  if (fixed_solver (options.solver) && ! strcmp (options.solver,'rk4'))
+    options.fixed_step_codegen = true;
+  endif
   if (! any (strcmpi (params.OutputOption, {'RefineOutputTimes', 'SpecifiedOutputTimes'})))
     error ('ob_simulink:InvalidParameter', 'sim: OutputOption must be RefineOutputTimes or SpecifiedOutputTimes');
   endif
   pulse_times = [];
-  if (ob_r2026b () && ! isempty (model) && strcmp (options.solver, 'rk4'))
+  if (ob_r2026b () && ! isempty (model) && fixed_solver (options.solver))
     pulses = library_blocks (model, '', 'DiscretePulseGenerator');
     for k = 1:numel (pulses)
       meta = pulses{k}{2};
@@ -4632,7 +4815,7 @@ function [config, options] = run_settings (params, model = [])
     % With fixed-step integration, periodic hits determine the grid even
     % when continuous states are present (R2026b, mixed-rate probe).
     step = [];
-    if (! isempty (model) && (((ob_r2026b () || ob_legacy_solver ()) && strcmp (options.solver, 'rk4')) ...
+    if (! isempty (model) && (((ob_r2026b () || ob_legacy_solver ()) && fixed_solver (options.solver)) ...
                              || ! ob_has_continuous (model)))
       step = common_step ([discrete_times(model) pulse_times]);
     endif
@@ -4668,7 +4851,7 @@ function [config, options] = run_settings (params, model = [])
       error ('ob_simulink:InvalidParameter', 'sim: Pulse Generator timing must be an integer multiple of the fixed step size');
     endif
   endif
-  if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! strcmp (options.solver, 'rk4') ...
+  if (! isempty (model) && strcmpi (params.MaxStep, 'auto') && ! fixed_solver (options.solver) ...
       && span > 0 && has_major_hold (model))
     % Specified output times can be farther apart than the automatic
     % major-step bound reported by SolverInfo.
@@ -4831,7 +5014,7 @@ function varargout = simulate (systems, count, name, varargin)
   started = clock (); total = tic ();
   [model, inherited_clock] = realize_model (systems(index).model, true, true, true, params);
   [config, options] = run_settings (params, model);
-  if (isempty (times) && ! strcmp (options.solver, 'rk4') ...
+  if (isempty (times) && ! fixed_solver (options.solver) ...
       && strcmpi (params.OutputOption, 'SpecifiedOutputTimes'))
     requested = evaluate (params.OutputTimes, name, 'OutputTimes');
     if (! isnumeric (requested) || ! isreal (requested) || ! isvector (requested) || isempty (requested) ...
@@ -4844,7 +5027,7 @@ function varargout = simulate (systems, count, name, varargin)
     endif
     times = unique ([config(1) requested config(2)]);
   endif
-  fixed_grid = ob_r2026b () && isempty (times) && strcmp (options.solver, 'rk4');
+  fixed_grid = ob_r2026b () && isempty (times) && fixed_solver (options.solver);
   library_context (model, name, fixed_grid);
   if (fixed_grid)
     % Simulink uses integer ticks relative to zero, including when the
@@ -4873,10 +5056,15 @@ function varargout = simulate (systems, count, name, varargin)
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
   mesh_bound = []; control_events = [];
   if (isempty (times))
-    adaptive = ob_r2026b () && any (strcmp (params.Solver, {'ode45','ode15s'})) ...
+    adaptive = ob_r2026b () && any (strcmp (params.Solver, {'ode23','ode45','ode15s'})) ...
                && ! options.zero_crossings && ob_has_continuous (model);
     if (adaptive)
       [adaptive, control_events] = adaptive_mesh_model (model, ! strcmpi (params.ZeroCrossControl, 'DisableAll'));
+      if (! adaptive && any (strcmp (params.Solver,{'ode23','ode45'})) ...
+          && ob_has_transport_delay (model))
+        candidate = ob_simulink_flow_policy (model, config(1:2), options, params.ZeroCrossControl, false, @delay_mesh_controls);
+        adaptive = isfield (candidate,'simulink_delay45');
+      endif
       if (adaptive && strcmp (params.Solver,'ode15s'))
         % IDA checks the sign at accepted steps, including the incoming
         % and outgoing sides of direct workspace controls.
@@ -4890,7 +5078,7 @@ function varargout = simulate (systems, count, name, varargin)
     else
       times = ob_time_grid (config(1), config(2), config(3));
     endif
-    if (inherited_clock && ! strcmp (options.solver, 'rk4') && ! ob_has_continuous (model))
+    if (inherited_clock && ! fixed_solver (options.solver) && ! ob_has_continuous (model))
       % A variable-step solver still logs intermediate major steps when
       % MaxStep is shorter than the discrete period. Each hit restarts
       % the output grid. Explicitly requested output times bypass this.
@@ -4911,9 +5099,9 @@ function varargout = simulate (systems, count, name, varargin)
   try
     rows = [];
     if (ob_r2026b ())
-      [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl);
+      [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl, false, @delay_mesh_controls);
     else
-      model.step_endpoint = strcmp (options.solver, 'rk4') && ! ob_legacy_solver ();
+      model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events);
     if (! isempty (rows))
@@ -5126,12 +5314,20 @@ function text = size_text (value)
   text = sprintf ('%dx', size (value)); text(end) = [];
 endfunction
 
-function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {})
+function [yes, paths] = delay_mesh_controls (model, locate)
+  [yes, events] = adaptive_mesh_model (model, locate, {}, true);
+  % Delay history advances one accepted step at a time. Watch direct
+  % table inputs here too, including between specified output times.
+  paths = [events.sources events.direct];
+endfunction
+
+function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {}, allow_delay = false)
   events = struct ('times', [], 'sources', {{}}, 'direct', {{}}, 'inputs', {cell(0,2)});
   % Explicit clocks and ordinary workspace tables can be evaluated at
   % solver stages. Other sources of boundaries have separate policies.
   types = {model.blocks.type};
-  yes = all (ismember (types, {'Time','Constant','Integrator','Gain','Sum','Product', ...
+  yes = all ((allow_delay & strcmp (types,'Transport Delay')) ...
+             | ismember (types, {'Time','Constant','Integrator','Gain','Sum','Product', ...
              'Scope','Outport','Inport','Unit Delay','Discrete Integrator','Rate Transition','Subsystem'}));
   if (! yes || isfield (model,'unprotected_transfer'))
     yes = false; return;
@@ -5179,7 +5375,8 @@ function [yes, events] = adaptive_mesh_model (model, locate = false, parents = {
     endif
     if (! triggered)
       owner = struct ('model',model,'id',id);
-      [valid, inner] = adaptive_mesh_model (child, locate, [{owner} parents]);
+      [valid, inner] = adaptive_mesh_model (child, locate, [{owner} parents], ...
+                                           allow_delay && strcmp (mode,'virtual'));
       if (! valid), yes = false; return; endif
       requests = [requests; inner.inputs];
       if (! isempty (inner.sources))
@@ -5255,7 +5452,9 @@ function yes = smooth_control (model, source, types, parents)
     if (seen(id)), continue; endif
     seen(id) = true;
     switch types{id}
-      case {'Time','Integrator'}
+      % Only the delay mesh admits Transport Delay blocks. Their stored
+      % samples define the control without following a feedback cycle.
+      case {'Time','Integrator','Transport Delay'}
         yes = true;
       case 'Inport'
         % Follow a data dependency, not a separate event. The expression
@@ -5330,7 +5529,7 @@ function held = sampled_workspace (model, compiled = false)
 endfunction
 
 function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events)
-  if (ob_r2026b () && options.zero_crossings && ! strcmp (options.solver,'rk4'))
+  if (ob_r2026b () && options.zero_crossings && ! fixed_solver (options.solver))
     for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
       child = model.blocks(id).value;
       if (isfield (child, 'execution') && any (strcmp (ob_execution_mode (child), {'rising','falling','either'})))
@@ -5366,38 +5565,67 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
   endif
   model = ob_expand_initial_outputs (model);
+  stiff = strcmp (options.solver,'ode15s');
+  jumps = []; endings = [];
+  delayed = isfield (model,'simulink_delay45');
+  if ((delayed || ! isempty (mesh_bound)) && ! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
+    for id = from_workspace_ids (model)
+      source = model.blocks(id);
+      if (source.simulink.WorkspaceRate(1) != 0), continue; endif
+      signal = model.inputs{source.value};
+      if (strcmp (signal.method,'linear'))
+        jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
+      endif
+      if (isfield (signal,'zero_after') && signal.zero_after)
+        endings(end+1,1) = signal.t(end);
+      endif
+    endfor
+  endif
+  jumps = [jumps; endings];
+  if (delayed && ! isempty (jumps))
+    model.ob_mesh_events = struct ('jumps', jumps(jumps > times(1) & jumps < times(end)), ...
+                                   'endings', endings(endings > times(1) & endings < times(end)));
+  endif
   if (! isempty (mesh_bound))
     planning = options; planning.accelerate = false;
-    stiff = strcmp (options.solver,'ode15s');
-    jumps = []; endings = [];
-    if (! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
-      for id = from_workspace_ids (model)
-        source = model.blocks(id);
-        if (source.simulink.WorkspaceRate(1) != 0), continue; endif
-        signal = model.inputs{source.value};
-        if (strcmp (signal.method,'linear'))
-          jumps = [jumps; signal.t(find (diff (signal.t) == 0))];
-        endif
-        if (isfield (signal,'zero_after') && signal.zero_after)
-          endings(end+1,1) = signal.t(end);
-        endif
-      endfor
+    if (isfield (model,'simulink_delay45'))
+      if (strcmpi (mode,'accelerator'))
+        compiled = options;
+        compiled.accelerate = true;
+        compiled.maxstep = mesh_bound;
+        try
+          result = ob_accelerate (model, times, compiled, 8, true);
+          accelerated = true;
+          return;
+        catch err
+          if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                               'octave_blocks:accelerate_unavailable', ...
+                                               'octave_blocks:accelerate_capacity'})))
+            rethrow (err);
+          endif
+          note = err.message;
+        end_try_catch
+      endif
+      result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
+      if (isempty (note) && ! isequal (options.accelerate,false))
+        note = 'Adaptive Transport Delay history uses the interpreter.';
+      endif
+      return;
     endif
-    jumps = [jumps; endings];
     if (! isequal (options.accelerate,false))
-      if (isempty (control_events.sources) && (stiff || isempty (control_events.times)))
+      rapid_workspace = ! stiff && strcmpi (mode,'rapid-accelerator') ...
+        && isempty (control_events.times) && isfield (model,'inputs') && ! isempty (model.inputs);
+      if (isempty (control_events.sources) && (stiff || rapid_workspace || (isempty (jumps) && sampled_workspace (model))))
         compiled = options;
         compiled.maxstep = mesh_bound;
         compiled.accelerate = true;
-        accel_model = model;
-        if (! stiff && isfield (model,'inputs') && ! isempty (model.inputs))
-          raw_jumps = jumps(jumps > times(1) & jumps < times(end));
-          raw_endings = endings(endings > times(1) & endings < times(end));
-          accel_model.ob_mesh_events = struct ('jumps', raw_jumps, 'endings', raw_endings);
-        endif
+        if (stiff && strcmpi (mode,'accelerator')), compiled.accelerate = 'auto'; endif
         try
-          if (stiff && isfield (model,'sample_times') && any (model.sample_times(:,2) > 0))
-            error ('octave_blocks:accelerate_unsupported','Automatic offset-clock output retains interpreter timing.');
+          accel_model = model;
+          if (rapid_workspace)
+            accel_model.ob_mesh_events = struct ( ...
+              'jumps', jumps(jumps > times(1) & jumps < times(end)), ...
+              'endings', endings(endings > times(1) & endings < times(end)));
           endif
           result = ob_accelerate (accel_model, times, compiled, 8, true);
           accelerated = true;
@@ -5421,13 +5649,13 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     result = ob_simulink_mesh45 (model, times, planning, mesh_bound, jumps, endings, control_events);
     if (isequal (options.accelerate,false)), return; endif
     if (! isempty (control_events.sources))
-      note = 'Adaptive ode45 state crossings use the interpreter to preserve event states.';
+      note = ['Adaptive ' options.solver ' state crossings use the interpreter to preserve event states.'];
       return;
     endif
     if (! isempty (result.inputs))
       % The fallback C runner splits integration at every input knot.
       if (! isempty (jumps) || ! sampled_workspace (result.compiled_model, true))
-        note = 'Adaptive ode45 with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.';
+        note = ['Adaptive ' options.solver ' with continuous workspace inputs uses the interpreter to preserve solver-stage sampling.'];
         return;
       endif
     endif
@@ -5435,15 +5663,28 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     times = result.t';
     clear result;
   endif
-  if ((isfield (model, 'simulink_delay45') || isfield (model, 'simulink_level45')) ...
-      && ! isequal (options.accelerate, false))
-    note = 'Adaptive Simulink delay or level-reset history uses the interpreter.';
+  if (isfield (model, 'simulink_level45') && ! isequal (options.accelerate, false))
+    note = 'Adaptive Simulink level-reset history uses the interpreter.';
     options.accelerate = false;
   endif
   if (ode3)
-    % Compiled fixed-step engines implement RK4 only.
     if (! isequal (options.accelerate, false))
-      note = 'FixedStepAuto uses ode3 for this model. Running the interpreter because the accelerator supports only RK4 for fixed steps.';
+      compiled = options;
+      compiled.solver = 'ode3';
+      compiled.fixed_step_codegen = true;
+      compiled.accelerate = true;
+      try
+        result = ob_run (model, times, compiled);
+        accelerated = true;
+        return;
+      catch err
+        if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                            'octave_blocks:accelerate_unavailable', ...
+                                            'octave_blocks:accelerate_capacity'})))
+          rethrow (err);
+        endif
+        note = sprintf ('FixedStepAuto uses interpreted ode3. %s', err.message);
+      end_try_catch
     endif
     options.accelerate = false;
     model.simulink_ode3 = true;
@@ -5452,8 +5693,31 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     result.solver_options.solver = 'ode3';
     return;
   endif
+  if (delayed && isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+    if (! isequal (options.accelerate,false))
+      try
+        compiled = options;
+        compiled.maxstep = model.simulink_delay45;
+        compiled.accelerate = true;
+        model.ob_mesh_events.requested = true;
+        result = ob_accelerate (model,times,compiled,8,true);
+        accelerated = true;
+        return;
+      catch err
+        if (! any (strcmp (err.identifier, {'octave_blocks:accelerate_unsupported', ...
+                                            'octave_blocks:accelerate_unavailable', ...
+                                            'octave_blocks:accelerate_capacity'})))
+          rethrow (err);
+        endif
+        note = err.message;
+      end_try_catch
+    endif
+    options.accelerate = false;
+    result = ob_simulink_mesh45 (model, times, options, model.simulink_delay45, jumps, endings, struct ('times',[]), true);
+    return;
+  endif
   if (isequal (options.accelerate, false))
-    result = ob_run (model, times, options);
+    result = interpreted_output (model, times, options);
     return;
   endif
   try
@@ -5468,9 +5732,17 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endif
     note = sprintf ('SimulationMode ''%s'' ran in normal (interpreted) mode: %s', mode, err.message);
     options.accelerate = false;
-    result = ob_run (model, times, options);
+    result = interpreted_output (model, times, options);
     result.accelerate_fallback = struct ('identifier', err.identifier, 'message', err.message);
   end_try_catch
+endfunction
+
+function result = interpreted_output (model, times, options)
+  if (isfield (model,'simulink_delay45'))
+    result = ob_simulink_mesh45 (model, times, options, model.simulink_delay45, [], [], [], true);
+  else
+    result = ob_run (model, times, options);
+  endif
 endfunction
 
 function text = simulation_mode (value)
@@ -5607,7 +5879,7 @@ function info = metadata (name, params, model, config, options, result, started,
   % and adds Simulink's ModelInfo and TimingInfo layout.
   continuous = ob_has_continuous (model);
   solver = params.Solver;
-  fixed = any (strcmp (solver, {'ode4', 'FixedStepAuto'}));
+  fixed = fixed_solver (options.solver) || strcmp (solver, 'FixedStepAuto');
   % Like Simulink, a model without continuous states reports the discrete
   % solver whatever solver was chosen (recorded R2026b: ode4 ->
   % FixedStepDiscrete, ode45 -> VariableStepDiscrete).

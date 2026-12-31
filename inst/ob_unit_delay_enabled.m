@@ -17,8 +17,15 @@ function model = ob_unit_delay_enabled (x0 = 0, sample_time = 1)
 %     model  virtual subsystem model (Inport 1 is u, Inport 2 is E, Outport 1 is y).
 %
 %   Example:
-%     model = ob_unit_delay_enabled (0, 0.1);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Subsystem', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {ob_repeating_sequence_stair([1 2 3 4]), 1, ...
+%                 ob_unit_delay_enabled(), []}, ...
+%       'name', {'u', 'E', 'Unit Delay Enabled', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:3);
+%     y = ob_scope_data (result, 4);  % 0, 1, 2, 3
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/unitdelayenabled.html

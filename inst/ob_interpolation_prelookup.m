@@ -15,8 +15,14 @@ function model = ob_interpolation_prelookup (table_data = [0 1 4 9])
 %     model  virtual subsystem model (Inport 1 is k, Inport 2 is f, Outport 1 is y).
 %
 %   Example:
-%     model = ob_interpolation_prelookup ([0 100 400]);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Constant', 'Constant', 'Subsystem', 'Scope'}, ...
+%       'value', {2, 0.5, ob_interpolation_prelookup([0 1 4 9]), []}, ...
+%       'name', {'k', 'f', 'Interpolation', 'y'}, ...
+%       'x', {0.1, 0.1, 0.5, 0.9}, 'y', {0.3, 0.7, 0.5, 0.5});
+%     m.edges = [1 1 3 1; 2 1 3 2; 3 1 4 1];
+%     result = ob_run (m, 0:1);
+%     y = ob_scope_data (result, 4);  % 6.5
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/interpolationusingprelookup.html
