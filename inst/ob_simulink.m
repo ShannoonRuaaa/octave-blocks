@@ -2496,20 +2496,22 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
     if (iscell (x0)), initial = x0{k}; endif
     [model, previous] = ob_builder_block (model, kind, initial, sprintf ('z%d', k), ...
                                           0.1 + 0.8 * k / (n + 1), 0.5, previous);
-    if (external)
-      storage(k) = previous;
-      if (k == 1)
-        % Sample the initial input once at the first hit. Feed the
-        % selected sample into the next stage so history then shifts.
-        [model, seed] = ob_builder_block (model, 'Inport', 2+variable, 'Initial', .1, .15);
-        [model, one] = ob_builder_block (model, 'Constant', 1, 'One', .3, .15);
-        [model, ready] = ob_builder_block (model, 'Unit Delay', 0, 'Initialized', .5, .15, one);
-      endif
-      [model, previous] = ob_builder_block (model, 'Switch', .5, sprintf ('Initialize%d', k), ...
-        .1 + .8*k/(n+1), .32, [previous ready seed]);
-    endif
+    if (external), storage(k) = previous; endif
     taps(k+1) = previous;
   endfor
+  if (external)
+    % Capture the initial input once, at the first hit, and count the hits.
+    % The stages start at zero. Until a sample has crossed the requested
+    % number of stages, the output reads the captured history instead.
+    [model, seed] = ob_builder_block (model, 'Inport', 2+variable, 'Initial', .1, .15);
+    [model, one] = ob_builder_block (model, 'Constant', 1, 'One', .1, .05);
+    [model, hits] = ob_builder_block (model, 'Unit Delay', 0, 'Hits', .3, .05);
+    [model, next] = ob_builder_block (model, 'Sum', [], 'Next', .2, .05, [hits one]);
+    [model, kept] = ob_builder_block (model, 'Unit Delay', 0, 'Captured', .2, .25);
+    [model, history] = ob_builder_block (model, 'Switch', .5, 'History', .3, .15, [kept hits seed]);
+    model.edges(end+1:end+2,:) = [next 1 hits 1; history 1 kept 1];
+    storage(n+1) = kept;
+  endif
   if (variable)
     % A request in [k,k+1) selects tap k. Outside the range the
     % threshold chain naturally selects the current input or last tap.
@@ -2521,6 +2523,22 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
         .1 + .65*k/(n+1), .75, [taps(k+1) request previous]);
     endfor
   endif
+  if (external)
+    position = hits; first = 0;
+    if (variable)
+      % Count from the hit at which the requested tap holds real data.
+      [model, zero] = ob_builder_block (model, 'Constant', 0, 'Zero', .1, .95);
+      [model, limit] = ob_builder_block (model, 'Constant', n, 'Limit', .2, .95);
+      [model, tap] = ob_builder_block (model, 'Function', [], 'max', .2, .85, [request zero]);
+      [model, tap] = ob_builder_block (model, 'Function', [], 'min', .3, .85, [tap limit]);
+      [model, tap] = ob_builder_block (model, 'Function', [], 'floor', .4, .85, tap);
+      [model, position] = ob_builder_block (model, 'Function', [], 'minus', .5, .85, [hits tap]);
+      first = -n;
+    endif
+    [model, previous] = ob_builder_block (model, 'Switch', first+n-.5, 'Select', .75, .5, ...
+                                          [previous position history]);
+    chosen = previous;
+  endif
   if (hold_output)
     % The state starts at x0, but the output port stays zero until
     % the first sample hit. Use the same hold in Octave and generated C.
@@ -2530,7 +2548,8 @@ function model = sampled_chain (n, x0, rate, hold_output = false, kind = 'Unit D
   if (external)
     % Resolve data and history dimensions once the parent is wired.
     model.delay_history = struct ('data', taps(1), 'seed', seed, ...
-      'states', storage, 'selectors', taps(2:end), 'hold', previous);
+      'stages', storage(1:n), 'captured', kept, 'history', history, ...
+      'position', position, 'first', first, 'select', chosen, 'hold', previous);
   endif
   model = ob_builder_block (model, 'Outport', 1, 'y', 0.9, 0.5, previous);
   if (rate(1) > 0)

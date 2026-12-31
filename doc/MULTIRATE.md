@@ -440,9 +440,10 @@ channel count.
 These layouts need statically known dimensions. The
 [external history comparison](../tests/audit/test_ob_delay_port_history.m)
 covers changing history and length inputs, offset clocks, compiled widths
-and sparse output requests. Each stage selects its initial column with
-a separate projection vector, so the total number of projection
-coefficients grows quadratically with the delay capacity.
+and sparse output requests. The block keeps one copy of the initial
+history, captured at the first hit, and reads one column of it per hit
+until the data input has crossed the delay. Its stored coefficients and
+block count therefore grow linearly with the delay capacity.
 
 ### Variable delay length
 
