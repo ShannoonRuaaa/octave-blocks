@@ -24,6 +24,14 @@ masks, templates, dependency inspection and simulation control.
 
 - `parsim` and `batchsim` execute locally and synchronously. The
   `Simulation` controller replays from the start on each step.
+- `slbuild` compiles the loaded model, saved or not, for accelerator mode
+  and runs one step. It returns `ModelName`, `Checksum`, `Accelerated`,
+  `BuildTime` and `Note`. If the model cannot be built, it raises the
+  error of [`ob_accelerate`](CODEGEN.md#error-identifiers).
+- `Simulink.BlockDiagram.getChecksum` returns four `uint32` values that
+  identify the structure and settings of the loaded model. The numeric
+  values of Gain, Constant, Saturation and Dead Zone blocks are tunable
+  and do not change it. Do not compare them with values from Simulink.
 - The SDI subset is headless. Time tolerance must be zero. Missing signals
   and incomplete time coverage fail comparison.
 - Dictionaries and templates use Octave serialization even with `.sldd`

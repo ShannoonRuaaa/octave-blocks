@@ -6913,22 +6913,9 @@ function cs = get_model_checksum (systems, sys_path, is_sub = false)
     model = realize_entry (systems(idx));
   endif
   % Structural checksum (matches Simulink.BlockDiagram.getChecksum):
-  % captures block types, names, value shapes, edges, and structural solver config
-  % while ignoring tunable scalar parameter values (e.g. Gain/Constant values).
-  tunable = {'Gain', 'Constant', 'Saturation', 'Dead Zone'};
-  parts = {};
-  for k = 1:numel (model.blocks)
-    b = model.blocks(k);
-    if (any (strcmp (b.type, tunable)) && isnumeric (b.value))
-      vtag = sprintf ('num:%s', mat2str (size (b.value)));
-    else
-      vtag = disp_compact (b.value);
-    endif
-    parts{end+1} = sprintf ('B:%d:%s:%s:%s', k, b.type, b.name, vtag);
-  endfor
-  if (! isempty (model.edges))
-    parts{end+1} = sprintf ('E:%s', mat2str (model.edges));
-  endif
+  % captures block types, names, values, clocks, edges, and structural solver
+  % config while ignoring tunable parameter values (e.g. Gain/Constant values).
+  parts = checksum_parts (model, false);
   if (! is_sub)
     p = systems(idx).params;
     structural_params = {'Solver', 'SolverType', 'FixedStep', 'ZeroCrossControl'};
@@ -6942,11 +6929,44 @@ function cs = get_model_checksum (systems, sys_path, is_sub = false)
   cs = checksum_from_text (strjoin (parts, '\n'));
 endfunction
 
+function parts = checksum_parts (model, library)
+  % Text of one diagram and the diagrams inside it, without the layout.
+  % LIBRARY marks the inside of a library block built from primitives. Its
+  % Gain and Constant values also encode settings, so they are all kept.
+  tunable = {'Gain', 'Constant', 'Saturation', 'Dead Zone'};
+  parts = {};
+  for k = 1:numel (model.blocks)
+    b = model.blocks(k);
+    if (! library && any (strcmp (b.type, tunable)) && isnumeric (b.value))
+      vtag = sprintf ('num:%s', mat2str (size (b.value)));
+    elseif (strcmp (b.type, 'Subsystem'))
+      vtag = ['{' strjoin(checksum_parts(b.value, library || is_masked (b)), '\n') '}'];
+    else
+      vtag = disp_compact (b.value);
+    endif
+    parts{end+1} = sprintf ('B:%d:%s:%s:%s', k, b.type, b.name, vtag);
+  endfor
+  if (! isempty (model.edges))
+    parts{end+1} = sprintf ('E:%s', mat2str (model.edges));
+  endif
+  if (isfield (model, 'sample_times') && any (model.sample_times(:) != 0))
+    parts{end+1} = sprintf ('T:%s', disp_compact (model.sample_times));
+  endif
+  if (isfield (model, 'execution'))
+    parts{end+1} = sprintf ('X:%s', disp_compact (model.execution));
+  endif
+endfunction
+
 function s = disp_compact (v)
-  if (isnumeric (v) || islogical (v))
-    s = mat2str (v);
+  % 17 digits tell any two different doubles apart.
+  if (isnumeric (v) || islogical (v) || (ischar (v) && rows (v) > 1))
+    s = mat2str (v(:,:), 17);
+    if (ndims (v) > 2), s = [mat2str(size (v)) s]; endif
   elseif (ischar (v))
     s = v;
+  elseif (isstruct (v) && numel (v) != 1)
+    items = arrayfun (@disp_compact, v, 'UniformOutput', false);
+    s = [mat2str(size (v)) '[' strjoin(items(:)', ',') ']'];
   elseif (isstruct (v))
     f = sort (fieldnames (v));
     items = cell (1, numel (f));
@@ -6956,7 +6976,7 @@ function s = disp_compact (v)
     s = ['{' strjoin(items, ',') '}'];
   elseif (iscell (v))
     items = cellfun (@disp_compact, v, 'UniformOutput', false);
-    s = ['[' strjoin(items, ',') ']'];
+    s = ['[' strjoin(items(:)', ',') ']'];
   elseif (isa (v, 'function_handle'))
     s = func2str (v);
   else
@@ -6974,21 +6994,20 @@ function cs = checksum_from_text (txt)
 endfunction
 
 function info = build_accel_target (systems, sys_path, varargin)
-  idx = require_entry (systems, sys_path);
-  model = realize_entry (systems(idx));
-  [config, options] = run_settings (systems(idx).params, model);
+  % Build the C accelerator for the model as it is now, saved or not, and
+  % run one step of it. ob_accelerate raises an error if it cannot build.
   t0 = tic ();
+  idx = require_entry (systems, sys_path);
+  params = systems(idx).params;
+  model = realize_entry (systems(idx), true, true, true);
+  [config, options] = run_settings (params, model);
+  model = external_inputs (model, params, config, systems(idx).name);
+  options.accelerate = true;
   times = [config(1), config(1) + config(3)];
-  accelerated = false;
-  note = '';
-  try
-    [~, accelerated, note] = ob_accelerate (model, times, options);
-  catch err
-    note = err.message;
-  end_try_catch
+  [~, built] = ob_accelerate (model, times, options);
   info = struct ('ModelName', systems(idx).name, ...
                  'Checksum', get_model_checksum (systems, sys_path, false), ...
-                 'Accelerated', accelerated, ...
+                 'Accelerated', true, ...
                  'BuildTime', toc (t0), ...
-                 'Note', note);
+                 'Note', built.compiler_note);
 endfunction
