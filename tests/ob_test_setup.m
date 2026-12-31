@@ -2,6 +2,10 @@ function cleanup = ob_test_setup ()
   root = fileparts(fileparts(mfilename('fullpath')));
   original = path ();
   scratch = fullfile(root,'tests','.artifacts','scratch');
+  if (ispc ())
+    % The checkout and the default TEMP may be writable by other users.
+    scratch = fullfile (getenv ('LOCALAPPDATA'), 'octave-blocks', 'test-scratch');
+  endif
   % Parallel stages share this folder. Another process may create it, or
   % its parent, between the check and mkdir, so mkdir can fail with "File
   % exists" before the folder is there; retry briefly before failing.

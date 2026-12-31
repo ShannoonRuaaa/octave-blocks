@@ -38,14 +38,15 @@ function lines = ob_c_delay_lines (part, d)
   at_start_test = '(time < boundary && !at_start) || (left && at_start)';
   linear = {}; extrapolate = {};
   jump_test = 'j <= n';
-  if (isfield (d, 'ode4') && d.ode4)
+  command = isfield (d,'command_mesh') && d.command_mesh;
+  if (command || (isfield (d, 'ode4') && d.ode4))
     at_start_test = 'time <= boundary';
-    % Skip cubic slope evaluation entirely for the fixed-step command API.
-    linear = {'  if (OB_SIMULINK_ODE4) {', ...
+    % Both command paths use linear interpolation between accepted samples.
+    linear = {'  if (OB_LINEAR_HISTORY) {', ...
               '    const double *ua = ob_delay_u(model, d, k-1), *ub = ob_delay_u(model, d, k);', ...
               '    for (size_t e = 0; e < w; ++e) y[e] = ua[e] + weight*(ub[e] - ua[e]);', ...
               '    return;', '  }'};
-    jump_test = '!OB_SIMULINK_ODE4 && j <= n';
+    jump_test = '!OB_LINEAR_HISTORY && j <= n';
     extrapolate = {'  size_t past = n - 1;', ...
       '  while (past > 0 && ob_delay_t(model, d, past) >= time) --past;', ...
       '  const double prior = ob_delay_t(model, d, past);', ...
@@ -57,12 +58,14 @@ function lines = ob_c_delay_lines (part, d)
       '      for (size_t e = 0; e < w; ++e) y[e] += f*(y[e]-u[e]);', ...
       '    }', '    return;', '  }'};
   endif
+  % Command steps can exceed the delay. As in ob_delay_output, only
+  % accepted samples strictly before the query time may be extrapolated.
   sample_offsets = cumsum ([0 d.capacity(1:end-1)]);
   value_offsets = cumsum ([0 d.capacity(1:end-1) .* d.width(1:end-1)]);
   initial_offsets = cumsum ([0 d.width(1:end-1)]);
   switch (part)
     case 'declarations'
-      if (! isempty (linear)), add ('enum { OB_SIMULINK_ODE4 = 1 };'); endif
+      if (! isempty (linear)), add ('enum { OB_LINEAR_HISTORY = 1 };'); endif
       % OB_DELAY_SEGMENTS: a gap needs more than 1e6 segments of at most the
       % shortest delay, where ob_run raises an error.
       add (sprintf ('enum { OB_DELAY_COUNT = %d, OB_DELAY_OVERFLOW = 5, OB_DELAY_SEGMENTS = 6 };', count), ...
@@ -92,7 +95,7 @@ function lines = ob_c_delay_lines (part, d)
 
   function support ()
     shortest = min ([d.delay(:); d.maxstep]);
-    if (! isempty (linear)), shortest = min (realmax (), d.maxstep); endif
+    if (! isempty (linear) && ! command), shortest = min (realmax (), d.maxstep); endif
     add ('/* Transport Delay histories (private/ob_transport_delay.m). */', ...
          ['const double ob_delay_time[OB_DELAY_COUNT] = {' numbers(d.delay) '};'], ...
          ['const size_t ob_delay_capacity[OB_DELAY_COUNT] = {' integers(d.capacity) '};'], ...
@@ -366,6 +369,12 @@ function lines = ob_c_delay_lines (part, d)
   endfunction
 
   function interval ()
+    if (command)
+      add ('static int ob_delay_interval(ob_model *work, double start, double finish) {', ...
+           '  if (!(ob_delay_shortest > 0)) return OB_BAD_ARGUMENT;', ...
+           '  return ob_integrate(work, start, finish, work->state, NULL);', '}');
+      return;
+    endif
     add ('/* Is time the same instant as an existing boundary of [start, finish]:', ...
          '   an endpoint, a Step time, an input knot inside, or a kept jump? */', ...
          'static int ob_delay_near(const ob_model *model, double start, double finish, double time,', ...

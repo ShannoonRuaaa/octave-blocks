@@ -1,0 +1,4 @@
+Engine private cache: ok (shared folder and planted file refused)
+Engine (direct): 931 accepted cases bit-identical, 432 refusals, 43 error-parity cases, 0 random models refused by the constant-libm rule
+Engine private cache: ok (shared folder and planted file refused)
+Engine (mkoctfile): 931 accepted cases bit-identical, 432 refusals, 43 error-parity cases, 0 random models refused by the constant-libm rule

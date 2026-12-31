@@ -333,7 +333,7 @@ function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = fals
         error ('ob_run: accepted event limit exceeded; possible control chattering');
       endif
     endif
-    if (isfield (runtime.event_memory,'guard_ids') && reached < scheduled)
+    if ((isfield (runtime.event_memory,'guard_ids') || isfield (runtime.event_memory,'single_step')) && reached < scheduled)
       event = reached; next_time = reached; at_output = true;
     elseif (reconcile)
       event = reached; at_output = false;

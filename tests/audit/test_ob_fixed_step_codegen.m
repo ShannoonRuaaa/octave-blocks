@@ -22,7 +22,7 @@ function test_ob_fixed_step_codegen ()
 
   for k = 1:numel (solvers)
     s = solvers{k};
-    opt = struct ('solver', s);
+    opt = struct ('solver', s, 'fixed_step_codegen', true);
 
     % 1. Flat oscillator: strict C99 standalone + MEX vs ob_run.
     ref = ob_run (osc, t, opt);
@@ -59,14 +59,50 @@ function test_ob_fixed_step_codegen ()
     assert (max (abs (csv(:, 2 + cinfo.offsets(4)) - ob_scope_data (cref, 4))) < 1e-12);
 
     % 4. Continuous control event model: strict C99 + MEX vs ob_run.
-    eopt = ev_opts; eopt.solver = s; eopt.maxstep = 0.25;
+    eopt = ev_opts; eopt.fixed_step_codegen = true; eopt.solver = s; eopt.maxstep = 0.25;
     eref = ob_run (ev, [0 1], eopt);
     eacc = ob_accelerate (ev, [0 1], eopt);
     assert (eacc.accelerated && strcmp (eacc.solver, s));
     assert (max (abs (ob_scope_data (eacc, 6) - ob_scope_data (eref, 6))) < 1e-12);
     assert (max (abs ([eacc.events.time] - [eref.events.time])) < 1e-10);
   endfor
+  check_command_solvers ();
   disp ('Fixed-step C99 codegen and acceleration (ode1, ode2, ode3, ode5) passed');
+endfunction
+
+function check_command_solvers ()
+  ob_simulink_setup ();
+  previous = ob_simulink ('compatibility');
+  ob_simulink ('compatibility','R2026b');
+  name = 'ob_fixed_decay';
+  unwind_protect
+    new_system (name);
+    add_block ('simulink/Continuous/Integrator',[name '/X'],'InitialCondition','1');
+    add_block ('simulink/Math Operations/Gain',[name '/Decay'],'Gain','-1');
+    add_block ('simulink/Sinks/Out1',[name '/Y']);
+    add_line (name,'X/1','Decay/1');
+    add_line (name,'Decay/1','X/1');
+    add_line (name,'X/1','Y/1');
+    set_param (name,'StopTime','1','FixedStep','.2','SaveFormat','Array');
+    % Recorded Simulink R2026b decay values from test_ob_solver_dispatch.
+    expected = [.32768000000000003 .37073984319999986 .36773548430569447 ...
+                .36787948667802495 .36773548430569447];
+    methods = {'ode1','ode2','ode3','ode5','FixedStepAuto'};
+    for k = 1:numel (methods)
+      set_param (name,'Solver',methods{k});
+      normal = sim (name);
+      assert (abs (normal.yout(end)-expected(k)) < 1e-14);
+      for mode = {'accelerator','rapid-accelerator'}
+        fast = sim (name,'SimulationMode',mode{1});
+        assert (fast.SimulationMetadata.Accelerated);
+        assert (strcmp (fast.SimulationMetadata.ModelInfo.SolverInfo.Type,'Fixed-Step'));
+        assert (isequal (fast.tout,normal.tout) && max (abs (fast.yout-normal.yout)) < 1e-13);
+      endfor
+    endfor
+  unwind_protect_cleanup
+    close_system (name,0);
+    ob_simulink ('compatibility',previous);
+  end_unwind_protect
 endfunction
 
 function out = run_cmd (cmd)

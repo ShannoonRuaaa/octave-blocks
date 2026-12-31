@@ -1,7 +1,8 @@
 function lines = ob_c_fixed_step (solver, mode, entries = [])
   % Emit fixed-step integration body for ode1, ode2, ode3, and ode5.
   %   mode: 'flat' (ob_integrate on flat state[]), 'limited' (flat with
-  %         saturated[] and optional initial), 'shared' (conditional tree
+  %         saturated[] and optional initial), 'engine' (runtime buffers),
+  %         'shared' (conditional tree
   %         ob_integrate_shared), 'event' (event tree ob_event_flow).
   % Keeps stage order and weights identical to ob_runtime_integrate.m.
   switch (solver)
@@ -44,18 +45,29 @@ function lines = ob_c_fixed_step (solver, mode, entries = [])
       add (sprintf ('  status = ob_rhs(model, %s, stage, k%d, %d); if (status != OB_OK) return status;', st.time, s + 1, st.left));
     endfor
     add (sprintf ('  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += %s;', fmt_update (update, 'i')));
-  elseif (strcmp (mode, 'limited'))
-    add (['  double ' knames ';']);
-    if (nstages > 1), add ('  double stage[OB_STATE_STORAGE];'); endif
-    add ('  if (initial) ob_derivatives(initial, saturated, k1);', ...
-         '  else { status = ob_rhs(model, start, state, k1, 0, saturated); if (status != OB_OK) return status; }');
+  elseif (any (strcmp (mode, {'limited','engine'})))
+    % The engine supplies reusable scratch arrays and a runtime state
+    % count. Both paths emit the same stage and update expressions.
+    if (strcmp (mode,'engine'))
+      count = 'count';
+      rhs = 'e_rhs_limited(p, ';
+      initial = 'e_derivatives(p, ';
+    else
+      count = 'OB_STATE_COUNT';
+      rhs = 'ob_rhs(model, ';
+      initial = 'ob_derivatives(';
+      add (['  double ' knames ';']);
+      if (nstages > 1), add ('  double stage[OB_STATE_STORAGE];'); endif
+    endif
+    add (['  if (initial) ' initial 'initial, saturated, k1);'], ...
+         ['  else { status = ' rhs 'start, state, k1, 0, saturated); if (status != OB_OK) return status; }']);
     for s = 1:numel (stages)
       st = stages{s};
       expr = stage_expr ('state[i]', st.terms, 'i');
-      add (sprintf ('  for (size_t i = 0; i < OB_STATE_COUNT; ++i) stage[i] = %s;', expr));
-      add (sprintf ('  status = ob_rhs(model, %s, stage, k%d, %d, saturated); if (status != OB_OK) return status;', st.time, s + 1, st.left));
+      add (sprintf ('  for (size_t i = 0; i < %s; ++i) stage[i] = %s;', count, expr));
+      add (sprintf ('  status = %s%s, stage, k%d, %d, saturated); if (status != OB_OK) return status;', rhs, st.time, s + 1, st.left));
     endfor
-    add (sprintf ('  for (size_t i = 0; i < OB_STATE_COUNT; ++i) state[i] += %s;', fmt_update (update, 'i')));
+    add (sprintf ('  for (size_t i = 0; i < %s; ++i) state[i] += %s;', count, fmt_update (update, 'i')));
   elseif (strcmp (mode, 'shared'))
     add ('static int ob_integrate_shared(ob_model *m,double start,double end){', ...
          ['  ob_model base=*m;double ' knames ';'], ...

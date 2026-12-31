@@ -17,6 +17,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %            (default [0 10 0.1]).
   %   options  Optional solver settings struct, as for ob_run. Choose
   %            rk4 (default), ode1, ode2, ode3, ode5, ode23, ode45 or ode15s.
+  %            Enable fixed_step_codegen for ode1, ode2, ode3 and ode5.
   %            Continuous ode15s exports use SUNDIALS IDA for continuous states.
   %   build    Internal build options (see below).
   %
@@ -53,6 +54,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   %                 source does not compile without that host function
   %   event_inventory true adds info.event_inventory, the typed exporter's
   %                 event guard inventory (default false)
+  %   symbol_prefix C identifier prefix replacing 'ob_' (and uppercase for
+  %                 'OB_') so multiple generated models can link together
+  %                 (default 'ob_'; must match ^[A-Za-z][A-Za-z0-9_]*_$)
   %   function_translations struct array (id, expression, inputs, note) of
   %                 external_shapes blocks that ob_accelerate translated to a
   %                 C expression of ob_in[0..inputs-1] (translate_functions;
@@ -73,11 +77,11 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Both exporters share the ode45 kernel for smooth integration segments.
   config = ob_validate_config (config);
   options = ob_solver_options (options);
-  if (! any (strcmp (options.solver, {'rk4','ode1','ode2','ode3','ode5','ode23','ode45','ode15s'})))
-    error ('ob_codegen:Unsupported', 'ob_codegen: %s has no C99 implementation', options.solver);
+  if (any (strcmp (options.solver, {'ode1','ode2','ode3','ode5'})) && ! isfield (options,'fixed_step_codegen'))
+    error ('ob_codegen:Unsupported', 'ob_codegen: set fixed_step_codegen to true to export %s', options.solver);
   endif
   build = build_options (build, config);
-  if ((build.command_mesh && ! strcmp (options.solver,'ode45')) ...
+  if ((build.command_mesh && ! any (strcmp (options.solver,{'ode23','ode45'}))) ...
       || (build.ida_mesh && ! strcmp (options.solver,'ode15s')))
     error ('ob_codegen:Unsupported', 'ob_codegen: automatic output mode does not match the requested solver');
   endif
@@ -101,7 +105,21 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     return;
   endif
   [flat, signal_map, paths] = ob_compile_model (model);
-  if (isfield (flat, 'simulink_delay45') || isfield (flat, 'simulink_level45'))
+  requested_delay = ! build.command_mesh && isfield (flat, 'simulink_delay45');
+  if (requested_delay)
+    % Use the command controller but keep the caller's output schedule.
+    % Its default MaxStep depends on the simulation span, not the dummy
+    % CSV configuration supplied by the accelerator.
+    bound = flat.simulink_delay45;
+    if (! any (strcmp (options.solver,{'ode23','ode45'})) || ! isscalar (bound) ...
+        || ! isnumeric (bound) || ! isreal (bound) || ! isfinite (bound) || bound <= 0 ...
+        || ! any (strcmp ({flat.blocks.type},'Transport Delay')))
+      error ('ob_codegen:Unsupported','ob_codegen: invalid adaptive delay settings');
+    endif
+    options.maxstep = min (options.maxstep, bound);
+    build.command_mesh = true;
+  endif
+  if (isfield (flat, 'simulink_level45'))
     error ('ob_codegen:Unsupported', 'ob_codegen: adaptive Simulink stage history needs the interpreter');
   endif
   try
@@ -176,6 +194,18 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                         ! isempty (continuous), build.count_steps && ! adaptive, ...
                         build.capacity_scale * (1 + 3 * adaptive));
     delay.maxstep = Inf;
+    delay.command_mesh = build.command_mesh;
+    if (build.command_mesh)
+      % Recheck the graph even if a caller supplied a policy flag.
+      % Only the compatibility interface opts into a left-continuous
+      % initial boundary. Native adaptive logging needs smooth history.
+      command_history = isfield (flat,'simulink_delay45');
+      if (command_history), flat = rmfield (flat,'simulink_delay45'); endif
+      checked = ob_simulink_flow_policy (flat, config(1:2), options, 'DisableAll', ! command_history);
+      if (! isfield (checked,'simulink_delay45') || ! isempty (external.ids))
+        error ('ob_codegen:Unsupported','ob_codegen: unsupported delay input graph or initial history for adaptive logging');
+      endif
+    endif
     if (! adaptive && ! isempty (continuous)), delay.maxstep = double (options.maxstep); endif
   endif
   lines = {};
@@ -235,13 +265,19 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
        '  double tick[OB_BLOCK_COUNT];', '  double start_time;', ...
        '  double value[OB_VALUE_COUNT];', '  double time;', '  int initialized;', ...
        '  ob_input_provider input_provider;', '  ob_input_event input_event;', '  void *input_user;');
+  mesh_jumps = []; mesh_endings = [];
   if (observe)
     add (observer.fields);
     if (build.command_mesh)
-      if (stiff || ! isempty (delays) || ! isempty (limited))
+      if (stiff || ! isempty (limited))
         error ('ob_codegen:InvalidOption','ob_codegen: unsupported command mesh model');
       endif
       add (sprintf ('  double proposed_step, scale[%d];',sum (sizes(continuous))));
+      if (isfield (model,'ob_mesh_events') && ! isempty (model.ob_mesh_events.jumps))
+        mesh_endings = model.ob_mesh_events.endings(:)';
+        mesh_jumps = unique (model.ob_mesh_events.jumps(:)');
+        add ('  double recovery, last_trial, mesh_horizon;', '  int has_recovery;');
+      endif
     endif
   endif
   if (! isempty (resettable))
@@ -252,7 +288,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   % Delay histories come last: rollback saves everything before delay_t.
   if (! isempty (delays)), lines = [lines ob_c_delay_lines('fields', delay)]; endif
   ode_points = 0;
-  if (adaptive && ! isempty (delays) && ! isempty (continuous))
+  if (adaptive && ! build.command_mesh && ! isempty (delays) && ! isempty (continuous))
     % Accepted adaptive points of one segment, recorded after it (scratch, zero
     % between calls, after the histories so rollback never copies it).
     ode_points = max (delay.capacity);
@@ -514,6 +550,23 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                          state_offsets, sizes, options, ! isempty (delays), build.count_steps, ode_points);
     ode.observe_step = observe;
     ode.command_mesh = build.command_mesh;
+    if (build.command_mesh)
+      if (ode.delays)
+        if (! command_history), ode.maxstep = min ([ode.maxstep delay.delay(:)']); endif
+        inputs_to_delay = [sources_by_block{delays}];
+        if (all (strcmp (types(inputs_to_delay), 'Integrator')))
+          ode.delay_offsets = state_offsets(inputs_to_delay);
+          ode.delay_widths = delay.input_width;
+        endif
+      endif
+      ode.command_jumps = ! isempty (mesh_jumps);
+      if (ode.command_jumps)
+        is_ending = double (ismember (mesh_jumps, mesh_endings));
+        add (sprintf ('enum { OB_MESH_JUMP_COUNT = %d };', numel (mesh_jumps)), ...
+             ['static const double ob_mesh_jumps[OB_MESH_JUMP_COUNT] = {' number_list(mesh_jumps) '};'], ...
+             ['static const unsigned char ob_mesh_is_ending[OB_MESH_JUMP_COUNT] = {' integer_list(is_ending) '};']);
+      endif
+    endif
     if (stiff), lines = [lines ob_c_ida_lines(ode)];
     else lines = [lines ob_c_ode45_lines(ode)]; endif
   elseif (! isempty (continuous) && isempty (limited) && isempty (delays))
@@ -655,6 +708,7 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
     lines = [lines ob_c_csv_runner(number_list(times), runner_model, true)];
   endif
   text = [strjoin(lines, char(10)) char(10)];
+  text = ob_c_apply_prefix (text, build.symbol_prefix);
   temporary = [tempname(folder) '.c']; fid = -1;
   unwind_protect
     fid = fopen (temporary, 'wb');
@@ -680,6 +734,10 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
                  'clock_count', numel(clocks), 'clocks', {clocks}, ...
                  'typed_conditional', false, 'zero_crossings', false, 'event_guard_count', 0);
   if (! isempty (build.function_translations)), info.translated_functions = translated.ids; endif
+  if (! strcmp (build.symbol_prefix, 'ob_')), info.symbol_prefix = build.symbol_prefix; endif
+  if (build.command_mesh && adaptive && ! isempty (continuous))
+    info.mesh_jump_count = numel (mesh_jumps);
+  endif
 
   function add (varargin)
     lines = [lines varargin];
@@ -718,7 +776,7 @@ function build = build_options (build, config)
   defaults = struct ('record_times', [], 'standalone', true, 'ode45_observer', [], 'ode23_observer', [], ...
                      'count_steps', false, 'capacity_scale', 1, ...
                      'external_shapes', [], 'event_inventory', false, 'function_translations', [], ...
-                     'command_mesh', false, 'ida_mesh', false);
+                     'command_mesh', false, 'ida_mesh', false, 'symbol_prefix', 'ob_');
   for name = fieldnames (build)'
     if (! isfield (defaults, name{1}))
       error ('ob_codegen:InvalidOption', 'ob_codegen: unknown build option ''%s''', name{1});

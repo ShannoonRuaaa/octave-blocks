@@ -65,7 +65,7 @@ function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol
     is_ode23 = false;
   endif
   if (! isempty (control))
-    [times, solution, control] = simulink_policy (fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a45, b45, c45);
+    [times, solution, control] = simulink_policy (fcn, t0, tf, x0(:), reltol, abstol, maxstep, control, a, b, c, order);
     return;
   endif
   have_monitor = ! isempty (monitor);
@@ -196,20 +196,22 @@ function [times, solution, control] = ob_dormand_prince (fcn, t0, tf, x0, reltol
   solution = output_x(:, 1:iout).';
 endfunction
 
-function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, absolute, bound, state, a, b, c)
+function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, absolute, bound, state, a, b, c, order)
   % Retarded equations use linear history at accepted steps. The initial
   % step follows the scaled slope. Rejected steps must never enter history.
-  persistent e = [71/57600, 0, -71/16695, 71/1920, -17253/339200, 22/525, -1/40];
+  [e, dense, retry_floor] = ob_command_tableau (order, isfield (state,'single_step'));
+  last = numel (e);
+  exponent = 1 / order;
   output_t = zeros (1, 64); output_t(1) = t;
   output_x = zeros (numel (x), 64); output_x(:, 1) = x;
   iout = 1;
-  k = zeros (numel (x), 7);
+  k = zeros (numel (x), last);
   k(:,1) = rhs (t, x);
   if (! isfield (state, 'step'))
     state.scale = max (abs (x), absolute / rel);
     slope = max (abs (k(:,1)) ./ state.scale);
     state.step = bound;
-    if (slope > 0), state.step = min (bound, 0.8 * rel^0.2 / slope); endif
+    if (slope > 0), state.step = min (bound, 0.8 * rel^exponent / slope); endif
   endif
   rejected = false;
   horizon = finish;
@@ -235,34 +237,26 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     % Accumulate in stage order like the compiled command solver.
     % BLAS dot kernels may fuse products or reorder sums depending on
     % the CPU, changing the next trial time after cancellation.
-    for s = 2:6
+    for s = 2:last-1
       increment = sum (k(:,1:s-1) .* a(s,1:s-1), 2);
       k(:,s) = rhs (t + b(s)*h, x + h*increment);
     endfor
-    y = x + h*sum (k(:,1:6) .* c, 2);
-    k(:,7) = rhs (t+h, y);
+    y = x + h*sum (k(:,1:last-1) .* c, 2);
+    k(:,last) = rhs (t+h, y);
     scale = max (state.scale, abs (y));
     err = max (abs (h*sum (k .* e, 2)) ./ scale) / rel;
     if (! isfinite (err) || any (! isfinite (y)))
       error ('ob_run: nonfinite adaptive command solver stage at %.17g', t);
     endif
-    factor = 0.8 / max (err, realmin ())^0.2;
+    factor = 0.8 / max (err, realmin ())^exponent;
     if (err > 1)
       if (rejected), state.step = h / 2;
-      else state.step = h * max (0.1, factor); endif
+      else state.step = h * max (retry_floor, factor); endif
       rejected = true;
       continue;
     endif
     if (watching || (horizon > finish && t+h > finish))
-      % Quartic Dormand-Prince continuous extension. Discard the unused
-      % part of the trial and its endpoint slope at the located event.
-      persistent dense = [1 -183/64 37/12 -145/128;
-                          0 0 0 0;
-                          0 1500/371 -1000/159 1000/371;
-                          0 -125/32 125/12 -375/64;
-                          0 9477/3392 -729/106 25515/6784;
-                          0 -11/7 11/3 -55/28;
-                          0 3/2 -4 5/2];
+      % Discard the unused part of the trial at a located event.
       stop = min (finish,t+h);
       if (stop < t+h)
         z = (stop-t)/h;
@@ -296,6 +290,26 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
             lo = mid;
           endif
         endwhile
+        if (isfield (state,'single_step'))
+          % Delay feedback needs an incoming history sample before the
+          % subsystem changes. Keep both sides within the accepted trial.
+          gap = 64 * eps (max (abs ([lo hi])));
+          if (lo-t > gap && hi-lo <= gap)
+            z = (lo-t)/h;
+            iout += 1;
+            output_t(iout) = lo;
+            output_x(:,iout) = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+            after = min (stop,lo+gap);
+            if (after > hi)
+              z = (after-t)/h;
+              candidate = x + h * (k * (dense * [z; z^2; z^3; z^4]));
+              if (isequal (state.guard (after,candidate),state.guard (hi,y)))
+                hi = after; y = candidate;
+              endif
+            endif
+          endif
+          if (hi < finish), state.last_crossing = hi; endif
+        endif
         stop = hi;
         state.crossed = true;
         state.step = h;
@@ -317,10 +331,10 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       % A level reset acts at the first accepted point on entry and
       % release. A reset invalidates the cached endpoint derivative.
       y = state.initial;
-      k(:,7) = rhs (t+h, y);
+      k(:,last) = rhs (t+h, y);
       scale = max (state.scale, abs (y));
     endif
-    t += h; x = y; k(:,1) = k(:,7);
+    t += h; x = y; k(:,1) = k(:,last);
     iout += 1;
     if (iout > columns (output_x))
       output_x(:, 2 * iout) = 0;
@@ -330,6 +344,16 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
     state.scale = scale;
     if (rejected), state.step = h;
     else state.step = h * min (5, factor); endif
+    if (isfield (state,'last_crossing'))
+      % Limit regrowth after a crossing until the next scheduled hit.
+      % A requested output ends recovery even if it cuts a trial short.
+      elapsed = t-state.last_crossing;
+      if (t >= finish || elapsed >= bound)
+        state = rmfield (state,'last_crossing');
+      else
+        state.step = min (state.step, elapsed);
+      endif
+    endif
     if (isfield (state, 'recovery'))
       % After a located jump the first two trials use the saved size.
       % Double the cap thereafter until the normal step bound takes over.
@@ -337,6 +361,7 @@ function [times, solution, state] = simulink_policy (rhs, t, finish, x, rel, abs
       state.recovery *= 2;
       if (state.recovery >= bound), state = rmfield (state, 'recovery'); endif
     endif
+    if (isfield (state,'single_step')), break; endif
     rejected = false;
   endwhile
   times = output_t(1:iout).';

@@ -20,8 +20,15 @@ function model = ob_derivative (tau = 1e-3, u0 = 0)
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is du/dt estimate).
 %
 %   Example:
-%     model = ob_derivative (0.01, 0);
-%     octave_blocks (model);
+%     % The slope of a ramp, after the filter settles
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Subsystem', 'Scope'}, ...
+%       'value', {[], ob_derivative(0.01), []}, ...
+%       'name', {'t', 'Derivative', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:0.001:0.2);
+%     y = ob_scope_data (result, 3);  % approaches 1
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/derivative.html

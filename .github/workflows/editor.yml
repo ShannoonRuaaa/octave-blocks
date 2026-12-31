@@ -19,7 +19,7 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: '1'
       OCTAVE_HISTFILE: /dev/null
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the Qt editor and virtual display
         run: |
           sudo apt-get update -qq
@@ -37,6 +37,7 @@ jobs:
             addpath (fullfile (pwd, 'tests', 'audit'));
             test_ob_hybrid_editor ();
             test_ob_raspi_editor ();
+            test_ob_raspi_panel ();
             test_ob_editor_advanced ();
             test_ob_editor_event_export ('$RUNNER_TEMP/exports');
             test_ob_editor_library_matrix ();" 2>&1 | tee "$RUNNER_TEMP/editor.log"
@@ -51,7 +52,7 @@ jobs:
             "$dir/$name" > "$dir/$name.csv"
           done
           octave-cli --quiet --eval "ob_setup ('tests'); test_ob_editor_event_export ('$dir', true);"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: qt-editor

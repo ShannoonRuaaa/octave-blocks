@@ -1,9 +1,102 @@
-Octave Blocks 1.1.0 (release candidate)
+Octave Blocks 1.1.0 (2026-12-29)
 
- ** Add C99 export and accelerator support for fixed-step ode1, ode2,
-    ode3 and ode5 across flat, Limited Integrator/Transport Delay,
-    conditional and event models, and freeze Limited Integrator
-    saturation at step start in ode1/ode2/ode3/ode5 to match rk4.
+ ** Fixed and variable Delay blocks can capture an external scalar
+    initial condition at the first sample hit. Set individual initial
+    samples in the R2026b profile using one history column per hit.
+
+ ** Drive hybrid feedback loops with changing references. Estimate
+    states with continuous or sampled Kalman observers and blend two
+    noise profiles. DC motor models now accept a load torque input.
+
+ ** Windows builds check accelerator cache permissions before loading
+    compiled modules. Use a private cache directory.
+
+ ** This release adds multirate and conditional simulation, expands
+    fixed-step C99 export and fixes timing at adaptive delay crossings.
+    It requires GNU Octave 11.1.0 or later. Keep copies of existing
+    models before saving with new block or solver options.
+
+ ** Known limitations include conditional C export with Transport Delay
+    and delays inside conditional bodies. Two ode45 workspace examples
+    with an output at 0.41 s differ from Simulink by about 0.0001.
+    See doc/MULTIRATE.md for reproduction details.
+
+ ** Handle repeated timestamps, held values and final switches to zero
+    in R2026b adaptive Transport Delay models with workspace inputs.
+
+ ** Sample Clock and interpolated workspace signals at accepted steps
+    for R2026b ode23 and ode45 Transport Delay models in the interpreter
+    and generated C.
+
+ ** Locate delayed enable, trigger and reset signals between ode23 and
+    ode45 steps, including jumps when the initial delay expires.
+
+ ** Locate continuous state crossings in R2026b adaptive delay feedback
+    through enabled, resettable and triggered subsystems. Preserve both
+    sides of the switch in the interpreter's delay history.
+
+ ** Run adaptive Transport Delay feedback through sampled enabled,
+    resettable and triggered subsystems in the R2026b interpreter.
+    Keep the delay outside the conditional body.
+
+ ** Resolve inherited Unit Delay and Delay periods from continuous inputs
+    in R2026b models. Report Transport Delay as continuous and preserve
+    the sampled clock across irregular output grids.
+
+ ** Support explicit sample clocks in R2026b ode23 and ode45 Transport
+    Delay feedback. Preserve jumps at delayed clock hits in interpreted
+    and compiled simulations.
+
+ ** Support cascaded Transport Delay blocks in R2026b ode23 and ode45
+    feedback. Extrapolate from accepted samples when a step exceeds a
+    delay in the interpreter and generated C.
+
+ ** Record computed Transport Delay inputs at accepted ode23 and ode45
+    steps in the R2026b interface. Support continuous arithmetic through
+    virtual subsystem ports in the interpreter and generated C.
+
+ ** Support scalar expansion between Transport Delay initial history
+    and Integrator inputs on R2026b ode23 and ode45 adaptive meshes.
+
+ ** Match the initial Transport Delay boundary in R2026b ode23 and
+    ode45 feedback models when the Integrator starts at a different
+    value than the delay history.
+
+ ** Compile smooth delay feedback with specified output times in both
+    accelerator modes. Preserve intermediate history on irregular grids
+    and match ode23 retry sizes for the tested delay models.
+
+ ** Compile smooth Transport Delay feedback with automatic ode23 and
+    ode45 output in accelerator mode. Accepted states feed delay history
+    directly, including vector states.
+
+ ** Preserve accepted ode23 and ode45 history for smooth Transport Delay feedback
+    in the R2026b command profile with automatic or specified outputs.
+
+ ** Log accepted ode23 steps in the R2026b command profile and per-model
+    accelerator, including scheduled sample hits and workspace jumps.
+
+ ** Add opt-in C99 export and MEX acceleration for ode1, ode2, ode3 and
+    ode5. The R2026b command profile supports explicit selection of these
+    methods and accelerated FixedStepAuto runs using ode3.
+
+ ** Support continuous From Workspace tables in rapid-accelerator mode
+    for flat ode45 models, including repeated timestamps and zero endings.
+
+ ** Compile explicit offset clocks with ode15s in rapid-accelerator mode,
+    including sampled enabled and resettable subsystems. Align the last
+    clock hit with the stop time when they differ by rounding alone.
+
+ ** Add compiled adaptive ode45 and ode15s event mesh logging via
+    ob_model_set_event_mesh_observer and ob_accelerate(..., 8, true).
+
+ ** Detect MPI-enabled SUNDIALS headers (SUNDIALS_MPI_ENABLED 1) in
+    ob_accelerate on POSIX systems and pass mpicc compile/link flags
+    automatically when building ode15s MEX accelerators.
+
+ ** Add build.symbol_prefix namespacing to ob_codegen (flat and
+    conditional/event exporters) so multiple generated C99 models link
+    into one executable without symbol collisions.
 
  ** Improve editor dragging, wire routing and block lookup. Reuse native
     solver plans. With acceleration, log_signals = 'scopes' keeps every
@@ -32,6 +125,9 @@ Octave Blocks 1.1.0 (release candidate)
     to opt into Simulink block defaults, fixed and adaptive delay history,
     reset timing, and vector routing. The default remains 'native'.
     See doc/SIMULINK_API.md for the supported subset and limitations.
+
+ ** Command API calls such as get_param, set_param, find_system and
+    add_line avoid repeated metadata upgrades during block lookup.
 
  ** Add linmod-style saturation linearization, rounding operations and
     specified adaptive output times. Preserve native settings edited
@@ -157,7 +253,8 @@ Octave Blocks 1.1.0 (release candidate)
     autoload, so engine runs leave the Octave path unchanged. Tests on the same
     toolchain check bit identity with accelerate = true for every field
     (compiler constant folding can vary),
-    except solver_options.accelerate. It covers flat rk4 and ode45
+    except solver_options.accelerate. It covers flat rk4, ode45 and
+    (with fixed_step_codegen enabled) ode1, ode2, ode3 and ode5
     models of Constant, Time, Step, Gain, Sum, Product, Saturation, Dead
     Zone, Switch, builtin Functions with a C mapping, user Functions
     (evaluated by Octave on Octave's thread, in the same order with the same

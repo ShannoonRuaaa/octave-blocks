@@ -34,15 +34,25 @@ $referenceDirectory = if ($env:OB_REFERENCE_DIR) { [string]$env:OB_REFERENCE_DIR
 # OB_ACCURACY_LOG (opt-in, tests/ob_test_accuracy.m) makes the reference
 # suites log each compared case; recorded as AccuracyLog (null when unset).
 $accuracyLog = if ($env:OB_ACCURACY_LOG) { [string]$env:OB_ACCURACY_LOG } else { $null }
-$run = Join-Path $PSScriptRoot ('.artifacts/gate-' + [guid]::NewGuid().ToString('N'))
+# Scratch and package tests build executable modules beneath the gate.
+# A checkout (or the system temp directory) can have shared write grants.
+$run = Join-Path $env:LOCALAPPDATA ('octave-blocks/verification/gate-' + [guid]::NewGuid().ToString('N'))
 [IO.Directory]::CreateDirectory($run) | Out-Null
 $definitions = @(
+    @{Name='block-library'; Code='test_ob_125_features(); test_ob_patch_builders(); test_ob_raspi_run();'},
+    @{Name='block-parity'; Code='test_ob_50_simulink_blocks();'},
+    @{Name='solver-exports'; Code='ob_release_audit("exports");'},
+    @{Name='hybrid-clocks'; Code='ob_release_audit("clocks");'},
+    @{Name='adaptive-output'; Code='ob_release_audit("adaptive");'},
+    @{Name='state-crossings'; Code='ob_release_audit("crossings");'},
+    @{Name='design-data'; Code='ob_release_audit("design");'},
+    @{Name='model-contracts'; Code='ob_release_audit("contracts");'},
     @{Name='engine'; Code='test_ob_run(); test_ob_scope_csv(); test_ob_editor_core(); test_ob_user_guide(); test_ob_solvers(); test_ob_subsystems(); test_ob_inputs(); test_ob_multirate(); test_ob_controls(); test_ob_runtime(); test_ob_runtime_metadata();'},
     @{Name='conditional'; Code='test_ob_conditional(); test_ob_enabled_continuous(); test_ob_enabled_multirate(); test_ob_combined_controls(); test_ob_nested_reset();'},
     @{Name='events'; Code='test_ob_zero_crossings(); test_ob_continuous_controls();'},
     @{Name='systems'; Code='test_ob_linear_systems(); test_ob_analysis(); test_ob_matlab_numeric(); test_ob_multioutput(); test_ob_algebraic(); test_ob_delay_integrator(); test_ob_delay_matlab();'},
     @{Name='performance'; Code='test_ob_performance_graph(); test_ob_performance_metadata(); test_ob_performance_events(); test_ob_runtime_fast_paths();'},
-    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers(); test_ob_reference_tools();'},
+    @{Name='audit'; Code='test_ob_codegen_metadata(); test_ob_codegen_adjacency(); test_ob_builtin_controls(); test_ob_transfer_builtin(); test_ob_dmperm_order(); test_ob_advanced_simulink(); test_ob_c_event_inventory(); test_ob_docs(); test_ob_package_layout(); test_ob_error_identifiers(); test_ob_reference_tools(); test_ob_codegen_audit();'},
     @{Name='embedded'; Code='test_ob_execution_order_bist(); test_ob_edges_bist(); test_ob_zc_snapshot_bist(); test_ob_block_parameters_bist(); test_ob_transport_delay_bist(); test_ob_ode_settings_bist(); test_ob_dormand_prince_bist();'},
     @{Name='api'; Code='test_ob_simulink_api(); test_ob_simulink_api_reference(); test_ob_simulink_delay_integrator(); test_ob_discrete_blocks(); test_ob_external_inputs(); test_ob_library_insert();'},
     @{Name='release-contract'; Code='test_ob_model_format(); test_ob_audit_models(); test_ob_api_contract(); test_ob_model_fixtures(); test_ob_help_text();'},
@@ -62,6 +72,12 @@ $definitions = @(
     @{Name='launcher'; Script='Test-Launcher.ps1'},
     @{Name='editor'; Script='Test-Editor.ps1'}
 )
+# Linux extracts only the shared Octave definitions above.
+if ($IsWindows) {
+    $definitions += @{Name='windows-cache'; Code='test_ob_windows_cache();'}
+    # The Windows Octave distribution bundles the optional control package.
+    $definitions += @{Name='observer-design'; Code='test_ob_observer_design(); test_ob_tracked_gain(); test_ob_kalman_design(); test_ob_kalman_current();'}
+}
 if ($Stages) {
     $unknown = @($Stages | Where-Object { $_ -notin $definitions.Name })
     if ($unknown) { throw "Unknown stages: $unknown" }
@@ -106,6 +122,8 @@ $version = & $cli --version | Select-Object -First 1
 $gcc = Join-Path $bin 'gcc.exe'
 $compiler = if (Test-Path -LiteralPath $gcc) { (& $gcc --version | Select-Object -First 1) } else { 'not found' }
 $manifest = [ordered]@{Revision=$revision; Octave=$version; Compiler=$compiler; PowerShell=$PSVersionTable.PSVersion.ToString(); OB_SKIP_ACCELERATOR=[string]$env:OB_SKIP_ACCELERATOR; ReferenceDirectory=$referenceDirectory; AccuracyLog=$accuracyLog; OB_REQUIRE_IDA=$requireIda; EngineFuzzCount=$engineFuzzCount; UncommittedPaths=$uncommitted; StartedUtc=[DateTime]::UtcNow.ToString('o'); Stages=@(); SourceUnchanged=$false; Complete=$false}
+$manifest.PlatformInapplicable = @('POSIX cache ownership (Windows uses ACLs)')
+$manifest.UnexpectedSkips = @()
 $manifestFile = Join-Path $run 'manifest.json'
 function Save-Manifest {
     # Write a temporary file and move it into place, retrying while a reader
@@ -149,6 +167,18 @@ while ($queue.Count -or $active.Count) {
         $job.OutTask.GetAwaiter().GetResult() | Set-Content -LiteralPath $job.Out -Encoding utf8
         $job.ErrTask.GetAwaiter().GetResult() | Set-Content -LiteralPath $job.Err -Encoding utf8
         $entry = @{Name=$job.Definition.Name; ExitCode=$job.Process.ExitCode; Seconds=([DateTime]::UtcNow-$job.Started).TotalSeconds; Stdout=$job.Out; Stderr=$job.Err}
+        $lines = Get-Content -LiteralPath $job.Out,$job.Err
+        $expected = 'Engine private cache: skipped on Windows (no POSIX ownership)'
+        foreach ($line in $lines) {
+            if ($IsWindows -and $entry.Name -eq 'accelerator' -and $line -ceq $expected) { continue }
+            if (($line -creplace '\b0 skipped$','') -match '\b(skipped|gcc not found)\b') {
+                $manifest.UnexpectedSkips += @{Stage=$entry.Name; Message=$line}
+                $entry.ExitCode = 1
+            }
+        }
+        if ($entry.Name -eq 'windows-cache' -and $lines -cnotcontains 'Windows cache ACL: ok (private build, shared folder and planted file)') {
+            $entry.ExitCode = 1
+        }
         $manifest.Stages += $entry
         Write-Output "Finished $($entry.Name): exit $($entry.ExitCode)"
         $active.Remove($job) | Out-Null

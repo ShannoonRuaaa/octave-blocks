@@ -18,8 +18,14 @@ function model = ob_interval_test (lower = 0, upper = 0.5, lower_closed = true, 
 %     model  virtual subsystem model (Inport 1 is u, Outport 1 is 0/1 result).
 %
 %   Example:
-%     model = ob_interval_test (-1, 1, true, false);
-%     octave_blocks (model);
+%     m.blocks = struct ( ...
+%       'type', {'Time', 'Subsystem', 'Scope'}, ...
+%       'value', {[], ob_interval_test(1, 3), []}, ...
+%       'name', {'t', 'Interval Test', 'y'}, ...
+%       'x', {0.1, 0.5, 0.9}, 'y', {0.5, 0.5, 0.5});
+%     m.edges = [1 1 2 1; 2 1 3 1];
+%     result = ob_run (m, 0:4);
+%     y = ob_scope_data (result, 3);  % 0, 1, 1, 1, 0
 %
 %   Reference:
 %     https://www.mathworks.com/help/simulink/slref/intervaltest.html

@@ -341,8 +341,9 @@ the path unchanged. Old engines are never deleted automatically.
   Scope, Inport and Outport blocks and root Inports (External Input blocks reading the
   `model.inputs` tables: `zoh`, `linear`, `zero_after` and `repeat_step`,
   scalar or matrix, several ports), with virtual subsystems flattened,
-  under `rk4` or `ode45` (double tolerances; Step times and input knots
-  split integration intervals exactly as in the per-model C). Explicit sample
+  under `rk4`, `ode45` or the [opt-in fixed methods](#additional-fixed-step-solvers)
+  (double tolerances for `ode45`). Step times and input knots
+  split integration intervals exactly as in the per-model C. Explicit sample
   times (with offsets, several rates, the clock tick counters of
   `ob_c_schedule_lines`), inherited Unit Delays and Discrete Integrators,
   inherited Rate Transition output holds and major-step holds (an
@@ -1046,9 +1047,12 @@ included in the root C value array or CSV.
 Octave's returned `info` contains the same paths/shapes/zero-based value offsets
 plus `signal_map`, whose output entries are one-based flat block IDs. This maps
 logical subsystem output ports to their flattened Outport blocks. Parameters
-are compiled constants; regenerate the source after changing them. Exported
-symbols currently use the `ob_` prefix, so multiple separately generated models
-cannot yet be linked into one executable without namespacing their symbols.
+are compiled constants; regenerate the source after changing them. By default
+exported symbols use the `ob_` prefix (`OB_` for macros and enumerators); pass
+`struct ('symbol_prefix', 'plant_')` as the fifth build-options argument to
+`ob_codegen` to namespace both flat and conditional/event exports so multiple
+separately compiled models link into one executable without symbol collisions
+(verified by `tests/audit/test_ob_codegen_prefix.m`).
 Every export includes `info.typed_conditional`; it is true for conditional
 children and false for flat, event-only or multi-output models without them.
 Every path also includes `info.zero_crossings` and `info.event_guard_count`,
@@ -1250,7 +1254,11 @@ The MEX accelerator adds them automatically. Ubuntu's SUNDIALS is built
 with MPI: its headers include `<mpi.h>` and its libraries need the MPI
 library, so a standalone build there compiles with `mpicc` or adds the
 flags `mpicc --showme:compile` and `mpicc --showme:link` print (the link
-flags after `info.link_flags`). The tested configurations use SUNDIALS 7
+flags after `info.link_flags`). `ob_accelerate` detects `SUNDIALS_MPI_ENABLED 1`
+using the configured C compiler and adds those flags automatically off Windows.
+If the MPI wrapper lacks Open MPI's query options, it tries `pkg-config mpi-c`.
+The resolved flags form part of the compiled model cache key. Restart Octave
+after changing the MPI installation. The tested configurations use SUNDIALS 7
 with GNU Octave 11.3.0 on Windows and on Ubuntu 26.04. For version 6 omit
 `-lsundials_core` (untested).
 Purely discrete exports need no solver libraries.
@@ -1364,20 +1372,38 @@ localization procedure from the unchanged segment origin.
 ## Solver selection
 
 The interpreted `ob_run` supports fixed-step `ode1`, `ode2`, `ode3` and
-`ode5`. For these methods, `accelerate = 'auto'` retains interpreted
-execution. Explicit acceleration and C99 export report an unsupported
-solver. The C++ engine accepts only `rk4` and `ode45`.
+`ode5`. These methods also offer [opt-in C export and MEX acceleration](#additional-fixed-step-solvers).
+The precompiled engine supports these four methods with the same option.
 
 For adaptive Bogacki–Shampine integration, select `ode23` in `sim`,
-`ob_run` or `ob_codegen`. The C accelerator supports requested output
-times. Automatic accelerator logging remains limited to `ode45`
-and `ode15s`. See the [solver comparisons](../tests/audit/test_ob_solver_dispatch.m).
+`ob_run` or `ob_codegen`. The per-model C accelerator supports requested
+output times and automatic logging with `ode23`, `ode45` and `ode15s`.
+The precompiled engine does not support `ode23`.
+
+For continuous Transport Delay feedback, use
+`ob_accelerate (model, [0 1], options, 8, true)` with `ode23` or `ode45`.
+The generated worker writes accepted Integrator states directly to the
+delay buffer and limits each trial to the shortest delay. Each delay must
+read an Integrator with a matching initial value. Discrete clocks,
+external callbacks and discontinuous histories are outside this native subset.
+
+In the R2026b `sim` interface, the compiled worker also handles arithmetic
+inputs, Clock, continuous workspace tables with linear or held values,
+cascades, initial jumps and explicit discrete clocks. It preserves
+the input on both sides of a clock hit so the delayed output reproduces
+the jump at the shifted time. It evaluates all delay inputs before
+writing the accepted sample. Trials longer than a delay extrapolate from
+committed history. For repeated timestamps and final switches to zero,
+the accelerator uses the workspace event schedule even on a specified
+output grid. Internal samples update delay history and only requested
+rows are returned. See [adaptive output times](MULTIRATE.md#adaptive-output-times)
+for the known ode45 difference near a delayed jump.
 
 ## Adaptive ode45 export
 
 For automatic output times in accelerator mode, use
 `ob_accelerate (model, [0 2], options, 8, true)` with `solver` set to
-`ode45`. This selects the [command interface step policy](MULTIRATE.md#adaptive-output-times)
+`ode23` or `ode45`. This selects the [command interface step policy](MULTIRATE.md#adaptive-output-times)
 and logs accepted steps in the compiled worker. With [workspace
 tables](MULTIRATE.md#workspace-inputs-with-ode45), the worker samples
 the input at trial stages without forcing a step at every table row. The
@@ -1570,9 +1596,36 @@ compiled constants. This is deterministic, single-thread numerical scheduling;
 multitasking data-integrity buffers, hardware scheduling, and the full Simulink
 Rate Transition latency policies are not yet generated.
 
-All fixed-step solvers (`rk4`, `ode1`, `ode2`, `ode3`, `ode5`) export to C99
-and run in `ob_accelerate` across flat, Limited Integrator/Transport Delay,
-conditional and event models (`tests/audit/test_ob_fixed_step_codegen.m`).
+For adaptive `ode23`, `ode45` and `ode15s` models with `zero_crossings` enabled,
+C export emits `ob_model_set_event_mesh_observer`, and
+`ob_accelerate (..., 8, true)` returns the accepted and event-reconciled
+mesh rows via a 9th MEX output slot
+(`tests/audit/test_ob_event_mesh_accelerator.m`).
+
+### Additional fixed-step solvers
+
+Set the solver option `fixed_step_codegen` to `true` for C99 export and
+MEX acceleration with `ode1`, `ode2`, `ode3` or `ode5`. For example,
+
+```octave
+model = ob_oscillator ();
+opt = struct ('solver', 'ode3', 'fixed_step_codegen', true);
+ob_codegen (model, 'plant.c', [0 1 0.1], opt);
+result = ob_accelerate (model, 0:0.1:1, opt);
+opt.accelerate = 'engine';
+engine_result = ob_accelerate (model, 0:0.1:1, opt);
+```
+
+The [fixed-step audit](../tests/audit/test_ob_fixed_step_codegen.m) covers
+flat models, Limited Integrator with Transport Delay, conditional subsystems
+and continuous control events. Without the option, these four methods retain
+their interpreted fallback under automatic acceleration.
+
+The [engine audit](../tests/audit/test_ob_fixed_step_engine.m) compares
+one shared engine binary with per-model MEX and interpreted results for
+scalar and vector decay, oscillation and delayed saturated signals.
+Conditional subsystems and continuous control events still require the
+per-model exporter.
 
 An unprotected continuous Rate Transition refreshes its direct continuous
 consumers at major steps ([MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)).
