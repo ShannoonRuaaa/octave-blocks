@@ -1,5 +1,12 @@
 Octave Blocks 1.1.0 (2026-12-29)
 
+ ** slbuild and Simulink.BlockDiagram.buildRapidAcceleratorTarget compile
+    the model. Before, they returned without building. A model that cannot
+    be built now raises an error.
+
+ ** Simulink.BlockDiagram.getChecksum works for models with subsystems and
+    library blocks such as Transfer Fcn. Sample times now also count.
+
  ** Fixed and variable Delay blocks can capture an external scalar
     initial condition at the first sample hit. Set individual initial
     samples in the R2026b profile using one history column per hit.

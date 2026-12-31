@@ -174,7 +174,95 @@ function test_ob_simulink_wave_a ()
   assert (strcmp (binfo.ModelName, 'm_build') && numel (binfo.Checksum) == 4);
   binfo2 = slbuild ('m_build');
   assert (strcmp (binfo2.ModelName, 'm_build'));
+  assert (binfo.Accelerated && binfo2.Accelerated && isempty (binfo2.Note));
+
+  bdclose ('all');
+  check_nested_checksum ();
+  check_build ();
 
   bdclose ('all');
   printf ('test_ob_simulink_wave_a: ALL 26 Wave A Simulink API functions PASSED!\n');
+endfunction
+
+function check_nested_checksum ()
+  % Checksums of a model containing library blocks and a subsystem.
+  checksum = @() Simulink.BlockDiagram.getChecksum ('m_nested');
+  new_system ('m_nested');
+  add_block ('simulink/Sources/Sine Wave', 'm_nested/Sine');
+  add_block ('simulink/Continuous/Transfer Fcn', 'm_nested/Plant', ...
+             'Numerator', '[1]', 'Denominator', '[1 2]');
+  add_block ('simulink/Math Operations/Gain', 'm_nested/K', 'Gain', '3');
+  add_block ('simulink/Discrete/Unit Delay', 'm_nested/Hold', ...
+             'InitialCondition', '0', 'SampleTime', '0.1');
+  add_block ('simulink/Sinks/Out1', 'm_nested/Out');
+  add_line ('m_nested', 'Sine/1', 'Plant/1');
+  add_line ('m_nested', 'Plant/1', 'K/1');
+  add_line ('m_nested', 'K/1', 'Hold/1');
+  add_line ('m_nested', 'Hold/1', 'Out/1');
+  Simulink.BlockDiagram.createSubsystem ({'m_nested/K', 'm_nested/Hold'});
+  first = checksum ();
+  assert (isa (first, 'uint32') && isequal (size (first), [4 1]));
+  assert (isequal (first, checksum ()));
+
+  % Each numerical change gives a new checksum; undoing it restores the old.
+  changes = {'m_nested/Sine', 'Amplitude', '2'; ...
+             'm_nested/Plant', 'Denominator', '[1 2.0000000000000004]'; ...
+             'm_nested/Subsystem/Hold', 'InitialCondition', '0.5'; ...
+             'm_nested/Subsystem/Hold', 'SampleTime', '0.2'; ...
+             'm_nested', 'FixedStep', '0.05'};
+  for k = 1:rows (changes)
+    [target, field, value] = changes{k,:};
+    before = get_param (target, field);
+    set_param (target, field, value);
+    assert (! isequal (first, checksum ()), '%s %s', target, field);
+    set_param (target, field, before);
+    assert (isequal (first, checksum ()), '%s %s restored', target, field);
+  endfor
+
+  % As at the top level, layout and tunable Gain values do not count.
+  set_param ('m_nested/Subsystem/K', 'Gain', '7');
+  set_param ('m_nested/Subsystem/K', 'Position', [300 300 330 330]);
+  assert (isequal (first, checksum ()));
+
+  part = Simulink.SubSystem.getChecksum ('m_nested/Subsystem');
+  set_param ('m_nested/Subsystem/Hold', 'InitialCondition', '0.5');
+  assert (! isequal (part, Simulink.SubSystem.getChecksum ('m_nested/Subsystem')));
+  bdclose ('all');
+endfunction
+
+function check_build ()
+  % slbuild compiles the current model and raises an error if it cannot.
+  new_system ('m_build2');
+  add_block ('simulink/Sources/Sine Wave', 'm_build2/Sine');
+  add_block ('simulink/Continuous/Integrator', 'm_build2/Int', 'InitialCondition', '1');
+  add_block ('simulink/Sinks/Out1', 'm_build2/Out');
+  add_line ('m_build2', 'Sine/1', 'Int/1');
+  add_line ('m_build2', 'Int/1', 'Out/1');
+  set_param ('m_build2', 'Solver', 'ode4', 'FixedStep', '0.1', 'StopTime', '1');
+  first = slbuild ('m_build2');
+  assert (first.Accelerated && first.BuildTime > 0);
+  assert (isequal (first.Checksum, Simulink.BlockDiagram.getChecksum ('m_build2')));
+  set_param ('m_build2/Int', 'InitialCondition', '4');
+  second = slbuild ('m_build2');
+  assert (second.Accelerated && ! isequal (first.Checksum, second.Checksum));
+  out = sim ('m_build2', 'SimulationMode', 'accelerator');
+  assert (out.SimulationMetadata.Accelerated && out.yout(1) == 4);
+
+  % An algebraic loop has no C export.
+  add_block ('simulink/Math Operations/Sum', 'm_build2/Sum', 'Inputs', '++');
+  add_block ('simulink/Math Operations/Gain', 'm_build2/Half', 'Gain', '0.5');
+  add_line ('m_build2', 'Sine/1', 'Sum/1');
+  add_line ('m_build2', 'Sum/1', 'Half/1');
+  add_line ('m_build2', 'Half/1', 'Sum/2');
+  builders = {@slbuild, @Simulink.BlockDiagram.buildRapidAcceleratorTarget};
+  for k = 1:numel (builders)
+    failure = '';
+    try
+      builders{k} ('m_build2');
+    catch err
+      failure = err.identifier;
+    end_try_catch
+    assert (failure, 'octave_blocks:accelerate_unsupported');
+  endfor
+  bdclose ('all');
 endfunction
