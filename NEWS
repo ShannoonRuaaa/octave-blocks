@@ -133,6 +133,12 @@ Octave Blocks 1.1.0 (2026-12-29)
     storage that grows linearly, not quadratically, with the delay
     length. Long histories simulate and export faster.
 
+ ** Changed results (bug fix): in the R2026b profile, a Discrete FIR
+    Filter with an inherited sample time runs at the period and offset
+    of its data input instead of the solver step. Its output is zero
+    before a positive first offset, also with an explicit sample time.
+    Weights sampled ahead of the data are rejected.
+
  ** Add linmod-style saturation linearization, rounding operations and
     specified adaptive output times. Preserve native settings edited
     after loading a command API model. Compiled execution now rejects

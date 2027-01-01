@@ -494,6 +494,28 @@ until 0.375 s. Over the following half second it contributes 2.
 The [hybrid delay comparison](../tests/audit/test_ob_offset_delays.m)
 checks the integral and the sampled outputs on dense and sparse grids.
 
+### Inherited FIR clocks
+
+In the R2026b command profile, a Discrete FIR Filter with
+`SampleTime = -1` runs at the clock of its data input. For example,
+behind a Zero-Order Hold with sample time `[.5 .25]` it advances every
+0.5 s starting at 0.25 s, whatever the solver step. An input combining
+0.5 s and 0.25 s signals gives a 0.25 s filter. Continuous data uses the
+base rate. The same rule applies inside virtual, enabled and nested
+subsystems. In a triggered subsystem the filter advances on each trigger.
+The output is zero before the first hit, also for an explicit offset.
+
+With `CoefSource` set to `Input port`, the weights do not affect the
+filter's clock or that of the blocks after it. Each hit reads the latest
+weights, which may change more slowly or continuously. Weights with a
+shorter discrete period than the data, or the same period and a smaller
+offset, raise `ob_simulink:InconsistentSampleTimes`. Simulink rejects the
+same models. Give the filter an explicit period to use such weights.
+
+The [FIR clock comparison](../tests/audit/test_ob_fir_clocks.m) checks
+these cases against the filter equation, with compiled and saved models
+on nonzero offsets.
+
 ### Discrete-time integrator clocks
 
 In the R2026b command profile, a forward Euler Discrete-Time Integrator

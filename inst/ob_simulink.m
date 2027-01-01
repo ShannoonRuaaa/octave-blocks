@@ -1780,7 +1780,9 @@ function [type, value, extra] = realize (meta, name)
       if (! framed && ! strcmpi (p.InputProcessing, 'Elements as channels (sample based)'))
         error ('ob_simulink:InvalidParameter', 'Unknown FIR InputProcessing mode');
       endif
-      [spec.period, spec.offset] = discrete_rate (E('SampleTime'));
+      timing = E('SampleTime');
+      [spec.period, spec.offset] = discrete_rate (timing);
+      if (ob_r2026b ()), extra.inherit_state = timing(1) == -1; endif
       spec.source = p.CoefSource;
       spec.framed = framed;
       spec.frame = [];
@@ -3061,7 +3063,7 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
         needs_clock = true;
         model.blocks(id).simulink.ContinuousInputStep = 0;
       endif
-      if (ob_r2026b () && any (strcmp (meta_kind (meta), {'DiscreteIntegrator','UnitDelay','Delay'})))
+      if (ob_r2026b () && any (strcmp (meta_kind (meta), {'DiscreteIntegrator','UnitDelay','Delay','DiscreteFir'})))
         % A positive-length delay driven by continuous data samples at
         % the model base rate, independently of requested output times.
         needs_clock |= model.blocks(id).simulink.InheritState;
@@ -3167,6 +3169,28 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
         endif
       endif
       if (! isfinite (rate(1)) || rate(1) <= 0), continue; endif
+      if (isfield (block.value, 'fir_spec'))
+        % The data input owns the clock. Each hit reads the latest weights,
+        % which may change more slowly or continuously but not faster. At
+        % equal periods Simulink also orders the clocks by offset.
+        if (strict && strcmpi (block.value.fir_spec.source, 'Input port'))
+          weights = resolver ([prefix id 2], 1);
+          slack = 1e-9 * rate(1);
+          faster = weights(1) < rate(1) - slack ...
+                   || (weights(1) <= rate(1) + slack && weights(2) < rate(2) - slack);
+          if (isfinite (weights(1)) && weights(1) > 0 && faster)
+            error ('ob_simulink:InconsistentSampleTimes', ...
+                   'Discrete FIR Filter %s has weights sampled at [%g %g], ahead of its data input at [%g %g]', ...
+                   block.name, weights, rate);
+          endif
+        endif
+        spec = block.value.fir_spec;
+        spec.period = rate(1); spec.offset = rate(2);
+        value = ob_discrete_fir ([1 0], spec.period, 0, spec.offset, spec.source);
+        value.fir_spec = spec;
+        model.blocks(id).value = value;
+        continue;
+      endif
       if (strcmp (block.type, 'Subsystem'))
         params = block.simulink.Params;
         if ((isfield (params, 'DelayLengthSource') && strcmp (params.DelayLengthSource, 'Input port')) ...
@@ -3289,10 +3313,18 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
       boundary(k,:) = input_rates(block.value,:);
     endif
     if (numel (p) > 1 && flat.sample_times(k,1) == 0 ...
-        && any (strcmp (block.type, {'Discrete Integrator','Rate Transition'})))
+        && any (strcmp (block.type, {'Discrete Integrator','Rate Transition','Outport'})))
       container = ob_model_at (model, p(1:end-2));
       meta = block_meta (container.blocks(p(end-1)));
-      if (! isempty (meta) && strcmp (meta_kind (meta), 'Delay') ...
+      if (strcmp (block.type, 'Outport'))
+        % An inherited FIR publishes at its data clock. Its weights must
+        % not contribute to the clock seen by downstream blocks.
+        if (! isempty (merge_rates) && ! isempty (meta) && strcmp (meta_kind (meta), 'DiscreteFir') ...
+            && isfield (meta, 'InheritState') && meta.InheritState)
+          state = find (strcmp ({parent.blocks.type}, 'Unit Delay'), 1);
+          if (! isempty (state)), clock_parent(k) = k - p(end) + state; endif
+        endif
+      elseif (! isempty (meta) && strcmp (meta_kind (meta), 'Delay') ...
           && isfield (meta, 'InheritState') && meta.InheritState)
         % The output hold follows the history clock, including initialization.
         state = find (strcmp ({parent.blocks.type}, 'Unit Delay'), 1);
