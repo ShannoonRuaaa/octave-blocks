@@ -130,10 +130,33 @@ function test_ob_library_insert ()
       if (exist (file, 'file')), unlink (file); endif
       rmdir (fileparts (file));
     end_unwind_protect
+    check_r2026b (paths);
   unwind_protect_cleanup
     ob_simulink ('bdclose', 'all');
   end_unwind_protect
   printf ('Library insertion: %d library paths, %d blocks equal to add_block\n', numel (paths), compared);
+endfunction
+
+function check_r2026b (paths)
+  % The editor offers the same list in the R2026b profile. An entry must
+  % build before it is wired, also if running it needs its connections.
+  ob_simulink ('bdclose', 'all');
+  previous = ob_simulink ('compatibility');
+  restore = onCleanup (@() ob_simulink ('compatibility', previous));
+  ob_simulink ('compatibility', 'R2026b');
+  for k = 1:numel (paths)
+    try
+      block = ob_simulink ('library_block', paths{k}, 'B');
+      assert (isstruct (block) && ! isempty (block.type));
+    catch err
+      assert (strcmp (err.identifier, 'ob_simulink:UnsupportedFeature') ...
+              && ! isempty (regexp (err.message, 'depends? on', 'once')), '%s: %s', paths{k}, err.message);
+    end_try_catch
+  endfor
+  merge = ob_simulink ('library_block', 'simulink/Signal Routing/Merge', 'M', 'Inputs', '3');
+  assert (ob_block_ports (merge), 3);
+  expect_id (@() ob_simulink ('library_block', 'simulink/Signal Routing/Merge', 'M', 'Inputs', '0'), ...
+             'ob_simulink:InvalidParameter');
 endfunction
 
 function expect_id (callback, identifier)

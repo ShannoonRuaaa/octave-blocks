@@ -577,8 +577,9 @@ offsets have not been compared with Simulink.
 Current limitations include clock propagation through feedback paths and
 unverified combinations of nested triggered and resettable bodies,
 broader event classes beyond registered primitive and continuous-control
-guards, and data feedback across an atomic boundary (currently conservatively
-treated as a direct dependency). Full sample-time propagation remains a gap.
+guards, and data feedback across a conditional boundary in native models
+(treated as a direct dependency; the R2026b command profile accepts
+[loops broken by a state](#feedback-through-a-subsystem)). Full sample-time propagation remains a gap.
 See [nested Enable state policies](COMBINED_CONTROLS.md) for the reset
 precedence rules.
 
@@ -603,6 +604,296 @@ Unsupported models are rejected
 before replacing an existing source. See [CODEGEN.md](CODEGEN.md) for metadata
 and API details. The broader milestone remains open in
 [COMPATIBILITY_GAPS.md](COMPATIBILITY_GAPS.md).
+
+### Atomic subsystems
+
+In the R2026b command profile, `Ports & Subsystems/Atomic Subsystem` adds a
+subsystem with `TreatAsAtomicUnit` set to `on`; `set_param` changes the same
+setting on an ordinary subsystem. With the inherited `SystemSampleTime` of
+`-1` it gives the same signals as a virtual subsystem. With a period, or
+`[period offset]`, the whole subsystem runs only at those times, holds its
+outputs between them, and outputs zero before the offset:
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+new_system ('periodic');
+add_block ('simulink/Sources/Clock', 'periodic/Time');
+add_block ('simulink/Ports & Subsystems/Atomic Subsystem', 'periodic/Unit', ...
+           'SystemSampleTime', '[.5 .25]');
+add_block ('simulink/Sinks/Out1', 'periodic/Out1');
+add_line ('periodic', 'Time/1', 'Unit/1');
+add_line ('periodic', 'Unit/1', 'Out1/1');
+out = sim ('periodic', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '.125');
+```
+
+Blocks inside must inherit that clock or repeat it, so continuous states are
+not allowed; `sim` raises `ob_simulink:ActionSampleTime` otherwise. The
+[atomic subsystem comparison](../tests/audit/test_ob_atomic_subsystems.m)
+runs in both products.
+
+### Feedback through a subsystem
+
+In the R2026b command profile a signal may leave an enabled, action or
+periodic atomic subsystem and return to one of its inputs when a state
+inside breaks the loop. A subsystem runs as one unit after all its inputs,
+so the executable model gets hidden helper blocks: a copy of the blocks that
+compute each output in the loop from the states, those states, and a copy of
+the blocks that compute their next values. All helpers follow the control
+and clock of the subsystem, which stays in the model and gives its other
+outputs. Saving keeps the helpers and `load_system` removes them, so the
+diagram does not change. `ob_simulink ('get_model', name)`, the accelerator
+and C export use the same executable model.
+
+The state can be a Unit Delay, Delay, Integrator, Discrete-Time Integrator
+or another library block made of these. The loop is still rejected as an
+algebraic loop when:
+
+- an output in the loop depends directly on an input in it, or the loop
+  passes through the enable or action signal. Simulink solves such a loop
+  through an enabled or atomic subsystem numerically;
+- the subsystem is triggered, or enabled and triggered. Simulink rejects
+  these loops too, and those through an action subsystem that has any
+  direct path from the fed-back input;
+- the subsystem is resettable, or lies inside another conditional or
+  periodic atomic subsystem;
+- the body computes the output from a Transport Delay, a limited Integrator,
+  a nested conditional subsystem or a Function with several outputs;
+- the states reset on enabling, the solver is variable-step, and the state
+  is an Integrator, or a Discrete-Time Integrator without a sample time.
+
+An Integrator that resets on enabling is reproduced to rounding error, not
+bit for bit. Native models built without the command profile keep the
+conservative rule. The
+[feedback comparison](../tests/audit/test_ob_unit_feedback.m) runs in both
+products.
+
+### Function-call subsystems
+
+In the R2026b command profile, a `Function-Call Generator` runs
+`Function-Call Subsystem` blocks at its `SampleTime`, a period or
+`[period offset]`. Each called subsystem runs as one unit, holds its outputs
+and states between calls, and outputs zero before the offset. A
+`Function-Call Split` calls several subsystems at the same instant, output 1
+first:
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+new_system ('calls');
+add_block ('simulink/Sources/Clock', 'calls/Time');
+add_block ('simulink/Ports & Subsystems/Function-Call Generator', 'calls/Caller', ...
+           'SampleTime', '[.5 .25]');
+add_block ('simulink/Ports & Subsystems/Function-Call Subsystem', 'calls/Task');
+add_block ('simulink/Sinks/Out1', 'calls/Out1');
+add_line ('calls', 'Time/1', 'Task/1');
+add_line ('calls', 'Caller/1', 'Task/Trigger');
+add_line ('calls', 'Task/1', 'Out1/1');
+out = sim ('calls', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '.125');
+```
+
+- **Wiring.** Connect the generator directly to the `Trigger` port of a
+  subsystem, or to a split, in the same diagram. Function-call lines cannot
+  branch. Other connections raise `ob_simulink:FunctionCallConnection`, as
+  does a subsystem without a caller, which Simulink accepts and never runs.
+- **Inherited generators.** `SampleTime` `-1` takes the common clock of the
+  data that the called subsystems read. Continuous data give the fixed step.
+  Variable-step solvers need a positive `SampleTime`.
+- **Bodies.** Blocks inside must inherit their sample time (−1). Continuous
+  blocks, Memory and explicit periods raise `ob_simulink:ActionSampleTime`,
+  even if the period equals the generator's. The verified blocks with states
+  are Unit Delay, Delay, Discrete-Time Integrator, the discrete filters and
+  State-Space, Discrete PID, Relay and Backlash. Others are refused.
+  Discrete-Time Integrators with an `Integration` method publish their
+  initial condition at the first call, because no time has elapsed.
+- **Nesting.** Bodies can contain virtual, enabled, triggered, resettable, If, Switch
+  Case and function-call subsystems. An integrator or PID in a conditional
+  subsystem of the body is refused, because its step depends on skipped
+  calls. Generators run inside virtual, atomic, enabled and function-call
+  subsystems; inside an enabled one they need a positive `SampleTime`.
+- **Feedback.** The inputs of a call cannot depend on its own outputs in the
+  same step. This holds for all subsystems of one generator together, even
+  when a delay inside a body breaks the path. Such loops raise
+  `ob_simulink:FunctionCallLoop`; put a delay outside the subsystems.
+
+`sim` raises `ob_simulink:UnsupportedFeature` for these settings, which
+Simulink runs:
+
+- a subsystem that directly reads the output of one called after it
+- `NumberOfIterations` above 1 with a body that has states or conditional
+  subsystems; without them the setting has no effect on the results
+- a nonzero `InitialOutput` with an offset
+- a `StartTime` that is not a whole number of generator periods
+- the generator's enable port, a vector `NumberOfIterations` and `periodic`
+  Trigger ports
+- function calls from triggered, resettable or action subsystems
+
+A Merge block does not accept function-call subsystems. Simulink also rejects
+two that share a generator or run at different sample times. Set
+`StatesWhenEnabling` on the Trigger port to `held` or `reset`; the results
+are the same because a generator without an enable port never disables its
+subsystems. The
+[function-call comparison](../tests/audit/test_ob_function_calls.m) runs in
+both products.
+
+### Stateless bodies between solver steps
+
+An Integrator fed by an enabled or resettable subsystem needs the body's
+output at every solver stage. Bodies that contain a continuous state are
+evaluated there. In native models a body without one holds its output during
+the step, which leaves a first-order error in the Integrator. The R2026b
+command profile evaluates those bodies at every stage as well, as Simulink
+does. For the same result in a native model, place the stateless blocks
+outside the subsystem or add an Integrator inside it.
+
+### Located controls
+
+With a variable-step solver, the R2026b command profile locates the instant
+at which a continuous signal enables, disables, triggers or resets a
+subsystem. A triggered body then runs at the edge itself, and an enabled
+subsystem that stops holds the value of that instant, not the value of the
+last output time:
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+new_system ('edges');
+add_block ('simulink/Sources/Clock', 'edges/Time');
+add_block ('simulink/Sources/Sine Wave', 'edges/Wave', 'Frequency', '4');
+add_block ('simulink/Ports & Subsystems/Triggered Subsystem', 'edges/Body');
+add_block ('simulink/Sinks/Out1', 'edges/Out1');
+add_line ('edges', 'Time/1', 'Body/1');
+add_line ('edges', 'Wave/1', 'Body/Trigger');
+add_line ('edges', 'Body/1', 'Out1/1');
+out = sim ('edges', 'StopTime', '3', 'SaveFormat', 'Array');
+out.yout(end)     % pi/2, the last rising edge
+```
+
+This covers root subsystems, those inside virtual, enabled, action and
+resettable subsystems, and the branches of a Merge. A body below a triggered
+subsystem runs only when its parent does. A control with a sample time still
+changes only at its own hits.
+
+- **Settings.** `ZeroCross` of the Enable, Trigger or Reset port turns
+  location off for one subsystem and `ZeroCrossControl` `DisableAll` for the
+  model. The control is then tested at output times; Simulink tests it at
+  every solver step. `EnableAll` overrides the port setting. An enabled and
+  triggered subsystem has one timing for both controls, so turning either
+  port off turns off both, where Simulink still locates the other one.
+- **Unsupported blocks.** A model with a Transport Delay or Limited
+  Integrator tests its controls at output times, because those blocks do
+  not support event location. `sim` then warns with
+  `ob_simulink:UnlocatedControls`. Closer `OutputTimes` reduce the error. The
+  [adaptive Transport Delay runs](MULTIRATE.md) locate some controls
+  themselves. `EnableAll` raises `octave_blocks:unsupported_block` instead.
+- **Pulses.** When a Pulse Generator disables a subsystem, Octave Blocks
+  holds the value at the falling edge. Simulink holds the value of the last
+  solver step before it, up to one `MaxStep` earlier.
+- **Time.** Event location makes interpreted runs several times slower. Use
+  a looser tolerance, a larger `MaxStep` or the accelerator for long runs.
+
+Native models keep their explicit
+[control timing](CONTINUOUS_CONTROLS.md). The
+[located control comparison](../tests/audit/test_ob_control_crossings.m)
+runs in both products.
+
+### If and Switch Case subsystems
+
+In the R2026b command profile, an If or Switch Case block chooses which
+action subsystem runs. This model doubles the input while it is positive
+and halves it otherwise:
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+library = 'simulink/Ports & Subsystems/';
+new_system ('choose');
+add_block ('simulink/Sources/Sine Wave', 'choose/Input', 'Frequency', '4');
+add_block ([library 'If'], 'choose/If');
+add_line ('choose', 'Input/1', 'If/1');
+gains = {'2', '0.5'};
+for k = 1:2
+  body = sprintf ('Body%d', k);
+  add_block ([library 'If Action Subsystem'], ['choose/' body]);
+  delete_line (['choose/' body], 'In1/1', 'Out1/1');
+  add_block ('simulink/Math Operations/Gain', ['choose/' body '/Gain'], 'Gain', gains{k});
+  add_line (['choose/' body], 'In1/1', 'Gain/1');
+  add_line (['choose/' body], 'Gain/1', 'Out1/1');
+  add_line ('choose', 'Input/1', [body '/1']);
+  add_line ('choose', sprintf ('If/%d', k), [body '/Ifaction']);
+  add_block ('simulink/Sinks/Out1', sprintf ('choose/Out%d', k));
+  add_line ('choose', [body '/1'], sprintf ('Out%d/1', k));
+end
+out = sim ('choose', 'StopTime', '3');
+```
+
+- **Conditions.** `IfExpression` and the comma-separated
+  `ElseIfExpressions` are tested in order, and only the first true one is
+  active. They accept `u1`, `u2` and so on, elements
+  of a vector input such as `u1(2)`, numbers, scalar workspace
+  variables, comparisons, `&`, `|`, `&&`, `||`, `~`, `+ - * /`, `abs` and
+  parentheses. `CaseConditions` is a cell array such as `{1, [2 -1]}`. The
+  Switch Case input is truncated toward zero before the comparison.
+- **Timing.** An action subsystem runs at the clock of the block that
+  activates it, not at the clock of its data. Behind an If block sampled at
+  `[.5 .25]` it executes at 0.25, 0.75 and 1.25 s and reads its inputs only
+  then. Blocks inside must inherit that clock or repeat it. Otherwise `sim`
+  raises `ob_simulink:ActionSampleTime`, as Simulink rejects such models.
+- **States and outputs.** `InitializeStates` on the Action Port holds or
+  resets states when the subsystem is activated again. Each Outport's
+  `OutputWhenDisabled` holds or resets its output.
+- **Variable-step solvers.** The solver locates the instant at which a
+  continuous choice changes. Set the block's `ZeroCross` to `off` or the
+  model's `ZeroCrossControl` to `DisableAll` to test the choice only at
+  output times. Models with a Transport Delay or Limited Integrator always
+  do so, since those blocks do not support event location.
+
+These subsystems use the same execution as enabled subsystems, so they run
+in the interpreter, the per-model accelerator and C export. The
+[action subsystem comparison](../tests/audit/test_ob_action_subsystems.m)
+runs in Octave and in Simulink.
+
+A Merge block joins the branches into one signal: it outputs the branch that
+ran last, and its own `InitialOutput` before any branch has run. In the
+example above, replace the two Outport blocks:
+
+```octave
+for k = 1:2
+  delete_line ('choose', sprintf ('Body%d/1', k), sprintf ('Out%d/1', k));
+  delete_block (sprintf ('choose/Out%d', k));
+end
+add_block ('simulink/Signal Routing/Merge', 'choose/Merge');
+add_line ('choose', 'Body1/1', 'Merge/1');
+add_line ('choose', 'Body2/1', 'Merge/2');
+add_block ('simulink/Sinks/Out1', 'choose/Out1');
+add_line ('choose', 'Merge/1', 'Out1/1');
+out = sim ('choose', 'StopTime', '3');
+```
+
+A Merge block also joins enabled and triggered subsystems, in any mixture.
+Each input must be the unbranched, held output of a different subsystem, and
+action subsystems must be branches of one If or Switch Case block. Anything
+else raises `ob_simulink:ActionConnection`. Only one enabled or triggered
+input may run in a step: Simulink stops with an error when two do, whereas
+Octave Blocks does not detect this and outputs the later input.
+The [Merge comparison](../tests/audit/test_ob_merge.m) runs in both products.
+
+Current limits: Merge inputs of unequal width, activation wires that cross a
+subsystem boundary, and a nonzero Outport `InitialOutput` together with a
+positive clock offset are not supported; a Merge `InitialOutput` is. An unconnected
+action port is an error, where Simulink never runs the subsystem. A
+constant inside a body that has not yet run leaves the output at zero, where
+Simulink shows the constant from the start unless `InitialOutput` is set.
+A Merge block works in models run or saved by the command API. One placed
+in the editor cannot run until the model is saved, loaded with
+`load_system` and run with `sim`.
+
+Saved models contain a few extra blocks, such as `Solver stages` and
+`Atomic subsystem control`, that the runtime needs. `load_system` removes
+them. The editor shows them; leave them connected.
+A diagram with action or function-call subsystems or Merge blocks that `sim`
+refuses can still be saved. Running that file with `ob_run` stops with the
+reason.
 
 ## MATLAB and Simulink evidence
 
@@ -652,8 +943,8 @@ port, a Triggered Subsystem whose `OutputWhenDisabled='reset'` Simulink
 ignores, and mixed policies in an Enabled and Triggered Subsystem). The
 per-port, expansion, inner-clock timing and shared-buffer cases agree
 exactly; the only remaining differences there are the Rate Transition
-transfer modes in [MULTIRATE.md](MULTIRATE.md). Function-call triggers are
-not covered.
+transfer modes in [MULTIRATE.md](MULTIRATE.md). Function-call
+subsystems have [their own comparison](#function-call-subsystems).
 
 MATLAB's native math runtime did run successfully: 26 single-output builtin
 Function mappings, 15 two-output cases, signed-zero `atan2`, and rounding ties were recorded and

@@ -180,6 +180,7 @@ function varargout = ob_simulink (command, varargin)
       % A model still being wired opens; sim reports what is missing.
       model = realize_entry (systems(index), false, true, true);
       [config, options] = run_settings (systems(index).params, model);
+      [model, options] = prepare_solver (model, options, systems(index).params.ZeroCrossControl);
       try
         % Workspace data for From Workspace and ExternalInput, when defined.
         model = external_inputs (model, systems(index).params, config, varargin{1});
@@ -392,6 +393,7 @@ function varargout = ob_simulink (command, varargin)
       index = require_entry (systems, varargin{1});
       varargout{1} = realize_entry (systems(index), true, true, true);
       [varargout{2}, varargout{3}] = run_settings (systems(index).params, varargout{1});
+      [varargout{1}, varargout{3}] = prepare_solver (varargout{1}, varargout{3}, systems(index).params.ZeroCrossControl);
       % With the workspace data that sim would load (ExternalInput, From Workspace).
       varargout{1} = external_inputs (varargout{1}, systems(index).params, varargout{2}, varargin{1});
     case 'list'
@@ -585,6 +587,15 @@ function entry = save_entry (entry, file)
   % automatic Rate Transition input rate that cannot be inferred yet.
   model = realize_entry (entry, false);
   [config, options] = run_settings (entry.params, model);
+  [model, options] = prepare_solver (model, options, entry.params.ZeroCrossControl);
+  if (ob_r2026b () && has_activation (model))
+    % A diagram that sim refuses can be saved, but not run from the file.
+    try
+      realize_entry (entry);
+    catch err
+      model = block_execution (model, err.message);
+    end_try_catch
+  endif
   % MaxStep 'auto' stays 'auto': the bound for unprotected transfers
   % follows StopTime and is recomputed whenever the model runs.
   if (strcmpi (entry.params.MaxStep, 'auto')), options.maxstep = Inf; endif
@@ -805,12 +816,12 @@ function meta = library_block (source)
     case 'simulink/Ports & Subsystems/Resettable Subsystem'
       kind = 'SubSystem'; params = P('Mode', 'reset_rising');
     case {'simulink/Ports & Subsystems/Enable', 'built-in/EnablePort'}
-      kind = 'EnablePort'; params = P('StatesWhenEnabling', 'held');
+      kind = 'EnablePort'; params = P('StatesWhenEnabling', 'held', 'ZeroCross', 'on');
     case {'simulink/Ports & Subsystems/Trigger', 'built-in/TriggerPort'}
-      kind = 'TriggerPort'; params = P('TriggerType', 'rising', 'InitialTriggerSignalState', compatibility_state ());
+      kind = 'TriggerPort'; params = P('TriggerType', 'rising', 'InitialTriggerSignalState', compatibility_state (), 'ZeroCross', 'on');
     case {'simulink/Ports & Subsystems/Resettable Subsystem/Reset', 'built-in/ResetPort'}
       % Simulink has no 'Ports & Subsystems/Reset' library block.
-      kind = 'ResetPort'; params = P('ResetTriggerType', 'rising');
+      kind = 'ResetPort'; params = P('ResetTriggerType', 'rising', 'ZeroCross', 'on');
     case {'simulink/Continuous/Transfer Fcn', 'built-in/TransferFcn'}
       kind = 'TransferFcn'; params = P('Numerator', '[1]', 'Denominator', '[1 1]');
     case {'simulink/Continuous/State-Space', 'built-in/StateSpace'}
@@ -929,6 +940,13 @@ function meta = library_block (source)
                  'BreakpointsForDimension1', '[1 2 3]', 'BreakpointsForDimension2', '[1 2 3]', ...
                  'Table', '[4 5 6; 16 19 20; 10 18 23]', ...
                  'InterpMethod', 'Linear point-slope', 'ExtrapMethod', 'Clip');
+    case {'built-in/If', 'built-in/SwitchCase', 'built-in/ActionPort', 'built-in/Merge', ...
+          'built-in/FunctionCallGenerator', 'built-in/FunctionCallSplit'}
+      if (! ob_r2026b ())
+        error ('ob_simulink:UnsupportedBlock', 'add_block: library block ''%s'' is not supported by Octave Blocks in native mode', source);
+      endif
+      meta = profile_block (path);
+      return;
     case 'built-in/DiscreteFilter'
       meta = profile_block ('built-in/DiscreteFilter');
       return;
@@ -1141,7 +1159,17 @@ function paths = profile_paths ()
            'simulink/Discrete/Discrete Filter', ...
            'simulink/Discrete/Transfer Fcn First Order', ...
            'simulink/Continuous/Integrator, Second-Order Limited', ...
-           'simulink/Ports & Subsystems/Function-Call Subsystem'};
+           'simulink/Ports & Subsystems/Function-Call Subsystem', ...
+           'simulink/Ports & Subsystems/Function-Call Generator', ...
+           'simulink/Ports & Subsystems/Function-Call Split', ...
+           'simulink/Ports & Subsystems/If', ...
+           'simulink/Ports & Subsystems/If Action Subsystem', ...
+           'simulink/Ports & Subsystems/If Action Subsystem/Action Port', ...
+           'simulink/Ports & Subsystems/Switch Case', ...
+           'simulink/Ports & Subsystems/Switch Case Action Subsystem', ...
+           'simulink/Ports & Subsystems/Switch Case Action Subsystem/Action Port', ...
+           'simulink/Signal Routing/Merge', ...
+           'simulink/Ports & Subsystems/Atomic Subsystem'};
 endfunction
 
 function meta = profile_block (path)
@@ -1158,6 +1186,29 @@ function meta = profile_block (path)
                      'LowerLimitDXDT', '-inf', 'UpperLimitDXDT', 'inf');
   elseif (strcmp (path, 'simulink/Math Operations/Rounding Function'))
     kind = 'Rounding'; params = struct ('Operator', 'floor');
+  elseif (any (strcmp (path, {'simulink/Ports & Subsystems/If', 'built-in/If'})))
+    kind = 'If';
+    params = struct ('NumInputs', '1', 'IfExpression', 'u1 > 0', 'ElseIfExpressions', '', 'ShowElse', 'on', ...
+                     'EnsureIfElseCode', 'off', 'ZeroCross', 'on', 'SampleTime', '-1');
+  elseif (any (strcmp (path, {'simulink/Ports & Subsystems/Switch Case', 'built-in/SwitchCase'})))
+    kind = 'SwitchCase';
+    params = struct ('CaseConditions', '{1}', 'ShowDefaultCase', 'on', 'ZeroCross', 'on', 'SampleTime', '-1');
+  elseif (any (strcmp (path, {'simulink/Signal Routing/Merge', 'built-in/Merge'})))
+    kind = 'Merge';
+    params = struct ('Inputs', '2', 'InitialOutput', '[]', 'AllowUnequalInputPortWidths', 'off', 'InputPortOffsets', '[]');
+  elseif (any (strcmp (path, {'simulink/Ports & Subsystems/Function-Call Generator', 'built-in/FunctionCallGenerator'})))
+    kind = 'FunctionCallGenerator';
+    params = struct ('SampleTime', '1', 'NumberOfIterations', '1', 'DisallowWideOutput', 'off', 'ShowEnablePort', 'off');
+  elseif (any (strcmp (path, {'simulink/Ports & Subsystems/Function-Call Split', 'built-in/FunctionCallSplit'})))
+    kind = 'FunctionCallSplit';
+    params = struct ('IconShape', 'distinctive', 'NumOutputPorts', '2', 'OutputPortLayout', 'default');
+  elseif (! isempty (regexp (path, 'Action Port$|/ActionPort$', 'once')))
+    kind = 'ActionPort';
+    params = struct ('InitializeStates', 'held', 'PropagateVarSize', 'Only when execution is resumed');
+  elseif (! isempty (regexp (path, 'Atomic Subsystem$', 'once')))
+    kind = 'SubSystem'; params = struct ('Mode', 'atomic');
+  elseif (! isempty (regexp (path, 'Action Subsystem$', 'once')))
+    kind = 'SubSystem'; params = struct ('Mode', 'action');
   else
     kind = 'SubSystem'; params = struct ('Mode', 'function-call');
   endif
@@ -1349,17 +1400,18 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   meta = library_block (source);
   if (strcmp (meta_kind (meta), 'SubSystem') && isfield (meta.Params, 'Mode') ...
       && strcmp (meta.Params.Mode, 'function-call'))
-    error ('ob_simulink:UnsupportedFeature', ['library_block: function-call triggers depend on their diagram. ' ...
-           'Use add_block for construction only. Event dispatch is unavailable.']);
+    error ('ob_simulink:UnsupportedFeature', ['library_block: a Function-Call Subsystem depends on the ' ...
+           'Function-Call Generator of its diagram; add it with add_block']);
   endif
-  if (any (strcmp (meta_kind (meta), {'Inport', 'Outport', 'EnablePort', 'TriggerPort', 'ResetPort', 'FromWorkspace'})))
+  if (any (strcmp (meta_kind (meta), {'Inport', 'Outport', 'EnablePort', 'TriggerPort', 'ResetPort', 'ActionPort', 'FromWorkspace'})))
     error ('ob_simulink:UnsupportedFeature', ['library_block: %s blocks depend on their diagram; ' ...
            'add them with add_block or the editor''s own controls'], meta.BlockType);
   endif
   if (isempty (name)), name = regexprep (regexprep (strtrim (source), '\s+', ' '), '^.*/', ''); endif
   scratch = new_entry ('ob_library', empty_model (), default_params (), '');
   scratch = add_block (scratch, source, ['ob_library/' strrep(name, '/', '//')], varargin{:});
-  model = realize_model (scratch.model);
+  % A Merge block has no branches to check before it is wired.
+  model = realize_model (scratch.model, ! strcmp (meta_kind (meta), 'Merge'));
   block = model.blocks(1);
   if (isstruct (block.value) && isfield (block.value, 'fir_spec'))
     % A standalone editor block has no wiring from which to infer sizes.
@@ -1381,14 +1433,11 @@ function paths = unsupported_library_paths ()
            'simulink/Sinks/To File', 'simulink/Sinks/Stop Simulation', ...
            'simulink/Sinks/Floating Scope', 'simulink/Sinks/XY Graph', ...
            'simulink/Signal Routing/Bus Creator', 'simulink/Signal Routing/Bus Selector', ...
-           'simulink/Signal Routing/Merge', ...
            'simulink/Commonly Used Blocks/Bus Creator', 'simulink/Commonly Used Blocks/Bus Selector', ...
            'simulink/Commonly Used Blocks/Data Type Conversion', ...
            'simulink/Continuous/Variable Transport Delay', ...
            'simulink/Lookup Tables/n-D Lookup Table', ...
-           'simulink/Ports & Subsystems/Atomic Subsystem', ...
-           'simulink/Ports & Subsystems/If', 'simulink/Ports & Subsystems/If Action Subsystem', ...
-           'simulink/Ports & Subsystems/Switch Case', 'simulink/Ports & Subsystems/For Each Subsystem', ...
+           'simulink/Ports & Subsystems/For Each Subsystem', ...
            'simulink/Ports & Subsystems/Model', 'simulink/Ports & Subsystems/Variant Subsystem', ...
            'simulink/User-Defined Functions/MATLAB Function', 'simulink/User-Defined Functions/S-Function'};
 endfunction
@@ -1401,7 +1450,8 @@ endfunction
 function aliases = param_aliases (kind)
   % Hidden Simulink parameter aliases accepted by get_param and set_param.
   aliases = struct ();
-  if (strcmp (kind, 'Step')), aliases = struct ('Before', 'InitialValue', 'After', 'FinalValue'); endif
+  if (strcmp (kind, 'Step')), aliases = struct ('Before', 'InitialValue', 'After', 'FinalValue');
+  elseif (strcmp (kind, 'FunctionCallGenerator')), aliases = struct ('sample_time', 'SampleTime'); endif
 endfunction
 
 function field = param_field (meta, name)
@@ -1525,6 +1575,43 @@ function [type, value, extra] = realize (meta, name)
       else type = 'Subsystem'; value = elementwise_product (signs);
       endif
     case 'Abs', type = 'Function'; value = []; extra.name = 'abs';
+    case {'If', 'SwitchCase'}
+      if (! ob_r2026b ())
+        error ('ob_simulink:UnsupportedFeature', '%s blocks need ob_simulink (''compatibility'', ''R2026b'')', bt);
+      endif
+      type = 'Subsystem';
+      value = action_conditions (p, bt);
+    case {'FunctionCallGenerator', 'FunctionCallSplit'}
+      if (! ob_r2026b ())
+        error ('ob_simulink:UnsupportedFeature', '%s blocks need ob_simulink (''compatibility'', ''R2026b'')', bt);
+      elseif (strcmp (bt, 'FunctionCallSplit'))
+        count = E('NumOutputPorts');
+        if (! isnumeric (count) || ! isscalar (count) || ! isreal (count) || ! (count >= 2) || count != fix (count) || isinf (count))
+          error ('ob_simulink:InvalidParameter', 'ob_simulink: Function-Call Split NumOutputPorts must be an integer of at least 2');
+        endif
+        if (! strcmpi (p.OutputPortLayout, 'default'))
+          error ('ob_simulink:UnsupportedFeature', 'Function-Call Split supports OutputPortLayout default only');
+        endif
+        type = 'Subsystem';
+        value = call_split (count);
+      else
+        check_generator (p, E('SampleTime'), E('NumberOfIterations'));
+        % The control of an enabled body that is always on. The clock of
+        % the body, not this value, produces the calls.
+        type = 'Constant'; value = 1;
+      endif
+    case 'Merge'
+      if (! ob_r2026b ())
+        error ('ob_simulink:UnsupportedFeature', 'Merge blocks need ob_simulink (''compatibility'', ''R2026b'')');
+      elseif (is_true (p.AllowUnequalInputPortWidths))
+        error ('ob_simulink:UnsupportedFeature', 'Merge supports inputs of equal width only');
+      endif
+      count = E('Inputs');
+      if (! isnumeric (count) || ! isscalar (count) || ! isreal (count) || count < 2 || count != fix (count))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Merge Inputs must be an integer of at least 2');
+      endif
+      type = 'Subsystem';
+      value = merge_interface (count);
     case 'Rounding'
       if (! any (strcmp (p.Operator, {'floor', 'ceil', 'round', 'fix'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Rounding Operator must be floor, ceil, round or fix');
@@ -2815,12 +2902,16 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   path = [parent '/' name];
   % A block can also be copied from another loaded diagram by its path.
   copied = [];
+  copied_rate = [0 0];
   try
     if (! isempty (find_entry (systems, root_name (source))))
       [source_index, source_levels, source_id] = resolve (systems, source);
       if (! isempty (source_id))
         source_diagram = ob_model_at (systems(source_index).model, source_levels);
         copied = source_diagram.blocks(source_id);
+        if (isfield (source_diagram, 'sample_times') && rows (source_diagram.sample_times) >= source_id)
+          copied_rate = source_diagram.sample_times(source_id,:);
+        endif
       endif
     endif
   catch
@@ -2833,11 +2924,12 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     meta = library_block (source);
   endif
   kind = meta_kind (meta);
-  if (any (strcmp (kind, {'EnablePort', 'TriggerPort', 'ResetPort'})))
+  if (any (strcmp (kind, {'EnablePort', 'TriggerPort', 'ResetPort', 'ActionPort'})))
     if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: %s blocks belong inside a subsystem', meta.BlockType); endif
     systems(index).model = add_control_port (model, levels, name, meta, options);
     return;
   endif
+  meta = subsystem_params (meta);
   for k = 1:2:numel (options)
     meta = set_block_param (meta, options{k}, options{k+1}, name);
   endfor
@@ -2846,9 +2938,13 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   if (! isempty (position)), [x, y] = position_to_xy (position); endif
   block = leaf ('Constant', 0, name, x, y);
   block.simulink = meta;
-  if (strcmp (kind, 'SubSystem'))
+  if (strcmp (kind, 'SubSystem') && ! isempty (copied))
+    block.type = 'Subsystem';
+    block.value = copied.value;
+  elseif (strcmp (kind, 'SubSystem'))
     child = empty_model ();
     mode = meta.Params.Mode;
+    if (strcmp (mode, 'atomic')), mode = 'virtual'; endif
     if (strcmp (mode, 'empty'))
       mode = 'virtual';                  % built-in/SubSystem starts without ports
     else
@@ -2860,19 +2956,28 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     % Library conditional subsystems contain their Enable/Trigger/Reset block.
     ports = struct ('name', {}, 'BlockType', {}, 'Params', {});
     if (strcmp (mode, 'enabled') || strncmp (mode, 'enabled_', 8))
-      ports(end+1) = struct ('name', 'Enable', 'BlockType', 'EnablePort', 'Params', struct ('StatesWhenEnabling', 'held'));
+      ports(end+1) = struct ('name', 'Enable', 'BlockType', 'EnablePort', 'Params', struct ('StatesWhenEnabling', 'held', 'ZeroCross', 'on'));
     endif
     if (any (strcmp (mode, {'rising', 'enabled_rising', 'function-call'})))
       ports(end+1) = struct ('name', 'Trigger', 'BlockType', 'TriggerPort', 'Params', ...
-                             struct ('TriggerType', 'rising', 'InitialTriggerSignalState', compatibility_state ()));
-      if (strcmp (mode, 'function-call')), ports(end).Params.TriggerType = 'function-call'; endif
+                             struct ('TriggerType', 'rising', 'InitialTriggerSignalState', compatibility_state (), 'ZeroCross', 'on'));
+      if (strcmp (mode, 'function-call'))
+        ports(end).Params.TriggerType = 'function-call';
+        ports(end).Params.StatesWhenEnabling = 'held';
+        ports(end).Params.SampleTimeType = 'triggered';
+        ports(end).Params.SampleTime = '1';
+      endif
     endif
     if (strcmp (mode, 'reset_rising'))
-      ports(end+1) = struct ('name', 'Reset', 'BlockType', 'ResetPort', 'Params', struct ('ResetTriggerType', 'rising'));
+      ports(end+1) = struct ('name', 'Reset', 'BlockType', 'ResetPort', 'Params', struct ('ResetTriggerType', 'rising', 'ZeroCross', 'on'));
+    endif
+    if (strcmp (mode, 'action'))
+      ports(end+1) = struct ('name', 'Action Port', 'BlockType', 'ActionPort', 'Params', ...
+                             struct ('InitializeStates', 'held', 'PropagateVarSize', 'Only when execution is resumed'));
     endif
     if (! isempty (ports)), child.simulink_ports = ports; endif
     child = set_mode (child, control_mode (ports), ports);
-    meta.Params = struct ();
+    meta.Params = rmfield (meta.Params, 'Mode');
     block.simulink = meta;
     block.type = 'Subsystem'; block.value = child;
   elseif (any (strcmp (kind, {'Inport', 'Outport'})) && isempty (meta.Params.Port))
@@ -2882,6 +2987,10 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   diagram.blocks = ob_store_meta_block (diagram.blocks, count + 1, block);
   if (isfield (diagram, 'sample_times')), diagram.sample_times(end+1, :) = [0 0]; endif
   diagram = realize_block (diagram, count + 1);
+  if (strcmp (kind, 'SubSystem') && any (copied_rate))
+    if (! isfield (diagram, 'sample_times')), diagram.sample_times = zeros (count + 1, 2); endif
+    diagram.sample_times(count+1,:) = copied_rate;
+  endif
   if (strcmp (kind, 'Outport') && isfield (diagram, 'execution') ...
       && isfield (diagram.execution, 'initial_outputs'))
     diagram.execution.initial_outputs{end+1} = 0;
@@ -2976,7 +3085,10 @@ function diagram = realize_block (diagram, id)
   block = diagram.blocks(id);
   meta = block_meta (block);
   if (isempty (meta)), return; endif
-  if (strcmp (meta_kind (meta), 'SubSystem')), return; endif
+  if (strcmp (meta_kind (meta), 'SubSystem'))
+    if (isfield (meta.Params, 'SystemSampleTime')), atomic_clock (meta); endif
+    return;
+  endif
   block.simulink = meta;
   [type, value, extra] = realize (meta, block.name);
   if (isfield (extra, 'continuous_step')), block.simulink.ContinuousStep = extra.continuous_step; endif
@@ -3019,10 +3131,41 @@ function model = realize_entry (entry, strict = true, resolve_clocks = true, bin
   model = realize_model (entry.model, strict, true, resolve_clocks, entry.params);
   % Analysis and state queries also need the actual number of FIR delays.
   % Simulation and compiled-port queries bind workspace signals first.
-  if (resolve_clocks && ! bind_inputs && ob_r2026b () && has_pending_fir (model))
+  if (resolve_clocks && ! bind_inputs && ob_r2026b () && (has_pending_fir (model) || has_held_widths (model)))
     model = ob_expand_initial_outputs (model, [], true);
     check_fir_dimensions (model);
+  elseif (resolve_clocks && ! bind_inputs && has_conditions (model))
+    try
+      model = ob_expand_initial_outputs (model, [], true);
+    catch err
+      if (strict), rethrow (err); endif       % still being wired
+    end_try_catch
   endif
+endfunction
+
+function yes = has_conditions (model)
+  % If and Switch Case inputs are checked and selected by their width.
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    body = model.blocks(id).value;
+    if (isfield (body, 'scalar_inputs') || has_conditions (body))
+      yes = true;
+      return;
+    endif
+  endfor
+endfunction
+
+function yes = has_held_widths (model)
+  % The branches of a Merge, and a subsystem that starts after an offset,
+  % need their output widths before they first run.
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    meta = block_meta (model.blocks(id));
+    if ((! isempty (meta) && strcmp (meta_kind (meta), 'Merge')) || is_atomic_block (model.blocks(id)) || has_held_widths (model.blocks(id).value))
+      yes = true;
+      return;
+    endif
+  endfor
 endfunction
 
 function yes = has_pending_fir (model)
@@ -3046,17 +3189,38 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
   needs_clock = false;
   if (isfield (model,'simulink_ports'))
     for port = model.simulink_ports
-      if (strcmp (port.BlockType,'TriggerPort') && strcmpi (port.Params.TriggerType, 'function-call'))
-        error ('ob_simulink:UnsupportedFeature', 'Function-Call Subsystem construction is supported but function-call event dispatch is unavailable');
-      endif
+      if (is_function_call (struct ('simulink_ports', port))), check_function_port (port, numel (model.simulink_ports)); endif
     endfor
   endif
   % Re-evaluate every Simulink parameter (workspace variables may change).
   for id = 1:numel (model.blocks)
     meta = block_meta (model.blocks(id));
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
+      action = is_action (model.blocks(id).value);
+      called = [];
+      if (is_function_call (model.blocks(id).value))
+        action = true;
+        called = model.blocks(id).value.simulink_ports;
+        if (strict && resolve_clocks), check_called_body (model.blocks(id).value, model.blocks(id).name); endif
+      elseif (isfield (meta, 'FunctionCall'))
+        model.blocks(id).simulink = rmfield (model.blocks(id).simulink, 'FunctionCall');
+      endif
       [model.blocks(id).value, child_clock] = realize_model (model.blocks(id).value, strict, false, resolve_clocks, params);
       needs_clock |= child_clock;
+      if (action)
+        % The controlling block supplies the clock (assign_action_rates).
+        % A saved model carries the rate of its last run.
+        model.blocks(id).simulink.ActionRate = [NaN NaN];
+        if (isempty (called))
+          model.blocks(id).value.execution.control = 'sampled';
+        else
+          model.blocks(id).simulink.FunctionCall = struct ('Name', called.name, 'Params', called.Params, 'Caller', 0, 'Order', 0);
+          model.blocks(id).value.execution = called_execution (model.blocks(id).value);
+        endif
+        if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), model.sample_times(id,:) = 0; endif
+      elseif (isfield (meta, 'ActionRate'))
+        model.blocks(id).simulink = rmfield (model.blocks(id).simulink, 'ActionRate');
+      endif
     elseif (! isempty (meta))
       model = realize_block (model, id);
       if (strcmp (meta_kind (meta), 'Step') && ob_r2026b () && ! continuous_step_source (model.blocks(id)))
@@ -3069,9 +3233,17 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
         needs_clock |= model.blocks(id).simulink.InheritState;
         model.blocks(id).simulink.ContinuousInputStep = 0;
         model.blocks(id).simulink.ConstantInputRate = [0 0];
+      elseif (strcmp (meta_kind (meta), 'FunctionCallGenerator'))
+        % An inherited caller of continuous data runs at the base rate.
+        inherited = evaluate (meta.Params.SampleTime, 'FunctionCallGenerator', 'SampleTime')(1) <= 0;
+        needs_clock |= inherited;
+        model.blocks(id).simulink.ContinuousInputStep = 0;
+        model.blocks(id).simulink.ConstantInputRate = [0 0];
       endif
     endif
   endfor
+  if (root && resolve_clocks && ob_r2026b ()), model = link_function_calls (clock_atomic_units (model), strict);
+  elseif (root && strict && ! ob_r2026b ()), check_native_units (model); endif
   if (root)
     % From Workspace blocks are root Inports numbered after the In1 ports.
     sources = from_workspace_ids (model);
@@ -3080,7 +3252,16 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
       model.blocks(sources(k)).type = 'Inport'; model.blocks(sources(k)).value = count + k;
     endfor
   endif
-  if (isfield (model, 'simulink_ports')), model = rmfield (model, 'simulink_ports'); endif
+  if (root && is_function_call (model)), model.execution = called_execution (model); endif
+  if (isfield (model, 'simulink_ports'))
+    % Only the settings that differ from Simulink's default need a record.
+    off = {};
+    for port = model.simulink_ports
+      if (isfield (port.Params, 'ZeroCross') && ! is_true (port.Params.ZeroCross)), off{end+1} = port.BlockType; endif
+    endfor
+    if (! isempty (off)), model.simulink_unlocated = off; endif
+    model = rmfield (model, 'simulink_ports');
+  endif
   if (root && needs_clock && ! isempty (params))
     % Only the fully realized hierarchy includes clocks from later siblings
     % and outer diagrams. Solver substeps do not clock discrete states.
@@ -3097,14 +3278,1302 @@ function [model, needs_clock] = realize_model (model, strict = true, root = true
     endif
     if (isempty (fastest) || fastest(1) == 0), fastest = [step 0]; endif
     model = seed_inherited_clocks (model, step, fastest);
+    if (! fixed_solver (options.solver)), model = remove_call_steps (model); endif
   endif
   if (resolve_clocks && root)
     if (ob_r2026b ())
+      model = assign_action_rates (model, strict);
       model = inherit_state_rates (model, virtual_clock_resolver (model, @common_clock, strict), strict);
     endif
     model = resolve_hierarchy_rates (model, strict);
+    if (ob_r2026b ()), model = inherit_call_clocks (resolve_merges (model, strict)); endif
+    if (strict && ! isempty (params) && has_function_calls (model))
+      check_call_start (model, numeric_param (params.StartTime, 'StartTime'));
+    endif
   endif
   model = conditional_outputs (model, strict);
+endfunction
+
+function meta = subsystem_params (meta)
+  % Subsystems from native mode or older files have no atomic settings.
+  if (ob_r2026b () && strcmp (meta_kind (meta), 'SubSystem') && ! isfield (meta.Params, 'TreatAsAtomicUnit'))
+    meta.Params.TreatAsAtomicUnit = 'off';
+    meta.Params.SystemSampleTime = '-1';
+    if (isfield (meta.Params, 'Mode') && strcmp (meta.Params.Mode, 'atomic')), meta.Params.TreatAsAtomicUnit = 'on'; endif
+  endif
+endfunction
+
+function model = clock_atomic_units (model)
+  % An atomic subsystem without its own sample time gives the same signals
+  % as a virtual one. SystemSampleTime makes it run as one unit at that
+  % clock: an enabled subsystem whose control is always on.
+  units = zeros (0, 3);
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    meta = block_meta (model.blocks(id));
+    if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
+    model.blocks(id).value = clock_atomic_units (model.blocks(id).value);
+    if (isempty (meta) || ! isfield (meta.Params, 'TreatAsAtomicUnit') ...
+        || ! is_true (meta.Params.TreatAsAtomicUnit))
+      continue;
+    endif
+    [period, offset] = atomic_clock (meta);
+    if (period == 0), continue; endif
+    if (! strcmp (ob_execution_mode (model.blocks(id).value), 'virtual'))
+      error ('ob_simulink:UnsupportedFeature', 'SystemSampleTime of the conditional subsystem %s is not supported', ...
+             model.blocks(id).name);
+    endif
+    units(end+1,:) = [id period offset];
+  endfor
+  if (isempty (units)), return; endif
+  last = numel (model.blocks) + 1;
+  model.blocks(last).type = 'Constant';
+  model.blocks(last).value = 1;
+  model.blocks(last).name = 'Atomic subsystem control';
+  model.blocks(last).x = 0;
+  model.blocks(last).y = 0;
+  model.blocks(last).simulink = hidden_meta ();
+  edges = ob_edges (model);
+  if (! isfield (model, 'sample_times') || isempty (model.sample_times)), model.sample_times = zeros (last - 1, 2); endif
+  model.sample_times(last,:) = 0;
+  for unit = units'
+    id = unit(1);
+    body = model.blocks(id).value;
+    types = {body.blocks.type};
+    body.execution = struct ('mode', 'enabled', 'states', 'held', 'outputs', 'held', ...
+                             'initial_outputs', {repmat({0}, 1, sum (strcmp (types, 'Outport')))}, 'control', 'sampled');
+    model.blocks(id).value = body;
+    model.blocks(id).simulink.ActionRate = unit(2:3)';
+    model.blocks(id).simulink.AtomicUnit = true;
+    model.sample_times(id,:) = unit(2:3)';
+    edges(end+1,:) = [last, 1, id, sum(strcmp (types, 'Inport')) + 1];
+  endfor
+  model.edges = edges;
+endfunction
+
+function [period, offset] = atomic_clock (meta)
+  [period, offset] = discrete_rate (evaluate (meta.Params.SystemSampleTime, 'SubSystem', 'SystemSampleTime'));
+  if (! isfinite (period)), error ('ob_simulink:InvalidParameter', 'ob_simulink: SystemSampleTime must be finite'); endif
+endfunction
+
+function check_native_units (model)
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    meta = block_meta (model.blocks(id));
+    if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
+    if (! isempty (meta) && isfield (meta.Params, 'TreatAsAtomicUnit') && is_true (meta.Params.TreatAsAtomicUnit) ...
+        && atomic_clock (meta) > 0)
+      error ('ob_simulink:UnsupportedFeature', 'SystemSampleTime of %s needs ob_simulink (''compatibility'', ''R2026b'')', ...
+             model.blocks(id).name);
+    endif
+    check_native_units (model.blocks(id).value);
+  endfor
+endfunction
+
+function meta = hidden_meta ()
+  % Marks blocks that exist only in the executable copy of a model.
+  meta = struct ('BlockType', 'Hidden', 'MaskType', '', 'Kind', 'Hidden', 'Params', struct ());
+endfunction
+
+function yes = has_activation (model)
+  % Action and function-call subsystems and Merge blocks have connection
+  % rules that the native runtime does not check.
+  yes = false;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    block = model.blocks(id);
+    yes = is_action_block (block) || is_call_kind (block, {'If', 'SwitchCase', 'Merge', 'FunctionCallSplit'}) ...
+          || (! is_masked (block) && has_activation (block.value));
+    if (yes), return; endif
+  endfor
+endfunction
+
+function model = block_execution (model, reason)
+  % A hidden block without its input makes every runtime reject the model.
+  last = numel (model.blocks) + 1;
+  model.blocks(last).type = 'Scope';
+  model.blocks(last).value = [];
+  model.blocks(last).name = ['Cannot run: ' regexprep(reason, '\s+', ' ')];
+  model.blocks(last).x = 0;
+  model.blocks(last).y = 0;
+  model.blocks(last).simulink = hidden_meta ();
+  if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), model.sample_times(last,:) = 0; endif
+endfunction
+
+function model = remove_hidden (model)
+  % The editor can add blocks after the hidden ones, so find them by mark.
+  if (! isfield (model.blocks, 'simulink')), return; endif
+  keep = ! cellfun (@(meta) isstruct (meta) && isfield (meta, 'Kind') && strcmp (meta.Kind, 'Hidden'), {model.blocks.simulink});
+  if (all (keep)), return; endif
+  edges = ob_edges (model);
+  edges = edges(keep(edges(:,1)) & keep(edges(:,3)),:);
+  number = cumsum (keep);
+  edges(:,1) = number(edges(:,1));
+  edges(:,3) = number(edges(:,3));
+  model.edges = edges;
+  model.blocks = model.blocks(keep);
+  if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), model.sample_times = model.sample_times(keep,:); endif
+endfunction
+
+function model = restore_atomic_units (model)
+  % Undo clock_atomic_units in a loaded diagram.
+  model = remove_hidden (model);
+  for id = 1:numel (model.blocks)
+    if (! is_atomic_block (model.blocks(id))), continue; endif
+    body = model.blocks(id).value;
+    body.execution = struct ('mode', 'virtual');
+    model.blocks(id).value = body;
+    model.blocks(id).simulink = rmfield (model.blocks(id).simulink, {'ActionRate', 'AtomicUnit'});
+    model.sample_times(id,:) = 0;
+    edges = ob_edges (model);
+    model.edges = edges(edges(:,3) != id | edges(:,4) <= sum (strcmp ({body.blocks.type}, 'Inport')),:);
+  endfor
+endfunction
+
+function yes = is_atomic_block (block)
+  yes = isfield (block, 'simulink') && isstruct (block.simulink) && isfield (block.simulink, 'AtomicUnit');
+endfunction
+
+function check_function_port (port, count)
+  % The supported form of a function-call Trigger port.
+  if (! ob_r2026b ())
+    error ('ob_simulink:UnsupportedFeature', 'Function-Call Subsystems need ob_simulink (''compatibility'', ''R2026b'')');
+  elseif (count > 1)
+    error ('ob_simulink:UnsupportedFeature', 'A function-call Trigger port cannot be combined with other control ports');
+  elseif (isfield (port.Params, 'SampleTimeType') && ! strcmpi (port.Params.SampleTimeType, 'triggered'))
+    error ('ob_simulink:UnsupportedFeature', 'A function-call Trigger port supports SampleTimeType triggered only');
+  endif
+endfunction
+
+function check_generator (params, timing, iterations)
+  if (is_true (params.ShowEnablePort))
+    error ('ob_simulink:UnsupportedFeature', 'Function-Call Generator does not support ShowEnablePort');
+  elseif (! isnumeric (iterations) || isempty (iterations) || ! isreal (iterations) ...
+          || any (iterations(:) < 1 | iterations(:) != fix (iterations(:)) | ! isfinite (iterations(:))))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: Function-Call Generator NumberOfIterations must be a positive integer');
+  elseif (! isscalar (iterations))
+    error ('ob_simulink:UnsupportedFeature', 'Function-Call Generator supports one NumberOfIterations value only');
+  endif
+  if (any (! isfinite (discrete_rate (timing))))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: Function-Call Generator SampleTime must be finite');
+  endif
+endfunction
+
+function body = call_split (count)
+  % Every output carries the generator's control. The call order is only a
+  % property of the wiring (see link_function_calls and check_call_loops).
+  body = ob_builder_block ();
+  body = ob_builder_block (body, 'Inport', 1, 'u', .1, .5);
+  for k = 1:count
+    body = ob_builder_block (body, 'Outport', k, sprintf ('y%d', k), .9, 1 - k / (count + 1), 1);
+  endfor
+endfunction
+
+function execution = called_execution (body)
+  % Function calls reach the body through its sample time, so its control
+  % is always on. States keep their values between calls: only an enabled
+  % caller, which is not supported, can restart them.
+  execution = struct ('mode', 'enabled', 'states', 'held', 'outputs', 'held', ...
+                      'initial_outputs', {ob_execution_options(body, false).initial_outputs}, 'control', 'sampled');
+endfunction
+
+function yes = is_function_call (child)
+  yes = false;
+  if (! isfield (child, 'simulink_ports')), return; endif
+  for port = reshape (child.simulink_ports, 1, [])
+    yes = yes || (strcmp (port.BlockType, 'TriggerPort') && strcmpi (port.Params.TriggerType, 'function-call'));
+  endfor
+endfunction
+
+function yes = is_called_block (block)
+  % The realized form of is_function_call.
+  yes = isfield (block, 'simulink') && isstruct (block.simulink) && isfield (block.simulink, 'FunctionCall');
+endfunction
+
+function yes = is_call_kind (block, kinds)
+  yes = isfield (block, 'simulink') && isstruct (block.simulink) && isfield (block.simulink, 'Kind') ...
+        && any (strcmp (block.simulink.Kind, kinds));
+endfunction
+
+function model = remove_call_steps (model)
+  % A variable-step solver has no base rate for an inherited caller.
+  for id = 1:numel (model.blocks)
+    if (is_call_kind (model.blocks(id), {'FunctionCallGenerator'}))
+      model.blocks(id).simulink.ContinuousInputStep = 0;
+    elseif (strcmp (model.blocks(id).type, 'Subsystem') && ! is_masked (model.blocks(id)))
+      model.blocks(id).value = remove_call_steps (model.blocks(id).value);
+    endif
+  endfor
+endfunction
+
+function model = link_function_calls (model, strict, context = 'virtual')
+  % Follow the wires from each Function-Call Generator through its splits,
+  % in call order, and give the called subsystems an explicit clock.
+  edges = ob_edges (model);
+  linked = false (1, numel (model.blocks));
+  model = mark_called_integrators (model, strcmp (context, 'called'));
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (strcmp (block.type, 'Subsystem') && ! is_masked (block))
+      model.blocks(id).value = link_function_calls (block.value, strict, call_context (block, context));
+    elseif (is_call_kind (block, {'FunctionCallGenerator'}))
+      timing = evaluate (block.simulink.Params.SampleTime, 'FunctionCallGenerator', 'SampleTime');
+      if (strict), check_call_context (block, timing, context); endif
+      targets = called_by (model, edges, id, strict);
+      [period, offset] = discrete_rate (timing);
+      model.blocks(id).simulink.CallRate = [NaN NaN];
+      for k = 1:numel (targets)
+        target = targets(k);
+        linked(target) = true;
+        if (! is_called_block (model.blocks(target)))
+          model.blocks(target).simulink.CallRate = [NaN NaN];
+          model.blocks(target).simulink.Caller = id;
+          continue;
+        endif
+        model.blocks(target).simulink.FunctionCall.Caller = id;
+        model.blocks(target).simulink.FunctionCall.Order = k;
+        params = model.blocks(target).simulink.Params;
+        if (strict && isfield (params, 'SystemSampleTime') ...
+            && discrete_rate (evaluate (params.SystemSampleTime, 'SubSystem', 'SystemSampleTime')) > 0)
+          error ('ob_simulink:UnsupportedFeature', 'SystemSampleTime of function-call subsystem %s must be -1', model.blocks(target).name);
+        endif
+        if (strict && strcmp (context, 'enabled') && uses_elapsed_time (model.blocks(target)))
+          error ('ob_simulink:UnsupportedFeature', ...
+                 '%s needs the time between its calls; this is not supported when an enabled subsystem can stop Function-Call Generator %s', ...
+                 model.blocks(target).name, block.name);
+        endif
+        if (strict && evaluate (block.simulink.Params.NumberOfIterations, 'FunctionCallGenerator', 'NumberOfIterations') > 1 ...
+            && ! repeatable (model.blocks(target).value))
+          error ('ob_simulink:UnsupportedFeature', ...
+                 'Function-Call Generator %s calls %s more than once in a step; this needs a body without states or conditional subsystems', ...
+                 block.name, model.blocks(target).name);
+        endif
+      endfor
+      if (period > 0), model = set_call_rate (model, id, [period offset]); endif
+    endif
+  endfor
+  if (! strict), return; endif
+  for id = find (! linked)
+    block = model.blocks(id);
+    % An unwired split gets the normal message about unconnected inputs.
+    if (! (is_called_block (block) || (is_call_kind (block, {'FunctionCallSplit'}) && any (edges(:,3) == id)))), continue; endif
+    error ('ob_simulink:FunctionCallConnection', ...
+           'Connect the function-call input of %s to a Function-Call Generator or Function-Call Split in the same diagram', block.name);
+  endfor
+endfunction
+
+function model = mark_called_integrators (model, called)
+  if (! isfield (model.blocks, 'simulink')), return; endif
+  for id = 1:numel (model.blocks)
+    if (! is_call_kind (model.blocks(id), {'DiscreteIntegrator'})), continue; endif
+    if (called), model.blocks(id).simulink.Called = true;
+    elseif (isfield (model.blocks(id).simulink, 'Called'))
+      model.blocks(id).simulink = rmfield (model.blocks(id).simulink, 'Called');
+    endif
+  endfor
+endfunction
+
+function context = call_context (block, context)
+  % Where the generators of a subsystem run. The innermost conditional
+  % subsystem decides, but the calls can stop anywhere below an enable.
+  if (is_called_block (block)), inner = 'called';
+  elseif (is_atomic_block (block)), inner = 'atomic';
+  elseif (is_action_block (block)), inner = 'unsupported';
+  elseif (strcmp (ob_execution_mode (block.value), 'virtual')), inner = context;
+  elseif (strcmp (ob_execution_mode (block.value), 'enabled')), inner = 'enabled';
+  else inner = 'unsupported'; endif
+  if (! (strcmp (context, 'unsupported') || (strcmp (context, 'enabled') && ! strcmp (inner, 'unsupported'))))
+    context = inner;
+  endif
+endfunction
+
+function check_call_context (block, timing, context)
+  if (strcmp (context, 'unsupported') || (strcmp (context, 'enabled') && timing(1) <= 0))
+    error ('ob_simulink:UnsupportedFeature', ...
+           'Function-Call Generator %s is not supported inside this conditional subsystem with SampleTime %s', ...
+           block.name, block.simulink.Params.SampleTime);
+  endif
+endfunction
+
+function targets = called_by (model, edges, id, strict)
+  % Splits and called subsystems reached from ID, depth first by port.
+  targets = zeros (1, 0);
+  wires = sortrows (edges(edges(:,1) == id,:), [2 3 4]);
+  for wire = wires'
+    target = wire(3);
+    block = model.blocks(target);
+    if (sum (wires(:,2) == wire(2)) > 1)
+      if (strict)
+        error ('ob_simulink:FunctionCallConnection', ...
+               'The function-call signal of %s cannot branch; use a Function-Call Split block', model.blocks(id).name);
+      endif
+    elseif (is_call_kind (block, {'FunctionCallSplit'}))
+      targets = [targets target called_by(model, edges, target, strict)];
+    elseif (is_called_block (block) && wire(4) == ob_block_ports (block))
+      targets(end+1) = target;
+    elseif (strict && ! is_call_kind (block, {'Terminator'}))
+      error ('ob_simulink:FunctionCallConnection', ...
+             'Output %d of %s must drive the trigger port of a Function-Call Subsystem or a Function-Call Split', ...
+             wire(2), model.blocks(id).name);
+    endif
+  endfor
+endfunction
+
+function yes = repeatable (body)
+  % Several calls at one time give the result of one call when nothing in
+  % the body remembers the previous call.
+  yes = all (ismember ({body.blocks.type}, {'Constant', 'Gain', 'Sum', 'Product', 'Function', 'Switch', 'Saturation', ...
+                                             'Dead Zone', 'Scope', 'Inport', 'Outport', 'Goto', 'From', 'Subsystem'}));
+  for id = find (strcmp ({body.blocks.type}, 'Subsystem'))
+    child = body.blocks(id).value;
+    yes = yes && strcmp (ob_execution_mode (child), 'virtual') && repeatable (child);
+  endfor
+endfunction
+
+function [model, changed] = set_call_rate (model, caller, rate)
+  changed = ! isequaln (model.blocks(caller).simulink.CallRate, rate);
+  model.blocks(caller).simulink.CallRate = rate;
+  if (! isfield (model, 'sample_times') || isempty (model.sample_times))
+    model.sample_times = zeros (numel (model.blocks), 2);
+  endif
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (is_called_block (block) && block.simulink.FunctionCall.Caller == caller)
+      model.blocks(id).simulink.ActionRate = rate;
+      model.sample_times(id,:) = rate;
+    elseif (is_call_kind (block, {'FunctionCallSplit'}) && isfield (block.simulink, 'Caller') && block.simulink.Caller == caller)
+      model.blocks(id).simulink.CallRate = rate;
+    endif
+  endfor
+endfunction
+
+function rate = inherited_call_rate (model, graph, prefix, id, strict)
+  % SampleTime -1 takes the common clock of the data that the called
+  % subsystems read. Continuous and constant data give the base rate.
+  rate = [NaN NaN];
+  block = model.blocks(id);
+  timing = evaluate (block.simulink.Params.SampleTime, 'FunctionCallGenerator', 'SampleTime');
+  rates = zeros (0, 2);
+  called = false;
+  for target = 1:numel (model.blocks)
+    if (! is_called_block (model.blocks(target)) || model.blocks(target).simulink.FunctionCall.Caller != id), continue; endif
+    called = true;
+    if (timing(1) == 0), break; endif
+    for port = 1:ob_block_ports (model.blocks(target)) - 1
+      edges = ob_edges (model);
+      source = edges(edges(:,3) == target & edges(:,4) == port, 1);
+      if (isempty (source)), return; endif
+      % The data of one member can come from another member of the group.
+      if (is_called_block (model.blocks(source(1))) && model.blocks(source(1)).simulink.FunctionCall.Caller == id), continue; endif
+      rates(end+1,:) = graph_input_rate (graph, [prefix target], port);
+    endfor
+  endfor
+  if (! called), return; endif
+  rate = merge_input_clocks (rates);
+  if (isfinite (rate(1)) && rate(1) > 0), return; endif
+  step = block.simulink.ContinuousInputStep;
+  if (step > 0), rate = [step 0];
+  elseif (strict)
+    error ('ob_simulink:UnsupportedFeature', ...
+           'Function-Call Generator %s would run at the solver''s own steps; set a positive SampleTime or use a fixed-step solver', block.name);
+  else rate = [NaN NaN]; endif
+endfunction
+
+function rate = graph_input_rate (graph, path, port)
+  % The clock of the signal at data input PORT of the subsystem at PATH.
+  id = find (cellfun (@(p) isequal (p, [path 0]), graph.locations), 1);
+  if (! isempty (id))
+    source = graph.sources{id}(port);
+    rate = input_clock (graph, graph.locations{source});
+    return;
+  endif
+  rate = [0 0];
+  for id = find (! cellfun (@isempty, graph.children))
+    child = graph.children{id};
+    prefix = graph.locations{id}(1:end-1);
+    n = numel (prefix);
+    if (isfield (child, 'graph') && numel (path) > n && isequal (path(1:n), prefix))
+      rate = graph_input_rate (child.graph, path(n+1:end), port);
+      return;
+    endif
+  endfor
+endfunction
+
+function yes = has_function_calls (model)
+  yes = false;
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    yes = is_called_block (block) ...
+          || (strcmp (block.type, 'Subsystem') && ! is_masked (block) && has_function_calls (block.value));
+    if (yes), return; endif
+  endfor
+endfunction
+
+function check_call_loops (model)
+  % All subsystems called by one generator run together, in call order,
+  % before anything that reads them. Their inputs therefore cannot depend
+  % on their outputs in the same step, whatever their bodies contain.
+  if (! has_function_calls (model)), return; endif
+  try
+    [flat, ~, paths] = ob_compile_model (model, true);
+  catch
+    return;                              % reported by the normal checks
+  end_try_catch
+  types = {flat.blocks.type};
+  n = numel (types);
+  node = 1:n;
+  order = zeros (1, n);
+  names = cell (1, 0);
+  groups = zeros (1, 0);
+  for id = find (strcmp (types, 'Conditional Subsystem'))
+    check_call_loops (flat.blocks(id).value);
+    path = paths{id}(1:end-1);
+    block = ob_model_at (model, path(1:end-1)).blocks(path(end));
+    if (! is_called_block (block)), continue; endif
+    call = block.simulink.FunctionCall;
+    name = mat2str ([path(1:end-1) call.Caller]);
+    group = find (strcmp (names, name), 1);
+    if (isempty (group))
+      names{end+1} = name;
+      groups(end+1) = id;
+      group = numel (names);
+    endif
+    node(id) = groups(group);
+    order(id) = call.Order;
+  endfor
+  if (isempty (groups)), return; endif
+  delayed = ismember (types, {'Unit Delay', 'Discrete Integrator', 'Integrator', 'Transport Delay', 'Limited Integrator'});
+  wire = strcmp (types, 'Conditional Output') | strcmp (types, 'Inport') | strcmp (types, 'Outport');
+  edges = ob_edges (flat)(:,[1 3]);
+  edges = edges(! delayed(edges(:,2)),:);
+  [~, consumers] = ob_c_adjacency (n, edges);
+  for first = groups
+    members = find (node == first);
+    pending = zeros (0, 2);              % [node, member it comes from directly]
+    for member = members, pending(end+1,:) = [member member]; endfor
+    seen = false (n, 1);
+    while (! isempty (pending))
+      item = pending(end,:); pending(end,:) = [];
+      for target = reshape (consumers{item(1)}, 1, [])
+        if (any (members == target))
+          if (item(2) == 0 || item(2) == target)
+            error ('ob_simulink:FunctionCallLoop', ...
+                   'An input of function-call subsystem %s depends on the outputs of the same function call; insert a delay', ...
+                   flat.blocks(target).name);
+          elseif (order(item(2)) > order(target))
+            error ('ob_simulink:UnsupportedFeature', ...
+                   'Function-call subsystem %s reads the previous output of %s, which is called after it; insert a delay', ...
+                   flat.blocks(target).name, flat.blocks(item(2)).name);
+          endif
+        elseif (wire(target) && item(2) > 0)
+          pending(end+1,:) = [target item(2)];
+        elseif (! seen(target))
+          seen(target) = true;
+          pending(end+1,:) = [target 0];
+        endif
+      endfor
+    endwhile
+  endfor
+endfunction
+
+function model = inherit_call_clocks (model)
+  % A body runs as one unit only while its blocks have no clocks of their
+  % own; otherwise its stateless blocks would run between the calls. The
+  % clocks resolved for its states are the clock of the calls.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    if (is_called_block (model.blocks(id)))
+      model.blocks(id).value = clear_clocks (model.blocks(id).value);
+    else
+      model.blocks(id).value = inherit_call_clocks (model.blocks(id).value);
+    endif
+  endfor
+endfunction
+
+function yes = has_sampled_state (block)
+  yes = any (strcmp (block.type, {'Unit Delay', 'Discrete Integrator', 'Rate Transition'}));
+  if (! strcmp (block.type, 'Subsystem')), return; endif
+  for inner = block.value.blocks
+    yes = yes || has_sampled_state (inner);
+  endfor
+endfunction
+
+function yes = uses_elapsed_time (block)
+  % Integrating blocks multiply by the time since the previous call.
+  meta = block_meta (block);
+  yes = strcmp (block.type, 'Discrete Integrator') || is_discrete_pid (meta) ...
+        || (is_call_kind (block, {'DiscreteIntegrator'}) && strncmp (meta.Params.IntegratorMethod, 'Integration:', 12));
+  if (yes || ! strcmp (block.type, 'Subsystem') || is_masked (block)), return; endif
+  for inner = block.value.blocks
+    yes = yes || uses_elapsed_time (inner);
+  endfor
+endfunction
+
+function check_call_start (model, start)
+  % Native clocks count from the start time and Simulink's from zero. They
+  % agree when the start is a whole number of periods.
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (is_called_block (block) && isfinite (block.simulink.ActionRate(1)))
+      cycles = start / block.simulink.ActionRate(1);
+      caller = block.simulink.FunctionCall.Caller;
+      if (abs (cycles - round (cycles)) > 1e-9 * max (1, abs (cycles)) && ! base_rate_caller (model.blocks(caller)))
+        error ('ob_simulink:UnsupportedFeature', ...
+               'StartTime %g is not a multiple of the %g s period at which %s is called', start, block.simulink.ActionRate(1), block.name);
+      endif
+    endif
+    if (strcmp (block.type, 'Subsystem') && ! is_masked (block)), check_call_start (block.value, start); endif
+  endfor
+endfunction
+
+function yes = base_rate_caller (block)
+  % Solver steps count from the start time in both products.
+  step = block.simulink.ContinuousInputStep;
+  yes = evaluate (block.simulink.Params.SampleTime, 'FunctionCallGenerator', 'SampleTime')(1) <= 0 ...
+        && step > 0 && isequal (block.simulink.CallRate, [step 0]);
+endfunction
+
+function model = clear_clocks (model)
+  if (isfield (model, 'sample_times')), model.sample_times(:) = 0; endif
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    model.blocks(id).value = clear_clocks (model.blocks(id).value);
+  endfor
+endfunction
+
+function check_called_body (model, label, conditional = false)
+  % Every block of a called body inherits its clock from the calls, even
+  % when an explicit sample time would be the same. CONDITIONAL is true in
+  % a conditional subsystem of the body, which some calls do not run.
+  verified = {'UnitDelay', 'Delay', 'DiscreteIntegrator', 'DiscreteFir', 'DiscreteFilter', 'DiscreteTransferFcn', ...
+              'DiscreteStateSpace', 'PIDController', 'Relay', 'Backlash'};
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    name = [label '/' block.name];
+    meta = block_meta (block);
+    if (! isempty (meta) && isfield (meta, 'Params'))
+      fields = fieldnames (meta.Params);
+      fields = fields(ismember (lower (fields), {'sampletime', 'sample_time', 'samptime', 'tsamp'}));
+      if (is_atomic_block (block)), fields{end+1} = 'SystemSampleTime'; endif
+      for k = 1:numel (fields)
+        timing = evaluate (meta.Params.(fields{k}), meta_kind (meta), fields{k});
+        if (isnumeric (timing) && ! isempty (timing) && isfinite (timing(1)) && timing(1) > 0)
+          error ('ob_simulink:ActionSampleTime', ...
+                 'Sample time %s of %s is not allowed inside a function-call subsystem; use -1', meta.Params.(fields{k}), name);
+        endif
+      endfor
+      if (strcmp (meta_kind (meta), 'Memory'))
+        error ('ob_simulink:ActionSampleTime', 'Memory block %s is not allowed inside a function-call subsystem', name);
+      elseif (is_masked (block) && ! any (strcmp (meta_kind (meta), verified)) && has_sampled_state (block))
+        error ('ob_simulink:UnsupportedFeature', '%s block %s is not supported inside a function-call subsystem', meta_kind (meta), name);
+      elseif (conditional && uses_elapsed_time (block))
+        error ('ob_simulink:UnsupportedFeature', ...
+               '%s needs the time since its last execution; it is not supported in a conditional subsystem of a function-call subsystem', name);
+      endif
+    endif
+    if (any (strcmp (block.type, {'Time', 'Integrator', 'Limited Integrator', 'Transport Delay'})) ...
+        || (strcmp (block.type, 'Step') && continuous_step_source (block)))
+      error ('ob_simulink:ActionSampleTime', 'Continuous block %s is not allowed inside a function-call subsystem', name);
+    endif
+    if (strcmp (block.type, 'Subsystem'))
+      check_called_body (block.value, name, conditional || (! is_function_call (block.value) ...
+                                                            && ! strcmp (ob_execution_mode (block.value), 'virtual')));
+    endif
+  endfor
+endfunction
+
+function yes = is_action (child)
+  yes = isfield (child, 'simulink_ports') && ! isempty (child.simulink_ports) ...
+        && any (strcmp ({child.simulink_ports.BlockType}, 'ActionPort'));
+endfunction
+
+function yes = is_action_block (block)
+  % The realized form of is_action, after the port records are removed.
+  yes = isfield (block, 'simulink') && isstruct (block.simulink) && isfield (block.simulink, 'ActionRate');
+endfunction
+
+function value = action_conditions (params, kind)
+  % Native activation logic of an If or Switch Case block.
+  if (strcmp (kind, 'If'))
+    count = evaluate (params.NumInputs, kind, 'NumInputs');
+    if (! isnumeric (count) || ! isscalar (count) || ! isreal (count) || count < 1 || count != fix (count))
+      error ('ob_simulink:InvalidParameter', 'ob_simulink: If NumInputs must be a positive integer');
+    endif
+    conditions = [{params.IfExpression}, split_expressions(params.ElseIfExpressions)];
+    value = ob_action_conditions (count, conditions, is_true (params.ShowElse), @(name) evaluate (name, kind, 'IfExpression'));
+    return;
+  endif
+  conditions = evaluate (params.CaseConditions, kind, 'CaseConditions');
+  used = [];
+  valid = iscell (conditions);
+  for k = 1:numel (conditions) * valid
+    item = conditions{k};
+    valid = valid && isnumeric (item) && isreal (item) && ! isempty (item) && isvector (item) ...
+            && all (item == fix (item)) && all (abs (item) <= 2147483648);
+    if (valid), used = [used; double(item(:))]; endif
+  endfor
+  if (! valid)
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: CaseConditions must be a cell array of 32-bit integers or integer vectors');
+  elseif (numel (unique (used)) != numel (used))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: CaseConditions repeats a case value');
+  elseif (isempty (conditions) && ! is_true (params.ShowDefaultCase))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: Switch Case needs a case condition or the default port');
+  endif
+  value = ob_action_conditions (1, cellfun (@double, conditions(:)', 'uniformoutput', false), is_true (params.ShowDefaultCase));
+endfunction
+
+function items = split_expressions (text)
+  % Else-if expressions are separated by commas outside parentheses.
+  items = {};
+  if (isempty (strtrim (text))), return; endif
+  depth = cumsum ((text == '(') - (text == ')'));
+  cuts = [0, find(text == ',' & depth == 0), numel(text) + 1];
+  for k = 1:numel (cuts) - 1, items{k} = text(cuts(k)+1:cuts(k+1)-1); endfor
+endfunction
+
+function model = assign_action_rates (model, strict)
+  % An action subsystem runs as one unit at the clock of the If or Switch
+  % Case block that activates it, so its sample time is that clock. An
+  % activation can depend on the output of another action subsystem. Repeat
+  % until every clock is known.
+  if (strict), check_call_loops (model); endif
+  count = count_actions (model);
+  for pass = 1:count + (count > 0)
+    try
+      graph = clock_graph (model, [], @common_clock);
+    catch err
+      % An incomplete diagram gets its normal diagnostic later.
+      if (strict && strncmp (err.identifier, 'ob_simulink:', 12)), rethrow (err); endif
+      return;
+    end_try_catch
+    [model, changed] = update_action_rates (model, graph, strict);
+    if (! changed), break; endif
+  endfor
+  if (strict && count > 0), check_action_bodies (model, ''); endif
+endfunction
+
+function count = count_actions (model)
+  count = 0;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    count += is_action_block (model.blocks(id)) + count_actions (model.blocks(id).value);
+  endfor
+endfunction
+
+function [model, changed] = update_action_rates (model, graph, strict, prefix = [])
+  changed = false;
+  edges = ob_edges (model);
+  for id = find (strcmp ({model.blocks.type}, 'Constant'))
+    if (! is_call_kind (model.blocks(id), {'FunctionCallGenerator'}) ...
+        || evaluate (model.blocks(id).simulink.Params.SampleTime, 'FunctionCallGenerator', 'SampleTime')(1) > 0)
+      continue;
+    endif
+    rate = inherited_call_rate (model, graph, prefix, id, strict);
+    if (isnan (rate(1))), continue; endif
+    [model, inner] = set_call_rate (model, id, rate);
+    changed |= inner;
+  endfor
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    block = model.blocks(id);
+    meta = block_meta (block);
+    if (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem'))
+      if (strict && is_action_block (block) && ! is_atomic_block (block) && ! is_called_block (block)), check_activation (model, edges, id); endif
+      [model.blocks(id).value, inner] = update_action_rates (block.value, graph, strict, [prefix id]);
+      changed |= inner;
+      continue;
+    elseif (strcmp (meta_kind (meta), 'FunctionCallSplit')), continue;
+    elseif (! any (strcmp (meta_kind (meta), {'If', 'SwitchCase'})))
+      continue;
+    endif
+    if (strict), check_action_outputs (model, edges, id); endif
+    rate = activation_clock (graph, [prefix id], block);
+    for target = unique (edges(edges(:,1) == id, 3))'
+      if (! is_action_block (model.blocks(target)) || is_called_block (model.blocks(target))), continue; endif
+      if (isequal (model.blocks(target).simulink.ActionRate, rate)), continue; endif
+      changed = true;
+      model.blocks(target).simulink.ActionRate = rate;
+      if (! isfield (model, 'sample_times') || isempty (model.sample_times))
+        model.sample_times = zeros (numel (model.blocks), 2);
+      endif
+      model.sample_times(target,:) = 0;
+      if (isfinite (rate(1)) && rate(1) > 0), model.sample_times(target,:) = rate; endif
+    endfor
+  endfor
+endfunction
+
+function rate = activation_clock (graph, path, block)
+  % The clock of an If or Switch Case block: its own, or its inputs'.
+  meta = block_meta (block);
+  timing = evaluate (meta.Params.SampleTime, meta_kind (meta), 'SampleTime');
+  [period, offset] = discrete_rate (timing);
+  rate = [period offset];
+  if (timing(1) != -1), return; endif
+  ports = find (strcmp ({block.value.blocks.type}, 'Inport'));
+  rates = zeros (numel (ports), 2);
+  for k = 1:numel (ports), rates(k,:) = input_clock (graph, [path ports(k)]); endfor
+  rate = merge_input_clocks (rates);
+endfunction
+
+function rate = merge_input_clocks (rates)
+  % Constants add no constraint. Only constant inputs give [Inf 0].
+  rates = rates(! isinf (rates(:,1)),:);
+  if (isempty (rates)), rate = [Inf 0]; else rate = common_clock (rates); endif
+endfunction
+
+function rate = input_clock (graph, path)
+  % The clock of one input port. Stateless blocks that the signal graph
+  % leaves unresolved, such as comparisons, run at their inputs' clock;
+  % an unresolved source is continuous.
+  rate = [0 0];
+  id = find (cellfun (@(p) isequal (p, path), graph.locations), 1);
+  if (! isempty (id))
+    pending = id; seen = false (1, numel (graph.locations)); rates = zeros (0, 2);
+    while (! isempty (pending))
+      k = pending(end); pending(end) = [];
+      if (seen(k)), continue; endif
+      seen(k) = true;
+      sources = graph.sources{k};
+      if (! isnan (graph.rates(k,1))), rates(end+1,:) = graph.rates(k,:);
+      elseif (isempty (sources)), rates(end+1,:) = [0 0];
+      else pending = [pending sources(:)']; endif
+    endwhile
+    if (! isempty (rates)), rate = merge_input_clocks (rates); endif
+    return;
+  endif
+  for id = find (! cellfun (@isempty, graph.children))
+    child = graph.children{id};
+    prefix = graph.locations{id}(1:end-1);
+    n = numel (prefix);
+    if (isfield (child, 'graph') && numel (path) > n && isequal (path(1:n), prefix))
+      rate = input_clock (child.graph, path(n+1:end));
+      return;
+    endif
+  endfor
+endfunction
+
+function check_activation (model, edges, id)
+  [~, ~, control] = ob_block_ports (model.blocks(id));
+  source = edges(edges(:,3) == id & edges(:,4) == control, 1);
+  if (isempty (source)), return; endif
+  meta = block_meta (model.blocks(source(1)));
+  if (isempty (meta) || ! any (strcmp (meta_kind (meta), {'If', 'SwitchCase'})))
+    error ('ob_simulink:ActionConnection', ...
+           'Connect the action port of %s directly to an If or Switch Case output', model.blocks(id).name);
+  endif
+endfunction
+
+function check_action_outputs (model, edges, id)
+  wires = edges(edges(:,1) == id,:);
+  for k = 1:rows (wires)
+    target = model.blocks(wires(k,3));
+    meta = block_meta (target);
+    if (! isempty (meta) && strcmp (meta_kind (meta), 'Terminator')), continue; endif
+    valid = is_action_block (target) && ! is_called_block (target) && sum (wires(:,2) == wires(k,2)) == 1;
+    if (valid)
+      [~, ~, control] = ob_block_ports (target);
+      valid = wires(k,4) == control;
+    endif
+    if (! valid)
+      error ('ob_simulink:ActionConnection', ...
+             'Output %d of %s must drive the action port of exactly one action subsystem', wires(k,2), model.blocks(id).name);
+    endif
+  endfor
+endfunction
+
+function check_action_bodies (model, path)
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    block = model.blocks(id);
+    meta = block_meta (block);
+    if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
+    label = [path block.name];
+    if (is_action_block (block) && isfinite (block.simulink.ActionRate(1)))
+      check_body_clock (block.value, block.simulink.ActionRate, label);
+      if (block.simulink.ActionRate(2) > 0 && has_initial_output (block.value))
+        error ('ob_simulink:UnsupportedFeature', ...
+               'Subsystem %s starts at %g s; a nonzero InitialOutput is not supported with a sample time offset', ...
+               label, block.simulink.ActionRate(2));
+      endif
+    endif
+    check_action_bodies (block.value, [label '/']);
+  endfor
+endfunction
+
+function yes = has_initial_output (body)
+  % Simulink publishes zero until the first hit and ignores InitialOutput.
+  body = conditional_outputs (body);
+  yes = any (cellfun (@(value) any (value(:) != 0), body.execution.initial_outputs));
+endfunction
+
+function check_body_clock (model, rate, label)
+  % Every block of an action body runs at the activating block's clock, and
+  % every block of a periodic atomic subsystem at that subsystem's clock.
+  explicit = ob_sample_times (model);
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    name = [label '/' block.name];
+    actual = [];
+    if (explicit(id,1) > 0), actual = explicit(id,:);
+    elseif (any (strcmp (block.type, {'Time', 'Integrator', 'Limited Integrator', 'Transport Delay'})) ...
+            || (strcmp (block.type, 'Step') && continuous_step_source (block)))
+      actual = [0 0];
+    endif
+    if (! isempty (actual) && any (abs (actual - rate) > 1e-9 * max (1, rate(1))))
+      error ('ob_simulink:ActionSampleTime', ...
+             'Sample time [%g %g] of %s does not match the sample time [%g %g] at which its subsystem runs', ...
+             actual, name, rate);
+    endif
+    if (strcmp (block.type, 'Subsystem')), check_body_clock (block.value, rate, name); endif
+  endfor
+endfunction
+
+function body = merge_interface (count)
+  % Ports of a Merge block while clocks and widths are resolved. Adding
+  % the inputs gives the output their common clock and shape. The last
+  % block has no input, so a Merge that is never resolved cannot run.
+  body = ob_builder_block ();
+  for k = 1:count
+    body = ob_builder_block (body, 'Inport', k, sprintf ('u%d', k), .1, 1 - k / (count + 1));
+  endfor
+  total = 1;
+  for k = 2:count
+    [body, total] = ob_builder_block (body, 'Sum', [], 'Common', .5, .5, [total k]);
+  endfor
+  body = ob_builder_block (body, 'Outport', 1, 'y', .9, .5, total);
+  body = ob_builder_block (body, 'Scope', [], 'Merge needs action, enabled or triggered subsystems', .5, .1);
+endfunction
+
+function body = merge_body (count, rate, late = false)
+  % Inputs are COUNT branch outputs and then their COUNT activations.
+  % ACTIVE holds the number of the branch that ran last. The branches hold
+  % their own outputs, so routing that branch also holds the merged signal.
+  active = ob_builder_block ();
+  for k = 1:count
+    active = ob_builder_block (active, 'Inport', k, sprintf ('u%d', k), .1, 1 - k / (count + 1));
+  endfor
+  [active, chosen] = ob_builder_block (active, 'Constant', count, 'Last', .4, .1);
+  for k = count - 1:-1:1
+    [active, number] = ob_builder_block (active, 'Constant', k, 'Branch', .4, .5);
+    [active, chosen] = ob_builder_block (active, 'Switch', .5, 'Select', .6, .5, [number k chosen]);
+  endfor
+  active = ob_builder_block (active, 'Outport', 1, 'y', .9, .5, chosen);
+  active.execution = struct ('mode', 'enabled', 'states', 'held', 'outputs', 'held', ...
+                             'initial_outputs', {{1}}, 'control', 'sampled');
+  body = ob_builder_block ();
+  for k = 1:2 * count
+    body = ob_builder_block (body, 'Inport', k, sprintf ('u%d', k), .1, 1 - k / (2 * count + 1));
+  endfor
+  [body, any_active] = ob_builder_block (body, 'Subsystem', ob_logical_operator ('OR', count), 'Any', .3, .3, count + (1:count));
+  [body, core] = ob_builder_block (body, 'Subsystem', active, 'Active', .5, .3, [count + (1:count), any_active]);
+  chosen = 1;
+  for k = 2:count
+    [body, chosen] = ob_builder_block (body, 'Switch', k - .5, 'Route', .7, .5, [k core chosen]);
+  endfor
+  if (late)
+    % Simulink publishes zero before the first hit, then InitialOutput.
+    first = ob_builder_block ();
+    first = ob_builder_block (first, 'Constant', 1, 'One', .3, .5);
+    first = ob_builder_block (first, 'Outport', 1, 'y', .9, .5, 1);
+    first.execution = struct ('mode', 'enabled', 'states', 'held', 'outputs', 'held', ...
+                              'initial_outputs', {{0}}, 'control', 'sampled');
+    [body, on] = ob_builder_block (body, 'Constant', 1, 'On', .6, .1);
+    [body, started] = ob_builder_block (body, 'Subsystem', first, 'Started', .7, .2, on);
+    [body, zero] = ob_builder_block (body, 'Gain', 0, 'Zero', .75, .7, chosen);
+    [body, chosen] = ob_builder_block (body, 'Switch', .5, 'Start', .8, .5, [chosen started zero]);
+  endif
+  body = ob_builder_block (body, 'Outport', 1, 'y', .9, .5, chosen);
+  if (isfinite (rate(1)) && rate(1) > 0)
+    body.sample_times = zeros (numel (body.blocks), 2);
+    body.sample_times(core,:) = rate;
+    if (late), body.sample_times(started,:) = rate; endif
+  endif
+endfunction
+
+function body = located_merge_body (count)
+  % The merge_body for located switching instants. A branch can stop between
+  % samples, so the active branch is routed, or else the most recent one.
+  record = struct ('mode', 'enabled', 'initial_control', 0, 'control', 'continuous');
+  branches = repmat (struct ('execution', record, 'controls', 1, 'rate', [0 0]), 1, count);
+  [body, chosen] = recent_branch (branches);
+  for k = 1:count
+    [body, chosen] = ob_builder_block (body, 'Switch', .5, 'Route', .8, .5, [k count+k chosen]);
+  endfor
+  body = ob_builder_block (body, 'Outport', 1, 'y', .9, .5, chosen);
+  body.sample_times(end+1:numel (body.blocks),:) = 0;
+endfunction
+
+function [body, chosen] = recent_branch (branches)
+  % Route the branch that ran last. Inputs are the branch outputs and then
+  % the controls of each branch. LAST K executes together with branch K and
+  % records the time; the branches hold their own outputs.
+  count = numel (branches);
+  controls = [branches.controls];
+  total = count + sum (controls);
+  body = ob_builder_block ();
+  for k = 1:total
+    body = ob_builder_block (body, 'Inport', k, sprintf ('u%d', k), .1, 1 - k / (total + 1));
+  endfor
+  [body, clock] = ob_builder_block (body, 'Time', 0, 'Time', .1, 0);
+  body.sample_times = zeros (total + 1, 2);
+  last = zeros (1, count);
+  for k = 1:count
+    record = ob_builder_block ();
+    record = ob_builder_block (record, 'Inport', 1, 'u', .1, .5);
+    record = ob_builder_block (record, 'Outport', 1, 'y', .9, .5, 1);
+    record.execution = branches(k).execution;
+    record.execution.states = 'held';
+    record.execution.outputs = 'held';
+    record.execution.initial_outputs = {-1e300};
+    wires = count + sum (controls(1:k-1)) + (1:controls(k));
+    [body, last(k)] = ob_builder_block (body, 'Subsystem', record, sprintf ('Last %d', k), .3, 1 - k / (count + 1), [clock wires]);
+    body.sample_times(last(k),:) = branches(k).rate;
+  endfor
+  chosen = 1;
+  newest = last(1);
+  for k = 2:count
+    [body, negative] = ob_builder_block (body, 'Gain', -1, 'Newest', .4, .3, newest);
+    [body, lead] = ob_builder_block (body, 'Sum', [], 'Lead', .5, .3, [last(k) negative]);
+    [body, chosen] = ob_builder_block (body, 'Switch', 0, 'Recent', .6, .5, [k lead chosen]);
+    [body, newest] = ob_builder_block (body, 'Switch', 0, 'Time of recent', .6, .3, [last(k) lead newest]);
+  endfor
+endfunction
+
+function count = merged_branches (body)
+  % The data inputs of a Merge body that also has its control inputs
+  % (resolve_merges), or 0 for the plain interface.
+  names = {body.blocks.name};
+  count = sum (strncmp (names, 'Last ', 5));
+  if (count == 0 && any (strcmp (names, 'Active')))
+    count = sum (strcmp ({body.blocks.type}, 'Inport')) / 2;
+  endif
+endfunction
+
+function model = resolve_merges (model, strict)
+  % Merge copies whichever action subsystem ran last. Its branches belong
+  % to one If or Switch Case block, so no two can run in the same step.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    meta = block_meta (model.blocks(id));
+    if (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem'))
+      model.blocks(id).value = resolve_merges (model.blocks(id).value, strict);
+    elseif (strcmp (meta_kind (meta), 'Merge'))
+      try
+        model = resolve_merge (model, id);
+      catch err
+        if (strict), rethrow (err); endif
+      end_try_catch
+    endif
+  endfor
+endfunction
+
+function model = resolve_merge (model, id)
+  block = model.blocks(id);
+  count = sum (strcmp ({block.value.blocks.type}, 'Inport'));
+  edges = ob_edges (model);
+  rates = zeros (numel (model.blocks), 2);
+  if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rates = model.sample_times; endif
+  wires = zeros (0, 4);
+  sources = zeros (count, 2);
+  selected = false (1, count);
+  for k = 1:count
+    into = find (edges(:,3) == id & edges(:,4) == k);
+    if (isempty (into))
+      error ('ob_simulink:ActionConnection', 'Input %d of Merge block %s is not connected', k, block.name);
+    endif
+    source = edges(into(1),1);
+    sources(k,:) = edges(into(1),1:2);
+    core = model.blocks(source);
+    mode = 'virtual';
+    if (strcmp (core.type, 'Subsystem') && ! is_masked (core) && ! is_atomic_block (core) && ! is_called_block (core)), mode = ob_execution_mode (core.value); endif
+    if (strcmp (mode, 'virtual') || ob_is_resettable_mode (mode))
+      error ('ob_simulink:ActionConnection', ...
+             'Input %d of Merge block %s must come directly from an action, enabled or triggered subsystem', k, block.name);
+    elseif (sum (edges(:,1) == source & edges(:,2) == sources(k,2)) > 1)
+      error ('ob_simulink:ActionConnection', 'The signal into input %d of Merge block %s cannot branch', k, block.name);
+    endif
+    policy = conditional_outputs (core.value).execution.outputs;
+    if (iscell (policy)), policy = policy{sources(k,2)}; endif
+    if (strcmp (policy, 'reset'))
+      error ('ob_simulink:ActionConnection', ...
+             'Input %d of Merge block %s comes from an output that resets when disabled; use held', k, block.name);
+    endif
+    selected(k) = is_action_block (core);
+    first = sum (strcmp ({core.value.blocks.type}, 'Inport')) + 1;
+    ports = first:ob_block_ports (core);
+    for port = ports
+      into = find (edges(:,3) == source & edges(:,4) == port);
+      if (isempty (into))
+        error ('ob_simulink:ActionConnection', 'The control port of %s, merged by %s, is not connected', core.name, block.name);
+      endif
+      wires(end+1,:) = [edges(into(1),1:2) id count+rows(wires)+1];
+    endfor
+    options = ob_execution_options (core.value, false);
+    record = struct ('mode', options.mode, 'initial_control', options.initial_control, 'control', options.control);
+    branches(k) = struct ('execution', record, 'controls', numel (ports), 'rate', rates(source,:));
+  endfor
+  if (any (selected) && (! all (selected) || any (wires(:,1) != wires(1,1)) || numel (unique (wires(:,2))) != count))
+    error ('ob_simulink:ActionConnection', ...
+           'The inputs of Merge block %s must be different branches of one If or Switch Case block, or enabled and triggered subsystems', ...
+           block.name);
+  elseif (rows (unique (sources(:,1))) != count)
+    error ('ob_simulink:ActionConnection', 'The inputs of Merge block %s must come from different subsystems', block.name);
+  endif
+  text = strtrim (block.simulink.Params.InitialOutput);
+  initial = 0;
+  if (! strcmp (text, '[]')), initial = evaluate (text, 'Merge', 'InitialOutput'); endif
+  if (! isnumeric (initial) || ! isreal (initial) || isempty (initial) || any (! isfinite (initial(:))))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: Merge InitialOutput must be finite and real');
+  endif
+  % Simulink ignores the InitialOutput of a merged Outport.
+  for k = 1:count
+    body = conditional_outputs (model.blocks(sources(k,1)).value);
+    body.execution.initial_outputs{sources(k,2)} = initial;
+    model.blocks(sources(k,1)).value = body;
+  endfor
+  if (all (selected))
+    rate = core.simulink.ActionRate;
+    model.blocks(id).value = merge_body (count, rate, rate(2) > 0 && any (initial(:) != 0));
+  else
+    [body, chosen] = recent_branch (branches);
+    model.blocks(id).value = ob_builder_block (body, 'Outport', 1, 'y', .9, .5, chosen);
+    model.blocks(id).value.sample_times(end+1:numel (model.blocks(id).value.blocks),:) = 0;
+  endif
+  model.edges = [edges; wires];
+endfunction
+
+function [model, options] = prepare_solver (model, options, crossings, controls = true)
+  if (! ob_r2026b ()), return; endif
+  if (ob_has_continuous (model)), model = evaluate_between_steps (model); endif
+  if (locates_events (model, options, crossings))
+    % A variable-step solver locates the instant at which a continuously
+    % evaluated If or Switch Case changes its choice, as in Simulink.
+    [model, located] = locate_diagram (model, strcmpi (crossings, 'EnableAll'));
+    options.zero_crossings = options.zero_crossings || located;
+  endif
+  % Splitting copies the timing of the controls, so it comes last.
+  if (controls)
+    [model, options] = locate_controls (model, options, crossings);
+    model = open_feedback (model, options);
+  endif
+endfunction
+
+function model = open_feedback (model, options)
+  if (ob_r2026b ()), model = split_feedback (inherit_unit_clocks (model), fixed_solver (options.solver)); endif
+endfunction
+
+function model = inherit_unit_clocks (model)
+  % Every block of an action or periodic atomic body runs at the clock of
+  % that subsystem (check_body_clock). A second, equal clock inside it would
+  % also evaluate the body between its hits, with the inputs of that time.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    if (is_masked (model.blocks(id))), continue; endif
+    model.blocks(id).value = inherit_unit_clocks (model.blocks(id).value);
+    if (is_action_block (model.blocks(id)) && model.blocks(id).simulink.ActionRate(1) > 0 ...
+        && isequal (ob_sample_times (model)(id,:), model.blocks(id).simulink.ActionRate))
+      model.blocks(id).value = drop_clock (model.blocks(id).value, model.blocks(id).simulink.ActionRate);
+    endif
+  endfor
+endfunction
+
+function body = drop_clock (body, rate)
+  states = ismember ({body.blocks.type}, {'Unit Delay', 'Discrete Integrator', 'Rate Transition'});
+  if (isfield (body, 'sample_times') && ! isempty (body.sample_times))
+    same = states(:) & all (body.sample_times == rate, 2);
+    body.sample_times(same,:) = 0;
+  endif
+  for id = find (strcmp ({body.blocks.type}, 'Subsystem'))
+    if (strcmp (ob_execution_mode (body.blocks(id).value), 'virtual'))
+      body.blocks(id).value = drop_clock (body.blocks(id).value, rate);
+    endif
+  endfor
+endfunction
+
+function model = split_feedback (model, fixed)
+  % Port widths cannot follow a loop through a unit. Infer them again on the
+  % split copy, and rebuild that copy if they change any original block.
+  split = ob_split_feedback (model, fixed);
+  if (isequaln (split, model)), return; endif
+  for pass = 1:10
+    sized = join_feedback (ob_expand_initial_outputs (split, [], true));
+    if (isequaln (sized, model)), break; endif
+    model = sized;
+    split = ob_split_feedback (model, fixed);
+  endfor
+  model = split;
+endfunction
+
+function model = join_feedback (model)
+  model = ob_join_feedback (model);
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    model.blocks(id).value = join_feedback (model.blocks(id).value);
+  endfor
+endfunction
+
+function yes = locates_events (model, options, crossings)
+  yes = ob_r2026b () && ! fixed_solver (options.solver) && ! strcmpi (crossings, 'DisableAll');
+  if (! yes || strcmpi (crossings, 'EnableAll')), return; endif
+  % By default, a model with a block that event location rejects keeps
+  % testing its controls at the accepted times. EnableAll reports the block.
+  try
+    ob_require_runtime_support (model, struct ('zero_crossings', true));
+  catch
+    yes = false;
+  end_try_catch
+endfunction
+
+function unlocated_warning (model, options, crossings)
+  % Say when a block that event location rejects makes the results coarser.
+  if (! ob_r2026b () || fixed_solver (options.solver) || strcmpi (crossings, 'DisableAll') ...
+      || locates_events (model, options, crossings))
+    return;
+  endif
+  [~, choices] = locate_diagram (model, false);
+  [~, controls] = locate_subsystems (model, false);
+  if (choices || controls)
+    warning ('ob_simulink:UnlocatedControls', ...
+             ['sim: a Transport Delay or Limited Integrator prevents locating the instants at which subsystems switch; ' ...
+              'they switch at output times. Closer OutputTimes reduce the error']);
+  endif
+endfunction
+
+function [model, options, located] = locate_controls (model, options, crossings)
+  % Locate the instants at which continuous signals enable, trigger or
+  % reset a subsystem, also between the requested output times.
+  located = false;
+  if (! locates_events (model, options, crossings)), return; endif
+  [model, located] = locate_subsystems (model, strcmpi (crossings, 'EnableAll'));
+  options.zero_crossings = options.zero_crossings || located;
+endfunction
+
+function [model, located] = locate_subsystems (model, all_blocks)
+  located = false;
+  chosen = false (1, numel (model.blocks));
+  rates = zeros (numel (model.blocks), 2);
+  if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), rates = model.sample_times; endif
+  subsystems = find (strcmp ({model.blocks.type}, 'Subsystem'));
+  for id = subsystems
+    block = model.blocks(id);
+    % A sampled control changes only at its own hits.
+    if (is_masked (block) || rates(id,1) != 0), continue; endif
+    child = block.value;
+    mode = ob_execution_mode (child);
+    if (is_action_block (block))
+      if (block.simulink.ActionRate(1) != 0), continue; endif
+    elseif (! strcmp (mode, 'virtual') && (all_blocks || local_crossings (child)) ...
+            && strcmp (ob_execution_options (child, false).control, 'sampled'))
+      child = continuous_control (child, mode);
+      child.simulink_located = true;
+      chosen(id) = located = true;
+    endif
+    if (strcmp (mode, 'virtual') || strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+      [child, inner] = locate_subsystems (child, all_blocks);
+      located = located || inner;
+    endif
+    model.blocks(id).value = child;
+  endfor
+  % The records of a Merge run together with the branches they follow.
+  edges = ob_edges (model);
+  for id = subsystems
+    meta = block_meta (model.blocks(id));
+    if (isempty (meta) || ! strcmp (meta_kind (meta), 'Merge')), continue; endif
+    names = {model.blocks(id).value.blocks.name};
+    for k = 1:sum (strncmp (names, 'Last ', 5))
+      if (! chosen(edges(find (edges(:,3) == id & edges(:,4) == k, 1),1))), continue; endif
+      last = find (strcmp (names, sprintf ('Last %d', k)));
+      record = model.blocks(id).value.blocks(last).value;
+      model.blocks(id).value.blocks(last).value = continuous_control (record, ob_execution_mode (record));
+    endfor
+  endfor
+endfunction
+
+function child = continuous_control (child, mode)
+  child.execution.control = 'continuous';
+  if (any (strcmp (mode, {'rising','falling','either'}))), child.simulink_trigger = true; endif
+endfunction
+
+function yes = local_crossings (child)
+  % Both controls of an enabled and triggered body share one timing, so
+  % either port's ZeroCross setting turns event location off for the body.
+  yes = ! isfield (child, 'simulink_unlocated');
+endfunction
+
+function model = evaluate_between_steps (model)
+  % Simulink evaluates an active enabled or resettable body at every solver
+  % stage, so that an Integrator after it sees a continuous signal. The
+  % native runtimes do this for bodies with a continuous state; an unused
+  % zero state extends it to stateless ones. A Merge remembers its active
+  % branch between steps and must not be evaluated there.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    if (is_masked (model.blocks(id))), continue; endif
+    body = model.blocks(id).value;
+    mode = ob_execution_mode (body);
+    if (isfield (model, 'sample_times') && rows (model.sample_times) >= id && model.sample_times(id,1) > 0), continue; endif
+    if (strcmp (mode, 'virtual'))
+      body = evaluate_between_steps (body);
+    elseif (strcmp (mode, 'enabled') || strncmp (mode, 'reset_', 6))
+      body = evaluate_between_steps (body);
+      if (! ob_has_continuous (body))
+        body = append_stage_state (body);
+      endif
+    endif
+    model.blocks(id).value = body;
+  endfor
+endfunction
+
+function body = append_stage_state (body)
+  last = numel (body.blocks) + 2;
+  types = {'Constant', 'Integrator'};
+  names = {'Solver stages input', 'Solver stages'};
+  for k = 1:2
+    body.blocks(last-2+k).type = types{k};
+    body.blocks(last-2+k).value = 0;
+    body.blocks(last-2+k).name = names{k};
+    body.blocks(last-2+k).x = k / 3;
+    body.blocks(last-2+k).y = 0;
+    body.blocks(last-2+k).simulink = hidden_meta ();
+  endfor
+  body.edges = [ob_edges(body); last-1, 1, last, 1];
+  if (isfield (body, 'sample_times') && ! isempty (body.sample_times)), body.sample_times(last,2) = 0; endif
+endfunction
+
+function [model, located] = locate_diagram (model, all_blocks)
+  located = false;
+  edges = ob_edges (model);
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    meta = block_meta (model.blocks(id));
+    if (! isempty (meta) && strcmp (meta_kind (meta), 'Merge'))
+      if (! any (strcmp ({model.blocks(id).value.blocks.name}, 'Active')) || ! located_source (model, edges, id, all_blocks)), continue; endif
+      model.blocks(id).value = located_merge_body (sum (edges(:,3) == id) / 2);
+      located = true;
+    elseif (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem'))
+      if (! any (strcmp (meta_kind (meta), {'If', 'SwitchCase'})) ...
+          || ! (all_blocks || is_true (meta.Params.ZeroCross)))
+        continue;
+      endif
+      for target = unique (edges(edges(:,1) == id, 3))'
+        if (! is_action_block (model.blocks(target)) || model.blocks(target).simulink.ActionRate(1) != 0), continue; endif
+        model.blocks(target).value.execution.control = 'continuous';
+        located = true;
+      endfor
+    else
+      % A triggered or clocked body changes its choices only when it runs.
+      mode = ob_execution_mode (model.blocks(id).value);
+      if (! (any (strcmp (mode, {'virtual', 'enabled'})) || ob_is_resettable_mode (mode)) ...
+          || (isfield (model, 'sample_times') && rows (model.sample_times) >= id && model.sample_times(id,1) > 0))
+        continue;
+      endif
+      [model.blocks(id).value, inner] = locate_diagram (model.blocks(id).value, all_blocks);
+      located = located || inner;
+    endif
+  endfor
+endfunction
+
+function yes = located_source (model, edges, id, all_blocks)
+  % A Merge switches at the same located instants as its branches.
+  branch = model.blocks(edges(find (edges(:,3) == id & edges(:,4) == 1, 1),1));
+  selector = model.blocks(edges(find (edges(:,3) == id & edges(:,4) == max (edges(edges(:,3) == id,4)), 1),1));
+  yes = is_action_block (branch) && branch.simulink.ActionRate(1) == 0 ...
+        && (all_blocks || is_true (selector.simulink.Params.ZeroCross));
+endfunction
+
+function rate = action_rate_at (model, location)
+  % The assigned clock of an action subsystem core, or [] for other cores.
+  rate = [];
+  path = location(1:end-1);
+  block = ob_model_at (model, path(1:end-1)).blocks(path(end));
+  if (is_action_block (block) && ! isnan (block.simulink.ActionRate(1))), rate = block.simulink.ActionRate; endif
 endfunction
 
 function model = seed_inherited_clocks (model, step, fastest)
@@ -3159,7 +4628,13 @@ function model = inherit_state_rates (model, resolver, strict, prefix = [])
               initial = initial.blocks(state).value;
             endif
             model.blocks(id).type = 'Subsystem';
-            model.blocks(id).value = integrator_body (initial, rate, block.simulink.Params);
+            params = block.simulink.Params;
+            % No time has elapsed at the first call, which therefore
+            % publishes the initial condition for every method.
+            if (isfield (block.simulink, 'Called') && strncmp (method, 'Integration:', 12))
+              params.InitialConditionSetting = 'Output';
+            endif
+            model.blocks(id).value = integrator_body (initial, rate, params);
           elseif (strict || ((reset || external) && sum (ob_edges (model)(:,3) == id) == 1+reset+external))
             % An incomplete diagram may still be wired. Never persist the
             % timing-only body as an executable integrator.
@@ -3356,6 +4831,14 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
         % A separate trigger inside the body may clock each one.
         data = src(1:end-1);
         if (! any (isinf (rates(data,1)))), continue; endif
+        action = action_rate_at (model, paths{id});
+        if (! isempty (action))
+          % Every data port of an action body is read at one known clock.
+          if (isfinite (action(1)))
+            for sender = reshape (data, 1, []), demands{sender}(end+1,:) = action; endfor
+          endif
+          continue;
+        endif
         [~,~,~,~,~,~,child] = virtual_clocks (body, rates(data,:), merge_rates);
         for port = find (isfinite (child(:,1)))'
           sender = data(port);
@@ -3550,7 +5033,7 @@ function model = external_inputs (model, params, config, name)
   [model, signals] = bind_workspace_sources (model, config, name, false, false);
   inputs(ports + (1:numel (signals))) = signals;
   if (! isempty (inputs)), model.inputs = inputs; endif
-  if (ob_r2026b () && has_width_routes (model))
+  if (ob_r2026b () && (has_width_routes (model) || has_held_widths (model)))
     model = ob_expand_initial_outputs (model, [], true);
     check_fir_dimensions (model);
   endif
@@ -3567,7 +5050,7 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (isfield (block.value, 'fir_spec') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
+    if (isfield (block.value, 'fir_spec') || isfield (block.value, 'scalar_inputs') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
@@ -4020,6 +5503,10 @@ function child = set_mode (child, mode, ports)
     enable = ports(strcmp ({ports.BlockType}, 'EnablePort'));
     if (! isempty (enable) && isfield (enable.Params, 'StatesWhenEnabling'))
       execution.states = enable.Params.StatesWhenEnabling;
+    elseif (any (strcmp ({ports.BlockType}, 'ActionPort')))
+      % Without an Enable block the outputs policy is per Outport.
+      execution.states = ports(strcmp ({ports.BlockType}, 'ActionPort')).Params.InitializeStates;
+      enable = ports;
     elseif (isempty (enable) && isfield (execution, 'states'))
       execution.states = 'held';
     endif
@@ -4063,13 +5550,38 @@ function model = restore_ports (model)
   % Saved models keep each conditional subsystem's execution but not its
   % Enable/Trigger/Reset blocks; rebuild them, with Simulink's default
   % names, so get_param/set_param reach them after load_system.
+  model = restore_atomic_units (ob_join_feedback (model));
   for id = 1:numel (model.blocks)
+    if (strcmp (model.blocks(id).type, 'Subsystem') && is_masked (model.blocks(id)) ...
+        && strcmp (meta_kind (model.blocks(id).simulink), 'Merge'))
+      % Activation wires exist only in the executable copy.
+      count = merged_branches (model.blocks(id).value);
+      if (count > 0)
+        edges = ob_edges (model);
+        edges(edges(:,3) == id & edges(:,4) > count,:) = [];
+        model.edges = edges;
+        model.blocks(id).value = merge_interface (count);
+      endif
+      continue;
+    endif
     if (! strcmp (model.blocks(id).type, 'Subsystem') || is_masked (model.blocks(id))), continue; endif
     child = restore_ports (model.blocks(id).value);
+    if (is_called_block (model.blocks(id)))
+      call = model.blocks(id).simulink.FunctionCall;
+      child.simulink_ports = struct ('name', call.Name, 'BlockType', 'TriggerPort', 'Params', call.Params);
+      model.blocks(id).value = set_mode (child, 'rising', child.simulink_ports);
+      model.blocks(id).simulink = rmfield (model.blocks(id).simulink, {'FunctionCall', 'ActionRate'});
+      if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), model.sample_times(id,:) = 0; endif
+      continue;
+    endif
     mode = ob_execution_mode (child);
     if (! isfield (child, 'simulink_ports') && ! strcmp (mode, 'virtual'))
       ports = struct ('name', {}, 'BlockType', {}, 'Params', {});
-      if (strncmp (mode, 'enabled', 7))
+      if (is_action_block (model.blocks(id)))
+        states = ob_execution_options (child, false).states;
+        ports(end+1) = struct ('name', 'Action Port', 'BlockType', 'ActionPort', 'Params', ...
+                               struct ('InitializeStates', states, 'PropagateVarSize', 'Only when execution is resumed'));
+      elseif (strncmp (mode, 'enabled', 7))
         states = ob_execution_options (child, false).states;
         ports(end+1) = struct ('name', 'Enable', 'BlockType', 'EnablePort', 'Params', ...
                                struct ('StatesWhenEnabling', states));
@@ -4087,7 +5599,23 @@ function model = restore_ports (model)
         ports(end+1) = struct ('name', 'Trigger', 'BlockType', 'TriggerPort', 'Params', ...
                                struct ('TriggerType', edge, 'InitialTriggerSignalState', state));
       endif
+      off = {};
+      if (isfield (child, 'simulink_unlocated')), off = child.simulink_unlocated; child = rmfield (child, 'simulink_unlocated'); endif
+      for k = find (ismember ({ports.BlockType}, {'EnablePort','TriggerPort','ResetPort'}))
+        ports(k).Params.ZeroCross = {'on','off'}{1 + any(strcmp (off, ports(k).BlockType))};
+      endfor
       child.simulink_ports = ports;
+    endif
+    if (isfield (child, 'simulink_located'))
+      % A saved model carries the control timing of its last run.
+      child.execution.control = 'sampled';
+      child = rmfield (child, intersect (fieldnames (child), {'simulink_located','simulink_trigger'}));
+    endif
+    if (is_action_block (model.blocks(id)))
+      % The clock of the last run does not belong to the diagram.
+      model.blocks(id).simulink = rmfield (model.blocks(id).simulink, 'ActionRate');
+      if (isfield (child.execution, 'control')), child.execution = rmfield (child.execution, 'control'); endif
+      if (isfield (model, 'sample_times') && ! isempty (model.sample_times)), model.sample_times(id,:) = 0; endif
     endif
     model.blocks(id).value = child;
   endfor
@@ -4126,6 +5654,13 @@ endfunction
 
 function mode = control_mode (ports)
   types = {ports.BlockType};
+  if (any (strcmp (types, 'ActionPort')))
+    if (numel (ports) > 1)
+      error ('ob_simulink:UnsupportedFeature', 'ob_simulink: an Action Port cannot be combined with other control ports');
+    endif
+    mode = 'enabled';
+    return;
+  endif
   enable = any (strcmp (types, 'EnablePort'));
   trigger = find (strcmp (types, 'TriggerPort'));
   reset = find (strcmp (types, 'ResetPort'));
@@ -4135,8 +5670,8 @@ function mode = control_mode (ports)
   if (! isempty (reset))
     mode = ['reset_' edge_type(ports(reset).Params.ResetTriggerType)];
   elseif (! isempty (trigger))
-    % The graph editor needs an input for a function-call trigger. Never
-    % run that placeholder as a rising edge (see realize_model).
+    % The diagram needs an input for a function-call trigger. The runtime
+    % never sees this placeholder (see called_execution).
     if (strcmpi (ports(trigger).Params.TriggerType, 'function-call')), mode = 'rising';
     else mode = edge_type (ports(trigger).Params.TriggerType); endif
     if (enable), mode = ['enabled_' mode]; endif
@@ -4257,8 +5792,11 @@ function [id, port] = endpoint (diagram, text, direction)
     data_ports = sum (strcmp ({child.blocks.type}, 'Inport'));
     mode = ob_execution_mode (child);
     switch (lower (port_text))
+      case 'ifaction'
+        if (! is_action (child)), error ('ob_simulink:NotFound', 'add_line: %s has no action port', name); endif
+        port = data_ports + 1;
       case 'enable'
-        if (! (strcmp (mode, 'enabled') || ob_is_combined_mode (mode)))
+        if (is_action (child) || ! (strcmp (mode, 'enabled') || ob_is_combined_mode (mode)))
           error ('ob_simulink:NotFound', 'add_line: %s has no Enable port', name);
         endif
         port = data_ports + 1;
@@ -4297,7 +5835,8 @@ function meta = set_block_param (meta, name, value, label = '')
   if (strcmp (meta.BlockType, 'TriggerPort') && strcmp (field, 'InitialTriggerSignalState'))
     meta.Params.(field) = trigger_state (meta.Params.(field), meta.BlockType, label);
   elseif ((strcmp (meta.BlockType, 'Outport') && strcmp (field, 'OutputWhenDisabled')) ...
-          || (strcmp (meta.BlockType, 'EnablePort') && strcmp (field, 'StatesWhenEnabling')))
+          || (any (strcmp (meta.BlockType, {'EnablePort', 'TriggerPort'})) && strcmp (field, 'StatesWhenEnabling')) ...
+          || (strcmp (meta.BlockType, 'ActionPort') && strcmp (field, 'InitializeStates')))
     % held/reset, case-insensitive like Simulink, stored in lower case
     % (recorded in simulink-conditional-outputs-reference.json).
     match = find (strcmpi ({'held', 'reset'}, meta.Params.(field)), 1);
@@ -4308,6 +5847,9 @@ function meta = set_block_param (meta, name, value, label = '')
     meta.Params.(field) = {'held', 'reset'}{match};
   else
     meta.Params.(field) = canonical_enum (meta_kind (meta), field, meta.Params.(field));
+    if (strcmp (field, 'TreatAsAtomicUnit') && ! any (strcmp (meta.Params.(field), {'on', 'off'})))
+      error ('ob_simulink:InvalidParameter', 'set_param: TreatAsAtomicUnit of ''%s'' must be on or off', label);
+    endif
   endif
 endfunction
 
@@ -4335,7 +5877,17 @@ function value = canonical_enum (kind, field, value)
                       'InitialConditionSource', {{'internal','external'}}, ...
                       'InitialConditionSetting', {{'Auto','Output'}}, ...
                       'ExternalReset', {{'none','rising','falling','either','level'}});
-    case 'Signum', table = struct ('ZeroCross', {on_off});
+    case {'Signum', 'EnablePort', 'TriggerPort', 'ResetPort'}, table = struct ('ZeroCross', {on_off});
+    case 'If', table = struct ('ShowElse', {on_off}, 'EnsureIfElseCode', {on_off}, 'ZeroCross', {on_off});
+    case 'SwitchCase', table = struct ('ShowDefaultCase', {on_off}, 'ZeroCross', {on_off});
+    case 'SubSystem', table = struct ('TreatAsAtomicUnit', {on_off});
+    case 'Merge', table = struct ('AllowUnequalInputPortWidths', {on_off});
+    case 'FunctionCallGenerator', table = struct ('DisallowWideOutput', {on_off}, 'ShowEnablePort', {on_off});
+    case 'FunctionCallSplit'
+      table = struct ('IconShape', {{'distinctive', 'round'}}, 'OutputPortLayout', {{'default', 'reverse'}});
+    case 'TriggerPort', table = struct ('SampleTimeType', {{'triggered', 'periodic'}});
+    case 'ActionPort'
+      table = struct ('PropagateVarSize', {{'Only when execution is resumed', 'During execution'}});
     case 'Delay', table = struct ('InitialConditionSource', {{'Dialog','Input port'}});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
@@ -4401,7 +5953,7 @@ function systems = set_param (systems, path, varargin)
   endif
   block = diagram.blocks(id);
   meta = block_meta (block);
-  if (! isempty (meta)), meta = outport_view (diagram, id, meta); endif
+  if (! isempty (meta)), meta = subsystem_params (outport_view (diagram, id, meta)); endif
   for k = 1:2:numel (varargin)
     name = varargin{k}; value = varargin{k+1};
     if (strcmp (name, 'Name'))
@@ -4479,7 +6031,7 @@ function value = get_param (systems, path, name)
     block = diagram.blocks(id);
     meta = block_meta (block);
     if (isempty (meta)), meta = native_meta (block); endif
-    meta = outport_view (diagram, id, meta);
+    meta = subsystem_params (outport_view (diagram, id, meta));
     x = block.x; y = block.y; display = display_names (diagram){id};
   endif
   switch (name)
@@ -4519,38 +6071,59 @@ function graph = clock_graph (model, inputs = [], merge_rates = [])
   if (! isempty (cores))
     % Resolve upstream bodies before using their output clocks as inputs
     % to another body. Never treat an enable as a data signal.
-    order = ob_execution_order (flat, true);
-    pending = false;
-    for id = reshape (order(ismember (order, cores)), 1, [])
-      body = flat.blocks(id).value;
-      mode = ob_execution_mode (body);
-      src = sources{id};
-      if (pending && any (isnan (rates(src,1))))
-        rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates);
-        pending = false;
+    [order, looped] = core_order (flat, cores);
+    % Feedback through a state inside a body adds no clock of its own. Start
+    % the outputs in such a loop without a constraint and repeat until the
+    % clocks that reach the bodies no longer change.
+    if (! isempty (looped))
+      boundary(looped,:) = repmat ([Inf 0], numel (looped), 1);
+      rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates);
+    endif
+    for pass = 1:numel (looped) + 2
+      previous = boundary;
+      pending = false;
+      for id = order
+        body = flat.blocks(id).value;
+        mode = ob_execution_mode (body);
+        src = sources{id};
+        if (pending && any (isnan (rates(src,1))))
+          rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates);
+          pending = false;
+        endif
+        gate = rates(src(end),:);
+        data = rates(src(1:end-1),:);
+        action = action_rate_at (model, locations{id});
+        if (! isempty (action))
+          gate = action;
+          data = repmat (action, rows (data), 1);
+        endif
+        child = struct ('gate', gate);
+        proxies = consumers{id};
+        if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+          % Reset edges affect state, not the sample times of data ports.
+          child.graph = clock_graph (body, data, merge_rates);
+          for proxy = proxies'
+            port = flat.blocks(proxy).value;
+            boundary(proxy,:) = child.graph.outputs(port,:);
+          endfor
+        elseif (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
+          % The trigger is always the last control, including when an
+          % enable input qualifies the edge at a different sample rate.
+          boundary(proxies,:) = repmat (gate, numel (proxies), 1);
+        else
+          continue;
+        endif
+        graph.children{id} = child;
+        boundary(id,:) = gate;
+        pending = true;
+      endfor
+      if (pending), rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates); endif
+      if (isempty (looped) || isequaln (previous(looped,:), boundary(looped,:))), break; endif
+      if (pass == numel (looped) + 2)
+        error ('ob_simulink:InconsistentSampleTimes', 'Cannot resolve the sample times of the feedback through %s', ...
+               flat.blocks(order(1)).name);
       endif
-      gate = rates(src(end),:);
-      child = struct ('gate', gate);
-      proxies = consumers{id};
-      if (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
-        % Reset edges affect state, not the sample times of data ports.
-        child.graph = clock_graph (body, rates(src(1:end-1),:), merge_rates);
-        for proxy = proxies'
-          port = flat.blocks(proxy).value;
-          boundary(proxy,:) = child.graph.outputs(port,:);
-        endfor
-      elseif (ob_is_combined_mode (mode) || any (strcmp (mode, {'rising','falling','either'})))
-        % The trigger is always the last control, including when an
-        % enable input qualifies the edge at a different sample rate.
-        boundary(proxies,:) = repmat (gate, numel (proxies), 1);
-      else
-        continue;
-      endif
-      graph.children{id} = child;
-      boundary(id,:) = gate;
-      pending = true;
     endfor
-    if (pending), rates = ob_signal_clocks (flat, flat.edges, true, parent, boundary, merge_rates); endif
   endif
   graph.rates = rates;
   graph.outputs = zeros (0,2);
@@ -4559,6 +6132,23 @@ function graph = clock_graph (model, inputs = [], merge_rates = [])
       graph.outputs(flat.blocks(id).value,:) = rates(id,:);
     endif
   endfor
+endfunction
+
+function [order, looped] = core_order (flat, cores)
+  % Conditional subsystems in execution order. LOOPED lists the outputs of
+  % those whose feedback has no execution order as whole units.
+  looped = [];
+  try
+    order = ob_execution_order (flat, true);
+  catch err
+    links = ob_feedback_links (flat);
+    if (! ob_r2026b () || isempty (links)), rethrow (err); endif
+    proxies = strcmp ({flat.blocks.type}, 'Conditional Output');
+    looped = find (proxies & ismember (1:numel (proxies), flat.edges(ismember (flat.edges(:,1), links(:,3)),3)));
+    flat.edges = setdiff (flat.edges, links, 'rows');
+    order = ob_execution_order (flat, true);
+  end_try_catch
+  order = reshape (order(ismember (order, cores)), 1, []);
 endfunction
 
 function clocks = block_clocks (graph, path)
@@ -4597,6 +6187,7 @@ function value = compiled_times (systems, paths)
     % Inspect the declared graph before automatic transfers become
     % implementation subsystems with their own internal delay blocks.
     model = realize_entry (systems(index), true, false);
+    if (ob_r2026b ()), model = assign_action_rates (link_function_calls (clock_atomic_units (model), true), true); endif
     merge_rates = [];
     if (ob_r2026b ()), merge_rates = @common_clock; endif
     graph = clock_graph (model, [], merge_rates);
@@ -4605,7 +6196,14 @@ function value = compiled_times (systems, paths)
       diagram = ob_model_at (model, target(1:end-1));
       meta = [];
       if (target(end) > 0), meta = block_meta (diagram.blocks(target(end))); endif
-      if (ob_r2026b () && ! isempty (meta) ...
+      if (! isempty (meta) && any (strcmp (meta_kind (meta), {'If', 'SwitchCase'})))
+        clocks = activation_clock (graph, target, diagram.blocks(target(end)));
+      elseif (isfield (meta, 'CallRate') && ! isnan (meta.CallRate(1)))
+        clocks = meta.CallRate;
+      elseif (target(end) > 0 && is_action_block (diagram.blocks(target(end))) ...
+              && ! isnan (diagram.blocks(target(end)).simulink.ActionRate(1)))
+        clocks = diagram.blocks(target(end)).simulink.ActionRate;
+      elseif (ob_r2026b () && ! isempty (meta) ...
           && (is_discrete_pid (meta) || any (strcmp (meta_kind (meta), ...
               {'Sum','Product','UnitDelay','Delay','DiscreteIntegrator'}))))
         % These library blocks can expand to a virtual diagram. Report
@@ -4666,6 +6264,7 @@ function value = port_info (counts, outputs, inputs, dimensions)
   control = port_sizes ([1 1], dimensions);
   if (counts(3)), value.Enable = control; endif
   if (counts(4)), value.Trigger = control; endif
+  if (counts(8)), value.Ifaction = control; endif
   if (counts(9)), value.Reset = control; endif
 endfunction
 
@@ -4710,10 +6309,12 @@ function value = port_counts (diagram, id)
   value = zeros (1, 10); value(2) = outputs;
   if (strcmp (block.type, 'Subsystem'))
     mode = ob_execution_mode (block.value);
-    value(3) = strcmp (mode, 'enabled') || ob_is_combined_mode (mode);
-    value(4) = any (strcmp (mode, {'rising', 'falling', 'either'})) || ob_is_combined_mode (mode);
+    called = is_called_block (block) || is_function_call (block.value);
+    value(8) = ! called && (is_action (block.value) || is_action_block (block));
+    value(3) = ! value(8) && ! called && (strcmp (mode, 'enabled') || ob_is_combined_mode (mode));
+    value(4) = called || any (strcmp (mode, {'rising', 'falling', 'either'})) || ob_is_combined_mode (mode);
     value(9) = ob_is_resettable_mode (mode);
-    inputs -= sum (value([3 4 9]));
+    inputs -= sum (value([3 4 8 9]));
   endif
   value(1) = inputs;
 endfunction
@@ -5100,6 +6701,9 @@ function varargout = simulate (systems, count, name, varargin)
   input_config = config;
   if (! isempty (times)), input_config(1:2) = [times(1) times(end)]; endif
   model = external_inputs (model, params, input_config, name);
+  [model, options] = prepare_solver (model, options, params.ZeroCrossControl, false);
+  prepared = model;
+  model = open_feedback (prepared, options);
   % Keep the native fixed-step scheduling options. The selected tableau
   % belongs only to this sim call. The event locator has its own RK4 path.
   ode3 = ob_r2026b () && strcmp (params.Solver, 'FixedStepAuto') && ! options.zero_crossings && ob_has_continuous (model);
@@ -5143,6 +6747,14 @@ function varargout = simulate (systems, count, name, varargin)
       endif
     endif
   endif
+  if (isempty (mesh_bound))
+    % The adaptive mesh locates the controls that it supports itself.
+    [prepared, options, located] = locate_controls (prepared, options, params.ZeroCrossControl);
+    if (located), model = open_feedback (prepared, options); endif
+    if (located && times(end) > times(1) && (! isfield (options, 'maxstep') || ! isfinite (options.maxstep)))
+      options.maxstep = (times(end) - times(1)) / 50;
+    endif
+  endif
   execution = tic ();
   % Multiport Switch DiagnosticForDefault is checked only on request in 1.x.
   checks = strcmpi (params.OctaveMultiportDiagnostics, 'on');
@@ -5154,6 +6766,7 @@ function varargout = simulate (systems, count, name, varargin)
     else
       model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
+    if (isempty (mesh_bound) && ! isfield (options, 'simulink_delay45')), unlocated_warning (prepared, options, params.ZeroCrossControl); endif
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events);
     if (! isempty (rows))
       result.t = result.t(rows);
@@ -5580,16 +7193,6 @@ function held = sampled_workspace (model, compiled = false)
 endfunction
 
 function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events)
-  if (ob_r2026b () && options.zero_crossings && ! fixed_solver (options.solver))
-    for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
-      child = model.blocks(id).value;
-      if (isfield (child, 'execution') && any (strcmp (ob_execution_mode (child), {'rising','falling','either'})))
-        child.execution.control = 'continuous';
-        child.simulink_trigger = true;
-        model.blocks(id).value = child;
-      endif
-    endfor
-  endif
   if (ob_r2026b ()), model.simulink_controls = true; endif
   % Normal mode interprets.  Accelerator modes run ob_run with
   % accelerate = true first, so that a fallback can be reported, and then,
@@ -7002,6 +8605,7 @@ function info = build_accel_target (systems, sys_path, varargin)
   model = realize_entry (systems(idx), true, true, true);
   [config, options] = run_settings (params, model);
   model = external_inputs (model, params, config, systems(idx).name);
+  [model, options] = prepare_solver (model, options, params.ZeroCrossControl);
   options.accelerate = true;
   times = [config(1), config(1) + config(3)];
   [~, built] = ob_accelerate (model, times, options);

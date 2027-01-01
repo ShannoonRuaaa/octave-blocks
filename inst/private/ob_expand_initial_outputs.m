@@ -205,6 +205,43 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
     model = ob_set_model_at (model, path, body);
     return;
   endif
+  if (isfield (block.value, 'scalar_inputs'))
+    % An If condition must be scalar, so an unindexed input must be too.
+    for k = block.value.scalar_inputs
+      if (k <= numel (inputs) && prod (inputs{k}) > 1)
+        error ('ob_simulink:InvalidParameter', ...
+               'Input %d of %s has %d elements; select one, such as u%d(1)', k, block.name, prod (inputs{k}), k);
+      endif
+    endfor
+    return;
+  endif
+  if (isfield (block.value, 'element_index'))
+    if (isempty (inputs{1}))
+      error ('ob_simulink:RoutingShape', 'Cannot infer the input width of %s in %s', block.name, path_label (model, path));
+    endif
+    body = block.value;
+    basis = zeros (1, prod (inputs{1}));
+    if (all (inputs{1} > 1) || body.element_index > numel (basis))
+      error ('ob_simulink:InvalidParameter', '%s of %s is not an element of its [%d %d] input', ...
+             block.name, path_label (model, path), inputs{1});
+    endif
+    basis(body.element_index) = 1;
+    if (inputs{1}(2) == 1)
+      body.blocks(2).value = basis;
+    else
+      body.blocks(2).type = 'Constant';
+      body.blocks(2).value = basis';
+      body.blocks(4) = body.blocks(2);
+      body.blocks(4).type = 'Product';
+      body.blocks(4).value = [];
+      body.blocks(4).name = 'Select';
+      body.edges = [1 1 4 1; 2 1 4 2; 4 1 3 1];
+    endif
+    body = rmfield (body, 'element_index');
+    outputs = {[1 1]};
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
   if (isfield (block.value, 'delay_history'))
     if (numel (inputs) < 2 || isempty (inputs{1}))
       deferred = true;
@@ -285,6 +322,10 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
     endif
   endif
   model = ob_set_model_at (model, path, body);
+endfunction
+
+function label = path_label (model, path)
+  label = ob_model_at (model, path(1:end-2)).blocks(path(end-1)).name;
 endfunction
 
 function [body, shape] = delay_history (block, data, initial)

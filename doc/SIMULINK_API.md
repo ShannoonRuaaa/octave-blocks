@@ -156,8 +156,9 @@ before reopening a saved model.
   results for arbitrary diagrams.
 - For saturation linearization, `ob_simulink ('linmod', name)` uses unity
   incremental gain, including beyond the limits. Pass `'v5'` for the
-  alternative finite-difference calculation. Function-call subsystems
-  support construction only.
+  alternative finite-difference calculation. See
+  [Function-call subsystems](CONDITIONAL.md#function-call-subsystems) for
+  the supported callers and bodies.
 
 ## Commands
 
@@ -417,7 +418,7 @@ data. Checked by `test_ob_external_inputs`.
 | `FixedStep` | Output interval and RK4 step. `auto` is the fundamental sample time (GCD of every explicit discrete period and offset, including those inside library-built blocks) for a model without continuous states, and otherwise (stop − start)/50 bounded by `MaxStep`. A Rate Transition in a transfer mode counts its `OutPortSampleTime`, also when the deterministic slow-to-fast builder holds only its slower input rate (since 1.1.0; 1.0.0 left that output rate out). The Rate Limiter's Octave-only `OctaveSampleTime` does not count, because Simulink's Rate Limiter has no discrete rate of its own. |
 | `RelTol`, `AbsTol` | Adaptive solver tolerances (`AbsTol` `auto` → 1e-6). |
 | `MaxStep` | Largest internal step. `auto` (the default) leaves `ode45` and `ode15s` unbounded, except in a model where an Integrity-off Rate Transition with a continuous input feeds an Integrator, a Limited Integrator's data port or continuous Gain/Sum/Product in the root diagram or a virtual subsystem: there `sim` uses (stop − start)/50, following Simulink (since 1.1.0; see [MULTIRATE.md](MULTIRATE.md#unprotected-continuous-transfers)). `save_system` keeps `auto`, so the bound follows `StopTime`. |
-| `ZeroCrossControl` | `EnableAll` turns on event localization; `UseLocalSettings` (the default) and `DisableAll` run without it. |
+| `ZeroCrossControl` | `EnableAll` turns on event localization and `DisableAll` runs without it. `UseLocalSettings` (the default) also runs without it in native mode. In the R2026b profile it locates, with a variable-step solver, the switching instants of [If and Switch Case blocks](CONDITIONAL.md#if-and-switch-case-subsystems) and the [enable, trigger and reset instants](CONDITIONAL.md#located-controls) of subsystems whose `ZeroCross` is `on`. Event location then covers the whole model, including Switch and Saturation blocks. Models without such a subsystem, or with a Transport Delay or Limited Integrator, still run without it. |
 | `SaveFormat` | `Array` (default), `Structure`, `StructureWithTime` or `Dataset` for `yout` (and, with `Dataset`, `logsout`). Simulink defaults to `Dataset`; the Octave Blocks default stays `Array`, as in 0.2. |
 | `ReturnWorkspaceOutputs` | `on` (default) or `off`, which enables the legacy `[t, x, y] = sim(...)` outputs. |
 | `LoadExternalInput`, `ExternalInput` | `off` (default) or `on`; with `on`, `sim` evaluates `ExternalInput` (default `[t, u]`) in the base workspace and feeds the root In1 ports (see [External input data](#external-input-data)). Also `sim` name/value options. |
@@ -481,7 +482,14 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Sources/In1`, `Ports & Subsystems/In1`, `Commonly Used Blocks/In1`; `Sinks/Out1`, `Ports & Subsystems/Out1`, `Commonly Used Blocks/Out1` | Inport; Outport | `Port` (automatic when omitted); Outport `OutputWhenDisabled` (`held`; also `reset`) and `InitialOutput` (`[]`, meaning 0) | Inport, Outport; inside a conditional subsystem the Outport parameters set its `execution.outputs` (per port) and `initial_outputs` |
 | `Sources/From Workspace` | FromWorkspace | `VariableName` (`simin`), `SampleTime` (-1, 0, positive scalar or `[T offset]`), `Interpolate` (`on` or `off`), `OutputAfterFinalValue` (`Extrapolation`, `Holding final value`, `Setting to zero` or `Cyclic repetition`) | Root, virtual, enabled, triggered and resettable diagrams. Extrapolation requires interpolation. Cyclic repetition requires untimed data. |
 | `Ports & Subsystems/Subsystem`, `Commonly Used Blocks/Subsystem`, `Enabled Subsystem`, `Triggered Subsystem`, `Enabled and Triggered Subsystem`, `Resettable Subsystem` | SubSystem | — | Editable subsystem with In1 → Out1 and its control block; `built-in/SubSystem` starts empty, like Simulink |
-| `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType` | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
+| `Ports & Subsystems/If`, `Ports & Subsystems/Switch Case` (R2026b profile) | If, SwitchCase | If: `NumInputs` (1), `IfExpression` (`u1 > 0`), `ElseIfExpressions` (empty, comma separated), `ShowElse` (`on`); Switch Case: `CaseConditions` (`{1}`), `ShowDefaultCase` (`on`); both `ZeroCross` (`on`), `SampleTime` (−1) | One activation output per action subsystem; see [If and Switch Case subsystems](CONDITIONAL.md#if-and-switch-case-subsystems) |
+| `Ports & Subsystems/If Action Subsystem`, `Ports & Subsystems/Switch Case Action Subsystem` and their `/Action Port` (R2026b profile) | SubSystem, ActionPort | `InitializeStates` (`held`; also `reset`), `PropagateVarSize` (stored only) | Runs while its If or Switch Case output is active. Wire the activation to `Name/Ifaction`; `built-in/ActionPort` turns an ordinary subsystem into an action subsystem |
+| `Ports & Subsystems/Atomic Subsystem` (R2026b profile) | SubSystem | `TreatAsAtomicUnit` (`on`), `SystemSampleTime` (−1) | Both parameters also exist on other subsystems, with `TreatAsAtomicUnit` `off`; see [Atomic subsystems](CONDITIONAL.md#atomic-subsystems) |
+| `Ports & Subsystems/Function-Call Generator` (R2026b profile) | FunctionCallGenerator | `SampleTime` (1; also −1 or `[T offset]`), `NumberOfIterations` (1), `DisallowWideOutput` (stored only), `ShowEnablePort` (`off` only) | Calls function-call subsystems at its clock; see [Function-call subsystems](CONDITIONAL.md#function-call-subsystems) |
+| `Ports & Subsystems/Function-Call Split` (R2026b profile) | FunctionCallSplit | `NumOutputPorts` (2), `IconShape` (stored only), `OutputPortLayout` (`default` only) | Calls its outputs in port order |
+| `Ports & Subsystems/Function-Call Subsystem` (R2026b profile) | SubSystem | Trigger port: `TriggerType` (`function-call`), `StatesWhenEnabling` (`held`; also `reset`), `SampleTimeType` (`triggered` only) | Wire the call to `Name/Trigger` |
+| `Signal Routing/Merge` (R2026b profile) | Merge | `Inputs` (2), `InitialOutput` (`[]`, meaning 0), `AllowUnequalInputPortWidths` (`off` only) | Joins action, enabled or triggered subsystems; see [If and Switch Case subsystems](CONDITIONAL.md#if-and-switch-case-subsystems) |
+| `Ports & Subsystems/Enable`, `Ports & Subsystems/Trigger`, `Ports & Subsystems/Resettable Subsystem/Reset` | EnablePort, TriggerPort, ResetPort | `StatesWhenEnabling` (`held`; also `reset`), `TriggerType`, `InitialTriggerSignalState` (`compatibility (no trigger on first evaluation)`; also `zero`, `positive`, `negative`), `ResetTriggerType`; all three `ZeroCross` (`on`) | Set the parent subsystem's execution mode; `StatesWhenEnabling` sets its `states`, `InitialTriggerSignalState` its `initial_control` (`'compatibility'`, 0, 1, −1) |
 | `Discontinuities/Backlash` | Backlash | `BacklashWidth` (1), `InitialOutput` (0), `SampleTime` (−1; also T or [T offset]) | `ob_backlash` |
 | `Discontinuities/Quantizer` | Quantizer | `QuantizationInterval` (0.5), `SampleTime` (−1; also T or [T offset]) | `ob_quantizer` |
 | `Math Operations/MinMax` | MinMax | `Function` (`min`; also `max`), `Inputs` (1), `SampleTime` (−1) | `ob_minmax` compares ports elementwise for multiple inputs and reduces all elements for one input |
@@ -579,6 +587,10 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:NameInUse` | a system or block name is already taken |
 | `ob_simulink:InvalidName` | a system name is not a valid identifier |
 | `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
+| `ob_simulink:ActionConnection` | An If or Switch Case output does not drive the action port of exactly one action subsystem, an action port is driven by another block, or a Merge input is not the unbranched, held output of a different conditional subsystem. Connect them directly within one diagram. |
+| `ob_simulink:ActionSampleTime` | A block inside an action subsystem has a different sample time from the If or Switch Case block that activates it, or a block inside an atomic subsystem has a different one from its `SystemSampleTime`. Use an inherited sample time (−1), or the same period and offset. Inside a function-call subsystem only inherited sample times are allowed. |
+| `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input has no caller in its diagram. Use a Function-Call Split to call several subsystems. |
+| `ob_simulink:FunctionCallLoop` | An input of a function-call subsystem depends on the outputs of the same call. Put a delay outside the subsystem. |
 | `ob_simulink:InconsistentSampleTimes` | In the R2026b profile, inherited clocks conflict in a feedback loop, or the weights of an inherited [Discrete FIR Filter](MULTIRATE.md#inherited-fir-clocks) run ahead of its data. Specify the block's sample time. |
 | `ob_simulink:RoutingShape` | The R2026b profile cannot infer a routing width or FIR input shape. Connect fixed-size data and use a row or column vector for external FIR weights. |
 | `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
@@ -683,9 +695,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   declared widths), and no Signal Builder
   (which Simulink still adds, as a deprecated masked subsystem). Unsupported Simulink
   parameters include Gain/Sum/Product data types,
-  function-call triggers, Constant/Sine `SampleTime` and a discrete Step
+  Constant/Sine `SampleTime` and a discrete Step
   `SampleTime` (only 0 and −1 are accepted), Sine `SineType`,
-  Transport Delay buffer/Padé options, block `ZeroCross` settings, Rate
+  Transport Delay buffer/Padé options, `ZeroCross` settings of blocks
+  other than those listed above, Rate
   Transition `Integrity` or `Deterministic` `off` with an inherited input
   rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
   and a positive `OutPortSampleTime`), the PID anti-windup, filter and
@@ -842,8 +855,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   initial condition at every hit while the signal is nonzero, with no reset
   when it returns to zero.
 - `ZeroCrossControl` `EnableAll` turns on event localization, which the
-  Limited Integrator does not support; such models must use
-  `UseLocalSettings` (sampled resets, unlocated limits) or `DisableAll`.
+  Transport Delay and Limited Integrator do not support; such models must
+  use `UseLocalSettings` or `DisableAll`. Both then use sampled resets,
+  unlocated limits and controls tested at accepted solver hits, except
+  where [adaptive Transport Delay runs](MULTIRATE.md) locate a control.
 
 ## Comparison with Simulink
 
