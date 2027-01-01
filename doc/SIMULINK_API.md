@@ -436,6 +436,7 @@ data. Checked by `test_ob_external_inputs`.
 | `SaveFormat` | `Array` (default), `Structure`, `StructureWithTime` or `Dataset` for `yout` (and, with `Dataset`, `logsout`). Simulink defaults to `Dataset`; the Octave Blocks default stays `Array`, as in 0.2. |
 | `ReturnWorkspaceOutputs` | `on` (default) or `off`, which enables the legacy `[t, x, y] = sim(...)` outputs. |
 | `LoadExternalInput`, `ExternalInput` | `off` (default) or `on`; with `on`, `sim` evaluates `ExternalInput` (default `[t, u]`) in the base workspace and feeds the root In1 ports (see [External input data](#external-input-data)). Also `sim` name/value options. |
+| `UnconnectedInputMsg` | `warning` (default), `none` or `error`: what the R2026b profile does about an [input without a line](CONDITIONAL.md#outputs-and-controls-without-a-setting), which reads zero. Native mode always rejects one. |
 | `OctaveMultiportDiagnostics` | Octave Blocks extension (1.1.0): `off` (default) or `on`, case-insensitive and stored in lower case. With `on`, `sim` applies each Multiport Switch's `DiagnosticForDefault` after the run (see [Differences from Simulink](#differences-from-simulink)); with `off` the default port is routed silently, as in 1.0.0. Any other value raises `ob_simulink:InvalidParameter` ("OctaveMultiportDiagnostics must be on or off") from `set_param` and `sim`. Also a `sim` name/value option, which applies to that run only. `save_system` stores `on` (in the model field `simulink_params`) and `load_system` restores it; files without it, including every 1.0 file, load as `off`. 2.0 is planned to make `on` the default ([ROADMAP.md](ROADMAP.md#after-10)). |
 | `SimulationMode` | `normal` (default) interprets the model. `accelerator` and `rapid-accelerator` run it as compiled C through `ob_accelerate` (`ob_run` option `accelerate`; see [CODEGEN.md](CODEGEN.md)); a model outside the accelerator's subset, or a missing compiler, runs interpreted instead and `SimulationMetadata.ExecutionInfo.WarningDiagnostics` says why. Values are case-insensitive and stored in lower case, as in Simulink. Also a `sim` name/value option. |
 
@@ -603,7 +604,8 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
 | `ob_simulink:ActionConnection` | An If or Switch Case output does not drive the action port of exactly one action subsystem, an action port is driven by another block, or a Merge input is not the unbranched, held output of a different conditional subsystem. Connect them directly within one diagram. |
 | `ob_simulink:ActionSampleTime` | A block inside an action subsystem has a different sample time from the If or Switch Case block that activates it, or a block inside an atomic subsystem has a different one from its `SystemSampleTime`. Use an inherited sample time (−1), or the same period and offset. Inside a function-call subsystem only inherited sample times are allowed. |
-| `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input has no caller in its diagram. Use a Function-Call Split to call several subsystems. |
+| `ob_simulink:InputNotConnected` | An input has no line and `UnconnectedInputMsg` is `error`. With `warning` it is the identifier of the warning. Connect the input or set the parameter to `none`. |
+| `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input is wired to something other than its caller. Use a Function-Call Split to call several subsystems. |
 | `ob_simulink:FunctionCallLoop` | An input of a function-call subsystem depends on the outputs of the same call. Put a delay outside the subsystem. |
 | `ob_simulink:InconsistentSampleTimes` | In the R2026b profile, inherited clocks conflict in a feedback loop, or the weights of an inherited [Discrete FIR Filter](MULTIRATE.md#inherited-fir-clocks) run ahead of its data. Specify the block's sample time. |
 | `ob_simulink:MergeConflict` | In the R2026b profile, two inputs of a Merge block ran in the same step. Make sure that only one of its [enabled or triggered subsystems](CONDITIONAL.md#if-and-switch-case-subsystems) runs at a time. |
@@ -747,9 +749,10 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   the model root (an enabled referenced model in Simulink) is rejected.
 - When a port disappears (deleting a block or an Enable/Trigger/Reset
   block, or setting an Integrator's `ExternalReset` to `none`), its lines
-  are deleted; Simulink keeps them as unconnected lines. Octave Blocks also
-  requires every input to be connected, where Simulink feeds an unconnected
-  input with 0 (with a warning).
+  are deleted; Simulink keeps them as unconnected lines. Native mode also
+  requires every input to be connected. The R2026b profile reads an
+  unconnected input as 0, like Simulink. An open Function-Call Split input
+  is still an error.
 - In native mode, inherited (−1) sample times run on the output grid
   (`FixedStep`), and blocks without a clock of their own (Gain, Sum,
   Product, ...) are evaluated at every output time. Before the first hit of

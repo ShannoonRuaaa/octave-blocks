@@ -301,6 +301,16 @@ function check_offset_initial (octave)
   end
   out = sim (name);
   assert (isequal (out.yout, [0;3;3;3;3;1;1]));
+  % Resetting to an unspecified value is invalid, even for a constant.
+  set_param ([name '/A/Y'], 'InitialOutput', '[]');
+  rejected = false;
+  try
+    sim (name);
+  catch err
+    rejected = true;
+    if octave, assert (strcmp (err.identifier,'ob_simulink:InvalidParameter')); end
+  end
+  assert (rejected);
 end
 
 function check_api ()
@@ -315,7 +325,7 @@ function check_api ()
   add_block ('built-in/SubSystem', [name '/A']);
   add_block ('built-in/ActionPort', [name '/A/Run']);
   add_block ('simulink/Sources/Constant', [name '/A/One']);
-  add_block ('simulink/Sinks/Out1', [name '/A/Y'], 'OutputWhenDisabled', 'reset');
+  add_block ('simulink/Sinks/Out1', [name '/A/Y'], 'OutputWhenDisabled', 'reset', 'InitialOutput', '0');
   add_line ([name '/A'], 'One/1', 'Y/1');
   add_block ('simulink/Sinks/Out1', [name '/Y']);
   add_line (name, 'T/1', 'C/1');

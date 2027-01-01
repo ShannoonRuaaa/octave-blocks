@@ -778,8 +778,9 @@ changes only at its own hits.
   location off for one subsystem and `ZeroCrossControl` `DisableAll` for the
   model. The control is then tested at output times; Simulink tests it at
   every solver step. `EnableAll` overrides the port setting. An enabled and
-  triggered subsystem has one timing for both controls, so turning either
-  port off turns off both, where Simulink still locates the other one.
+  triggered subsystem runs at its trigger edges, so only the Trigger port's
+  setting matters. When both controls cross zero at the same instant, Octave
+  Blocks runs the body and Simulink does not if it locates either crossing.
 - **Unsupported blocks.** A model with a Transport Delay or Limited
   Integrator tests its controls at output times, because those blocks do
   not support event location. `sim` then warns with
@@ -885,10 +886,7 @@ The [Merge comparison](../tests/audit/test_ob_merge.m) runs in both products.
 Current limits: Merge inputs of unequal width and activation wires that cross
 a subsystem boundary are not supported. Before the first hit of a clock with
 a positive offset, subsystem outputs are zero even with a nonzero Outport
-`InitialOutput`, as in Simulink. An unconnected
-action port is an error, where Simulink never runs the subsystem. A
-constant inside a body that has not yet run leaves the output at zero, where
-Simulink shows the constant from the start unless `InitialOutput` is set.
+`InitialOutput`, as in Simulink.
 A Merge block works in models run or saved by the command API. One placed
 in the editor cannot run until the model is saved, loaded with
 `load_system` and run with `sim`.
@@ -899,6 +897,32 @@ them. The editor shows them; leave them connected.
 A diagram with action or function-call subsystems or Merge blocks that `sim`
 refuses can still be saved. Running that file with `ob_run` stops with the
 reason.
+
+### Outputs and controls without a setting
+
+In the R2026b profile:
+
+- **`InitialOutput` `[]`.** Before its subsystem first runs, the output shows
+  the value of a Constant that reaches the Outport through lines, virtual
+  subsystems, Goto/From, Mux, Demux or Selector blocks. It takes the initial
+  output of a conditional subsystem or Merge in the same way. Anything else
+  gives zero.
+- **`OutputWhenDisabled` `reset`.** The output needs an `InitialOutput` to
+  reset to. With `[]`, `sim` raises `ob_simulink:InvalidParameter`. Triggered
+  and resettable subsystems ignore the setting.
+- **Open control ports.** The subsystem never runs, and its output stays at
+  the initial output. A resettable subsystem runs without resets. The model
+  parameter `UnconnectedInputMsg` decides whether this is reported; an open
+  action port never is.
+- **Open data inputs** read zero, like a Ground block. An open Merge input
+  never supplies the output. A Ground block on a Merge or function-call input
+  means the same as no line.
+
+`get_model` and the C exported from its result include the zeros. A saved
+file keeps the input open, so `sim` runs it after `load_system`, but `ob_run`
+on the file stops at the open input.
+The [comparison](../tests/audit/test_ob_open_inputs.m) runs in both products.
+Native mode still rejects open inputs.
 
 ## MATLAB and Simulink evidence
 

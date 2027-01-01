@@ -32,6 +32,7 @@ function test_ob_function_calls ()
     clear cleanup;
   end
   check_late_starts (octave);
+  check_open_copy (octave);
   check_solver (octave);
   check_iterations (octave);
   check_rejections (octave);
@@ -236,6 +237,25 @@ function remove_export (folder)
   rmdir (folder);
 end
 
+function check_open_copy (octave)
+  name = build ([.5 .25], [], 'delay', 'split', 0, octave);
+  cleanup = onCleanup (@() close_system (name, 0));
+  add_block ([name '/A1'], [name '/Copy']);
+  % An unconnected copy must leave both running branches unchanged.
+  expected = expected_output ([.5 .25], [], 'delay', 'split', (0:16).'/8);
+  out = sim (name);
+  assert (isequal (out.yout, expected));
+  set_param (name, 'UnconnectedInputMsg', 'error');
+  rejected = false;
+  try
+    sim (name);
+  catch err
+    rejected = true;
+    if octave, assert (strcmp (err.identifier,'ob_simulink:InputNotConnected')); end
+  end
+  assert (rejected);
+end
+
 function check_late_starts (octave)
   % A nonzero Outport initial value does not appear before the first call.
   name = build ([.5 .25], [], 'delay', 'single', 0, octave);
@@ -416,13 +436,17 @@ function check_api ()
   assert (strcmp (get_param ([name '/Caller'], 'sample_time'), '[0.5 0.25]'));
   add_block ([name '/A1'], [name '/Copy']);
   assert (isequal (get_param ([name '/Copy'], 'Ports'), [1 1 0 1 0 0 0 0 0 0]));
+  % The copy has no caller, so it never runs.
   identifier = '';
+  set_param (name, 'UnconnectedInputMsg', 'error');
   try
     sim (name);
   catch err
     identifier = err.identifier;
   end
-  assert (strcmp (identifier, 'ob_simulink:FunctionCallConnection'));
+  assert (strcmp (identifier, 'ob_simulink:InputNotConnected'));
+  set_param (name, 'UnconnectedInputMsg', 'none');
+  sim (name);
 end
 
 function check_refused_file ()
