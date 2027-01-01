@@ -644,6 +644,7 @@ unless noted.
   [atomic subsystems](CONDITIONAL.md#atomic-subsystems),
   [For Each subsystems](CONDITIONAL.md#for-each-subsystems),
   [For and While Iterator subsystems](CONDITIONAL.md#for-and-while-iterator-subsystems),
+  [signal conversion, shape and selection blocks](SIMULINK_API.md#signal-conversion-shape-and-selection),
   [state-broken feedback](CONDITIONAL.md#feedback-through-a-subsystem)
   through enabled, action and periodic atomic subsystems, and
   [function-call subsystems](CONDITIONAL.md#function-call-subsystems) driven

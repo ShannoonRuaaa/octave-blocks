@@ -81,6 +81,18 @@ Octave Blocks 1.1.0 (2026-12-29)
     accelerator and C export. See doc/CONDITIONAL.md for the parameters,
     an example and the blocks that a loop can contain.
 
+ ** The R2026b profile supports Data Type Conversion, Signal
+    Specification, Signal Conversion, Width, Reshape, Permute Dimensions,
+    Squeeze and Matrix Concatenate blocks, in simulation, the accelerator
+    and C export. Vector Concatenate takes NumInputs and finds the widths
+    of its inputs. See doc/SIMULINK_API.md for the parameters.
+
+ ** In the R2026b profile, a Selector takes indices and starting indices
+    from input ports, counts from zero with IndexMode Zero-based, and
+    selects along both dimensions of a matrix. An index outside its range
+    stops sim with ob_simulink:IndexOutOfRange. The Constant block has
+    the VectorParams1D parameter.
+
  ** In the R2026b profile, an input without a line reads zero, with a
     warning. A conditional subsystem with an open control port never runs.
     The model parameter UnconnectedInputMsg (none, warning or error)
