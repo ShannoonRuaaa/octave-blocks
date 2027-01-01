@@ -1642,7 +1642,7 @@ function [type, value, extra] = realize (meta, name)
       type = 'Rate Transition'; value = 0; extra.rate = sample_rate (E('SampleTime'));
     case 'Memory'
       % A fixed solver's output schedule is the major-step clock.
-      type = 'Unit Delay'; value = E('InitialCondition'); extra.rate = [0 0];
+      type = 'Unit Delay'; value = state_value (E('InitialCondition')); extra.rate = [0 0];
     case {'UnitDelay','Delay'}
       n = 1;
       variable = false;
@@ -1681,9 +1681,10 @@ function [type, value, extra] = realize (meta, name)
           error ('ob_simulink:UnsupportedFeature', 'External initialization needs a positive delay capacity');
         endif
       else
-        x0 = E('InitialCondition');
+        x0 = state_value (E('InitialCondition'));
       endif
       timing = E('SampleTime');
+      single_channel = ob_r2026b () && n > 1 && ! isscalar (x0) && isvector (x0);
       if (ob_r2026b () && n > 1 && ! isscalar (x0))
         % The first history sample leaves the last delay on the first hit.
         if (isvector (x0)), x0 = x0(:).'; endif
@@ -1703,6 +1704,7 @@ function [type, value, extra] = realize (meta, name)
         type = 'Subsystem'; value = sampled_chain (n, x0, rate, true);
       elseif (n == 1), type = 'Unit Delay'; value = x0; extra.rate = rate;
       else type = 'Subsystem'; value = sampled_chain (n, x0, rate); endif
+      if (single_channel), value.single_channel = true; endif
     case 'DiscreteIntegrator'
       type = 'Discrete Integrator';
       external = strcmp (p.InitialConditionSource, 'external');
@@ -1712,7 +1714,7 @@ function [type, value, extra] = realize (meta, name)
       if (! external && ! strcmp (p.InitialConditionSource, 'internal'))
         error ('ob_simulink:InvalidParameter', 'InitialConditionSource must be internal or external');
       endif
-      if (external), value = 0; else value = E('InitialCondition'); endif
+      if (external), value = 0; else value = state_value (E('InitialCondition')); endif
       timing = E('SampleTime'); rate = sample_rate (timing);
       reset = ! strcmp (p.ExternalReset, 'none');
       if (reset && ! any (strcmp (p.ExternalReset, {'rising','falling','either','level'})))
@@ -1754,7 +1756,7 @@ function [type, value, extra] = realize (meta, name)
         extra.rate = rate;
       endif
     case 'Integrator'
-      x0 = E('InitialCondition');
+      x0 = state_value (E('InitialCondition'));
       limited = is_true (p.LimitOutput); reset = lower (p.ExternalReset);
       if (! any (strcmp (reset, {'none', 'rising', 'falling', 'either', 'level', 'level hold'})))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Integrator ExternalReset must be none, rising, falling, either, level or level hold');
@@ -2104,6 +2106,7 @@ function [type, value, extra] = realize (meta, name)
       w = E('InputPortWidth');
       if (isequal (w, -1)), w = []; endif
       type = 'Subsystem'; value = ob_selector (idx, w, orient);
+      if (ob_r2026b () && nd == 1), value.selector_spec = struct ('indices', double (idx(:)'), 'width', w); endif
     case 'Goto'
       if (! strcmpi (p.TagVisibility, 'local'))
         error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Goto supports only TagVisibility = ''local''');
@@ -2130,7 +2133,15 @@ function [type, value, extra] = realize (meta, name)
       if (numel (ts) == 2), offset = ts(2); endif
       type = 'Subsystem'; value = ob_digital_clock (period, offset);
     case 'Bias'
-      type = 'Subsystem'; value = ob_bias (E('Bias'));
+      type = 'Subsystem'; bias = E('Bias');
+      if (ob_r2026b () && islogical (bias)), bias = double (bias); endif
+      if (ob_r2026b () && ! isscalar (bias) && isnumeric (bias) && isreal (bias) && ! isempty (bias) ...
+          && ismatrix (bias) && all (isfinite (bias(:))))
+        value = ob_bias (0);
+        value.blocks(2).value = double (bias);
+      else
+        value = ob_bias (bias);
+      endif
     case 'SignalGenerator'
       if (! strcmpi (p.TimeSource, 'Use simulation time'))
         error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Signal Generator supports only TimeSource = ''Use simulation time''');
@@ -2760,6 +2771,11 @@ function model = ramp_subsystem (slope, start, initial)
   model.edges = [1 1 3 1; 2 1 3 2; 4 1 5 1; 3 1 5 2; 5 1 6 1; 6 1 8 1; 7 1 8 2; 8 1 9 1];
 endfunction
 
+function value = state_value (value)
+  % States hold doubles whatever the class of their initial condition.
+  if (ob_r2026b () && (islogical (value) || isinteger (value))), value = double (value); endif
+endfunction
+
 function model = gain_subsystem (gain, multiplication)
   % Non-scalar Gain modes from native blocks: K.*u is a 'times' Function
   % of a Constant K (exportable to C), u*K a Product, and K*u(:) a Gain
@@ -3165,6 +3181,11 @@ function yes = has_conditions (model)
       return;
     endif
   endfor
+endfunction
+
+function yes = is_wide_input (signal)
+  yes = isstruct (signal) && ((isfield (signal, 'shape') && prod (signal.shape) > 1) ...
+                              || (isfield (signal, 'values') && columns (signal.values) > 1));
 endfunction
 
 function yes = has_held_widths (model)
@@ -4694,7 +4715,8 @@ function model = hold_output (model, id, port, rate)
 endfunction
 
 function model = remove_signal_helpers (model)
-  % Undo hold_output and sample_resets in a loaded diagram.
+  % Undo hold_output, sample_resets and the blocks that give vectors their
+  % shape (ob_expand_initial_outputs) in a loaded diagram.
   if (! isfield (model.blocks, 'simulink')), return; endif
   helper = cellfun (@(meta) isstruct (meta) && (isfield (meta, 'SignalHelper') || isfield (meta, 'ResetMode')), {model.blocks.simulink});
   if (! any (helper)), return; endif
@@ -5492,6 +5514,13 @@ endfunction
 
 function yes = has_width_routes (model)
   yes = false;
+  % A vector parameter can meet a signal of another width or orientation.
+  sized = ismember ({model.blocks.type}, {'Constant', 'Gain', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'});
+  if (any (! cellfun (@isscalar, {model.blocks(sized).value})) ...
+      || (isfield (model, 'inputs') && iscell (model.inputs) && any (cellfun (@is_wide_input, model.inputs))))
+    yes = true;
+    return;
+  endif
   for id = find (strcmp ({model.blocks.type}, 'Rate Transition'))
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && strcmp (meta_kind (meta), 'ZeroOrderHold'))
@@ -5501,7 +5530,7 @@ function yes = has_width_routes (model)
   endfor
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (isfield (block.value, 'fir_spec') || isfield (block.value, 'scalar_inputs') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
+    if (any (isfield (block.value, {'single_channel', 'selector_spec'})) || isfield (block.value, 'fir_spec') || isfield (block.value, 'scalar_inputs') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;

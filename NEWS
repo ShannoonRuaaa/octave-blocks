@@ -56,6 +56,16 @@ Octave Blocks 1.1.0 (2026-12-29)
     through one zero sample to positive resets a Resettable Subsystem
     once, not twice, whatever the solver step is.
 
+ ** In the R2026b profile, Bias accepts a vector or matrix, a vector
+    initial condition of a Unit Delay, Memory, Delay, Discrete-Time
+    Integrator or Integrator widens the block, and a scalar one expands to
+    a vector input. Integer and logical initial conditions become doubles.
+
+ ** In the R2026b profile, blocks that combine two vectors pair a row with
+    a column element by element. Before, a Mux output times a row Gain, or
+    added to a row Constant, gave a square matrix. Vectors of different
+    lengths now raise ob_simulink:InvalidParameter. A Selector takes a row.
+
  ** add_block can copy a subsystem from an open model.
 
  ** The R2026b profile evaluates enabled and resettable subsystems without

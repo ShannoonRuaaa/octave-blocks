@@ -141,6 +141,20 @@ before reopening a saved model.
   The profile does not infer dimensions from downstream consumers or
   change signal sizes during a run. Uneven inherited splits issue an
   `ob_simulink:NonuniformDemux` warning with the resulting widths.
+- Vectors combine element by element in Sum, Product, elementwise Gain,
+  Bias, Switch and two-input math blocks, also when one is a row and the
+  other a column. Different lengths raise `ob_simulink:InvalidParameter`.
+  A vector `InitialCondition` of a Unit Delay, Memory, Delay,
+  Discrete-Time Integrator or Integrator sets the width of a block with a
+  scalar input, and a scalar one expands to a vector input. For a Delay
+  with several steps, a vector holds the history of one channel, oldest
+  first; use one row per channel for a vector input. The
+  [vector comparison](../tests/audit/test_ob_vector_states.m) runs in both
+  products. Unlike Simulink, a `1`-by-`N` matrix signal also combines with
+  an `N`-by-`1` one, because signals here have no separate one-dimensional
+  form. Complex signals, the Constant parameter `VectorParams1D`, initial
+  conditions with more than two dimensions and infinite or NaN initial
+  conditions are not supported.
 - Deterministic protected
   Rate Transition can target a continuous output from a discrete input.
 - Fixed-step runs use grid-aligned times, stage-local integrator limits
