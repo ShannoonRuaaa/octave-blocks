@@ -102,7 +102,9 @@ survive pauses; reset activation reconstructs the state and interval metadata.
 These are the project's explicit Euler semantics, not a claim covering every
 Simulink Discrete-Time Integrator method.
 
-Independent inner clocks keep their phase relative to the root start time.
+Independent inner clocks keep their phase relative to the root start time, or
+to time zero when `sim` runs the model in the R2026b profile
+([start times](MULTIRATE.md#sample-hits-in-the-command-api)).
 Disabled intervals skip hits without replaying them or resetting their origin.
 An accepted frame reconciles a continuous enable before deciding whether a
 coincident inner hit may execute. Each due clock is processed once.

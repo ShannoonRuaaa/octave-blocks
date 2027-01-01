@@ -37,6 +37,25 @@ Octave Blocks 1.1.0 (2026-12-29)
     simulation, the accelerator and C export. See doc/CONDITIONAL.md for
     the supported callers and bodies.
 
+ ** In the R2026b profile, sim counts sample times from zero, as Simulink
+    does, instead of from StartTime. This changes results when StartTime is
+    not a multiple of every period. A block outputs zero before its first
+    sample hit, also when its initial output is not zero. The model and the
+    settings returned by get_model, and C exported from them, do the same.
+
+ ** In the R2026b profile, inherited Discrete Filter, Discrete Transfer
+    Fcn, Discrete State-Space, Relay and Backlash blocks run at the clock
+    of their input. Inherited blocks with states also follow continuous
+    sources such as Sine Wave under variable-step solvers. With a constant
+    input they take the clock of the blocks they feed.
+
+ ** sim raises ob_simulink:MergeConflict when two inputs of a Merge block
+    run in the same step. Before, the block output the later input.
+
+ ** In the R2026b profile, a sampled reset signal that goes from negative
+    through one zero sample to positive resets a Resettable Subsystem
+    once, not twice, whatever the solver step is.
+
  ** add_block can copy a subsystem from an open model.
 
  ** The R2026b profile evaluates enabled and resettable subsystems without

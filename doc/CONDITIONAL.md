@@ -181,7 +181,8 @@ In Octave simulation, inner Unit Delay, Discrete Integrator, Rate Transition,
 and conditional Subsystem blocks may have independent periods and offsets.
 Configure them with **Enter**, select the inner block, then **Sample time**.
 Every inner offset is relative to the root simulation start, including through
-virtual/enabled nesting. Clocks advance while disabled, but inactive blocks
+virtual/enabled nesting; `sim` in the R2026b profile counts
+[from time zero](MULTIRATE.md#sample-hits-in-the-command-api). Clocks advance while disabled, but inactive blocks
 skip their hits. Reenabling never replays missed updates or rephases a clock
 to the activation time. An explicit-rate Euler update uses its own period.
 An independently clocked nested enabled Subsystem also supplies its own period
@@ -673,7 +674,8 @@ products.
 In the R2026b command profile, a `Function-Call Generator` runs
 `Function-Call Subsystem` blocks at its `SampleTime`, a period or
 `[period offset]`. Each called subsystem runs as one unit, holds its outputs
-and states between calls, and outputs zero before the offset. A
+and states between calls, and outputs zero before the first call, even with a
+nonzero `InitialOutput`. Calls are counted [from time zero](MULTIRATE.md#sample-hits-in-the-command-api), not from `StartTime`. A
 `Function-Call Split` calls several subsystems at the same instant, output 1
 first:
 
@@ -722,8 +724,6 @@ Simulink runs:
 - a subsystem that directly reads the output of one called after it
 - `NumberOfIterations` above 1 with a body that has states or conditional
   subsystems; without them the setting has no effect on the results
-- a nonzero `InitialOutput` with an offset
-- a `StartTime` that is not a whole number of generator periods
 - the generator's enable port, a vector `NumberOfIterations` and `periodic`
   Trigger ports
 - function calls from triggered, resettable or action subsystems
@@ -874,13 +874,18 @@ A Merge block also joins enabled and triggered subsystems, in any mixture.
 Each input must be the unbranched, held output of a different subsystem, and
 action subsystems must be branches of one If or Switch Case block. Anything
 else raises `ob_simulink:ActionConnection`. Only one enabled or triggered
-input may run in a step: Simulink stops with an error when two do, whereas
-Octave Blocks does not detect this and outputs the later input.
+input may run in a step. When two do, `sim` raises
+`ob_simulink:MergeConflict` with the block and the time, even if both
+values are equal. The check follows the run, so a conflict does not stop the
+simulation early, and with widely spaced output times the reported time can
+be a later conflict than the first. Exported C and models run with `ob_run`
+do not make this check: they output the later input.
 The [Merge comparison](../tests/audit/test_ob_merge.m) runs in both products.
 
-Current limits: Merge inputs of unequal width, activation wires that cross a
-subsystem boundary, and a nonzero Outport `InitialOutput` together with a
-positive clock offset are not supported; a Merge `InitialOutput` is. An unconnected
+Current limits: Merge inputs of unequal width and activation wires that cross
+a subsystem boundary are not supported. Before the first hit of a clock with
+a positive offset, subsystem outputs are zero even with a nonzero Outport
+`InitialOutput`, as in Simulink. An unconnected
 action port is an error, where Simulink never runs the subsystem. A
 constant inside a body that has not yet run leaves the output at zero, where
 Simulink shows the constant from the start unless `InitialOutput` is set.

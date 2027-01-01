@@ -9,7 +9,8 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   % treats Transport Delay as continuous even for a sampled input.
   % Other Steps, Sine Wave and Ramp, other root Inports and Function blocks stay
   % unresolved (NaN),
-  % and so does every arithmetic block with such an input. ob_compile_model
+  % and so does every arithmetic block with such an input, unless the caller
+  % marked a library function as Stateless. ob_compile_model
   % then keeps the 1.0 output-rate hold for that block; classifying more
   % sources as continuous would change results without recorded Simulink
   % traces (doc/MULTIRATE.md).
@@ -26,7 +27,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
   state_nodes = false (1, n);
   continuous_step = zeros (1, n);
-  elementwise = false (1, n);
+  elementwise = stateless = false (1, n);
   if (! isempty (merge_rates))
     elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
     arithmetic |= elementwise;
@@ -60,6 +61,9 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         arithmetic(id) = true;
         state_nodes(id) = true;
         if (isfield (meta, 'ContinuousInputStep')), continuous_step(id) = meta.ContinuousInputStep; endif
+      endif
+      if (! isempty (merge_rates) && isfield (meta, 'Stateless') && explicit(id,1) == 0)
+        arithmetic(id) = combine(id) = stateless(id) = true;
       endif
       if (isfield (meta, 'TransferRate') && meta.TransferRate(1) > 0)
         clocks(id,:) = meta.TransferRate;
@@ -99,6 +103,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
     [~, ~, remaining(id)] = ob_block_ports (model.blocks(id));
     if (strcmp (types{id}, 'Inport')), remaining(id) = 1; endif
     if (elementwise(id)), remaining(id) = 2; endif
+    if (stateless(id)), remaining(id) = numel (sources{id}); endif
   endfor
   queue = zeros (1, n);
   ready = find (! isnan (clocks(:,1)));
