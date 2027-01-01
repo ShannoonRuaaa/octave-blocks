@@ -76,6 +76,11 @@ Octave Blocks 1.1.0 (2026-12-29)
     accelerator and C export. See doc/CONDITIONAL.md for the parameters
     and an example.
 
+ ** The R2026b profile supports For Iterator and While Iterator subsystems
+    with a fixed largest number of iterations, in simulation, the
+    accelerator and C export. See doc/CONDITIONAL.md for the parameters,
+    an example and the blocks that a loop can contain.
+
  ** In the R2026b profile, an input without a line reads zero, with a
     warning. A conditional subsystem with an open control port never runs.
     The model parameter UnconnectedInputMsg (none, warning or error)

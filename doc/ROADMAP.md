@@ -638,11 +638,12 @@ unless noted.
 - Function calls beyond periodic generators, atomic subsystems with feedthrough scheduling and
   state-broken feedback across atomic boundaries, Reset ports combined with
   Enable or Trigger ports on one subsystem, vector enable/trigger controls,
-  and iterator subsystems. All are new execution semantics. The R2026b command profile
+  and iterator subsystems whose number of iterations has no fixed limit. All are new execution semantics. The R2026b command profile
   now supports
   [If, Switch Case and Merge](CONDITIONAL.md#if-and-switch-case-subsystems),
   [atomic subsystems](CONDITIONAL.md#atomic-subsystems),
   [For Each subsystems](CONDITIONAL.md#for-each-subsystems),
+  [For and While Iterator subsystems](CONDITIONAL.md#for-and-while-iterator-subsystems),
   [state-broken feedback](CONDITIONAL.md#feedback-through-a-subsystem)
   through enabled, action and periodic atomic subsystems, and
   [function-call subsystems](CONDITIONAL.md#function-call-subsystems) driven
