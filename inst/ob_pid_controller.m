@@ -24,6 +24,13 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %     limits    : [] (unlimited, default) or [lower upper] output saturation
 %     Kb        : back-calculation anti-windup gain (default 0; active when
 %                 limits is nonempty and I != 0)
+%     clamp     : true stops the integrator while the output exceeds the
+%                 limits and the integrator input pushes it further out;
+%                 Kb is then not used (default false)
+%     keep_states : true keeps an integrator or filter whose gain is zero
+%                 when its initial state is not, accepts vector initial
+%                 states, and outputs zero before the first sample hit
+%                 (default false)
 %     two_dof   : false (default, 1 Inport: error e) or true (2 Inports:
 %                 reference r on port 1, measurement y on port 2)
 %     b         : proportional setpoint weight for 2-DOF (default 1)
@@ -96,10 +103,11 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
     error ('ob_pid_controller: effective gains must remain finite');
   endif
 
-  has_i = (Ki != 0);
-  has_d = (Kd != 0);
+  has_i = (Ki != 0) || (cfg.keep_states && any (cfg.x0_i(:) != 0));
+  has_d = (Kd != 0) || (cfg.keep_states && any (cfg.x0_d(:) != 0));
   has_sat = ! isempty (cfg.limits);
-  has_aw = has_sat && has_i && (cfg.Kb != 0);
+  has_clamp = has_sat && has_i && cfg.clamp;
+  has_aw = has_sat && has_i && (cfg.Kb != 0) && ! has_clamp;
   is_disc = strcmp (cfg.domain, 'discrete');
 
   blocks = struct ('type', {}, 'value', {}, 'name', {}, 'x', {}, 'y', {});
@@ -174,7 +182,25 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
     else
       id_int = add_block ('Integrator', cfg.x0_i, 'Integrator', 0.56, 0.50);
     endif
-    if (has_aw)
+    if (has_clamp)
+      % The integrator input is zero while (excess * input) is positive.
+      id_push = add_block ('Function', [], 'times', 0.40, 0.62);
+      wire (id_ki, id_push, 1);
+      id_push_neg = add_block ('Gain', -1, 'Clamping', 0.43, 0.62);
+      wire (id_push, id_push_neg, 1);
+      % Both choices get the shape of the test, which is as wide as the
+      % states and can be wider than the input.
+      id_zero = add_block ('Gain', 0, 'Clamped', 0.43, 0.42);
+      wire (id_push, id_zero, 1);
+      id_free = add_block ('Sum', [], 'Not clamped', 0.43, 0.50);
+      wire (id_ki, id_free, 1);
+      wire (id_zero, id_free, 2);
+      id_gate = add_block ('Switch', 0, 'Clamp', 0.47, 0.50);
+      wire (id_free, id_gate, 1);
+      wire (id_push_neg, id_gate, 2);
+      wire (id_zero, id_gate, 3);
+      wire (id_gate, id_int, 1);
+    elseif (has_aw)
       id_int_sum = add_block ('Sum', [], 'I + AW', 0.45, 0.50);
       wire (id_ki, id_int_sum, 1);
       wire (id_int_sum, id_int, 1);
@@ -223,6 +249,11 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
     id_sat = add_block ('Saturation', cfg.limits, 'Saturation', 0.82, 0.50);
     wire (id_unsat, id_sat, 1);
     id_out_src = id_sat;
+    if (has_clamp)
+      id_excess = add_block ('Dead Zone', cfg.limits, 'Excess', 0.72, 0.72);
+      wire (id_unsat, id_excess, 1);
+      wire (id_excess, id_push, 2);
+    endif
     if (has_aw)
       id_neg_unsat = add_block ('Gain', -1, '-u_unsat', 0.72, 0.72);
       wire (id_unsat, id_neg_unsat, 1);
@@ -238,8 +269,11 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
   endif
 
   if (is_disc)
-    initial = cfg.x0_i*has_i - N*cfg.x0_d*has_d;
-    if (has_sat), initial = min(max(initial,cfg.limits(1)),cfg.limits(2)); endif
+    initial = 0;
+    if (! cfg.keep_states)
+      initial = cfg.x0_i*has_i - N*cfg.x0_d*has_d;
+      if (has_sat), initial = min(max(initial,cfg.limits(1)),cfg.limits(2)); endif
+    endif
     sampled = add_block ('Rate Transition', initial, 'Sampled output', 0.87, 0.50, [cfg.Ts cfg.offset]);
     wire (id_out_src, sampled, 1);
     id_out_src = sampled;
@@ -261,13 +295,21 @@ function value = valid_scalar (value, name)
   value = double (value);
 endfunction
 
+function value = valid_flag (value, name)
+  if (! (islogical (value) || isnumeric (value)) || ! isscalar (value) ...
+      || ! isreal (value) || ! any (value == [false true]))
+    error ('ob_pid_controller: %s must be a scalar boolean', name);
+  endif
+  value = logical (value);
+endfunction
+
 function cfg = parse_pid_options (options)
   if (! isstruct (options) || ! isscalar (options))
     error ('ob_pid_controller: options must be a scalar struct');
   endif
   cfg = struct ('form', 'parallel', 'domain', 'continuous', 'Ts', 0.1, ...
                 'offset', 0, 'x0_i', 0, 'x0_d', 0, 'limits', [], 'Kb', 0, ...
-                'two_dof', false, 'b', 1, 'c', 1);
+                'two_dof', false, 'b', 1, 'c', 1, 'clamp', false, 'keep_states', false);
   names = fieldnames (options);
   for k = 1:numel (names)
     key = names{k};
@@ -289,16 +331,19 @@ function cfg = parse_pid_options (options)
   elseif (strcmp (cfg.domain, 'discrete') && (cfg.Ts <= 0 || cfg.offset < 0 || cfg.offset >= cfg.Ts))
     error ('ob_pid_controller: discrete Ts must be positive and 0 <= offset < Ts');
   endif
-  cfg.x0_i = valid_scalar (cfg.x0_i, 'x0_i');
-  cfg.x0_d = valid_scalar (cfg.x0_d, 'x0_d');
+  cfg.clamp = valid_flag (cfg.clamp, 'clamp');
+  cfg.keep_states = valid_flag (cfg.keep_states, 'keep_states');
+  for key = {'x0_i', 'x0_d'}
+    state = cfg.(key{1});
+    if (! cfg.keep_states || isscalar (state)), cfg.(key{1}) = valid_scalar (state, key{1});
+    elseif (! isnumeric (state) || ! isreal (state) || ! isvector (state) || any (! isfinite (state)))
+      error ('ob_pid_controller: %s must be a finite real scalar or vector', key{1});
+    endif
+  endfor
   cfg.Kb = valid_scalar (cfg.Kb, 'Kb');
   cfg.b = valid_scalar (cfg.b, 'b');
   cfg.c = valid_scalar (cfg.c, 'c');
-  if (! (islogical(cfg.two_dof) || isnumeric(cfg.two_dof)) ...
-      || ! isscalar(cfg.two_dof) || ! isreal(cfg.two_dof) || ! any(cfg.two_dof == [false true]))
-    error ('ob_pid_controller: two_dof must be a scalar boolean');
-  endif
-  cfg.two_dof = logical (cfg.two_dof);
+  cfg.two_dof = valid_flag (cfg.two_dof, 'two_dof');
   if (! isempty (cfg.limits))
     if (! isnumeric (cfg.limits) || ! isreal (cfg.limits) || numel (cfg.limits) != 2 ...
         || any (! isfinite (cfg.limits)) || cfg.limits(1) > cfg.limits(2))

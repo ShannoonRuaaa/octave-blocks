@@ -488,7 +488,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
 | `Discrete/Discrete Transfer Fcn`, `Discrete State-Space` | DiscreteTransferFcn, DiscreteStateSpace | as above plus `SampleTime` (−1) | `ob_discrete_transfer_function`, `ob_discrete_state_space` |
 | `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, R2026b inference of coefficient vector length and orientation, the Octave-only `FrameSize` ([]; inferred for frames in R2026b mode) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form; defaults recorded in `simulink-edge-cases-reference.json`) |
-| `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits | `ob_pid_controller` |
+| `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits; in the R2026b profile also the [states and anti-windup](#pid-states-and-anti-windup) | `ob_pid_controller` |
 | `Lookup Tables/1-D Lookup Table` | Lookup_n-D | `BreakpointsForDimension1`, `Table`, `InterpMethod` (`Linear point-slope` or `Linear Lagrange`), `ExtrapMethod` (`Linear` default, or `Clip`) | `ob_lookup_table_1d` |
 | `Lookup Tables/Lookup Table` (legacy) | Lookup | `InputValues`, `Table`, `LookUpMeth` (`Interpolation-Extrapolation` or `Interpolation-Use End Values`) | `ob_lookup_table_1d` |
 | `Discontinuities/Rate Limiter` | RateLimiter | `RisingSlewLimit`, `FallingSlewLimit`, `SampleTimeMode` (`inherited`/`continuous`), `InitialCondition`, and the Octave-only `OctaveSampleTime` (0.1) | Sampled `ob_rate_limiter` at `OctaveSampleTime` |
@@ -575,6 +575,39 @@ their Step `Before`/`After`, Ramp `Slope`/`Start` and Rate Limiter
 Multiport Switches saved by 1.0.0 gain `DataPortIndices` `{1,2,3}`, the
 library default, after `Inputs`, so `get_param`, `set_param` and
 `DataPortOrder` `Specify indices` work on them.
+
+### PID states and anti-windup
+
+In the R2026b profile the PID Controller, Discrete PID Controller and PID
+Controller (2DOF) blocks have these parameters:
+
+| Parameter | Values |
+| --- | --- |
+| `Controller` | `PID` (default), `PI`, `PD`, and for one input also `P` and `I`. A term that is left out has no state. |
+| `InitialConditionForIntegrator`, `InitialConditionForFilter` | Finite scalar or vector, default `0`. A vector gives one controller state per element. With `LimitOutput` on, a state that `Controller` uses must start within the limits. |
+| `AntiWindupMode` | `none` (default), `back-calculation` or `clamping`. Used only with `LimitOutput` on. |
+| `Kb` | Back-calculation gain, default `1` |
+
+A state whose gain is zero keeps its initial value and still adds to the
+output. The ideal form multiplies both states and the back-calculation signal
+by `P`. Clamping sets the integrator input to zero while the output is beyond a
+limit and that input pushes it further out. A discrete controller tests this at
+each sample hit. (With `Controller` `I` in the ideal form, clamping ignores the
+direction, so the integrator stays held; this is what Simulink does.) A continuous one under a fixed-step solver uses the test of
+the previous step, as Simulink does. In discrete time `SampleTime` must be a
+scalar, because these blocks take no offset.
+
+```octave
+add_block ('simulink/Continuous/PID Controller', 'loop/Limited', ...
+           'P', '2', 'I', '3', 'InitialConditionForIntegrator', '0.5', ...
+           'LimitOutput', 'on', 'UpperSaturationLimit', '3', ...
+           'LowerSaturationLimit', '-3', 'AntiWindupMode', 'clamping');
+```
+
+Under a variable-step solver, Octave Blocks tests the condition continuously.
+Simulink tests it one solver step late, so its result depends on the step
+size and can differ visibly while the output is limited.
+The [checks](../tests/audit/test_ob_pid_states.m) run in both products.
 
 ## Error identifiers
 
@@ -718,8 +751,9 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   other than those listed above, Rate
   Transition `Integrity` or `Deterministic` `off` with an inherited input
   rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
-  and a positive `OutPortSampleTime`), the PID anti-windup, filter and
-  integrator options, legacy Discrete-Time Integrator `Compatibility` initialization,
+  and a positive `OutPortSampleTime`), the PID anti-windup and initial
+  conditions outside the R2026b profile, its integrator and filter methods,
+  `UseFilter`, tracking, external reset and external parameters, legacy Discrete-Time Integrator `Compatibility` initialization,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
   `ShowSaturationPort`, `IgnoreLimit` and `AbsoluteTolerance`.
