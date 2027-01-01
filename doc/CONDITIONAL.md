@@ -881,6 +881,12 @@ values are equal. The check follows the run, so a conflict does not stop the
 simulation early, and with widely spaced output times the reported time can
 be a later conflict than the first. Exported C and models run with `ob_run`
 do not make this check: they output the later input.
+
+The branches must also have one sample time, or `sim` raises
+`ob_simulink:InconsistentSampleTimes`. An enabled subsystem counts with the
+clock of its output, and a triggered one with the clock of its trigger. An
+enabled subsystem that only constants feed follows the other branches, or the
+control input of the first branch when all are like that.
 The [Merge comparison](../tests/audit/test_ob_merge.m) runs in both products.
 
 Current limits: Merge inputs of unequal width and activation wires that cross
@@ -1033,6 +1039,40 @@ These cases differ from Simulink:
   `ob_simulink:SolverStepStates`.
 
 The [comparison](../tests/audit/test_ob_iterators.m) runs in both products.
+
+### Data that is slower than the control input
+
+In the R2026b profile, the outputs of an enabled or resettable subsystem
+follow the clocks of the blocks inside it:
+
+- The control input is tested at its own hits. A pause between two hits of
+  the data is noticed: with `StatesWhenEnabling` `reset`, the states restart.
+- Each output changes only at the hits of the block that drives it. For
+  example, take a Gain with a 0.5 s input in a subsystem that is enabled at
+  0.25 s. Its output starts at 0.5 s.
+- The output also keeps its last value until its next hit when the subsystem
+  is disabled. With `OutputWhenDisabled` `reset`, it returns to its initial
+  output at that hit.
+- A reset of a resettable subsystem between two hits acts on the states at
+  once, and the output shows it at the next hit.
+
+A part of the subsystem that only constants feed, such as a counter, has no
+clock of its own. It takes the fastest one among the control input and the
+other blocks in the subsystem, and the earliest offset among equal periods.
+A block that reads the state directly, inside or outside the subsystem,
+takes precedence: a counter that feeds a 1 s Unit Delay counts once per
+second. An inherited state in a loop around the subsystem takes the clock of
+the signals that enter the loop.
+
+These rules do not apply to an output of a partly continuous subsystem whose
+control input is also continuous. Such a subsystem is switched at every
+solver step.
+
+Zero-Order Holds named after the block they follow, such as `Gain first hit`,
+apply these rules in the executable model. Saving keeps them and the clock of
+the control input, and `load_system` removes both, so the diagram does not
+change. The [comparison](../tests/audit/test_ob_enabled_clocks.m) runs in both
+products.
 
 ### Outputs and controls without a setting
 

@@ -96,7 +96,9 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
           if (isfield (original, 'simulink') && isfield (original.simulink, 'Kind') ...
               && strcmp (original.simulink.Kind, 'ZeroOrderHold'))
             sizes{id} = in{1};
-            diagram.blocks(location(end)).value = zeros (in{1});
+            initial = zeros (in{1});
+            if (isscalar (block.value)), initial(:) = block.value; endif
+            diagram.blocks(location(end)).value = initial;
             model = ob_set_model_at (model, location(1:end-1), diagram);
           endif
         endif

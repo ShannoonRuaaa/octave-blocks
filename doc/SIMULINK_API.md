@@ -253,8 +253,12 @@ the trigger clock at its boundary and `[-1 -1]` inside, including on the
 Trigger block. This also applies to combined enabled and triggered
 subsystems, where both control blocks report `[-1 -1]`. A sampled
 resettable subsystem reports the union of the reset and data clocks.
-Its Reset block reports the reset signal's own clock. Arbitrary functions
-remain outside this query.
+Its Reset block reports the reset signal's own clock. In the R2026b
+profile, a For Iterator or While Iterator subsystem without a sampled input
+reports the step of a fixed-step solver. With a variable-step solver it
+reports `[0 0]` or `[Inf 0]` where Simulink reports `[0 1]`. Blocks inside
+the loop report the clock of the loop; Simulink reports `[-1 -1]`. Arbitrary
+functions remain outside this query.
 
 ### Simulation output
 
@@ -697,7 +701,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:InputNotConnected` | An input has no line and `UnconnectedInputMsg` is `error`. With `warning` it is the identifier of the warning. Connect the input or set the parameter to `none`. |
 | `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input is wired to something other than its caller. Use a Function-Call Split to call several subsystems. |
 | `ob_simulink:FunctionCallLoop` | An input of a function-call subsystem depends on the outputs of the same call. Put a delay outside the subsystem. |
-| `ob_simulink:InconsistentSampleTimes` | In the R2026b profile, inherited clocks conflict in a feedback loop, or the weights of an inherited [Discrete FIR Filter](MULTIRATE.md#inherited-fir-clocks) run ahead of its data. Specify the block's sample time. |
+| `ob_simulink:InconsistentSampleTimes` | In the R2026b profile, inherited clocks conflict in a feedback loop, the branches of a [Merge block](CONDITIONAL.md#if-and-switch-case-subsystems) have different sample times, or the weights of an inherited [Discrete FIR Filter](MULTIRATE.md#inherited-fir-clocks) run ahead of its data. Specify the block's sample time. |
 | `ob_simulink:IndexOutOfRange` | In the R2026b profile, an index at a port of a [Selector](#signal-conversion-shape-and-selection) was outside the range of its input at an output time of the run. |
 | `ob_simulink:MergeConflict` | In the R2026b profile, two inputs of a Merge block ran in the same step. Make sure that only one of its [enabled or triggered subsystems](CONDITIONAL.md#if-and-switch-case-subsystems) runs at a time. |
 | `ob_simulink:RoutingShape` | The R2026b profile cannot infer a routing width or FIR input shape. Connect fixed-size data and use a row or column vector for external FIR weights. |
