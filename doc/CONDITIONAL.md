@@ -898,6 +898,69 @@ A diagram with action or function-call subsystems or Merge blocks that `sim`
 refuses can still be saved. Running that file with `ob_run` stops with the
 reason.
 
+### For Each subsystems
+
+In the R2026b command profile, a `For Each Subsystem` runs its body once per
+partition of its inputs and joins the results. Every iteration has its own
+states, which start from the same initial conditions. This model delays three
+signals separately:
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+new_system ('channels');
+add_block ('simulink/Sources/Constant', 'channels/In', 'Value', '[1 2 3]');
+add_block ('simulink/Ports & Subsystems/For Each Subsystem', 'channels/Each');
+delete_line ('channels/Each', 'In1/1', 'Out1/1');
+add_block ('simulink/Discrete/Unit Delay', 'channels/Each/Delay', 'SampleTime', '.5');
+add_line ('channels/Each', 'In1/1', 'Delay/1');
+add_line ('channels/Each', 'Delay/1', 'Out1/1');
+add_block ('simulink/Sinks/Out1', 'channels/Out1');
+add_line ('channels', 'In/1', 'Each/1');
+add_line ('channels', 'Each/1', 'Out1/1');
+out = sim ('channels', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '.25');
+```
+
+Set these parameters on the `For Each` block inside. The first five are cell
+arrays with one text value per Inport or Outport, and they follow the ports
+that you add or delete.
+
+| Parameter | New port | Meaning |
+| --- | --- | --- |
+| `InputPartition` | `off` (`on` for the first) | Split this input. Other inputs reach every iteration whole. |
+| `InputPartitionDimension` | `1` | Split along rows (1) or columns (2). A vector counts as one column. |
+| `InputPartitionWidth` | `1` | Elements, rows or columns per iteration |
+| `InputPartitionOffset` | `0` | Elements skipped between partitions; a negative value makes them overlap |
+| `OutputConcatenationDimension` | `1` | Join the results along rows (1) or columns (2) |
+| `SpecifiedNumIters` | `-1` | Number of iterations. By default the partitions must cover the input exactly; a given number uses the first partitions and ignores the rest. |
+| `ShowIterationIndex` | `off` | Give the block an output with the iteration number, from 0 |
+
+- **Input sizes** must be known before the run and give the same number of
+  iterations for every partitioned input. Otherwise `sim` raises
+  `ob_simulink:InvalidParameter`, or `ob_simulink:RoutingShape` if it cannot
+  find the size. An open or grounded partitioned input gives zeros.
+- **Bodies** can contain blocks with states, virtual, conditional and other
+  For Each subsystems. The subsystem can itself be inside a virtual or
+  conditional subsystem, and its output can feed back through a Unit Delay
+  inside it.
+- **Files and C export.** `get_model`, saved files and exported C contain one
+  copy of the body per iteration, so their size grows with the number of
+  iterations. `load_system` restores the single body.
+
+These cases differ from Simulink:
+
+- The iteration number is a double and the block has no
+  `IterationIndexDataType` parameter. Simulink gives an `int32` by default.
+- Partitioned mask parameters, dimension 3 with several iterations, and Scope,
+  To Workspace, From Workspace and nonlocal Goto blocks in the body are
+  refused.
+- An output that depends only on Constants in the body has its value from the
+  start. In Simulink it is zero until the first hit of an offset input.
+- `CompiledPortDimensions` of a block in the body describes the first
+  iteration.
+
+The [comparison](../tests/audit/test_ob_for_each.m) runs in both products.
+
 ### Outputs and controls without a setting
 
 In the R2026b profile:
