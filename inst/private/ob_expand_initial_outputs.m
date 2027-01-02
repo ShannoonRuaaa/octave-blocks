@@ -171,6 +171,15 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
               && ! isequal (inner{port}, [1 1]))
             initial{port} = repmat (initial{port}, inner{port});
           endif
+          if (infer_routes && port <= numel (inner) && ! isempty (inner{port}) && ! isscalar (initial{port}) ...
+              && ! isequal (size (initial{port}), inner{port}))
+            if (numel (initial{port}) != prod (inner{port}) || ! isvector (initial{port}) || all (inner{port} > 1))
+              error ('ob_simulink:InvalidParameter', ...
+                     'The [%d %d] initial output of %s does not match its [%d %d] output %d', ...
+                     size (initial{port}), diagram.blocks(location(end)).name, inner{port}, port);
+            endif
+            initial{port} = reshape (initial{port}, inner{port});
+          endif
           if (! isscalar (initial{port})), inner{port} = size (initial{port}); endif
         endfor
         body.execution.initial_outputs = initial;

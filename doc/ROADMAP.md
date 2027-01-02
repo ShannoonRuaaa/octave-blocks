@@ -659,8 +659,8 @@ unless noted.
   can change freely.
 - Error messages that name blocks by path everywhere, and a full sweep of
   error identifiers.
-- Unconnected inputs fed 0 with a warning, and Inf/NaN propagation. The
-  current fail-fast behaviour is safe and documented.
+- Inf/NaN propagation. The current fail-fast behaviour is safe and
+  documented.
 - Simulink.SimulationOutput, Dataset and timeseries classes, To Workspace
   Timeseries, signal logging names, per-signal logging rates, and
   SaveState/LoadInitialState. The struct outputs are usable and can be

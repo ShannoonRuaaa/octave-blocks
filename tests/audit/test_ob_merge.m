@@ -201,6 +201,7 @@ function check_rejections (octave)
   % Each input is the unbranched, held output of its own action subsystem.
   edits = {@branched_signal, 'ob_simulink:ActionConnection'
            @other_source, 'ob_simulink:ActionConnection'
+           @reset_without_initial, 'ob_simulink:InvalidParameter'
            @reset_output, 'ob_simulink:ActionConnection'
            @one_input, 'ob_simulink:InvalidParameter'};
   for k = 1:size (edits, 1)
@@ -230,8 +231,12 @@ function other_source (name)
   add_line (name, 'K/1', 'Join/2');
 end
 
-function reset_output (name)
+function reset_without_initial (name)
   set_param ([name '/Body1/Out1'], 'OutputWhenDisabled', 'reset');
+end
+
+function reset_output (name)
+  set_param ([name '/Body1/Out1'], 'OutputWhenDisabled', 'reset', 'InitialOutput', '0');
 end
 
 function one_input (name)
