@@ -87,7 +87,7 @@ function require_body (model, continuous)
   endif
   rates = ob_sample_times (model);
   if (! continuous && any (rates(:) != 0))
-    error ('ob_execution_options: blocks inside a triggered body must inherit its execution clock');
+    error ('ob_execution_options:SampleTime', 'ob_execution_options: blocks inside a triggered body must inherit its execution clock');
   endif
   for id = reshape (find (strcmp ({model.blocks.type}, 'Subsystem')), 1, [])
     child = model.blocks(id).value;

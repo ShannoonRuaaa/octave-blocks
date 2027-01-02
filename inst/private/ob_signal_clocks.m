@@ -153,7 +153,8 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       inputs = clocks(sources{id}, :);
       inputs = inputs(! isinf (inputs(:,1)), :);
       if (isempty (inputs))
-        if (state_nodes(id) && continuous_step(id) > 0)
+        % The value of a constant hold never changes.
+        if (state_nodes(id) && continuous_step(id) > 0 && isfield (model.blocks(id).simulink, 'ConstantInputRate'))
           clocks(id,:) = model.blocks(id).simulink.ConstantInputRate;
         else
           clocks(id,:) = [Inf 0];
