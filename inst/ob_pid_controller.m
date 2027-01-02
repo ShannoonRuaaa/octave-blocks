@@ -20,7 +20,8 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %                 or -1 to inherit the scheduler interval in R2026b mode
 %     offset    : nonnegative discrete sample offset (default 0)
 %     x0_i      : initial integrator state (default 0)
-%     x0_d      : initial derivative filter state (default 0)
+%     x0_d      : initial derivative filter state (default 0), for the
+%                 other filter methods in the units of forward Euler
 %     limits    : [] (unlimited, default) or [lower upper] output saturation
 %     Kb        : back-calculation anti-windup gain (default 0; active when
 %                 limits is nonempty and I != 0)
@@ -31,6 +32,17 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
 %                 when its initial state is not, accepts vector initial
 %                 states, and outputs zero before the first sample hit
 %                 (default false)
+%     integrator_method, filter_method : 'forward euler' (default), 'backward
+%                 euler' or 'trapezoidal', for a discrete controller
+%     use_filter: false uses the unfiltered backward difference of D*e in a
+%                 discrete controller; x0_d is then the previous value of
+%                 D*e/Ts and N is not used (default true)
+%     external_reset : 'none' (default), 'rising', 'falling', 'either' or
+%                 'level'; adds an Inport whose signal returns the states
+%                 to their initial values
+%     tracking  : true adds a last Inport TR and feeds Kt*(TR - u) to the
+%                 integrator, so that u follows TR (default false)
+%     Kt        : tracking gain (default 1)
 %     two_dof   : false (default, 1 Inport: error e) or true (2 Inports:
 %                 reference r on port 1, measurement y on port 2)
 %     b         : proportional setpoint weight for 2-DOF (default 1)
@@ -86,11 +98,11 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
   I = valid_scalar (I, 'I');
   D = valid_scalar (D, 'D');
   N = valid_scalar (N, 'N');
-  if (D != 0 && N <= 0)
+  cfg = parse_pid_options (options);
+  if (cfg.use_filter && D != 0 && N <= 0)
     error ('ob_pid_controller: derivative filter coefficient N must be positive when D != 0');
   endif
 
-  cfg = parse_pid_options (options);
   if (strcmp (cfg.form, 'ideal'))
     Ki = P * I;
     Kd = P * D;
@@ -103,12 +115,22 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
     error ('ob_pid_controller: effective gains must remain finite');
   endif
 
-  has_i = (Ki != 0) || (cfg.keep_states && any (cfg.x0_i(:) != 0));
-  has_d = (Kd != 0) || (cfg.keep_states && any (cfg.x0_d(:) != 0));
   has_sat = ! isempty (cfg.limits);
+  has_track = cfg.tracking && cfg.Kt != 0;
+  has_i = (Ki != 0) || has_track ...
+          || (cfg.keep_states && (any (cfg.x0_i(:) != 0) || (has_sat && cfg.Kb != 0 && ! cfg.clamp)));
+  has_d = (Kd != 0) || (cfg.keep_states && any (cfg.x0_d(:) != 0));
   has_clamp = has_sat && has_i && cfg.clamp;
   has_aw = has_sat && has_i && (cfg.Kb != 0) && ! has_clamp;
   is_disc = strcmp (cfg.domain, 'discrete');
+  has_reset = ! strcmp (cfg.external_reset, 'none');
+  if (is_disc)
+    % Time for which a state's present input already counts in its output.
+    ahead_i = cfg.Ts * step_share (cfg.integrator_method);
+    ahead_d = cfg.Ts * step_share (cfg.filter_method);
+  else
+    ahead_i = 0; ahead_d = 0;
+  endif
 
   blocks = struct ('type', {}, 'value', {}, 'name', {}, 'x', {}, 'y', {});
   edges = zeros (0, 4);
@@ -124,6 +146,51 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
   function wire (src, dst, dst_port)
     if (nargin < 3), dst_port = 1; endif
     edges(end + 1, :) = [src 1 dst dst_port];
+  endfunction
+
+  function hit = reset_hit (rule)
+    body = struct ('blocks', blocks, 'edges', edges, 'sample_times', rates);
+    [body, hit] = ob_reset_hits (body, id_reset, cfg.external_reset, [cfg.Ts cfg.offset], rule);
+    blocks = body.blocks; edges = body.edges; rates = body.sample_times;
+  endfunction
+
+  function [state, now] = add_state (x0, hit, name, x, y)
+    % STATE holds the value of the last hit. NOW is the value to use at
+    % this one, which is X0 at a reset.
+    state = add_block ('Unit Delay', x0, name, x, y, [cfg.Ts cfg.offset]);
+    now = state;
+    if (isempty (hit)), return; endif
+    value = add_block ('Constant', x0, 'Initial', x-.06, y-.08);
+    % Both inputs of a Switch need the shape of the state.
+    shape = add_block ('Gain', 0, 'State shape', x-.03, y-.04);
+    wire (state, shape, 1);
+    start = add_block ('Sum', [], 'Initial state', x, y-.08);
+    wire (value, start, 1);
+    wire (shape, start, 2);
+    now = add_block ('Switch', .5, 'Reset state', x+.03, y);
+    wire (start, now, 1);
+    wire (hit, now, 2);
+    wire (state, now, 3);
+  endfunction
+
+  function advance (state, now, slope)
+    % The next value of a state from its present one.
+    step = add_block ('Gain', cfg.Ts, 'Step', blocks(state).x-.06, blocks(state).y+.05);
+    wire (slope, step, 1);
+    next = add_block ('Sum', [], 'Next state', blocks(state).x-.03, blocks(state).y+.05);
+    wire (now, next, 1);
+    wire (step, next, 2);
+    wire (next, state, 1);
+  endfunction
+
+  function total = add_branches (ids, name)
+    total = ids(1);
+    for k = 2:numel (ids)
+      id_sum = add_block ('Sum', [], name, 0.62+0.08*(k-1), 0.50);
+      wire (total, id_sum, 1);
+      wire (ids(k), id_sum, 2);
+      total = id_sum;
+    endfor
   endfunction
 
   if (cfg.two_dof)
@@ -164,6 +231,25 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
     id_ed = id_e;
   endif
 
+  % Optional inputs: the reset signal, then the tracking signal
+  ports = 1 + cfg.two_dof;
+  hit_i = []; hit_d = [];
+  if (has_reset)
+    ports++;
+    id_reset = add_block ('Inport', ports, 'Reset', 0.06, 0.92);
+    if (is_disc && has_i), hit_i = reset_hit ('sign'); endif
+    if (is_disc && has_d)
+      % The forward Euler filter is an integrator; the others are delays.
+      if (ahead_d != 0 || ! cfg.use_filter), hit_d = reset_hit ('edge');
+      elseif (has_i), hit_d = hit_i;
+      else hit_d = reset_hit ('sign'); endif
+    endif
+  endif
+  if (cfg.tracking)
+    ports++;
+    id_tr = add_block ('Inport', ports, 'TR', 0.06, 0.97);
+  endif
+
   branch_ids = [];
 
   % Proportional branch
@@ -172,16 +258,31 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
     wire (id_ep, id_p, 1);
     branch_ids(end + 1) = id_p;
   endif
+  feedback_ids = branch_ids;
 
-  % Integral branch (with optional back-calculation anti-windup)
+  % Integral branch (with optional tracking and back-calculation anti-windup)
   if (has_i)
     id_ki = add_block ('Gain', Ki, 'I', 0.34, 0.50);
     wire (id_e, id_ki, 1);
-    if (is_disc)
+    if (is_disc && ! has_reset)
       id_int = add_block ('Discrete Integrator', cfg.x0_i, 'Integrator', 0.56, 0.50, [cfg.Ts cfg.offset]);
+      id_int_now = id_int;
+    elseif (is_disc)
+      [id_int, id_int_now] = add_state (cfg.x0_i, hit_i, 'Integrator', 0.56, 0.50);
+    elseif (has_reset)
+      id_int = add_block ('Limited Integrator', resettable (cfg.x0_i, cfg.external_reset), 'Integrator', 0.56, 0.50);
+      wire (id_reset, id_int, 2);
+      id_int_now = id_int;
     else
       id_int = add_block ('Integrator', cfg.x0_i, 'Integrator', 0.56, 0.50);
+      id_int_now = id_int;
     endif
+    if (has_track)
+      id_track_sum = add_block ('Sum', [], 'I + tracking', 0.38, 0.50);
+      wire (id_ki, id_track_sum, 1);
+      id_ki = id_track_sum;
+    endif
+    id_slope = id_ki;
     if (has_clamp)
       % The integrator input is zero while (excess * input) is positive.
       id_push = add_block ('Function', [], 'times', 0.40, 0.62);
@@ -195,83 +296,135 @@ function model = ob_pid_controller (P = 1, I = 0, D = 0, N = 100, options = stru
       id_free = add_block ('Sum', [], 'Not clamped', 0.43, 0.50);
       wire (id_ki, id_free, 1);
       wire (id_zero, id_free, 2);
-      id_gate = add_block ('Switch', 0, 'Clamp', 0.47, 0.50);
-      wire (id_free, id_gate, 1);
-      wire (id_push_neg, id_gate, 2);
-      wire (id_zero, id_gate, 3);
-      wire (id_gate, id_int, 1);
+      id_slope = add_block ('Switch', 0, 'Clamp', 0.47, 0.50);
+      wire (id_free, id_slope, 1);
+      wire (id_push_neg, id_slope, 2);
+      wire (id_zero, id_slope, 3);
     elseif (has_aw)
-      id_int_sum = add_block ('Sum', [], 'I + AW', 0.45, 0.50);
-      wire (id_ki, id_int_sum, 1);
-      wire (id_int_sum, id_int, 1);
-    else
-      wire (id_ki, id_int, 1);
+      id_slope = add_block ('Sum', [], 'I + AW', 0.45, 0.50);
+      wire (id_ki, id_slope, 1);
     endif
-    branch_ids(end + 1) = id_int;
+    if (is_disc && has_reset), advance (id_int, id_int_now, id_slope);
+    else wire (id_slope, id_int, 1); endif
+    id_i_out = id_int_now;
+    if (ahead_i != 0)
+      id_ahead = add_block ('Gain', ahead_i, 'Present input', 0.52, 0.42);
+      wire (id_slope, id_ahead, 1);
+      id_i_out = add_block ('Sum', [], 'Integral', 0.59, 0.46);
+      wire (id_int_now, id_i_out, 1);
+      wire (id_ahead, id_i_out, 2);
+      % The output depends on the integrator input, so the signals fed back
+      % to that input use the integral at the last hit, before any reset.
+      id_int_now = id_int;
+    endif
+    branch_ids(end + 1) = id_i_out;
+    feedback_ids(end + 1) = id_int_now;
   endif
 
-  % Filtered Derivative branch:
-  %   d_out = N * (Kd * e_d - x_d),   dx_d/dt = d_out
-  if (has_d)
+  if (has_d && cfg.use_filter)
+    % Filtered derivative branch:
+    %   d_out = N * (Kd * e_d - x_d),   dx_d/dt = d_out
+    % When d_out advances x_d within the same hit, solving for d_out
+    % divides N by 1 + N*ahead_d.
     id_kd = add_block ('Gain', Kd, 'D', 0.30, 0.20);
     wire (id_ed, id_kd, 1);
-    if (is_disc)
-      id_xd = add_block ('Discrete Integrator', cfg.x0_d, 'Filter State', 0.58, 0.12, [cfg.Ts cfg.offset]);
+    x0_d = cfg.x0_d;
+    slope = N / (1 + N * ahead_d);
+    if (ahead_d != 0), x0_d = x0_d * cfg.Ts * slope; endif
+    if (is_disc && ! has_reset)
+      id_xd = add_block ('Discrete Integrator', x0_d, 'Filter State', 0.58, 0.12, [cfg.Ts cfg.offset]);
+      id_xd_now = id_xd;
+    elseif (is_disc)
+      [id_xd, id_xd_now] = add_state (x0_d, hit_d, 'Filter State', 0.58, 0.12);
+    elseif (has_reset)
+      id_xd = add_block ('Limited Integrator', resettable (x0_d, cfg.external_reset), 'Filter State', 0.58, 0.12);
+      wire (id_reset, id_xd, 2);
+      id_xd_now = id_xd;
     else
-      id_xd = add_block ('Integrator', cfg.x0_d, 'Filter State', 0.58, 0.12);
+      id_xd = add_block ('Integrator', x0_d, 'Filter State', 0.58, 0.12);
+      id_xd_now = id_xd;
     endif
     id_neg_xd = add_block ('Gain', -1, '-x_d', 0.40, 0.12);
-    wire (id_xd, id_neg_xd, 1);
+    wire (id_xd_now, id_neg_xd, 1);
     id_d_err = add_block ('Sum', [], 'D*e - x_d', 0.46, 0.20);
     wire (id_kd, id_d_err, 1);
     wire (id_neg_xd, id_d_err, 2);
-    id_n = add_block ('Gain', N, 'N', 0.58, 0.24);
+    id_n = add_block ('Gain', slope, 'N', 0.58, 0.24);
     wire (id_d_err, id_n, 1);
-    wire (id_n, id_xd, 1);
+    if (is_disc && has_reset), advance (id_xd, id_xd_now, id_n);
+    else wire (id_n, id_xd, 1); endif
     branch_ids(end + 1) = id_n;
+    feedback_ids(end + 1) = id_n;
+    before_first = slope * x0_d;
+  elseif (has_d)
+    % Backward difference, with the last D*e/Ts as the state.
+    id_kd = add_block ('Gain', Kd / cfg.Ts, 'D/Ts', 0.30, 0.20);
+    wire (id_ed, id_kd, 1);
+    [id_last, id_last_now] = add_state (cfg.x0_d, hit_d, 'Last D*e/Ts', 0.44, 0.12);
+    wire (id_kd, id_last, 1);
+    id_neg_last = add_block ('Gain', -1, '-last', 0.52, 0.12);
+    wire (id_last_now, id_neg_last, 1);
+    id_diff = add_block ('Sum', [], 'Difference', 0.58, 0.20);
+    wire (id_kd, id_diff, 1);
+    wire (id_neg_last, id_diff, 2);
+    branch_ids(end + 1) = id_diff;
+    feedback_ids(end + 1) = id_diff;
+    before_first = cfg.x0_d;
   endif
 
   % Sum active branches
-  if (numel (branch_ids) == 1)
-    id_unsat = branch_ids(1);
-  else
-    id_unsat = branch_ids(1);
-    for k = 2:numel (branch_ids)
-      id_sum = add_block ('Sum', [], 'PID Sum', 0.62+0.08*(k-1), 0.50);
-      wire (id_unsat, id_sum, 1);
-      wire (branch_ids(k), id_sum, 2);
-      id_unsat = id_sum;
-    endfor
-  endif
+  id_unsat = add_branches (branch_ids, 'PID Sum');
 
-  % Optional output saturation & back-calculation anti-windup
+  % Optional output saturation
+  id_out_src = id_unsat;
   if (has_sat)
     id_sat = add_block ('Saturation', cfg.limits, 'Saturation', 0.82, 0.50);
     wire (id_unsat, id_sat, 1);
     id_out_src = id_sat;
-    if (has_clamp)
-      id_excess = add_block ('Dead Zone', cfg.limits, 'Excess', 0.72, 0.72);
-      wire (id_unsat, id_excess, 1);
-      wire (id_excess, id_push, 2);
+  endif
+
+  % Signals fed back to the integrator input
+  id_fb = id_unsat;
+  id_fb_sat = id_out_src;
+  if (ahead_i != 0 && (has_clamp || has_aw || has_track))
+    id_fb = add_branches (feedback_ids, 'Feedback Sum');
+    id_fb_sat = id_fb;
+    if (has_sat && (has_aw || has_track))
+      id_fb_sat = add_block ('Saturation', cfg.limits, 'Feedback limit', 0.82, 0.62);
+      wire (id_fb, id_fb_sat, 1);
     endif
-    if (has_aw)
-      id_neg_unsat = add_block ('Gain', -1, '-u_unsat', 0.72, 0.72);
-      wire (id_unsat, id_neg_unsat, 1);
-      id_aw_err = add_block ('Sum', [], 'u_sat - u_unsat', 0.82, 0.72);
-      wire (id_sat, id_aw_err, 1);
-      wire (id_neg_unsat, id_aw_err, 2);
-      id_kb = add_block ('Gain', cfg.Kb, 'Kb', 0.62, 0.72);
-      wire (id_aw_err, id_kb, 1);
-      wire (id_kb, id_int_sum, 2);
-    endif
-  else
-    id_out_src = id_unsat;
+  endif
+  if (has_clamp)
+    id_excess = add_block ('Dead Zone', cfg.limits, 'Excess', 0.72, 0.72);
+    wire (id_fb, id_excess, 1);
+    wire (id_excess, id_push, 2);
+  endif
+  if (has_aw)
+    id_neg_unsat = add_block ('Gain', -1, '-u_unsat', 0.72, 0.72);
+    wire (id_fb, id_neg_unsat, 1);
+    id_aw_err = add_block ('Sum', [], 'u_sat - u_unsat', 0.82, 0.72);
+    wire (id_fb_sat, id_aw_err, 1);
+    wire (id_neg_unsat, id_aw_err, 2);
+    id_kb = add_block ('Gain', cfg.Kb, 'Kb', 0.62, 0.72);
+    wire (id_aw_err, id_kb, 1);
+    wire (id_kb, id_slope, 2);
+  endif
+  if (has_track)
+    id_neg_out = add_block ('Gain', -1, '-u', 0.72, 0.88);
+    wire (id_fb_sat, id_neg_out, 1);
+    id_track_err = add_block ('Sum', [], 'TR - u', 0.62, 0.90);
+    wire (id_tr, id_track_err, 1);
+    wire (id_neg_out, id_track_err, 2);
+    id_kt = add_block ('Gain', cfg.Kt, 'Kt', 0.50, 0.90);
+    wire (id_track_err, id_kt, 1);
+    wire (id_kt, id_track_sum, 2);
   endif
 
   if (is_disc)
     initial = 0;
     if (! cfg.keep_states)
-      initial = cfg.x0_i*has_i - N*cfg.x0_d*has_d;
+      if (has_i), initial = cfg.x0_i; endif
+      if (has_d), initial -= before_first; endif
       if (has_sat), initial = min(max(initial,cfg.limits(1)),cfg.limits(2)); endif
     endif
     sampled = add_block ('Rate Transition', initial, 'Sampled output', 0.87, 0.50, [cfg.Ts cfg.offset]);
@@ -303,13 +456,24 @@ function value = valid_flag (value, name)
   value = logical (value);
 endfunction
 
+function value = resettable (initial, reset)
+  value = struct ('initial', initial, 'lower', -Inf, 'upper', Inf, 'reset', reset);
+endfunction
+
+function share = step_share (method)
+  % The part of a step whose input is already in the output at its start.
+  share = struct ('f', 0, 'b', 1, 't', .5).(method(1));
+endfunction
+
 function cfg = parse_pid_options (options)
   if (! isstruct (options) || ! isscalar (options))
     error ('ob_pid_controller: options must be a scalar struct');
   endif
   cfg = struct ('form', 'parallel', 'domain', 'continuous', 'Ts', 0.1, ...
                 'offset', 0, 'x0_i', 0, 'x0_d', 0, 'limits', [], 'Kb', 0, ...
-                'two_dof', false, 'b', 1, 'c', 1, 'clamp', false, 'keep_states', false);
+                'two_dof', false, 'b', 1, 'c', 1, 'clamp', false, 'keep_states', false, ...
+                'integrator_method', 'forward euler', 'filter_method', 'forward euler', ...
+                'use_filter', true, 'external_reset', 'none', 'tracking', false, 'Kt', 1);
   names = fieldnames (options);
   for k = 1:numel (names)
     key = names{k};
@@ -324,9 +488,28 @@ function cfg = parse_pid_options (options)
   if (! ischar (cfg.domain) || ! any (strcmp (cfg.domain, {'continuous', 'discrete'})))
     error ('ob_pid_controller: domain must be "continuous" or "discrete"');
   endif
+  methods = {'forward euler', 'backward euler', 'trapezoidal'};
+  for key = {'integrator_method', 'filter_method'}
+    if (! ischar (cfg.(key{1})) || ! any (strcmp (cfg.(key{1}), methods)))
+      error ('ob_pid_controller: %s must be "forward euler", "backward euler" or "trapezoidal"', key{1});
+    endif
+  endfor
+  if (! ischar (cfg.external_reset) || ! any (strcmp (cfg.external_reset, {'none', 'rising', 'falling', 'either', 'level'})))
+    error ('ob_pid_controller: external_reset must be "none", "rising", "falling", "either" or "level"');
+  endif
+  cfg.use_filter = valid_flag (cfg.use_filter, 'use_filter');
+  cfg.tracking = valid_flag (cfg.tracking, 'tracking');
+  cfg.Kt = valid_scalar (cfg.Kt, 'Kt');
+  stepped = ! all (strcmp ({cfg.integrator_method, cfg.filter_method}, methods{1})) || ! cfg.use_filter;
+  if (strcmp (cfg.domain, 'continuous') && stepped)
+    error ('ob_pid_controller: integrator_method, filter_method and use_filter need the discrete domain');
+  endif
   cfg.Ts = valid_scalar (cfg.Ts, 'Ts');
   cfg.offset = valid_scalar (cfg.offset, 'offset');
   if (strcmp (cfg.domain, 'discrete') && cfg.Ts == -1 && cfg.offset == 0 && ob_r2026b ())
+    if (stepped || ! strcmp (cfg.external_reset, 'none'))
+      error ('ob_pid_controller: external_reset, use_filter and methods other than forward euler need a positive Ts');
+    endif
     cfg.Ts = 0;
   elseif (strcmp (cfg.domain, 'discrete') && (cfg.Ts <= 0 || cfg.offset < 0 || cfg.offset >= cfg.Ts))
     error ('ob_pid_controller: discrete Ts must be positive and 0 <= offset < Ts');

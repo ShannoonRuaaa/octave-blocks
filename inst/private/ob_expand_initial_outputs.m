@@ -220,8 +220,11 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
       case 'Conditional Output'
         core = sources{id}(1);
         if (block.value <= numel (ports{core})), sizes{id} = ports{core}{block.value}; endif
+      case 'Limited Integrator'
+        if (infer_routes), sizes{id} = size (limited_state (block.value)); endif
+        if (isequal (sizes{id}, [0 0])), sizes{id} = []; endif
       otherwise
-        % Multiple Function, Function Output, Limited Integrator:
+        % Multiple Function, Function Output:
         % the shape is only known by evaluating the block.
     endswitch
     if (infer_routes && is_vector (sizes{id}))
@@ -393,6 +396,16 @@ function [in, columns, failure] = pair_vectors (in, columns, id, ports, name, fa
   in{row} = fliplr (in{row});
 endfunction
 
+function state = limited_state (value)
+  % The initial state when it alone sets the width; [] for vector limits.
+  state = value;
+  if (! isstruct (value)), return; endif
+  state = [];
+  if ((! isfield (value, 'lower') || isscalar (value.lower)) && (! isfield (value, 'upper') || isscalar (value.upper)))
+    state = value.initial;
+  endif
+endfunction
+
 function [model, changed] = align_vectors (model, given, flat, types, sources, sizes, paths, columns)
   % Give each state and its input one common shape, as Simulink does: a
   % scalar takes the width of the other, and vectors pair element by
@@ -406,8 +419,9 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
     model = insert_before (model, location, columns(k,2), 'Function', [], 'vec');
     changed = true;
   endfor
-  for id = find (ismember (types, {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'}))
+  for id = find (ismember (types, {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Limited Integrator', 'Rate Transition'}))
     state = flat.blocks(id).value;
+    if (strcmp (types{id}, 'Limited Integrator')), state = limited_state (state); endif
     location = paths{id};
     if (strcmp (types{id}, 'Constant'))
       % Only the constant at which an iterator subsystem restarts a state
@@ -437,7 +451,8 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
              size (state), flat.blocks(id).name, shape);
     endif
     diagram = ob_model_at (model, location(1:end-1));
-    diagram.blocks(location(end)).value = state;
+    if (isstruct (flat.blocks(id).value)), diagram.blocks(location(end)).value.initial = state;
+    else diagram.blocks(location(end)).value = state; endif
     model = ob_set_model_at (model, location(1:end-1), diagram);
     changed = true;
   endfor
@@ -487,6 +502,19 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
     body.signal_spec = spec;
     outputs = {shape};
     model = ob_set_model_at (model, path, body);
+    return;
+  endif
+  if (isfield (block.value, 'pid_shapes'))
+    rule = block.value.pid_shapes;
+    if (rule.reset > 0 && rule.reset <= numel (inputs) && prod (inputs{rule.reset}) > 1)
+      error ('ob_simulink:InvalidParameter', 'The reset signal of %s must be a scalar', block.name);
+    endif
+    data = inputs(1:min (end, rule.data));
+    if (rule.filter > 1 && ! any (cellfun (@isempty, data)) && max (cellfun (@prod, data)) != rule.filter)
+      error ('ob_simulink:InvalidParameter', ...
+             'InitialConditionForFilter of %s has %d elements; with this FilterMethod it must be a scalar or as wide as the input', ...
+             block.name, rule.filter);
+    endif
     return;
   endif
   if (isfield (block.value, 'scalar_inputs'))

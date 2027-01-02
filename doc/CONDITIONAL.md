@@ -705,7 +705,8 @@ out = sim ('calls', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '.125');
   blocks, Memory and explicit periods raise `ob_simulink:ActionSampleTime`,
   even if the period equals the generator's. The verified blocks with states
   are Unit Delay, Delay, Discrete-Time Integrator, the discrete filters and
-  State-Space, Discrete PID, Relay and Backlash. Others are refused.
+  State-Space, Discrete PID (with one input, forward Euler methods and the
+  filter on), Relay and Backlash. Others are refused.
   Discrete-Time Integrators with an `Integration` method publish their
   initial condition at the first call, because no time has elapsed.
 - **Nesting.** Bodies can contain virtual, enabled, triggered, resettable, If, Switch

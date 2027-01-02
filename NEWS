@@ -72,6 +72,13 @@ Octave Blocks 1.1.0 (2026-12-29)
     longer have an offset. ob_pid_controller has the new options clamp and
     keep_states.
 
+ ** In the R2026b profile, the PID Controller blocks also accept
+    IntegratorMethod, FilterMethod, UseFilter, ExternalReset, TrackingMode
+    and Kt. ob_pid_controller has the matching options integrator_method,
+    filter_method, use_filter, external_reset, tracking and Kt. A
+    discrete PID Controller (2DOF) with SampleTime -1 now takes the common
+    sample time of its inputs. Before, it ran at every step.
+
  ** The R2026b profile supports For Each subsystems, in simulation, the
     accelerator and C export. See doc/CONDITIONAL.md for the parameters
     and an example.

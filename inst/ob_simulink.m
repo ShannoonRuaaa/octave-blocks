@@ -2193,18 +2193,52 @@ function text = as_text (value)
 endfunction
 
 function params = pid_state_params (params)
-  params.Controller = 'PID';
-  params.InitialConditionForIntegrator = '0';
-  params.InitialConditionForFilter = '0';
-  params.AntiWindupMode = 'none';
-  params.Kb = '1';
+  % The parameters of the R2026b profile. Those already set are kept, so a
+  % saved block gets the defaults of the ones that it does not have.
+  defaults = {'Controller', 'PID'; 'IntegratorMethod', 'Forward Euler'; 'FilterMethod', 'Forward Euler'; ...
+              'UseFilter', 'on'; 'InitialConditionForIntegrator', '0'; 'InitialConditionForFilter', '0'; ...
+              'DifferentiatorICPrevScaledInput', '0'; 'ExternalReset', 'none'; 'TrackingMode', 'off'; 'Kt', '1'; ...
+              'AntiWindupMode', 'none'; 'Kb', '1'};
+  for k = 1:rows (defaults)
+    if (! isfield (params, defaults{k,1})), params.(defaults{k,1}) = defaults{k,2}; endif
+  endfor
+endfunction
+
+function methods = pid_methods ()
+  methods = {'Forward Euler', 'Backward Euler', 'Trapezoidal'};
+endfunction
+
+function modes = pid_resets ()
+  modes = {'none', 'rising', 'falling', 'either', 'level'};
+endfunction
+
+function yes = needs_pid_period (p)
+  % With these settings the sample period has to be known when the block is
+  % built: it is part of a coefficient, or several inputs determine it.
+  yes = false;
+  if (! strcmpi (p.TimeDomain, 'Discrete-time') || ! isfield (p, 'IntegratorMethod')), return; endif
+  integral = any (p.Controller == 'I');
+  derivative = any (p.Controller == 'D');
+  yes = (integral && ! strcmp (p.IntegratorMethod, 'Forward Euler')) ...
+        || (derivative && (! strcmp (p.FilterMethod, 'Forward Euler') || ! is_true (p.UseFilter))) ...
+        || ((integral || derivative) && ! strcmp (p.ExternalReset, 'none')) ...
+        || several_pid_inputs (p);
+endfunction
+
+function yes = several_pid_inputs (p)
+  % The clock of such a block comes from more than one signal.
+  yes = isfield (p, 'b') || (any (p.Controller == 'I') && is_true (p.TrackingMode));
 endfunction
 
 function value = pid_controller (p, E, options)
   gains = [E('P') E('I') E('D')];
   clamped = false;
-  locked = false;
+  inverted = false;
+  reset = false;
+  edges = false;
+  filter_width = 1;
   if (isfield (p, 'Controller'))
+    p = pid_state_params (p);
     types = {'PID', 'PI', 'PD', 'P', 'I'};
     if (isfield (options, 'two_dof')), types = types(1:3); endif
     modes = {'none', 'back-calculation', 'clamping'};
@@ -2212,20 +2246,53 @@ function value = pid_controller (p, E, options)
       error ('ob_simulink:InvalidParameter', 'PID Controller type must be one of %s', strjoin (types, ', '));
     elseif (! any (strcmp (p.AntiWindupMode, modes)))
       error ('ob_simulink:InvalidParameter', 'AntiWindupMode must be none, back-calculation or clamping');
+    elseif (! all (ismember ({p.IntegratorMethod, p.FilterMethod}, pid_methods ())))
+      error ('ob_simulink:InvalidParameter', 'IntegratorMethod and FilterMethod must be one of %s', strjoin (pid_methods (), ', '));
+    elseif (! any (strcmp (p.ExternalReset, pid_resets ())))
+      error ('ob_simulink:InvalidParameter', 'PID Controller ExternalReset must be one of %s', strjoin (pid_resets (), ', '));
+    elseif (! all (ismember ({p.UseFilter, p.TrackingMode}, {'on', 'off'})))
+      error ('ob_simulink:InvalidParameter', 'UseFilter and TrackingMode must be on or off');
     endif
+    for field = {'Kb', 'Kt'}
+      gain = E(field{1});
+      if (! isnumeric (gain) || ! isreal (gain) || ! isscalar (gain) || ! isfinite (gain))
+        error ('ob_simulink:InvalidParameter', 'PID Controller %s must be a finite real scalar', field{1});
+      endif
+    endfor
+    discrete = isfield (options, 'domain') && strcmp (options.domain, 'discrete');
     % A term that the controller type leaves out has no state either.
     used = ismember ('PID', p.Controller);
     gains(! used) = 0;
+    if (any (gains(3) != 0) && (! discrete || is_true (p.UseFilter)) && any (E('N') <= 0))
+      error ('ob_simulink:InvalidParameter', 'PID Controller N must be positive');
+    endif
     scale = 1;
     if (isfield (options, 'form') && strcmp (options.form, 'ideal'))
       % The ideal form multiplies the states and the anti-windup signal by P.
       if (used(1)), scale = gains(1); else options.form = 'parallel'; endif
-      % Without a proportional term, clamping in the ideal form holds the
-      % integrator whatever the sign of its input is.
-      locked = ! used(1);
+      % Without a proportional term, clamping in the ideal form works the
+      % other way round: it holds the integrator while its input leads back.
+      inverted = ! used(1);
     endif
     states = {0, 0};
     fields = {'InitialConditionForIntegrator', 'InitialConditionForFilter'};
+    % Simulink ignores the settings of a term that is left out, and has no
+    % input for them. In continuous time it ignores the methods and UseFilter.
+    if (discrete && used(2)), options.integrator_method = lower (p.IntegratorMethod); endif
+    if (discrete && used(3))
+      options.filter_method = lower (p.FilterMethod);
+      options.use_filter = is_true (p.UseFilter);
+      if (! options.use_filter), fields{2} = 'DifferentiatorICPrevScaledInput'; endif
+    endif
+    if (any (used(2:3)))
+      options.external_reset = p.ExternalReset;
+      reset = ! strcmp (p.ExternalReset, 'none');
+      edges = ! discrete && reset && ! strcmp (p.ExternalReset, 'level');
+    endif
+    if (used(2) && is_true (p.TrackingMode))
+      options.tracking = true;
+      options.Kt = scale * E('Kt');
+    endif
     for k = find (used(2:3))
       state = double (E(fields{k}));
       if (! isreal (state) || ! isvector (state) || any (! isfinite (state)))
@@ -2237,24 +2304,31 @@ function value = pid_controller (p, E, options)
     endfor
     options.x0_i = states{1};
     options.x0_d = states{2};
+    % The other filter methods do not widen a scalar input.
+    if (discrete && used(3) && is_true (p.UseFilter) && ! strcmp (p.FilterMethod, 'Forward Euler')), filter_width = numel (states{2}); endif
     options.keep_states = true;
     if (isfield (options, 'limits'))
       options.limits = min (max (options.limits, -realmax), realmax);
       options.clamp = strcmp (p.AntiWindupMode, 'clamping');
-      if (strcmp (p.AntiWindupMode, 'back-calculation')), options.Kb = scale * E('Kb'); endif
+      if (strcmp (p.AntiWindupMode, 'back-calculation')), options.Kb = scale * used(2) * E('Kb'); endif
       clamped = options.clamp && ! isfield (options, 'domain');
     endif
   endif
+  provisional = needs_pid_period (p) && options.Ts == -1;
+  if (provisional), options.Ts = 1; endif
   value = ob_pid_controller (gains(1), gains(2), gains(3), E('N'), options);
-  gate = find (strcmp ({value.blocks.name}, 'Clamp'));
-  if (locked && ! isempty (gate))
-    excess = find (strcmp ({value.blocks.name}, 'Excess'));
-    into = find (value.edges(:,1) == excess);
-    value.edges(value.edges(:,3) == value.edges(into,3) & value.edges(:,4) == 1,1) = excess;
+  if (reset || filter_width > 1)
+    % Widths are checked in ob_expand_initial_outputs.
+    data = 1 + isfield (options, 'two_dof');
+    value.pid_shapes = struct ('data', data, 'reset', reset * (data+1), 'filter', filter_width);
   endif
+  if (provisional), value = pid_clock_graph (value); return; endif
+  gate = find (strcmp ({value.blocks.name}, 'Clamp'));
+  if (inverted && ! isempty (gate)), value.blocks(strcmp ({value.blocks.name}, 'Clamping')).value = 1; endif
+  if (edges), value = sample_pid_reset (value, options.external_reset); endif
   if (! clamped || isempty (gate)), return; endif
   % A continuous controller clamps by the condition of the previous major
-  % step, as if through a Memory block; see direct_clamping.
+  % step, as if through a Memory block; see direct_steps.
   last = numel (value.blocks) + 1;
   edge = value.edges(:,3) == gate & value.edges(:,4) == 2;
   value.blocks(last) = struct ('type', 'Unit Delay', 'value', 0, 'name', 'Previous clamping', 'x', .45, 'y', .62);
@@ -2263,14 +2337,53 @@ function value = pid_controller (p, E, options)
   value.edges(edge,1) = last;
 endfunction
 
-function model = direct_clamping (model)
+function body = sample_pid_reset (body, mode)
+  % Two major steps in a row cannot both be edges in the same direction. The
+  % native integrator does not know this rule, so it gets a signal that
+  % changes sign at each edge; see direct_steps for variable-step runs.
+  port = find (strcmp ({body.blocks.name}, 'Reset'));
+  last = numel (body.blocks) + 1;
+  body.blocks(last) = struct ('type', 'Subsystem', 'value', reset_edge_body (mode, [0 0]), 'name', 'Reset edges', 'x', .2, 'y', .92);
+  for id = reshape (body.edges(body.edges(:,1) == port,3), 1, [])
+    body.blocks(id).value.reset = 'either';
+  endfor
+  body.edges(body.edges(:,1) == port,1) = last;
+  body.edges(end+1,:) = [port 1 last 1];
+endfunction
+
+function graph = pid_clock_graph (body)
+  % Stands for a controller whose period is not known yet. Every input takes
+  % part in the clock of the output; see inherit_pid_rates.
+  graph = ob_builder_block ();
+  source = [];
+  for port = body.blocks(strcmp ({body.blocks.type}, 'Inport'))
+    [graph, input] = ob_builder_block (graph, 'Inport', port.value, port.name, .1, port.y);
+    if (! isempty (source)), [graph, input] = ob_builder_block (graph, 'Sum', [], 'Clock', .4, port.y, [source input]); endif
+    source = input;
+  endfor
+  graph = ob_builder_block (graph, 'Outport', 1, 'u', .9, .5, source);
+  graph.sample_times = zeros (numel (graph.blocks), 2);
+  graph.needs_period = true;
+endfunction
+
+function model = direct_steps (model)
   % A variable-step run has no fixed major steps to remember.
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     body = model.blocks(id).value;
     if (is_call_kind (model.blocks(id), {'PIDController', 'PIDController2DOF'}))
       for k = find (strcmp ({body.blocks.name}, 'Previous clamping')), body.blocks(k).type = 'Gain'; body.blocks(k).value = 1; endfor
+      for k = find (strcmp ({body.blocks.name}, 'Reset edges'))
+        port = body.edges(body.edges(:,3) == k,1);
+        for target = reshape (body.edges(body.edges(:,1) == k,3), 1, [])
+          body.blocks(target).value.reset = block_meta (model.blocks(id)).Params.ExternalReset;
+        endfor
+        body.edges(body.edges(:,3) == k,:) = [];
+        body.edges(body.edges(:,1) == k,1) = port;
+        body.blocks(k).simulink = hidden_meta ();
+      endfor
+      body = remove_hidden (body);
     elseif (! is_masked (model.blocks(id)))
-      body = direct_clamping (body);
+      body = direct_steps (body);
     endif
     model.blocks(id).value = body;
   endfor
@@ -3351,7 +3464,8 @@ function [body, reset, selected] = reset_integrator_state (body, state, rate, mo
   uses = find (body.edges(:,1) == state);
   reset = [];
   if (! strcmp (mode, 'none'))
-    [body, reset] = integrator_reset_signal (body, rate, mode);
+    [body, gate] = ob_builder_block (body, 'Inport', 2, 'Reset', .1, .92);
+    [body, reset] = ob_reset_hits (body, gate, mode, rate, 'sign');
   endif
   if (external)
     % Port order is data, optional reset, then initial condition. A sampled
@@ -3376,22 +3490,6 @@ function [body, reset, selected] = reset_integrator_state (body, state, rate, mo
   if (external && (any (isfinite (lo(:))) || any (isfinite (hi(:)))))
     body = limit_integrator_input (body, selected, lo, hi, 'Initial limit', 1);
   endif
-endfunction
-
-function [body, reset] = integrator_reset_signal (body, rate, mode)
-  [body, gate] = ob_builder_block (body, 'Inport', 2, 'Reset', .1, .92);
-  comparison = '>';
-  if (strcmp (mode, 'level')), comparison = '~='; endif
-  [body, active] = ob_builder_block (body, 'Subsystem', ob_compare_to_zero (comparison), 'Active', .25, .92, gate);
-  [body, prior] = ob_builder_block (body, 'Unit Delay', 0, 'Previous reset', .4, .92, active);
-  switch (mode)
-    case 'rising', detector = ob_relational_operator ('>');
-    case 'falling', detector = ob_relational_operator ('<');
-    case 'either', detector = ob_relational_operator ('~=');
-    case 'level', detector = ob_logical_operator ('OR', 2);
-  endswitch
-  [body, reset] = ob_builder_block (body, 'Subsystem', detector, 'Reset now', .55, .92, [active prior]);
-  body.sample_times(prior,:) = rate;
 endfunction
 
 function body = limit_integrator_input (body, target, lo, hi, label, port = 1)
@@ -3891,7 +3989,7 @@ function meta = block_meta (block)
   if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink))
     meta = block.simulink;
     if (! isfield (meta, 'Kind')), meta = upgrade_meta (meta); endif
-    if (any (strcmp (meta.Kind, {'MultiPortSwitch', 'DiscreteIntegrator'})))
+    if (any (strcmp (meta.Kind, {'MultiPortSwitch', 'DiscreteIntegrator', 'PIDController', 'PIDController2DOF'})))
       meta = add_new_params (meta);
     endif
   endif
@@ -3916,7 +4014,7 @@ function meta = add_new_params (meta)
     meta.Params.UpperSaturationLimit = 'inf';
   endif
   if (ob_r2026b () && any (strcmp (meta_kind (meta), {'PIDController', 'PIDController2DOF'})) ...
-      && ! isfield (meta.Params, 'Controller'))
+      && ! isfield (meta.Params, 'TrackingMode'))
     meta.Params = pid_state_params (meta.Params);
   endif
   % Parameters added after 1.0.0 get their library defaults on metadata
@@ -5041,7 +5139,11 @@ function check_called_body (model, label, conditional = false)
                  'Sample time %s of %s is not allowed inside a function-call subsystem; use -1', meta.Params.(fields{k}), name);
         endif
       endfor
-      if (strcmp (meta_kind (meta), 'Memory'))
+      if (isfield (block.value, 'needs_period'))
+        error ('ob_simulink:UnsupportedFeature', ...
+               ['%s supports one input, Forward Euler methods and UseFilter on inside a function-call subsystem, ' ...
+                'without ExternalReset or TrackingMode'], name);
+      elseif (strcmp (meta_kind (meta), 'Memory'))
         error ('ob_simulink:ActionSampleTime', 'Memory block %s is not allowed inside a function-call subsystem', name);
       elseif (is_masked (block) && ! any (strcmp (meta_kind (meta), verified)) && has_sampled_state (block))
         error ('ob_simulink:UnsupportedFeature', '%s block %s is not supported inside a function-call subsystem', meta_kind (meta), name);
@@ -5622,51 +5724,19 @@ function clocks = body_clocks (model, prefix, resolver)
 endfunction
 
 function body = reset_edge_body (mode, rate)
-  % The edge rules of ob_conditional_eval for a sampled control: the first
-  % sample has no edge, and two samples in a row cannot both be edges in the
-  % same direction. Every state runs at RATE.
-  smallest = 2^-1074;
+  % The edge rules of ob_conditional_eval for a sampled control.
+  % Every state runs at RATE.
   body = ob_builder_block ();
   [body, u] = ob_builder_block (body, 'Inport', 1, 'u', .1, .5);
-  [body, one] = ob_builder_block (body, 'Constant', 1, 'One', .1, .2);
-  [body, zero] = ob_builder_block (body, 'Constant', 0, 'Zero', .1, .1);
-  [body, minus] = ob_builder_block (body, 'Gain', -1, 'Negated', .2, .6, u);
-  [body, now(1)] = ob_builder_block (body, 'Switch', smallest, 'Positive', .3, .4, [one u zero]);
-  [body, now(2)] = ob_builder_block (body, 'Switch', smallest, 'Negative', .3, .6, [one minus zero]);
-  clocked = [];
-  for k = 1:2, [body, before(k)] = ob_builder_block (body, 'Unit Delay', 0, 'Previous', .4, .5, now(k)); endfor
-  [body, seen] = ob_builder_block (body, 'Unit Delay', 0, 'Seen', .4, .2, one);
-  [body, sum1] = ob_builder_block (body, 'Sum', [], 'Nonzero before', .5, .5, before);
-  [body, was_zero] = complement (body, one, sum1);
-  % Edge 1 rises, edge 2 falls.
-  for k = 1:2
-    [body, left] = complement (body, one, now(3-k));
-    [body, from] = ob_builder_block (body, 'Product', [], 'From sign', .6, .4, [before(3-k) left]);
-    [body, zero_edge] = ob_builder_block (body, 'Product', [], 'From zero', .6, .6, [was_zero now(k)]);
-    [body, edge] = ob_builder_block (body, 'Sum', [], 'Edge', .7, .5, [from zero_edge]);
-    [body, edge] = ob_builder_block (body, 'Product', [], 'After first', .7, .4, [edge seen]);
-    [body, last] = ob_builder_block (body, 'Unit Delay', 0, 'Last edge', .7, .3, edge);
-    [body, fresh] = complement (body, one, last);
-    [body, active(k)] = ob_builder_block (body, 'Product', [], 'New edge', .8, .5, [edge fresh]);
-    clocked(end+1) = last;
-  endfor
-  chosen = active(1);
-  if (strcmp (mode, 'falling')), chosen = active(2);
-  elseif (strcmp (mode, 'either')), [body, chosen] = ob_builder_block (body, 'Sum', [], 'Any edge', .85, .5, active); endif
+  [body, chosen] = ob_reset_hits (body, u, mode, rate, 'edge');
   [body, state] = ob_builder_block (body, 'Unit Delay', 1, 'Side', .9, .3);
   [body, other] = ob_builder_block (body, 'Gain', -1, 'Other side', .9, .4, state);
   [body, side] = ob_builder_block (body, 'Switch', .5, 'Reset', .92, .5, [other chosen state]);
   body.edges(end+1,:) = [side 1 state 1];
   [body, held] = ob_builder_block (body, 'Rate Transition', 1, 'Hold', .95, .5, side);
   body = ob_builder_block (body, 'Outport', 1, 'y', .99, .5, held);
-  clocked = [clocked before seen state held];
-  body.sample_times = zeros (numel (body.blocks), 2);
-  body.sample_times(clocked,:) = repmat (rate, numel (clocked), 1);
-endfunction
-
-function [body, id] = complement (body, one, source)
-  [body, negative] = ob_builder_block (body, 'Gain', -1, 'Negated', .5, .3, source);
-  [body, id] = ob_builder_block (body, 'Sum', [], 'Complement', .5, .3, [one negative]);
+  body.sample_times(end+1:numel (body.blocks),:) = 0;
+  body.sample_times([state held],:) = [rate; rate];
 endfunction
 
 function [body, chosen] = recent_branch (branches, independent = false)
@@ -6169,7 +6239,7 @@ endfunction
 
 function [model, options] = prepare_solver (model, options, crossings, controls = true)
   if (! ob_r2026b ()), return; endif
-  if (! fixed_solver (options.solver)), model = direct_clamping (model); endif
+  if (! fixed_solver (options.solver)), model = direct_steps (model); endif
   if (ob_has_continuous (model)), model = evaluate_between_steps (model); endif
   if (locates_events (model, options, crossings))
     % A variable-step solver locates the instant at which a continuously
@@ -6628,7 +6698,7 @@ function model = resolve_hierarchy_rates (model, strict, resolver = [], prefix =
   % selected port's arithmetic clock, just like CompiledSampleTime.
   pid_resolver = resolver;
   if (! isempty (arithmetic)), pid_resolver = arithmetic; endif
-  model = inherit_pid_rates (model, pid_resolver, prefix);
+  model = inherit_pid_rates (model, pid_resolver, prefix, strict);
   model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic);
 endfunction
 
@@ -6860,10 +6930,24 @@ function yes = is_discrete_pid (meta)
         && strcmpi (meta.Params.TimeDomain, 'Discrete-time');
 endfunction
 
-function model = inherit_pid_rates (model, resolver, prefix)
+function model = inherit_pid_rates (model, resolver, prefix, strict)
   edges = []; clocks = [];
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
+    if (isfield (model.blocks(id).value, 'needs_period'))
+      rate = resolver ([prefix id], 1);
+      if (isfinite (rate(1)) && rate(1) > 0)
+        check_pid_clocks (model, id, rate, resolver, prefix);
+        % The same block with the clock of its inputs as an explicit one.
+        meta.Params.SampleTime = sprintf ('[%.17g %.17g]', rate);
+        [~, model.blocks(id).value] = realize (meta, model.blocks(id).name);
+      elseif (strict || sum (ob_edges (model)(:,3) == id) == sum (strcmp ({model.blocks(id).value.blocks.type}, 'Inport')))
+        error ('ob_simulink:UnresolvedClock', ...
+               'The settings of %s require a known discrete input clock or an explicit SampleTime', ...
+               model.blocks(id).name);
+      endif
+      continue;
+    endif
     if (! is_discrete_pid (meta)), continue; endif
     child = model.blocks(id).value;
     if (any (child.sample_times(:,1) > 0)), continue; endif
@@ -6884,6 +6968,30 @@ function model = inherit_pid_rates (model, resolver, prefix)
       model.blocks(id).value = child;
     endif
   endfor
+endfunction
+
+function check_pid_clocks (model, id, rate, resolver, prefix)
+  % With a reset or tracking signal that is faster than the input, Simulink
+  % refuses most controllers with a derivative, or runs it more slowly than
+  % the integrator. All parts have one rate only if the reset signal sets the
+  % clock of a forward Euler filter, or if there is no derivative.
+  p = block_meta (model.blocks(id)).Params;
+  edges = ob_edges (model);
+  edges = sortrows (edges(edges(:,3) == id,:), 4);
+  clocks = zeros (rows (edges), 2);
+  for k = 1:rows (edges), clocks(k,:) = resolver ([prefix edges(k,1)], edges(k,2)); endfor
+  data = edges(:,4) <= 1 + isfield (p, 'b');
+  known = isfinite (clocks(:,1));
+  if (! any (data & known) || isequal (common_clock (clocks(data & known,:)), rate)), return; endif
+  setters = all (clocks == rate, 2);
+  if (any (p.Controller == 'D'))
+    reset = ! data & edges(:,4) == 2 + isfield (p, 'b');
+    setters &= reset & ! strcmp (p.ExternalReset, 'none') & is_true (p.UseFilter) & strcmp (p.FilterMethod, 'Forward Euler');
+  endif
+  if (! any (setters))
+    error ('ob_simulink:InvalidParameter', ...
+           'The reset or tracking signal of %s does not have the sample time of its input; specify SampleTime', model.blocks(id).name);
+  endif
 endfunction
 
 function model = infer_transfer_rates (model, strict, resolver, prefix, arithmetic)
@@ -6994,6 +7102,13 @@ function yes = has_width_routes (model)
     yes = true;
     return;
   endif
+  for id = find (strcmp ({model.blocks.type}, 'Limited Integrator'))
+    value = model.blocks(id).value;
+    if (isstruct (value) && ! isscalar (value.initial))
+      yes = true;
+      return;
+    endif
+  endfor
   for id = find (strcmp ({model.blocks.type}, 'Rate Transition'))
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && strcmp (meta_kind (meta), 'ZeroOrderHold'))
@@ -7913,6 +8028,9 @@ function value = canonical_enum (kind, field, value)
     case 'SignalConversion'
       table = struct ('ConversionOutput', {{'Signal copy', 'Virtual bus', 'Nonvirtual bus'}}, 'OverrideOpt', {on_off});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
+    case {'PIDController', 'PIDController2DOF'}
+      table = struct ('IntegratorMethod', {pid_methods()}, 'FilterMethod', {pid_methods()}, 'UseFilter', {on_off}, ...
+                      'ExternalReset', {pid_resets()}, 'TrackingMode', {on_off});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
     case 'SecondOrderIntegrator'
       table = struct ('ICSourceX', {{'internal', 'external'}}, 'ICSourceDXDT', {{'internal', 'external'}}, ...
@@ -7996,6 +8114,9 @@ function systems = set_param (systems, path, varargin)
   if (! isempty (meta)), block.simulink = meta; endif
   previous = diagram;
   diagram.blocks = ob_store_meta_block (diagram.blocks, id, block);
+  if (ob_r2026b () && is_call_kind (block, {'PIDController', 'PIDController2DOF'}) && ! isempty (diagram.edges))
+    diagram.edges = move_pid_wires (ob_edges (diagram), id, pid_ports (block_meta (previous.blocks(id))), pid_ports (meta));
+  endif
   diagram = realize_block (diagram, id);       % errors leave the system unchanged
   if (any (strcmp (block.type, {'Inport', 'Outport'})) && ! isequal (previous.blocks(id).value, diagram.blocks(id).value))
     diagram = ob_renumber_ports (diagram, id, previous.blocks(id).value);
@@ -8003,6 +8124,27 @@ function systems = set_param (systems, path, varargin)
   endif
   systems(index).model = ob_set_model_at (model, levels, diagram);
   systems(index).dirty = true;
+endfunction
+
+function ports = pid_ports (meta)
+  % Port numbers of the reset and tracking signals, 0 for a missing port.
+  p = pid_state_params (meta.Params);
+  ports = [0 0];
+  last = 1 + isfield (p, 'b');
+  if (any (ismember ('ID', p.Controller)) && ! strcmp (p.ExternalReset, 'none')), last++; ports(1) = last; endif
+  if (any (p.Controller == 'I') && is_true (p.TrackingMode)), ports(2) = last + 1; endif
+endfunction
+
+function edges = move_pid_wires (edges, id, before, after)
+  % A wire stays with its signal when another port appears or goes away.
+  rows = find (edges(:,3) == id & edges(:,4) > 0);
+  lost = [];
+  numbers = edges(rows,4);
+  for k = find (before > 0)
+    wires = rows(numbers == before(k));
+    if (after(k) == 0), lost = [lost; wires]; else edges(wires,4) = after(k); endif
+  endfor
+  edges(lost,:) = [];
 endfunction
 
 function value = get_param (systems, path, name)
