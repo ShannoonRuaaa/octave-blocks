@@ -85,6 +85,10 @@ function varargout = ob_simulink (command, varargin)
           catalog = library_paths ();
           % Built-in aliases are command syntax. Only library paths can be inserted.
           catalog = catalog(strncmp (catalog, 'simulink/', 9));
+          % Virtual bus elements are resolved from named lines by add_block.
+          % The standalone editor cannot construct those two blocks.
+          bus = regexp (catalog, '/Bus (Creator|Selector)$', 'once');
+          catalog = catalog(cellfun (@isempty, bus));
           profile = mode;
         endif
         varargout{1} = [catalog {presets.path}];
