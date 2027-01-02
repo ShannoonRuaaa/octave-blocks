@@ -464,6 +464,9 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
   % still a scalar after every state has its width.
   for id = find (strcmp (types, 'Switch'))
     if (numel (sources{id}) != 3 || any (paths{id} == 0)), continue; endif
+    % A resolved Delay replaces its seed matrix with individual samples.
+    % Its provisional Switch widths no longer describe the new wiring.
+    if (is_provisional (given, paths{id})), continue; endif
     shapes = sizes(sources{id}([1 3]));
     if (any (cellfun (@isempty, shapes))), continue; endif
     scalar = cellfun (@prod, shapes) == 1;
