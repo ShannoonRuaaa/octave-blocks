@@ -57,7 +57,9 @@ function [order, edges, stateful, loops] = ob_execution_order (model, allow_loop
     if (cyclic)
       for id = ids
         if (! any (strcmp (types{id}, allowed)))
-          error ("ob_execution_order: algebraic loop contains unsupported %s", ob_block_label (model.blocks, id));
+          message = sprintf ("ob_execution_order: algebraic loop contains unsupported %s", ob_block_label (model.blocks, id));
+          if (ob_r2026b ()), error ('ob_execution_order:AlgebraicLoop', '%s', message); endif
+          error ('%s', message);
         endif
       endfor
       loops{end + 1} = ids;

@@ -42,6 +42,7 @@ function ob_release_audit (group)
       test_ob_vector_states ();
       test_ob_open_inputs ();
       test_ob_pid_states ();
+      test_ob_pid_methods ();
       test_ob_for_each ();
       test_ob_iterators ();
       test_ob_signal_blocks ();

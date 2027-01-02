@@ -6,7 +6,7 @@ models with fixed parameters.
 
 | API | Supported behavior |
 | --- | --- |
-| `ob_pid_controller` | Parallel or ideal PID, continuous or forward Euler discrete, filtered derivative, two setpoint weights, output limits, and back-calculation or clamping anti-windup. A discrete output holds between its clock ticks. |
+| `ob_pid_controller` | Parallel or ideal PID, continuous or discrete with forward Euler, backward Euler or trapezoidal methods, filtered or (discrete) unfiltered derivative, two setpoint weights, output limits, back-calculation or clamping anti-windup, external reset and tracking. A discrete output holds between its clock ticks. |
 | `ob_zero_pole` | Proper real-coefficient SISO and shared-pole SIMO systems, including conjugate roots. A row of zeros with a vector gain assigns one zero per output. |
 | `ob_discrete_state_space`, `ob_discrete_transfer_function` | Vector state-space and proper scalar transfer models, explicit periods and offsets or inherited timing. A zero feedthrough term leaves a state break in the diagram. |
 | `ob_c2d_state_space` | ZOH via Octave's `expm`, or Tustin via linear solves. Returns matrices for the discrete builder; Tustin states use a different realization from the continuous states. |

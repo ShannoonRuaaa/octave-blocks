@@ -492,7 +492,7 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Continuous/Transfer Fcn`, `State-Space`, `Zero-Pole` | TransferFcn, StateSpace, ZeroPole | Simulink coefficient and matrix parameters | `ob_transfer_function`, `ob_state_space`, `ob_zero_pole` |
 | `Discrete/Discrete Transfer Fcn`, `Discrete State-Space` | DiscreteTransferFcn, DiscreteStateSpace | as above plus `SampleTime` (−1) | `ob_discrete_transfer_function`, `ob_discrete_state_space` |
 | `Discrete/Discrete FIR Filter` | DiscreteFir | `CoefSource` (Dialog parameters or Input port), `Coefficients` ([0.5 0.5]), `InitialStates` (0, scalar or [delay-by-channel history](ADVANCED_EXTENSIONS.md#sampled-fir-filters-development)), `SampleTime` (−1), direct form, sample or frame processing, R2026b inference of coefficient vector length and orientation, the Octave-only `FrameSize` ([]; inferred for frames in R2026b mode) | `ob_discrete_fir` (experimental; no `built-in/DiscreteFir` form; defaults recorded in `simulink-edge-cases-reference.json`) |
-| `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits; in the R2026b profile also the [states and anti-windup](#pid-states-and-anti-windup) | `ob_pid_controller` |
+| `Continuous/PID Controller`, `Discrete/Discrete PID Controller` | SubSystem, MaskType `PID 1dof` | `P`, `I`, `D`, `N`, `Form`, `TimeDomain`, `SampleTime`, `LimitOutput`, limits; in the R2026b profile also the [states, anti-windup, methods, reset and tracking](#pid-states-and-anti-windup) | `ob_pid_controller` |
 | `Lookup Tables/1-D Lookup Table` | Lookup_n-D | `BreakpointsForDimension1`, `Table`, `InterpMethod` (`Linear point-slope` or `Linear Lagrange`), `ExtrapMethod` (`Linear` default, or `Clip`) | `ob_lookup_table_1d` |
 | `Lookup Tables/Lookup Table` (legacy) | Lookup | `InputValues`, `Table`, `LookUpMeth` (`Interpolation-Extrapolation` or `Interpolation-Use End Values`) | `ob_lookup_table_1d` |
 | `Discontinuities/Rate Limiter` | RateLimiter | `RisingSlewLimit`, `FallingSlewLimit`, `SampleTimeMode` (`inherited`/`continuous`), `InitialCondition`, and the Octave-only `OctaveSampleTime` (0.1) | Sampled `ob_rate_limiter` at `OctaveSampleTime` |
@@ -647,28 +647,75 @@ Controller (2DOF) blocks have these parameters:
 | `Controller` | `PID` (default), `PI`, `PD`, and for one input also `P` and `I`. A term that is left out has no state. |
 | `InitialConditionForIntegrator`, `InitialConditionForFilter` | Finite scalar or vector, default `0`. A vector gives one controller state per element. With `LimitOutput` on, a state that `Controller` uses must start within the limits. |
 | `AntiWindupMode` | `none` (default), `back-calculation` or `clamping`. Used only with `LimitOutput` on. |
-| `Kb` | Back-calculation gain, default `1` |
+| `Kb` | Back-calculation gain, default `1`, a finite scalar |
+| `IntegratorMethod`, `FilterMethod` | `Forward Euler` (default), `Backward Euler` or `Trapezoidal`, for a discrete controller |
+| `UseFilter` | `on` (default), or `off` for the unfiltered difference of the input in a discrete controller. `N` is then not used. |
+| `DifferentiatorICPrevScaledInput` | With `UseFilter` off: the value of `D` times the input, divided by the sample period, before the first hit. Finite scalar or vector, default `0`. |
+| `ExternalReset` | `none` (default), `rising`, `falling`, `either` or `level`. Adds an input port after the data ports. The signal returns the states to their initial values and must be a scalar. |
+| `TrackingMode`, `Kt` | `on` adds a last input port, TR. The integrator then also receives `Kt` times the difference between TR and the limited output. `Kt` is a finite scalar, default `1`. |
+
+As in Simulink, a continuous controller ignores the two methods and
+`UseFilter`, and a term that `Controller` leaves out ignores its settings:
+`P` has no reset port, and only controllers with an integrator have the
+tracking port.
 
 A state whose gain is zero keeps its initial value and still adds to the
-output. The ideal form multiplies both states and the back-calculation signal
-by `P`. Clamping sets the integrator input to zero while the output is beyond a
-limit and that input pushes it further out. A discrete controller tests this at
-each sample hit. (With `Controller` `I` in the ideal form, clamping ignores the
-direction, so the integrator stays held; this is what Simulink does.) A continuous one under a fixed-step solver uses the test of
-the previous step, as Simulink does. In discrete time `SampleTime` must be a
-scalar, because these blocks take no offset.
+output. The ideal form multiplies both states, the back-calculation signal and
+the tracking signal by `P`. Clamping sets the integrator input to zero while
+the output is beyond a limit and that input pushes it further out. (With
+`Controller` `I` in the ideal form the direction is reversed: the integrator
+stops while its input leads back to the limits. This is what Simulink does.)
+A discrete controller tests this at each sample hit. A continuous one under a
+fixed-step solver uses the test of the previous step, as Simulink does. In
+discrete time `SampleTime` must be a scalar, because these blocks take no
+offset.
+
+With backward Euler and trapezoidal integration, and with these filter methods
+or without the filter, the output depends on the input at the same hit. A loop
+that has no other state is then an algebraic loop. Simulink tries to solve it;
+Octave Blocks refuses it with `ob_execution_order:AlgebraicLoop`. Anti-windup
+and tracking do not add one: with these integrator methods they use the
+integrator state from before the hit, as Simulink does.
+
+A change of a reset signal from negative to zero or from zero to positive is
+rising, and the reverse is falling. Two hits in a row count as one such change.
+The integrator and the forward Euler filter of a discrete controller only tell
+positive values from the others. `level` resets while the signal is not zero
+and at the first hit after that.
 
 ```octave
 add_block ('simulink/Continuous/PID Controller', 'loop/Limited', ...
            'P', '2', 'I', '3', 'InitialConditionForIntegrator', '0.5', ...
            'LimitOutput', 'on', 'UpperSaturationLimit', '3', ...
            'LowerSaturationLimit', '-3', 'AntiWindupMode', 'clamping');
+add_block ('simulink/Discrete/Discrete PID Controller', 'loop/Sampled', ...
+           'P', '2', 'I', '3', 'D', '0.1', 'SampleTime', '0.01', ...
+           'IntegratorMethod', 'Trapezoidal', 'FilterMethod', 'Backward Euler', ...
+           'ExternalReset', 'rising');
 ```
 
-Under a variable-step solver, Octave Blocks tests the condition continuously.
+A discrete controller with `SampleTime` −1 takes the common sample time of its
+inputs. When a faster reset or tracking signal determines it, Simulink refuses
+most controllers with a derivative or runs their parts at different rates.
+Such models are refused here, except for a faster reset signal with a forward Euler
+filter. They need an explicit `SampleTime`. So do models in which no input has
+the common sample time. In a function-call subsystem only the settings that need
+no sample period work: one input, forward Euler methods, the filter on, and no
+reset or tracking.
+
+These parts are not supported: a vector reset signal or `Kt`, `N` of zero or
+below, external initial conditions, external gains, saturation limits or
+derivative inputs, limits on the integrator alone, external anti-windup, and
+`UseKiTs`. A continuous controller with a reset signal cannot be in a
+conditional subsystem. All of these are refused.
+
+Under a variable-step solver, Octave Blocks tests the clamping condition
+continuously.
 Simulink tests it one solver step late, so its result depends on the step
 size and can differ visibly while the output is limited.
-The [checks](../tests/audit/test_ob_pid_states.m) run in both products.
+The checks of the [states](../tests/audit/test_ob_pid_states.m) and of the
+[methods, reset and tracking](../tests/audit/test_ob_pid_methods.m) run in both
+products.
 
 ## Error identifiers
 
@@ -813,9 +860,9 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   other than those listed above, Rate
   Transition `Integrity` or `Deterministic` `off` with an inherited input
   rate (use `OctaveInputSampleTime` = `auto` or an explicit input rate
-  and a positive `OutPortSampleTime`), the PID anti-windup and initial
-  conditions outside the R2026b profile, its integrator and filter methods,
-  `UseFilter`, tracking, external reset and external parameters, legacy Discrete-Time Integrator `Compatibility` initialization,
+  and a positive `OutPortSampleTime`), the PID [states, anti-windup,
+  methods, reset and tracking](#pid-states-and-anti-windup) outside the R2026b
+  profile and its external parameters, legacy Discrete-Time Integrator `Compatibility` initialization,
   Discrete Transfer Fcn initial states and reset, and the Integrator's
   `InitialConditionSource`, `WrapState`, `ShowStatePort`,
   `ShowSaturationPort`, `IgnoreLimit` and `AbsoluteTolerance`.
