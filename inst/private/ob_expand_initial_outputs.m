@@ -45,6 +45,8 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   input_shapes(! cellfun (valid, input_shapes)) = {[]};
   % Scalar data through scalar blocks leaves nothing to expand.
   if (! infer_routes && nargout < 2 && ! ob_conditional_may_widen (model, input_shapes)), return; endif
+  loops = {};
+  if (infer_routes), [model, loops] = hide_loops (model, []); endif
   % Compile a copy with placeholder inputs; the shapes of unknown inputs are
   % tracked here, not taken from the placeholders.
   given = model;    % block numbers of FLAT refer to these bodies
@@ -108,6 +110,8 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
           if (strcmp (types{id}, 'Inport'))
             routing.(key).inputs{port} = sizes{id};
             if (isempty (failure)), failure = check_history (model, path, sizes{id}); endif
+          elseif (any (cellfun (@(body) isequal (body, path), loops)))
+            sizes{id} = [];    % known once the body is repeated below
           elseif (isfield (routing, key))
             if (! isfield (routing.(key), 'outputs'))
               try
@@ -149,6 +153,12 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
             [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure);
           endif
           sizes{id} = broadcast (in{1}, in{2});
+          if (isempty (sizes{id}) && ! isempty (loops) && xor (isempty (in{1}), isempty (in{2})))
+            % A feedback loop through a For Each Subsystem gets its width
+            % from the vector that enters the loop.
+            known = [in{1} in{2}];
+            if (prod (known) > 1), sizes{id} = known; endif
+          endif
         endif
       case 'Switch'
         if (infer_routes && numel (in) == 3 && ! is_provisional (given, paths{id}))
@@ -164,7 +174,14 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         location = paths{id}(1:end-1);
         diagram = ob_model_at (model, location(1:end-1));
         body = diagram.blocks(location(end)).value;
-        [body, inner] = ob_expand_initial_outputs (body, sizes(data), infer_routes);
+        try
+          [body, inner] = ob_expand_initial_outputs (body, sizes(data), infer_routes);
+        catch err
+          % The widths behind an unfinished For Each Subsystem come later.
+          if (isempty (loops) || ! any (cellfun (@isempty, sizes(data)))), rethrow (err); endif
+          if (isempty (failure)), failure = err; endif
+          continue;
+        end_try_catch
         initial = ob_execution_options (body, false).initial_outputs;
         for port = 1:numel (initial)
           if (port <= numel (inner) && ! isempty (inner{port}) && isscalar (initial{port}) ...
@@ -204,7 +221,23 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
       return;
     endif
   endif
+  repeated = false;
+  for k = 1:numel (loops)
+    key = ['r' sprintf('_%d', loops{k})];
+    given_shapes = {};
+    if (isfield (routing, key)), given_shapes = routing.(key).inputs; endif
+    if (isempty (given_shapes) || any (cellfun (@isempty, given_shapes))), continue; endif
+    model = repeat_body (model, loops{k}, given_shapes);
+    repeated = true;
+  endfor
+  if (repeated)
+    [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes, true);
+    return;
+  endif
   if (! isempty (failure)), rethrow (failure); endif
+  if (! isempty (loops))
+    error ('ob_simulink:RoutingShape', 'Cannot infer the input widths of the For Each Subsystem %s', path_label (model, [loops{1} 0]));
+  endif
   % A fixed Delay can publish before its data input has been visited.
   % Finish those bodies with the complete input table. Recompute downstream
   % widths only if a delay_history marker was consumed, ensuring progress.
@@ -261,7 +294,7 @@ function yes = is_provisional (model, path)
   if (numel (path) < 2 || any (path == 0)), return; endif
   block = ob_model_at (model, path(1:end-2)).blocks(path(end-1));
   yes = (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
-        || any (isfield (block.value, {'fir_spec', 'selector_spec', 'scalar_inputs', 'element_index', 'delay_history', 'external_initial_storage'}));
+        || any (isfield (block.value, {'fir_spec', 'selector_spec', 'for_each_join', 'scalar_inputs', 'element_index', 'delay_history', 'external_initial_storage'}));
 endfunction
 
 function [in, columns, failure] = pair_vectors (in, columns, id, ports, name, failure)
@@ -349,6 +382,15 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
   if (isfield (block.value, 'fir_spec'))
     body = ob_fir_from_ports (block.value.fir_spec, inputs);
     outputs = inputs(1);
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
+  if (isfield (block.value, 'for_each_join'))
+    if (any (cellfun (@isempty, inputs))), return; endif
+    [body, shape] = join_results (block.value.for_each_join, inputs, block.name);
+    % A state of an iteration can still become wider.
+    body.for_each_join = block.value.for_each_join;
+    outputs = {shape};
     model = ob_set_model_at (model, path, body);
     return;
   endif
@@ -488,6 +530,171 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
     endif
   endif
   model = ob_set_model_at (model, path, body);
+endfunction
+
+function [model, found] = hide_loops (model, path)
+  % Replace the body of each For Each Subsystem by a stand-in without
+  % signal paths until the widths of its inputs give the number of
+  % iterations. FOUND lists the paths of these bodies.
+  found = {};
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    body = model.blocks(id).value;
+    if (! isstruct (body) || ! isfield (body, 'blocks')), continue; endif
+    if (! isfield (body, 'for_each_body'))
+      if (! isfield (body.blocks, 'simulink') || ! strcmp (ob_execution_mode (body), 'virtual')), continue; endif
+      control = find (cellfun (@(meta) isstruct (meta) && isfield (meta, 'ForEachSpec'), {body.blocks.simulink}), 1);
+      if (isempty (control))
+        [model.blocks(id).value, inner] = hide_loops (body, [path id]);
+        found = [found inner];
+        continue;
+      endif
+      model.blocks(id).value = stand_in (body, control);
+    endif
+    found{end+1} = [path id];
+  endfor
+endfunction
+
+function stub = stand_in (body, control)
+  out = find (strcmp ({body.blocks.type}, 'Outport'));
+  stub = struct ('blocks', body.blocks([find(strcmp ({body.blocks.type}, 'Inport')) out control]), ...
+                 'execution', struct ('mode', 'virtual'), 'for_each_body', body, 'for_each_block', control);
+  last = numel (stub.blocks);
+  stub.blocks(last).simulink = [];
+  sinks = (last-numel (out):last-1)(:);
+  one = ones (numel (out), 1);
+  stub.edges = [last*one one sinks one];
+endfunction
+
+function model = repeat_body (model, path, shapes)
+  % One copy of a For Each body per iteration, with its own states.
+  block = ob_model_at (model, path(1:end-1)).blocks(path(end));
+  template = block.value.for_each_body;
+  control = block.value.for_each_block;
+  spec = template.blocks(control).simulink.ForEachSpec;
+  flat = ! any (cellfun (@(s) all (s > 1), shapes));
+  count = [];
+  % An open or grounded input gives every iteration a partition of zeros.
+  parent = ob_model_at (model, path(1:end-1));
+  edges = ob_edges (parent);
+  grounded = false (1, numel (shapes));
+  for line = edges(edges(:,3) == path(end),:)'
+    source = parent.blocks(line(1));
+    if (spec.partition(line(4)) && isfield (source, 'simulink') && (isfield (source.simulink, 'OpenInput') ...
+        || (isfield (source.simulink, 'Kind') && strcmp (source.simulink.Kind, 'Ground'))))
+      grounded(line(4)) = true;
+    endif
+  endfor
+  spec.partition &= ! grounded;
+  whole = ! spec.partition;
+  for k = find (spec.partition)
+    extent = 1;
+    if (! all (shapes{k} > 1))
+      % A vector counts as one-dimensional, so it is a column here.
+      if (spec.dimension(k) == 1), extent = prod (shapes{k}); endif
+    elseif (spec.dimension(k) <= 2)
+      extent = shapes{k}(spec.dimension(k));
+    endif
+    n = (extent - spec.width(k)) / (spec.width(k) + spec.offset(k)) + 1;
+    whole(k) = extent == spec.width(k);
+    if (spec.iterations > 0)
+      % A given count takes the first partitions and ignores the rest.
+      if (n < spec.iterations)
+        error ('ob_simulink:InvalidParameter', ...
+               'Input %d of the For Each Subsystem %s has too few elements for the %d iterations of SpecifiedNumIters', ...
+               k, block.name, spec.iterations);
+      endif
+      n = spec.iterations;
+    elseif (n < 1 || n != fix (n))
+      error ('ob_simulink:InvalidParameter', ...
+             'Input %d of the For Each Subsystem %s has %d elements in dimension %d, which partitions of width %d and offset %d do not divide', ...
+             k, block.name, extent, spec.dimension(k), spec.width(k), spec.offset(k));
+    elseif (! isempty (count) && n != count)
+      error ('ob_simulink:InvalidParameter', 'The inputs of the For Each Subsystem %s give %d and %d iterations', block.name, count, n);
+    endif
+    count = n;
+  endfor
+  if (isempty (count)), count = max (1, spec.iterations); endif
+  B = @ob_builder_block;
+  body = B ();
+  in = find (strcmp ({template.blocks.type}, 'Inport'));
+  source = zeros (1, numel (in));
+  for k = 1:numel (in)
+    port = template.blocks(in([template.blocks(in).value] == k));
+    [body, source(k)] = B (body, 'Inport', k, port.name, .05, k / (numel (in) + 1));
+    if (spec.partition(k) && shapes{k}(1) == 1 && shapes{k}(2) > 1 && (! whole(k) || spec.dimension(k) > 1))
+      [body, source(k)] = B (body, 'Function', [], 'vec', .15, k / (numel (in) + 1), source(k));
+    endif
+  endfor
+  for k = find (grounded)
+    [body, source(k)] = B (body, 'Constant', zeros (spec.width(k), 1), port.name, .15, k / (numel (in) + 1));
+  endfor
+  copies = zeros (1, count);
+  for n = 1:count
+    y = n / (count + 1);
+    pieces = source;
+    for k = find (! whole)
+      first = (n - 1) * (spec.width(k) + spec.offset(k));
+      index = first + (1:spec.width(k));
+      label = sprintf ('%d:%d', index(1), index(end));
+      if (! all (shapes{k} > 1))
+        [body, pieces(k)] = B (body, 'Gain', eye (prod (shapes{k}))(index,:), label, .3, y, source(k));
+      elseif (spec.dimension(k) == 1)
+        [body, pieces(k)] = B (body, 'Gain', eye (shapes{k}(1))(index,:), label, .3, y, source(k));
+      else
+        [body, columns] = B (body, 'Constant', eye (shapes{k}(2))(:,index), label, .25, y);
+        [body, pieces(k)] = B (body, 'Product', [], label, .3, y, [source(k) columns]);
+      endif
+    endfor
+    copy = template;
+    copy.blocks(control).simulink = [];
+    copy.blocks(control).value = n - 1;
+    [body, copies(n)] = B (body, 'Subsystem', copy, sprintf ('Iteration %d', n), .5, y, pieces);
+  endfor
+  out = find (strcmp ({template.blocks.type}, 'Outport'));
+  for k = 1:numel (out)
+    port = template.blocks(out([template.blocks(out).value] == k));
+    y = k / (numel (out) + 1);
+    join = ob_mux (count, ones (1, count));
+    join.for_each_join = struct ('dimension', spec.join(k), 'flat', flat);
+    [body, joined] = B (body, 'Subsystem', join, sprintf ('Join %d', k), .75, y, copies);
+    body.edges(body.edges(:,3) == joined,2) = k;
+    body = B (body, 'Outport', k, port.name, .95, y, joined);
+  endfor
+  body.for_each = struct ('template', template, 'copy', copies(1));
+  model = ob_set_model_at (model, path, body);
+endfunction
+
+function [body, shape] = join_results (spec, shapes, name)
+  % Concatenate the results of the iterations of a For Each Subsystem.
+  count = numel (shapes);
+  piece = shapes{1};
+  % With vector inputs only, a row result stands for a one-dimensional one.
+  row = spec.flat && piece(1) == 1 && piece(2) > 1;
+  if (row), piece = fliplr (piece); endif
+  if (spec.dimension > 2 && count > 1)
+    error ('ob_simulink:UnsupportedFeature', '%s cannot concatenate along dimension %d', name, spec.dimension);
+  endif
+  B = @ob_builder_block;
+  body = B ();
+  total = [];
+  for k = 1:count
+    y = k / (count + 1);
+    [body, u] = B (body, 'Inport', k, sprintf ('u%d', k), .05, y);
+    if (row), [body, u] = B (body, 'Function', [], 'vec', .2, y, u); endif
+    if (count > 1 && spec.dimension == 1)
+      place = eye (count * piece(1))(:,(k-1)*piece(1) + (1:piece(1)));
+      [body, u] = B (body, 'Gain', place, 'Place', .4, y, u);
+    elseif (count > 1)
+      place = eye (count * piece(2))((k-1)*piece(2) + (1:piece(2)),:);
+      [body, place] = B (body, 'Constant', place, 'Columns', .3, y);
+      [body, u] = B (body, 'Product', [], 'Place', .4, y, [u place]);
+    endif
+    if (isempty (total)), total = u;
+    else [body, total] = B (body, 'Sum', [], 'Join', .4 + .4*k/count, .5, [total u]); endif
+  endfor
+  shape = piece;
+  if (spec.dimension <= 2), shape(spec.dimension) *= count; endif
+  body = B (body, 'Outport', 1, 'y', .95, .5, total);
 endfunction
 
 function label = path_label (model, path)

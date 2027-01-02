@@ -72,6 +72,10 @@ Octave Blocks 1.1.0 (2026-12-29)
     longer have an offset. ob_pid_controller has the new options clamp and
     keep_states.
 
+ ** The R2026b profile supports For Each subsystems, in simulation, the
+    accelerator and C export. See doc/CONDITIONAL.md for the parameters
+    and an example.
+
  ** In the R2026b profile, an input without a line reads zero, with a
     warning. A conditional subsystem with an open control port never runs.
     The model parameter UnconnectedInputMsg (none, warning or error)

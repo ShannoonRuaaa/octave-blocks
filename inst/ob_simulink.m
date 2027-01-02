@@ -83,6 +83,8 @@ function varargout = ob_simulink (command, varargin)
         mode = ob_r2026b ();
         if (isempty (catalog) || profile != mode)
           catalog = library_paths ();
+          % Built-in aliases are command syntax. Only library paths can be inserted.
+          catalog = catalog(strncmp (catalog, 'simulink/', 9));
           profile = mode;
         endif
         varargout{1} = [catalog {presets.path}];
@@ -598,6 +600,9 @@ function entry = save_entry (entry, file)
       quiet = entry;
       quiet.params.UnconnectedInputMsg = 'none';
       realize_entry (quiet);
+      if (has_for_each (model))
+        error ('ob_simulink:RoutingShape', 'The input widths of a For Each Subsystem depend on data that are not in the model');
+      endif
     catch err
       model = block_execution (model, err.message);
     end_try_catch
@@ -947,7 +952,7 @@ function meta = library_block (source)
                  'BreakpointsForDimension1', '[1 2 3]', 'BreakpointsForDimension2', '[1 2 3]', ...
                  'Table', '[4 5 6; 16 19 20; 10 18 23]', ...
                  'InterpMethod', 'Linear point-slope', 'ExtrapMethod', 'Clip');
-    case {'built-in/If', 'built-in/SwitchCase', 'built-in/ActionPort', 'built-in/Merge', ...
+    case {'built-in/If', 'built-in/SwitchCase', 'built-in/ActionPort', 'built-in/Merge', 'built-in/ForEach', ...
           'built-in/FunctionCallGenerator', 'built-in/FunctionCallSplit'}
       if (! ob_r2026b ())
         error ('ob_simulink:UnsupportedBlock', 'add_block: library block ''%s'' is not supported by Octave Blocks in native mode', source);
@@ -1177,7 +1182,8 @@ function paths = profile_paths ()
            'simulink/Ports & Subsystems/Switch Case Action Subsystem', ...
            'simulink/Ports & Subsystems/Switch Case Action Subsystem/Action Port', ...
            'simulink/Signal Routing/Merge', ...
-           'simulink/Ports & Subsystems/Atomic Subsystem'};
+           'simulink/Ports & Subsystems/Atomic Subsystem', ...
+           'simulink/Ports & Subsystems/For Each Subsystem', 'built-in/ForEach'};
 endfunction
 
 function meta = profile_block (path)
@@ -1215,6 +1221,14 @@ function meta = profile_block (path)
     params = struct ('InitializeStates', 'held', 'PropagateVarSize', 'Only when execution is resumed');
   elseif (! isempty (regexp (path, 'Atomic Subsystem$', 'once')))
     kind = 'SubSystem'; params = struct ('Mode', 'atomic');
+  elseif (! isempty (regexp (path, 'For Each Subsystem$', 'once')))
+    kind = 'SubSystem'; params = struct ('Mode', 'for-each');
+  elseif (strcmp (path, 'built-in/ForEach'))
+    kind = 'ForEach';
+    none = cell (0, 1);
+    params = struct ('ShowIterationIndex', 'off', 'InputPartition', {none}, 'InputPartitionDimension', {none}, ...
+                     'InputPartitionWidth', {none}, 'InputPartitionOffset', {none}, ...
+                     'OutputConcatenationDimension', {none}, 'SpecifiedNumIters', '-1');
   elseif (! isempty (regexp (path, 'Action Subsystem$', 'once')))
     kind = 'SubSystem'; params = struct ('Mode', 'action');
   else
@@ -1520,6 +1534,96 @@ function value = evaluate (text, block_type, name)
   endif
 endfunction
 
+function id = for_each_block (model)
+  % Number of the For Each block in a diagram, or 0.
+  id = 0;
+  if (! isfield (model.blocks, 'simulink')), return; endif
+  id = find (cellfun (@(meta) isstruct (meta) && isfield (meta, 'Kind') && strcmp (meta.Kind, 'ForEach'), {model.blocks.simulink}), 1);
+  if (isempty (id)), id = 0; endif
+endfunction
+
+function model = match_partitions (model, type = '', removed = 0)
+  % A For Each block has one entry per Inport or Outport of its subsystem.
+  id = for_each_block (model);
+  if (id == 0), return; endif
+  params = model.blocks(id).simulink.Params;
+  inputs = {'InputPartition', 'InputPartitionDimension', 'InputPartitionWidth', 'InputPartitionOffset'};
+  defaults = {'off', '1', '1', '0', '1'};
+  fields = [inputs {'OutputConcatenationDimension'}];
+  for k = 1:numel (fields)
+    kind = 'Inport';
+    if (k == numel (fields)), kind = 'Outport'; endif
+    list = params.(fields{k});
+    if (strcmp (kind, type) && removed <= numel (list)), list(removed) = []; endif
+    count = sum (strcmp ({model.blocks.type}, kind));
+    list(end+1:count) = defaults(k);
+    params.(fields{k}) = reshape (list(1:count), [], 1);
+  endfor
+  model.blocks(id).simulink.Params = params;
+endfunction
+
+function list = partition_values (value, current, field, label)
+  % A cell array parameter of a For Each block.
+  if (! iscellstr (value) || numel (value) != numel (current))
+    error ('ob_simulink:InvalidParameter', 'set_param: %s of %s must be a cell array with %d text values, one per port', ...
+           field, label, numel (current));
+  endif
+  list = value(:);
+  if (strcmp (field, 'InputPartition') && ! all (ismember (list, {'on', 'off'})))
+    error ('ob_simulink:InvalidParameter', 'set_param: each value of InputPartition of %s must be on or off', label);
+  endif
+endfunction
+
+function spec = partition_spec (params, name)
+  % Numeric form of the For Each parameters for ob_expand_initial_outputs.
+  number = @(field, low) cellfun (@(text) partition_number (text, field, name, low), params.(field)(:)');
+  spec = struct ('partition', strcmp (params.InputPartition(:)', 'on'), ...
+                 'dimension', number ('InputPartitionDimension', 1), 'width', number ('InputPartitionWidth', 1), ...
+                 'offset', number ('InputPartitionOffset', -Inf), ...
+                 'join', number ('OutputConcatenationDimension', 1), ...
+                 'iterations', partition_number (params.SpecifiedNumIters, 'SpecifiedNumIters', name, -1));
+  if (! any (spec.partition))
+    error ('ob_simulink:InvalidParameter', 'At least one input must be partitioned in the For Each block %s', name);
+  elseif (any (spec.width + spec.offset < 1))
+    error ('ob_simulink:InvalidParameter', 'InputPartitionWidth plus InputPartitionOffset of %s must be positive', name);
+  elseif (spec.iterations == 0)
+    error ('ob_simulink:InvalidParameter', 'SpecifiedNumIters of %s must be -1 or a positive integer', name);
+  endif
+endfunction
+
+function value = partition_number (text, field, name, low)
+  value = double (evaluate (text, 'ForEach', field));
+  if (! isreal (value) || ! isscalar (value) || ! isfinite (value) || value != fix (value) || value < low)
+    error ('ob_simulink:InvalidParameter', '%s of %s has the invalid value %s', field, name, text);
+  endif
+endfunction
+
+function check_for_each (model, label)
+  % What the body of a For Each Subsystem cannot contain yet.
+  if (isfield (model, 'simulink_ports') || ! strcmp (ob_execution_mode (model), 'virtual'))
+    error ('ob_simulink:UnsupportedFeature', 'The For Each Subsystem %s cannot be conditional or atomic', label);
+  endif
+  id = for_each_block (model);
+  if (is_hidden_index (model.blocks(id)) && any (ob_edges (model)(:,1) == id))
+    error ('ob_simulink:InvalidParameter', '%s/%s has no output while ShowIterationIndex is off', label, model.blocks(id).name);
+  endif
+  check_repeated_body (model, label);
+endfunction
+
+function check_repeated_body (model, label)
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    name = [label '/' block.name];
+    if (is_call_kind (block, {'ToWorkspace', 'FromWorkspace'}) || strcmp (block.type, 'Scope'))
+      error ('ob_simulink:UnsupportedFeature', 'Block %s is not supported in a For Each Subsystem', name);
+    elseif (is_call_kind (block, {'Goto'}) && ! strcmp (block.simulink.Params.TagVisibility, 'local'))
+      error ('ob_simulink:UnsupportedFeature', 'Goto block %s in a For Each Subsystem must be local', name);
+    elseif (strcmp (block.type, 'Subsystem') && ! is_masked (block))
+      check_repeated_body (block.value, name);
+    endif
+  endfor
+endfunction
+
 function text = as_text (value)
   if (ischar (value)), text = value;
   elseif (isnumeric (value) || islogical (value)), text = mat2str (value, 17);
@@ -1623,6 +1727,10 @@ function [type, value, extra] = realize (meta, name)
       if (islogical (value) && ob_r2026b ()), value = double (value); endif
     case 'Clock', type = 'Time'; value = [];
     case 'Ground', type = 'Constant'; value = 0;
+    case 'ForEach'
+      % The iteration number in the copies of the body.
+      type = 'Constant'; value = 0;
+      extra.for_each = partition_spec (p, name);
     case 'Step'
       ts = 0;
       if (isfield (p, 'SampleTime'))
@@ -3038,6 +3146,10 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     meta = library_block (source);
   endif
   kind = meta_kind (meta);
+  if (strcmp (kind, 'ForEach'))
+    if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: a For Each block belongs inside a subsystem'); endif
+    if (for_each_block (diagram)), error ('ob_simulink:Usage', 'add_block: this subsystem already contains a For Each block'); endif
+  endif
   if (any (strcmp (kind, {'EnablePort', 'TriggerPort', 'ResetPort', 'ActionPort'})))
     if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: %s blocks belong inside a subsystem', meta.BlockType); endif
     systems(index).model = add_control_port (model, levels, name, meta, options);
@@ -3058,7 +3170,8 @@ function [systems, path] = add_block (systems, source, destination, varargin)
   elseif (strcmp (kind, 'SubSystem'))
     child = empty_model ();
     mode = meta.Params.Mode;
-    if (strcmp (mode, 'atomic')), mode = 'virtual'; endif
+    each = strcmp (mode, 'for-each');
+    if (strcmp (mode, 'atomic') || each), mode = 'virtual'; endif
     if (strcmp (mode, 'empty'))
       mode = 'virtual';                  % built-in/SubSystem starts without ports
     else
@@ -3091,6 +3204,13 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     endif
     if (! isempty (ports)), child.simulink_ports = ports; endif
     child = set_mode (child, control_mode (ports), ports);
+    if (each)
+      control = leaf ('Constant', 0, 'For Each', 0.5, 0.1);
+      control.simulink = library_block ('built-in/ForEach');
+      child.blocks = ob_store_meta_block (child.blocks, 3, control);
+      child = match_partitions (child);
+      child.blocks(3).simulink.Params.InputPartition = {'on'};
+    endif
     meta.Params = rmfield (meta.Params, 'Mode');
     block.simulink = meta;
     block.type = 'Subsystem'; block.value = child;
@@ -3113,6 +3233,7 @@ function [systems, path] = add_block (systems, source, destination, varargin)
       diagram.execution.outputs{end+1} = 'held';
     endif
   endif
+  diagram = match_partitions (diagram);
   model = ob_set_model_at (model, levels, diagram);
   if (strcmp (kind, 'Inport') && ! isempty (levels) && isfield (diagram, 'simulink_ports'))
     % Data inputs precede every control, including both combined controls.
@@ -3227,6 +3348,7 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'pulse_times')), block.simulink.PulseTimes = extra.pulse_times; endif
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
+  if (isfield (extra, 'for_each')), block.simulink.ForEachSpec = extra.for_each; endif
   if (isfield (extra, 'inherit_state')), block.simulink.InheritState = extra.inherit_state; endif
   if (ob_r2026b () && has_input_clock (block.simulink)), block.simulink.InheritInput = true;
   elseif (isfield (block.simulink, 'InheritInput')), block.simulink = rmfield (block.simulink, 'InheritInput'); endif
@@ -3264,7 +3386,17 @@ function model = realize_entry (entry, strict = true, resolve_clocks = true, bin
   % Analysis and state queries also need the actual number of FIR delays.
   % Simulation and compiled-port queries bind workspace signals first.
   if (resolve_clocks && ! bind_inputs && ob_r2026b () && (has_pending_fir (model) || has_held_widths (model)))
-    model = ob_expand_initial_outputs (model, [], true);
+    try
+      if (strict && has_for_each (model) && ! isfield (model, 'inputs'))
+        % A root Inport without data counts as a scalar.
+        model.inputs = scalar_inports (model, {});
+        model = rmfield (ob_expand_initial_outputs (model, [], true), 'inputs');
+      else
+        model = ob_expand_initial_outputs (model, [], true);
+      endif
+    catch err
+      if (strict || ! has_for_each (model)), rethrow (err); endif    % still being wired
+    end_try_catch
     check_fir_dimensions (model);
   elseif (resolve_clocks && ! bind_inputs && has_conditions (model))
     try
@@ -3273,6 +3405,24 @@ function model = realize_entry (entry, strict = true, resolve_clocks = true, bin
       if (strict), rethrow (err); endif       % still being wired
     end_try_catch
   endif
+endfunction
+
+function inputs = scalar_inports (model, inputs)
+  % Give the In1 blocks among the root inputs a zero signal unless they
+  % have data. The width of a From Workspace block stays open.
+  for id = find (strcmp ({model.blocks.type}, 'Inport'))
+    k = model.blocks(id).value;
+    if (is_call_kind (model.blocks(id), {'FromWorkspace'})), continue; endif
+    if (k > numel (inputs) || isempty (inputs{k})), inputs{k} = ob_input_signal (0, 0, [1 1]); endif
+  endfor
+endfunction
+
+function yes = has_for_each (model)
+  yes = for_each_block (model) > 0;
+  if (yes), return; endif
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    if (has_for_each (model.blocks(id).value)), yes = true; return; endif
+  endfor
 endfunction
 
 function yes = has_conditions (model)
@@ -3295,7 +3445,8 @@ endfunction
 function yes = has_held_widths (model)
   % The branches of a Merge, and a subsystem that starts after an offset,
   % need their output widths before they first run.
-  yes = false;
+  yes = for_each_block (model) > 0;
+  if (yes), return; endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
     if ((! isempty (meta) && strcmp (meta_kind (meta), 'Merge')) || is_atomic_block (model.blocks(id)) || has_held_widths (model.blocks(id).value))
@@ -3337,6 +3488,9 @@ function [model, needs_clock, solver_clock] = realize_model (model, strict = tru
     if (strcmp (model.blocks(id).type, 'Subsystem') && (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem')))
       action = is_action (model.blocks(id).value);
       called = [];
+      if (strict && resolve_clocks && for_each_block (model.blocks(id).value))
+        check_for_each (model.blocks(id).value, model.blocks(id).name);
+      endif
       if (is_function_call (model.blocks(id).value))
         action = true;
         called = model.blocks(id).value.simulink_ports;
@@ -3704,8 +3858,10 @@ endfunction
 
 function yes = has_activation (model)
   % Action and function-call subsystems and Merge blocks have connection
-  % rules that the native runtime does not check.
-  yes = false;
+  % rules that the native runtime does not check, and a For Each block has
+  % no meaning to it.
+  yes = has_for_each (model);
+  if (yes), return; endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
     yes = is_action_block (block) || is_call_kind (block, {'If', 'SwitchCase', 'Merge', 'FunctionCallSplit'}) ...
@@ -5840,6 +5996,7 @@ function model = external_inputs (model, params, config, name)
   endif
   [model, signals] = bind_workspace_sources (model, config, name, false, false);
   inputs(ports + (1:numel (signals))) = signals;
+  if (has_for_each (model)), inputs = scalar_inports (model, inputs); endif
   if (! isempty (inputs)), model.inputs = inputs; endif
   if (ob_r2026b () && (has_width_routes (model) || has_held_widths (model)))
     model = ob_expand_initial_outputs (model, [], true);
@@ -5848,7 +6005,8 @@ function model = external_inputs (model, params, config, name)
 endfunction
 
 function yes = has_width_routes (model)
-  yes = false;
+  yes = for_each_block (model) > 0;
+  if (yes), return; endif
   % A vector parameter can meet a signal of another width or orientation.
   sized = ismember ({model.blocks.type}, {'Constant', 'Gain', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'});
   if (any (! cellfun (@isscalar, {model.blocks(sized).value})) ...
@@ -6398,6 +6556,13 @@ function model = restore_ports (model)
   % names, so get_param/set_param reach them after load_system.
   model = restore_atomic_units (remove_signal_helpers (ob_join_feedback (model)));
   for id = 1:numel (model.blocks)
+    if (isstruct (model.blocks(id).value) && isfield (model.blocks(id).value, 'for_each'))
+      % Only the executable copy has one body per iteration.
+      model.blocks(id).value = model.blocks(id).value.for_each.template;
+    elseif (isstruct (model.blocks(id).value) && isfield (model.blocks(id).value, 'for_each_body'))
+      % The widths did not give a number of iterations.
+      model.blocks(id).value = model.blocks(id).value.for_each_body;
+    endif
     if (strcmp (model.blocks(id).type, 'Subsystem') && is_masked (model.blocks(id)) ...
         && strcmp (meta_kind (model.blocks(id).simulink), 'Merge'))
       % Activation wires exist only in the executable copy.
@@ -6568,7 +6733,7 @@ function systems = delete_block (systems, path)
   if (isfield (diagram, 'sample_times')), diagram.sample_times(id, :) = []; endif
   if (any (strcmp (block.type, {'Inport', 'Outport'})))
     number = block.value;
-    diagram = ob_remove_port (diagram, block);
+    diagram = match_partitions (ob_remove_port (diagram, block), block.type, number);
     model = ob_set_model_at (model, levels, diagram);
     if (! isempty (levels))
       kind = 'input'; if (strcmp (block.type, 'Outport')), kind = 'output'; endif
@@ -6676,6 +6841,10 @@ function meta = set_block_param (meta, name, value, label = '')
   if (isempty (field))
     error ('ob_simulink:UnknownParameter', 'set_param: %s block does not have a parameter named ''%s'' (supported: %s)', meta.BlockType, ...
            name, strjoin (fieldnames (meta.Params)', ', '));
+  endif
+  if (iscell (meta.Params.(field)))
+    meta.Params.(field) = partition_values (value, meta.Params.(field), field, label);
+    return;
   endif
   meta.Params.(field) = as_text (value);
   if (strcmp (meta.BlockType, 'TriggerPort') && strcmp (field, 'InitialTriggerSignalState'))
@@ -7075,6 +7244,20 @@ function value = compiled_times (systems, paths)
   if (single_query), value = value{1}; endif
 endfunction
 
+function found = first_iteration (model, path)
+  % A block of a For Each body stands for its copy in the first iteration.
+  found = [];
+  body = model;
+  for id = path
+    if (isfield (body, 'for_each'))
+      found(end+1) = body.for_each.copy;
+      body = body.blocks(found(end)).value;
+    endif
+    found(end+1) = id;
+    if (id > 0), body = body.blocks(id).value; endif
+  endfor
+endfunction
+
 function value = compiled_ports (systems, paths, dimensions)
   % Compile a fresh copy so workspace changes are visible without running
   % a simulation or mutating the open diagram. Keep data and controls apart.
@@ -7097,7 +7280,7 @@ function value = compiled_ports (systems, paths, dimensions)
     config = run_settings (entry.params, model);
     model = external_inputs (model, entry.params, config, entry.name);
     slots = find (indices == index);
-    [unused, outputs, inputs] = ob_check_diagram (model, targets(slots));
+    [unused, outputs, inputs] = ob_check_diagram (model, cellfun (@(path) first_iteration (model, path), targets(slots), 'UniformOutput', false));
     for j = 1:numel (slots)
       target = targets{slots(j)};
       counts = port_counts (ob_model_at (entry.model, target(1:end-1)), target(end));
@@ -7139,6 +7322,11 @@ function sizes = port_sizes (shapes, dimensions)
   endfor
 endfunction
 
+function yes = is_hidden_index (block)
+  % A For Each block has an output only to show the iteration number.
+  yes = is_call_kind (block, {'ForEach'}) && ! is_true (block.simulink.Params.ShowIterationIndex);
+endfunction
+
 function value = port_counts (diagram, id)
   % Simulink's Ports vector [in out enable trigger state lconn rconn
   % ifaction reset event]; 'in' counts data inputs only.
@@ -7157,7 +7345,7 @@ function value = port_counts (diagram, id)
     inputs = max ([1; edges(edges(:, 3) == id, 4)]);
   endif
   % Octave Blocks gives sinks a pass-through value; Simulink sinks have no output port.
-  if (any (strcmp (block.type, {'Scope', 'Outport'}))), outputs = 0; endif
+  if (any (strcmp (block.type, {'Scope', 'Outport'})) || is_hidden_index (block)), outputs = 0; endif
   value = zeros (1, 10); value(2) = outputs;
   if (strcmp (block.type, 'Subsystem'))
     mode = ob_execution_mode (block.value);
