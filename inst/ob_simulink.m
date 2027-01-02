@@ -851,6 +851,7 @@ function meta = library_block (source)
       params = P('P', '1', 'I', '1', 'D', '0', 'N', '100', 'Form', 'Parallel', ...
                  'TimeDomain', 'Continuous-time', 'SampleTime', '-1', ...
                  'LimitOutput', 'off', 'UpperSaturationLimit', 'inf', 'LowerSaturationLimit', '-inf');
+      if (ob_r2026b ()), params = pid_state_params (params); endif
       if (strcmp (path, 'simulink/Discrete/Discrete PID Controller'))
         params.TimeDomain = 'Discrete-time';
         if (! ob_r2026b ()), params.SampleTime = '1'; endif
@@ -961,6 +962,7 @@ function meta = library_block (source)
       params = P('P', '1', 'I', '1', 'D', '0', 'N', '100', 'b', '1', 'c', '1', ...
                  'Form', 'Parallel', 'TimeDomain', 'Continuous-time', 'SampleTime', '-1', ...
                  'LimitOutput', 'off', 'UpperSaturationLimit', 'inf', 'LowerSaturationLimit', '-inf');
+      if (ob_r2026b ()), params = pid_state_params (params); endif
     case {'simulink/Discontinuities/Hit Crossing', 'built-in/HitCross'}
       kind = 'HitCross';
       params = P('HitCrossingOffset', '0', 'HitCrossingDirection', 'rising', ...
@@ -1525,6 +1527,90 @@ function text = as_text (value)
   endif
 endfunction
 
+function params = pid_state_params (params)
+  params.Controller = 'PID';
+  params.InitialConditionForIntegrator = '0';
+  params.InitialConditionForFilter = '0';
+  params.AntiWindupMode = 'none';
+  params.Kb = '1';
+endfunction
+
+function value = pid_controller (p, E, options)
+  gains = [E('P') E('I') E('D')];
+  clamped = false;
+  locked = false;
+  if (isfield (p, 'Controller'))
+    types = {'PID', 'PI', 'PD', 'P', 'I'};
+    if (isfield (options, 'two_dof')), types = types(1:3); endif
+    modes = {'none', 'back-calculation', 'clamping'};
+    if (! any (strcmp (p.Controller, types)))
+      error ('ob_simulink:InvalidParameter', 'PID Controller type must be one of %s', strjoin (types, ', '));
+    elseif (! any (strcmp (p.AntiWindupMode, modes)))
+      error ('ob_simulink:InvalidParameter', 'AntiWindupMode must be none, back-calculation or clamping');
+    endif
+    % A term that the controller type leaves out has no state either.
+    used = ismember ('PID', p.Controller);
+    gains(! used) = 0;
+    scale = 1;
+    if (isfield (options, 'form') && strcmp (options.form, 'ideal'))
+      % The ideal form multiplies the states and the anti-windup signal by P.
+      if (used(1)), scale = gains(1); else options.form = 'parallel'; endif
+      % Without a proportional term, clamping in the ideal form holds the
+      % integrator whatever the sign of its input is.
+      locked = ! used(1);
+    endif
+    states = {0, 0};
+    fields = {'InitialConditionForIntegrator', 'InitialConditionForFilter'};
+    for k = find (used(2:3))
+      state = double (E(fields{k}));
+      if (! isreal (state) || ! isvector (state) || any (! isfinite (state)))
+        error ('ob_simulink:InvalidParameter', '%s must be a finite real scalar or vector', fields{k});
+      elseif (isfield (options, 'limits') && any (state < options.limits(1) | state > options.limits(2)))
+        error ('ob_simulink:InvalidParameter', '%s must lie within the output limits', fields{k});
+      endif
+      states{k} = scale * state;
+    endfor
+    options.x0_i = states{1};
+    options.x0_d = states{2};
+    options.keep_states = true;
+    if (isfield (options, 'limits'))
+      options.limits = min (max (options.limits, -realmax), realmax);
+      options.clamp = strcmp (p.AntiWindupMode, 'clamping');
+      if (strcmp (p.AntiWindupMode, 'back-calculation')), options.Kb = scale * E('Kb'); endif
+      clamped = options.clamp && ! isfield (options, 'domain');
+    endif
+  endif
+  value = ob_pid_controller (gains(1), gains(2), gains(3), E('N'), options);
+  gate = find (strcmp ({value.blocks.name}, 'Clamp'));
+  if (locked && ! isempty (gate))
+    excess = find (strcmp ({value.blocks.name}, 'Excess'));
+    into = find (value.edges(:,1) == excess);
+    value.edges(value.edges(:,3) == value.edges(into,3) & value.edges(:,4) == 1,1) = excess;
+  endif
+  if (! clamped || isempty (gate)), return; endif
+  % A continuous controller clamps by the condition of the previous major
+  % step, as if through a Memory block; see direct_clamping.
+  last = numel (value.blocks) + 1;
+  edge = value.edges(:,3) == gate & value.edges(:,4) == 2;
+  value.blocks(last) = struct ('type', 'Unit Delay', 'value', 0, 'name', 'Previous clamping', 'x', .45, 'y', .62);
+  value.blocks(last).simulink = struct ('BlockType', 'Memory', 'MaskType', '', 'Kind', 'Memory', 'Params', struct ('InitialCondition', '0'));
+  value.edges = [value.edges; value.edges(edge,1:2) last 1];
+  value.edges(edge,1) = last;
+endfunction
+
+function model = direct_clamping (model)
+  % A variable-step run has no fixed major steps to remember.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    body = model.blocks(id).value;
+    if (is_call_kind (model.blocks(id), {'PIDController', 'PIDController2DOF'}))
+      for k = find (strcmp ({body.blocks.name}, 'Previous clamping')), body.blocks(k).type = 'Gain'; body.blocks(k).value = 1; endfor
+    elseif (! is_masked (model.blocks(id)))
+      body = direct_clamping (body);
+    endif
+    model.blocks(id).value = body;
+  endfor
+endfunction
+
 function [type, value, extra] = realize (meta, name)
   % Octave Blocks type/value for a block's Simulink parameters.  EXTRA holds
   % optional 'rate' ([period offset]) and 'outputs' fields.
@@ -1918,7 +2004,7 @@ function [type, value, extra] = realize (meta, name)
       if (is_true (p.LimitOutput))
         options.limits = [E('LowerSaturationLimit') E('UpperSaturationLimit')];
       endif
-      type = 'Subsystem'; value = ob_pid_controller (E('P'), E('I'), E('D'), E('N'), options);
+      type = 'Subsystem'; value = pid_controller (p, E, options);
     case 'Lookup_n-D'
       % Both linear interpolation methods give the same piecewise-linear table.
       if (! any (strcmpi (p.InterpMethod, {'Linear point-slope', 'Linear Lagrange', 'Linear'})))
@@ -2195,7 +2281,7 @@ function [type, value, extra] = realize (meta, name)
       if (is_true (p.LimitOutput))
         opts.limits = [E('LowerSaturationLimit'), E('UpperSaturationLimit')];
       endif
-      type = 'Subsystem'; value = ob_pid_controller (E('P'), E('I'), E('D'), E('N'), opts);
+      type = 'Subsystem'; value = pid_controller (p, E, opts);
     case 'HitCross'
       if (! is_true (p.ShowOutputPort))
         error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Hit Crossing requires ShowOutputPort = ''on''');
@@ -2701,7 +2787,8 @@ function found = library_blocks (model, prefix, kind)
     if (isfield (block, 'simulink') && isstruct (block.simulink) && ! isempty (block.simulink) ...
         && strcmp (meta_kind (block.simulink), kind))
       found{end+1} = {here, block.simulink};
-    elseif (strcmp (block.type, 'Subsystem') && isstruct (block.value) && isfield (block.value, 'blocks'))
+    elseif (strcmp (block.type, 'Subsystem') && isstruct (block.value) && isfield (block.value, 'blocks') ...
+            && ! is_call_kind (block, {'PIDController', 'PIDController2DOF'}))
       found = [found library_blocks(block.value, here, kind)];
     endif
   endfor
@@ -3069,6 +3156,10 @@ function meta = add_new_params (meta)
     meta.Params.LowerSaturationLimit = '-inf';
     meta.Params.UpperSaturationLimit = 'inf';
   endif
+  if (ob_r2026b () && any (strcmp (meta_kind (meta), {'PIDController', 'PIDController2DOF'})) ...
+      && ! isfield (meta.Params, 'Controller'))
+    meta.Params = pid_state_params (meta.Params);
+  endif
   % Parameters added after 1.0.0 get their library defaults on metadata
   % that already has a Kind, which upgrade_meta leaves unchanged.
   if (strcmp (meta_kind (meta), 'MultiPortSwitch') && isstruct (meta.Params) ...
@@ -3124,6 +3215,11 @@ function diagram = realize_block (diagram, id)
     return;
   endif
   block.simulink = meta;
+  if (ob_r2026b () && any (strcmp (meta_kind (meta), {'PIDController', 'PIDController2DOF'})) ...
+      && strcmpi (meta.Params.TimeDomain, 'Discrete-time') ...
+      && ! isscalar (evaluate (meta.Params.SampleTime, meta_kind (meta), 'SampleTime')))
+    error ('ob_simulink:InvalidParameter', 'SampleTime of the discrete PID Controller %s must be a scalar, without an offset', block.name);
+  endif
   [type, value, extra] = realize (meta, block.name);
   if (isfield (extra, 'continuous_step')), block.simulink.ContinuousStep = extra.continuous_step; endif
   if (isfield (extra, 'workspace_rate')), block.simulink.WorkspaceRate = extra.workspace_rate; endif
@@ -4966,6 +5062,7 @@ endfunction
 
 function [model, options] = prepare_solver (model, options, crossings, controls = true)
   if (! ob_r2026b ()), return; endif
+  if (! fixed_solver (options.solver)), model = direct_clamping (model); endif
   if (ob_has_continuous (model)), model = evaluate_between_steps (model); endif
   if (locates_events (model, options, crossings))
     % A variable-step solver locates the instant at which a continuously
