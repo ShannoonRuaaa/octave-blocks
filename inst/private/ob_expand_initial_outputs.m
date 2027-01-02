@@ -523,6 +523,7 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
     model = insert_before (model, location, columns(k,2), 'Function', [], 'vec');
     changed = true;
   endfor
+  expand_inputs = [];
   for id = find (ismember (types, {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Limited Integrator', 'Rate Transition', 'Transport Delay'}))
     state = flat.blocks(id).value;
     if (strcmp (types{id}, 'Limited Integrator') || (strcmp (types{id}, 'Transport Delay') && ob_r2026b ())), state = limited_state (state); endif
@@ -544,8 +545,7 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
       state = repmat (state, shape);
     elseif (prod (shape) == 1)
       if (! strcmp (types{id}, 'Rate Transition'))
-        model = insert_before (model, location, 1, 'Gain', ones (size (state)), 'State width');
-        changed = true;
+        expand_inputs(end+1) = id;
       endif
       continue;
     elseif (any (shape == 1) && isvector (state) && prod (shape) == numel (state) && ! (ob_r2026b () && planar(sources{id}(1))))
@@ -564,6 +564,13 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
       diagram.blocks(location(end)).value = whole;
     else diagram.blocks(location(end)).value = state; endif
     model = ob_set_model_at (model, location(1:end-1), diagram);
+    changed = true;
+  endfor
+  % In a feedback loop a scalar delay history may widen on this pass.
+  % Wait for state widths to settle before inserting a scalar expansion.
+  if (changed), return; endif
+  for id = expand_inputs
+    model = insert_before (model, paths{id}, 1, 'Gain', ones (sizes{id}), 'State width');
     changed = true;
   endfor
   if (changed || ! ob_r2026b ()), return; endif
