@@ -516,6 +516,31 @@ The [FIR clock comparison](../tests/audit/test_ob_fir_clocks.m) checks
 these cases against the filter equation, with compiled and saved models
 on nonzero offsets.
 
+### Inherited clocks of filters and other states
+
+In the R2026b command profile, a Discrete Filter, Discrete Transfer Fcn,
+Discrete State-Space, Relay or Backlash with `SampleTime = -1` runs at the
+clock of its input, as Unit Delay, Delay, Discrete FIR Filter and
+Discrete-Time Integrator do. The rules below apply to all of them, except
+that a Relay or Backlash with continuous input has no clock and follows that
+input:
+
+- **Discrete input.** The block takes the period and offset of the input.
+- **Continuous input.** The block runs at the fixed step. Under a
+  variable-step solver it uses the common period of the model, or without
+  discrete clocks the [default period](#variable-step-timing). This includes
+  signals from Sine Wave, Ramp, Signal Generator, Chirp Signal and time-based
+  Pulse Generator blocks and paths through stateless library blocks. Before,
+  only Clock and continuous states were recognized, and other states updated
+  at every output time.
+- **Constant input.** The block takes the clock of the blocks it feeds. For
+  example, a filter of a Constant whose output is added to a 0.5 s signal
+  runs every 0.5 s. When nothing downstream has a clock, it runs at the
+  fastest rate of the model.
+
+Expected values stepped by hand from these rules are checked in Octave and
+Simulink by the [start time comparison](../tests/audit/test_ob_start_time.m).
+
 ### Discrete-time integrator clocks
 
 In the R2026b command profile, a forward Euler Discrete-Time Integrator
@@ -1216,7 +1241,8 @@ The legacy `Compatibility` setting cannot be selected for new blocks.
 ## Periods, offsets, and hits
 
 Periods must be finite and positive. Offsets must be finite, nonnegative, and
-strictly smaller than their period. They are relative to the simulation start:
+strictly smaller than their period. In native models they are relative to the
+simulation start:
 
 ```text
 hit(k) = start_time + offset + k * period, k = 0, 1, 2, ...
@@ -1235,6 +1261,37 @@ Nominal clock/output collisions are grouped within
 handles cancellation across time zero; avoiding an absolute one-second floor
 keeps very small offsets near zero distinct. Positive offsets are never sampled
 at initialization. Output timestamps are retained exactly as requested.
+
+### Sample hits in the command API
+
+`sim` in the R2026b command profile counts sample times from zero, as
+Simulink does:
+
+```text
+hit(k) = offset + k * period, for every hit(k) >= StartTime
+```
+
+With `StartTime` 1.25 and period 0.5 the first hits are 1.5 and 2. A block
+outputs zero before its own first hit, whatever its initial condition. This
+also holds for blocks whose output is not zero for a zero input, such as Bias
+and a logical NOT, and for conditional subsystems with a nonzero
+`InitialOutput`. A deterministic slow-to-fast Rate Transition publishes its
+initial condition from the first hit of its output rate.
+
+To Workspace blocks with `SaveFormat` `Timeseries` log the hits. In a model
+without continuous states, the default output times of a variable-step solver
+are `StartTime`, the hits and `StopTime`.
+
+The rule applies to `sim` in every simulation mode, to the accelerator
+target built by `slbuild` and to the model returned by
+`[model, config, options] = ob_simulink ('get_model', name)`, and so to C
+exported from it. That model is prepared for a run that starts at
+`config(1)`; with a fixed step, `config` holds the first and last grid
+points, as in `sim`. After changing `StartTime`, call `get_model` again. The
+editor opened with `open_system` keeps the native rule above. The two agree
+when the start is a multiple of every period and no clock has an offset. The
+[start time comparison](../tests/audit/test_ob_start_time.m) runs in both
+products.
 
 ## Discrete state behavior
 
@@ -1496,8 +1553,8 @@ is shared by `rk4`, `ode45`, and `ode15s`.
 Each subsystem's child model stores its own `sample_times` rows. Virtual
 subsystem boundaries preserve those periods and offsets when compiling the
 hierarchy. Virtual Subsystem blocks have no own clock; configure their
-inner state/transition blocks instead. Child offsets are relative to the root
-simulation start, matching their flattened execution schedule.
+inner state/transition blocks instead. Child offsets have the same origin as
+root offsets, matching their flattened execution schedule.
 
 Sample-time metadata is saved with the model. Older files without it retain
 their output-schedule behavior. `result.compiled_model.sample_times` exposes the

@@ -31,6 +31,7 @@ function test_ob_function_calls ()
     check (name, t, expected_output (cases{k,1:4}, t), octave, mod (k, 3) == 0);
     clear cleanup;
   end
+  check_late_starts (octave);
   check_solver (octave);
   check_iterations (octave);
   check_rejections (octave);
@@ -235,6 +236,30 @@ function remove_export (folder)
   rmdir (folder);
 end
 
+function check_late_starts (octave)
+  % A nonzero Outport initial value does not appear before the first call.
+  name = build ([.5 .25], [], 'delay', 'single', 0, octave);
+  cleanup = onCleanup (@() close_system (name, 0));
+  set_param ([name '/A1/Out1'], 'InitialOutput', '4');
+  out = sim (name);
+  t = (0:16).'/8;
+  expected = expected_output ([.5 .25], [], 'delay', 'single', t);
+  assert (isequal (out.yout, expected));
+  clear cleanup;
+  % In sim the calls count from time zero, not from the start of the run.
+  cases = {[.5 0], [], 'delay', 'single', .25
+           [.5 .25], [], 'count', 'split', .875};
+  for k = 1:size (cases, 1)
+    name = build (cases{k,:}, octave);
+    cleanup = onCleanup (@() close_system (name, 0));
+    t = cases{k,5} + (0:16).'/8;
+    expected = expected_output (cases{k,1:4}, t);
+    out = sim (name);
+    assert (max (abs (out.yout(:) - expected(:))) < 1e-12);
+    clear cleanup;
+  end
+end
+
 function check_solver (octave)
   % A variable-step solver stops at every call. The integral of the held
   % count checks that the body does not run between them.
@@ -348,10 +373,8 @@ function check_unsupported ()
   settings = {'order', 'split', {}
               'single', 'single', {'/Caller', 'NumberOfIterations', '2'}
               'single', 'single', {'/Caller', 'ShowEnablePort', 'on'}
-              'single', 'single', {'', 'StartTime', '.25'}
               'single', 'single', {'/A1/Trigger', 'SampleTimeType', 'periodic'}
               'single', 'single', {'/A1', 'TreatAsAtomicUnit', 'on', 'SystemSampleTime', '.5'}
-              'initial', 'single', {'/Caller', 'SampleTime', '[.5 .25]'}
               'solver', 'single', {'/Caller', 'SampleTime', '-1'}
               'counter', 'single', {}};
   for k = 1:size (settings, 1)
@@ -362,7 +385,6 @@ function check_unsupported ()
       case 'order'
         delete_line (name, 'Time/1', 'A1/1');
         add_line (name, 'A2/1', 'A1/1');
-      case 'initial', set_param ([name '/A1/Out1'], 'InitialOutput', '4');
       case 'solver', set_param (name, 'Solver', 'ode45');
       case 'counter'
         delete_line ([name '/A1'], 'F/1', 'Out1/1');

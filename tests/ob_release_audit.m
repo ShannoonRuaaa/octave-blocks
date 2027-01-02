@@ -38,6 +38,7 @@ function ob_release_audit (group)
       test_ob_gated_clocks ();
       test_ob_action_subsystems ();
       test_ob_merge ();
+      test_ob_start_time ();
       test_ob_atomic_subsystems ();
       test_ob_unit_feedback ();
       test_ob_function_calls ();

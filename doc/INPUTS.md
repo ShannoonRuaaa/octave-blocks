@@ -174,7 +174,8 @@ at the 0.5-second clock hit. With the offset, the source samples at
 0.125, 0.625, 1.125 and 1.625 seconds. The first data value therefore
 reaches the output at 0.625 seconds. The source starts with a zero of
 the signal's shape and keeps it until the first hit. The native clock
-measures offsets from the start of the run.
+measures offsets from the start of the run; `sim` in the R2026b profile
+measures them [from time zero](MULTIRATE.md#sample-hits-in-the-command-api).
 
 Set `SampleTime` to `'0'` to follow the
 table directly. See the [MathWorks From Workspace reference](https://www.mathworks.com/help/simulink/slref/fromworkspace.html)

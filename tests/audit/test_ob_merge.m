@@ -34,6 +34,7 @@ function test_ob_merge ()
   check_crossings (octave);
   check_start (octave);
   check_triggered_parent (octave);
+  check_conflicts (octave);
   if octave, check_unresolved (); end
   disp ('Merge passed');
 end
@@ -324,6 +325,85 @@ function check_triggered_parent (octave)
              'OutputOption', 'SpecifiedOutputTimes', 'OutputTimes', '[0 .125 .5 1]');
   out = sim (name);
   assert (isequal (out.yout, [0; 0; 40; 40]));
+end
+
+function check_conflicts (octave)
+  % Two inputs may not run in one step. Two pulses enable or trigger the
+  % branches; overlapping pulses are an error at the first shared step.
+  cases = {'Enabled', 'Enabled', 1, 1, true          % both on from t = 1
+           'Enabled', 'Enabled', 1, 2, false         % one ends as the other starts
+           'Enabled', 'Triggered', 1, 1.5, true
+           'Triggered', 'Triggered', 1, 1, true
+           'Triggered', 'Triggered', 1, 1.5, false};
+  modes = {'normal'};
+  if octave, modes = {'normal', 'accelerator'}; end
+  for nested = [false true]
+    for k = 1:size (cases, 1)
+      name = conflict_model (cases(k,1:2), [cases{k,3:4}], nested, octave);
+      cleanup = onCleanup (@() close_system (name, 0));
+      for solver = {'ode4', 'ode45'}
+        for mode = modes
+          % One compiled run per diagram is enough.
+          if strcmp (mode{1}, 'accelerator') && (nested || strcmp (solver{1}, 'ode45')), continue; end
+          if octave, set_param (name, 'Solver', solver{1});
+          else
+            kind = 'Fixed-step';
+            if strcmp (solver{1}, 'ode45'), kind = 'Variable-step'; end
+            set_param (name, 'SolverType', kind, 'Solver', solver{1});
+          end
+          if strcmp (solver{1}, 'ode4'), set_param (name, 'FixedStep', '.125'); end
+          set_param (name, 'SimulationMode', mode{1});
+          identifier = ''; message = '';
+          try
+            sim (name);
+          catch err
+            identifier = err.identifier; message = err.message;
+          end
+          if cases{k,5}
+            if octave, assert (strcmp (identifier, 'ob_simulink:MergeConflict'));
+            else, assert (strcmp (identifier, 'Simulink:blocks:InvMergeRunTimeMultipleWriters')); end
+            assert (~isempty (regexp (message, sprintf ('t = %g\\D', cases{k,4}), 'once')));
+          else
+            assert (isempty (identifier));
+          end
+        end
+      end
+      clear cleanup;
+    end
+  end
+end
+
+function name = conflict_model (kinds, delays, nested, octave)
+  name = 'audit_merge_conflict';
+  new_system (name);
+  if ~octave, set_param (name, 'SaveOutput', 'on', 'ReturnWorkspaceOutputs', 'on'); end
+  set_param (name, 'StopTime', '3', 'SaveFormat', 'Array');
+  add_block ('simulink/Sinks/Out1', [name '/Out1']);
+  owner = name;
+  if nested
+    % The Merge block runs inside a subsystem that is always enabled.
+    owner = [name '/Outer'];
+    add_block ('simulink/Ports & Subsystems/Enabled Subsystem', owner);
+    delete_line (owner, 'In1/1', 'Out1/1');
+    delete_block ([owner '/In1']);
+    add_block ('simulink/Sources/Constant', [name '/On']);
+    add_line (name, 'On/1', 'Outer/Enable');
+    add_line (name, 'Outer/1', 'Out1/1');
+  end
+  add_block ('simulink/Signal Routing/Merge', [owner '/Merge']);
+  add_line (owner, 'Merge/1', 'Out1/1');
+  for k = 1:2
+    body = sprintf ('Body%d', k);
+    add_block (sprintf ('simulink/Ports & Subsystems/%s Subsystem', kinds{k}), [owner '/' body]);
+    add_block ('simulink/Sources/Constant', sprintf ('%s/K%d', owner, k), 'Value', sprintf ('%d', k));
+    add_block ('simulink/Sources/Pulse Generator', sprintf ('%s/P%d', owner, k), 'PulseType', 'Sample based', ...
+               'SampleTime', '.25', 'Period', '40', 'PulseWidth', '4', 'PhaseDelay', sprintf ('%d', 4 * delays(k)));
+    add_line (owner, sprintf ('K%d/1', k), [body '/1']);
+    port = 'Enable';
+    if strcmp (kinds{k}, 'Triggered'), port = 'Trigger'; end
+    add_line (owner, sprintf ('P%d/1', k), [body '/' port]);
+    add_line (owner, [body '/1'], sprintf ('Merge/%d', k));
+  end
 end
 
 function check_unresolved ()

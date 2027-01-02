@@ -37,6 +37,7 @@ function test_ob_action_subsystems ()
   check_crossings (octave);
   check_elements (octave);
   if octave, check_converted_file (); end
+  check_offset_initial (octave);
   if octave, check_api (); end
   disp ('Action subsystems passed');
 end
@@ -274,6 +275,34 @@ function check_converted_file ()
   assert (max (abs (out.yout(:,1) - (0:24).'/8)) < 1e-12);
 end
 
+function check_offset_initial (octave)
+  % The first decision is at .5. Before that hit the output is zero.
+  name = 'ob_action_api';
+  new_system (name);
+  cleanup = onCleanup (@() close_system (name, 0));
+  add_block ('simulink/Ports & Subsystems/If', [name '/C'], 'NumInputs', '2', 'ShowElse', 'off');
+  add_block ('simulink/Sources/Clock', [name '/T']);
+  add_block ('simulink/Sources/Constant', [name '/K'], 'Value', '2');
+  add_block ('built-in/SubSystem', [name '/A']);
+  add_block ('built-in/ActionPort', [name '/A/Run']);
+  add_block ('simulink/Sources/Constant', [name '/A/One']);
+  add_block ('simulink/Sinks/Out1', [name '/A/Y'], 'OutputWhenDisabled', 'reset');
+  add_line ([name '/A'], 'One/1', 'Y/1');
+  add_block ('simulink/Sinks/Out1', [name '/Y']);
+  add_line (name, 'T/1', 'C/1');
+  add_line (name, 'K/1', 'C/2');
+  add_line (name, 'C/1', 'A/Ifaction');
+  add_line (name, 'A/1', 'Y/1');
+  set_param ([name '/C'], 'IfExpression', 'u1 > u2', 'SampleTime', '[1 .5]');
+  set_param ([name '/A/Y'], 'InitialOutput', '3');
+  set_param (name, 'StopTime', '3', 'Solver', 'ode4', 'FixedStep', '.5', 'SaveFormat', 'Array');
+  if ~octave
+    set_param (name,'SolverType','Fixed-step','SaveOutput','on','ReturnWorkspaceOutputs','on');
+  end
+  out = sim (name);
+  assert (isequal (out.yout, [0;3;3;3;3;1;1]));
+end
+
 function check_api ()
   % Expressions follow the M operator precedence. Unsupported syntax and
   % misplaced ports are identified errors.
@@ -329,10 +358,6 @@ function check_api ()
   end
   expect_error (@() add_block ('simulink/Ports & Subsystems/Enable', [name '/A/Enable']), 'ob_simulink:UnsupportedFeature');
   expect_error (@() add_line (name, 'T/1', 'A/Enable'), 'ob_simulink:NotFound');
-  % Before a positive offset Simulink ignores InitialOutput.
-  set_param ([name '/C'], 'IfExpression', 'u1 > u2', 'SampleTime', '[1 .5]');
-  set_param ([name '/A/Y'], 'InitialOutput', '3');
-  expect_error (@() sim (name), 'ob_simulink:UnsupportedFeature');
 end
 
 function expect_error (action, identifier)

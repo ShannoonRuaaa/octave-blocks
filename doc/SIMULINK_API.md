@@ -592,6 +592,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input has no caller in its diagram. Use a Function-Call Split to call several subsystems. |
 | `ob_simulink:FunctionCallLoop` | An input of a function-call subsystem depends on the outputs of the same call. Put a delay outside the subsystem. |
 | `ob_simulink:InconsistentSampleTimes` | In the R2026b profile, inherited clocks conflict in a feedback loop, or the weights of an inherited [Discrete FIR Filter](MULTIRATE.md#inherited-fir-clocks) run ahead of its data. Specify the block's sample time. |
+| `ob_simulink:MergeConflict` | In the R2026b profile, two inputs of a Merge block ran in the same step. Make sure that only one of its [enabled or triggered subsystems](CONDITIONAL.md#if-and-switch-case-subsystems) runs at a time. |
 | `ob_simulink:RoutingShape` | The R2026b profile cannot infer a routing width or FIR input shape. Connect fixed-size data and use a row or column vector for external FIR weights. |
 | `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
 | `ob_simulink:MultiportDefault` | with the model parameter `OctaveMultiportDiagnostics` `on` (1.1.0), a recorded Multiport Switch control selects the default port after truncation: an error for `DiagnosticForDefault` `Error`, a warning with this identifier for `Warning` |
@@ -721,7 +722,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   (stop − start)/50 grid, but the limiter still updates at its own 0.1 s
   hits (after a unit step at t = 1 it reads 0.1, 0.3, 0.5, ... on a 0.2 s
   grid; Simulink's inherited limiter updates once per 0.2 s step). The
-  Relay's `SampleTime` −1 samples on the output grid.
+  Relay's `SampleTime` −1 samples on the output grid in native mode and at
+  the clock of a discrete input in the R2026b profile.
 - Switch `u2 > Threshold` is realized as `!(−u2 >= −Threshold)`; Octave
   Blocks rejects non-finite signals, so the two forms always agree.
 - A Gain with `Multiplication` `Matrix(K*u)` multiplies the signal as
@@ -734,13 +736,18 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   are deleted; Simulink keeps them as unconnected lines. Octave Blocks also
   requires every input to be connected, where Simulink feeds an unconnected
   input with 0 (with a warning).
-- Inherited (−1) sample times run on the output grid (`FixedStep`); this
-  matches Simulink with fixed-step solvers but was not compared under
-  variable-step solvers. Blocks without a clock of their own (Gain, Sum,
-  Product, ...) are evaluated at every output time and do not inherit an
-  offset rate from their inputs, so before that rate's first hit they
-  output their value from the inputs' initial values, where Simulink
-  outputs 0 ([LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds)).
+- In native mode, inherited (−1) sample times run on the output grid
+  (`FixedStep`), and blocks without a clock of their own (Gain, Sum,
+  Product, ...) are evaluated at every output time. Before the first hit of
+  an offset rate they output their value from the inputs' initial values,
+  where Simulink outputs 0. The R2026b profile propagates the
+  [clocks of inputs](MULTIRATE.md#inherited-clocks-of-filters-and-other-states)
+  and outputs 0 before the first hit; see
+  [LIMITATIONS.md](LIMITATIONS.md#other-gaps-and-workarounds) for the
+  differences that remain.
+- In native mode, sample hits are counted from `StartTime`. The R2026b
+  profile counts them [from time zero](MULTIRATE.md#sample-hits-in-the-command-api),
+  as Simulink does.
 - An Integrator with `LowerSaturationLimit` equal to `UpperSaturationLimit`
   is accepted: the initial condition is clipped and the output stays at
   the limit. Simulink rejects it (`SimulinkBlocks:Integrator:InvalidParameter`:
@@ -759,7 +766,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
   write `[0;0.5;1]` for them. A row width with a column input stops the run
   with a Unit Delay shape error, which `sim` reports as
   `ob_simulink:RoutingWidth` in a model with a Mux.
-  Inherited Backlash updates on the output grid. A sampled block outputs
+  Inherited Backlash updates on the output grid in native mode and at the
+  clock of a discrete input in the R2026b profile. A sampled block outputs
   zero until its first hit, then uses the specified initial play state.
   MinMax, Sign, Relational and Logical Operator and Multiport Switch accept
   only an inherited (−1) or continuous (0) `SampleTime`; Multiport Switch
