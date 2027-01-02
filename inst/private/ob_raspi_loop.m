@@ -27,6 +27,9 @@ function log = ob_raspi_loop (model, t, input_pins, output_pins, live, allow, bo
   if (numel (source) != ni || numel (out) != no)
     error ('octave_blocks:RaspiPorts', 'Supply one BCM pin per numbered root Inport and Outport.');
   endif
+  if (ob_has_stop (model))
+    error ('octave_blocks:unsupported_block', 'A Stop Simulation block is not supported on a board; use the STOP argument.');
+  endif
   % Compile before touching the board. The first hit waits for input sample 1.
   runtime = ob_runtime_engine ('init-static', model, t(1), ob_solver_options ());
   log = struct ('mode', 'mock', 't', t, 'inputs', zeros (numel (t), ni), ...

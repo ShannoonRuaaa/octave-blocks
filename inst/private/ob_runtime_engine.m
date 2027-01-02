@@ -101,6 +101,11 @@ function runtime = initialize (model, start_time, options, origin = [], embedded
   runtime.explicit = discrete & runtime.rates(:, 1)' > 0;
   runtime.inherited = discrete & ! runtime.explicit;
   runtime.integrators = find (strcmp (runtime.types, 'Integrator'));
+  if (ob_has_stop (runtime.model))
+    conditional = find (strcmp (runtime.types, 'Conditional Subsystem'));
+    runtime.stops = struct ('blocks', find (arrayfun (@ob_is_stop, runtime.model.blocks)), ...
+                            'bodies', conditional(arrayfun (@(block) ob_has_stop (block.value), runtime.model.blocks(conditional))));
+  endif
   n = numel (runtime.model.blocks);
   runtime.states = runtime.pending = cell (1, n);
   runtime.pending_valid = false (1, n);
@@ -356,6 +361,7 @@ function [runtime, fresh, memo] = advance (runtime, next_time, initial_ok = fals
       frame.flow = dispatch_flow;
     endif
     runtime = process_hits (runtime, event, at_output, [], frame, plan);
+    if (isfield (runtime, 'stops') && ob_stop_requested (runtime)), return; endif
   endwhile
 endfunction
 

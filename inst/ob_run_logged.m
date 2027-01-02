@@ -77,6 +77,9 @@ function [result, info] = ob_run_logged (model, t, ids, engine = 'interpreted', 
     endif
   endif
   info.structure_reused = false;
+  if (ob_has_stop (model))
+    error ('ob_native:Unsupported', 'ob_run_logged does not end a run early; use ob_run for a model with a Stop Simulation block');
+  endif
   if (ischar (engine) && strcmp (engine, 'auto'))
     try
       [result, info] = ob_run_logged (model, t, ids, 'native', stride, options);

@@ -702,9 +702,10 @@ out = sim ('calls', 'StopTime', '2', 'Solver', 'ode4', 'FixedStep', '.125');
   data that the called subsystems read. Continuous data give the fixed step.
   Variable-step solvers need a positive `SampleTime`.
 - **Bodies.** Blocks inside must inherit their sample time (−1). Continuous
-  blocks, Memory and explicit periods raise `ob_simulink:ActionSampleTime`,
+  blocks, explicit periods and a Memory block with `InheritSampleTime` off
+  raise `ob_simulink:ActionSampleTime`,
   even if the period equals the generator's. The verified blocks with states
-  are Unit Delay, Delay, Discrete-Time Integrator, the discrete filters and
+  are Unit Delay, Memory, Delay, Discrete-Time Integrator, the discrete filters and
   State-Space, Discrete PID (with one input, forward Euler methods and the
   filter on), Relay and Backlash. Others are refused.
   Discrete-Time Integrators with an `Integration` method publish their
@@ -1018,8 +1019,9 @@ Set these parameters on the `For Iterator` or `While Iterator` block inside:
 - **Nested subsystems.** `ResetStates` also resets the states of virtual and
   atomic subsystems in the body. Inner loops, enabled subsystems and action
   subsystems keep theirs.
-- **Blocks that need time to pass**, such as Memory, Discrete-Time Integrator,
-  Clock and continuous blocks, are refused, as in Simulink.
+- **Blocks that need time to pass**, such as Discrete-Time Integrator, Clock,
+  continuous blocks and Memory with `InheritSampleTime` `off`, are refused, as
+  in Simulink. Stop Simulation blocks are refused too.
 - **Files and C export.** `get_model`, saved files and exported C contain one
   copy of the body per iteration, so their size and the run time grow with the
   largest number of iterations. `load_system` restores the single body.

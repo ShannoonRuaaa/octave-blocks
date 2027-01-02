@@ -385,7 +385,7 @@ function diagram = expand_diagram (context, diagram, path)
       outof{id} = width_of (context, [path id 1]);
       if (outof{id} > 1), [diagram, carriers{id}] = add_carriers (diagram, id, signal_names (context, [path id 1])); endif
     elseif (any (strcmp (block.type, {'Goto', 'Outport'})) && ! (isempty (path) && strcmp (block.type, 'Outport')) ...
-            || strcmp (kind, 'Terminator'))
+            || any (strcmp (kind, {'Terminator', 'StopSimulation'})))
       changed = false;
       if (into{id} > 1), [diagram, carriers{id}] = add_carriers (diagram, id, signal_names (context, wire_into (context, path, id, 1))); endif
     else

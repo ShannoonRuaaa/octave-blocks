@@ -97,6 +97,9 @@ function info = ob_codegen (model, file, config = [0 10 0.1], options = struct (
   if (isstruct (model) && isscalar (model) && isfield (model, 'blocks') ...
       && isstruct (model.blocks) && isfield (model.blocks, 'type'))
     ob_require_runtime_support (model, options, 'ob_codegen');
+    if (ob_has_stop (model))
+      error ('ob_codegen:Unsupported', 'ob_codegen: generated C does not end a run early; remove the Stop Simulation blocks');
+    endif
   endif
   if (options.zero_crossings || ob_has_continuous_control(model))
     reject_typed (model, options);

@@ -51,6 +51,8 @@ function ob_release_audit (group)
       test_ob_enabled_clocks ();
       test_ob_sample_times ();
       test_ob_atomic_subsystems ();
+      test_ob_stop_simulation ();
+      test_ob_memory_steps ();
       test_ob_unit_feedback ();
       test_ob_function_calls ();
       test_ob_control_clocks ();

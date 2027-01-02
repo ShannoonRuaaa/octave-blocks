@@ -196,6 +196,7 @@ function [result, info] = ob_accelerate (model, t, options = struct (), retries 
     error ('octave_blocks:accelerate_argument', 'ob_accelerate: t must be a nonempty, strictly increasing numeric vector');
   endif
   t = double (t(:)');
+  if (ob_has_stop (model)), unsupported ('a Stop Simulation block needs the interpreter'); endif
   if (adaptive_mesh)
     % Inherited delays need an output grid to define their clock.
     flat = ob_compile_model (model);

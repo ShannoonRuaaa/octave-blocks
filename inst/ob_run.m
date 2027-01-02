@@ -72,6 +72,10 @@ function [result, info] = ob_run (model, t, options = struct ())
   %                          compiled block (empty for algebraic and
   %                          continuous blocks).
   %     sample_times         [period offset] row of each compiled block.
+  %     stop_path, stop_time  Only for a model with a Stop Simulation block
+  %                          (see SIMULINK_API.md): the path of the block
+  %                          that ended the run, or [], and the final time.
+  %                          The last row is then the time of the stop.
   %     events               Located zero-crossing events (empty unless
   %                          zero_crossings is true).
   %     accelerated          true when compiled C produced the result.
@@ -148,6 +152,10 @@ function [result, info] = ob_run (model, t, options = struct ())
       info.reason = err.message;
     end_try_catch
   endif
+  if (octave && ob_has_stop (model))
+    octave = false;
+    info.reason = 'a Stop Simulation block needs the interpreter';
+  endif
   if (octave)
     % A generated Octave loop (private/ob_octave_codegen) runs a supported
     % model with bit-identical results and hands back the context, the
@@ -167,9 +175,18 @@ function [result, info] = ob_run (model, t, options = struct ())
   % an opaque memo of the step invariants (ob_runtime_engine advance).
   memo = [];
   clock = tic ();
+  stops = isfield (runtime, 'stops');
+  if (stops && ob_stop_requested (runtime))
+    t = t(1); values = values(1, :);
+  endif
   for sample = first:numel (t)
     [runtime, fresh, memo] = ob_runtime_engine ('owned-step', runtime, t(sample), fresh, memo);
     values(sample, :) = runtime.current;
+    if (stops && ob_stop_requested (runtime))
+      % The last row is the hit at which the Stop Simulation block ran.
+      t = [t(1:sample-1) runtime.time]; values = values(1:sample, :);
+      break;
+    endif
   endfor
   info.run_time += toc (clock);
   result = ob_runtime_result (runtime, t, values, options, fallback);
