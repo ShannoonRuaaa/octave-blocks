@@ -537,10 +537,77 @@ input:
 - **Constant input.** The block takes the clock of the blocks it feeds. For
   example, a filter of a Constant whose output is added to a 0.5 s signal
   runs every 0.5 s. When nothing downstream has a clock, it runs at the
-  fastest rate of the model.
+  fastest rate of the model. A Memory block has the rate of the fixed step.
 
 Expected values stepped by hand from these rules are checked in Octave and
 Simulink by the [start time comparison](../tests/audit/test_ob_start_time.m).
+
+### Inherited clocks of library blocks
+
+In the R2026b command profile, these blocks follow the same rules when
+their sample time parameter is -1:
+
+| Blocks | Parameter |
+| --- | --- |
+| Counter Free-Running, Counter Limited, Repeating Sequence Stair, Unit Delay Enabled, Unit Delay Resettable | `tsamp` |
+| Tapped Delay | `samptime` |
+| Uniform Random Number, Random Number, Digital Clock, sample-based Pulse Generator, Discrete Zero-Pole, Zero-Order Hold, Constant | `SampleTime` |
+| Difference, Discrete Derivative, Transfer Fcn First Order, Transfer Fcn Lead or Lag, Transfer Fcn Real Zero, MinMax Running Resettable, Detect Change, Detect Increase, Detect Decrease, Detect Rise Positive, Detect Rise Nonnegative, Detect Fall Negative, Detect Fall Nonpositive | `SampleTime`, an Octave-only parameter; Simulink's blocks always inherit |
+
+-1 is the default, except for the sources in the third row: Constant has
+`inf`, Pulse Generator and Digital Clock have 1 and the random numbers 0.1.
+
+- **Sources.** A block without an input has a constant input in the sense of
+  the previous section. In an enabled or resettable subsystem it runs at the
+  fastest clock of the body, its inputs and its control, and in an atomic or
+  For Each subsystem at the fastest clock of the body and its inputs. A
+  Counter Limited behind a 0.25 s enable signal therefore advances every
+  0.25 s while it is enabled.
+- **Loops and actions.** In an iterator subsystem the block advances once per
+  iteration, and in an action subsystem once per activation. Both run at their
+  own clock, even when the model has a faster one. Blocks in an iterator
+  subsystem report a `CompiledSampleTime` of `[-1 -1]`. Step and Sine Wave are
+  refused there.
+- **Rate Transition.** A Rate Transition does not pass its output sample time
+  back to a source.
+- **Event-driven subsystems.** In a triggered or function-call subsystem the
+  block advances once per execution. A Discrete Derivative is refused there.
+- **Two inputs.** Unit Delay Enabled and Unit Delay Resettable run at the
+  common clock of both inputs. MinMax Running Resettable needs one input
+  whose clock contains that of the other, as in Simulink; other pairs raise
+  `ob_simulink:InconsistentSampleTimes`.
+- **Variable-step solvers.** When the fastest signal is continuous, random
+  numbers, Digital Clock and sample-based pulses raise
+  `ob_simulink:UnresolvedClock`, because there is no period to inherit.
+- **Zero-Order Hold.** A hold of constant data has no clock. A hold of
+  continuous data samples at the solver step.
+- **Constant.** With `inf` the value never changes and the block has no
+  clock. With a period, `[period offset]` or -1 the block has that clock and
+  passes it on to inherited blocks that it feeds, and its output is zero
+  before the first hit. A subsystem output that it drives directly, with an
+  `InitialOutput` of `[]`, shows the value from the first hit on, even before
+  the subsystem first runs. 0 means the fixed step. A period or 0 is refused in triggered, action and function-call
+  subsystems.
+- **Sine Wave and Step.** `SampleTime` 0 is the default and continuous. With a
+  period or `[period offset]` the block holds the value of its last sample hit
+  and outputs zero before the first one. With -1 the block takes the clock of
+  the blocks that it feeds. It stays continuous when they are continuous, or
+  under a variable-step solver without another clock. `[0 1]` is refused. Clock,
+  Ramp, Signal Generator, Chirp Signal and Repeating Sequence have no sample
+  time parameter in Simulink either.
+- **Repeating Sequence Interpolated.** `tsamp` of -1 means the smallest
+  difference of `TimeValues`, as in Simulink, so the block has a period of
+  its own and is refused in event-driven subsystems.
+
+The [sample time comparison](../tests/audit/test_ob_sample_times.m) steps
+these rules by hand and runs in Octave and Simulink.
+
+### Discrete solvers
+
+In the R2026b profile, `Solver` can be `FixedStepDiscrete` or
+`VariableStepDiscrete`. Without continuous states they take the same steps
+as any other fixed-step or variable-step solver. With continuous states
+`sim` raises `ob_simulink:UnsupportedSolver`, as Simulink does.
 
 ### Discrete-time integrator clocks
 
@@ -1181,7 +1248,9 @@ integrator still observes the reset at 1 s. Only the executable copy
 uses the aligned time. The [inherited Step comparison](../tests/audit/test_ob_inherited_step.m)
 checks the clocks and traces while adding and removing consumers.
 A delay with a positive offset passes that offset back to the Step.
-With only a root output connected, the Step uses the fixed solver step.
+With only a root output connected, the Step runs at the fastest clock of
+the model, or at the fixed solver step without any clock. In a conditional
+or atomic subsystem it runs at the fastest clock of that subsystem.
 
 An inherited Step feeding the data input of a Triggered or Enabled and
 Triggered Subsystem takes the trigger clock into account. For example,

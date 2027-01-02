@@ -76,6 +76,9 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
   endfor
   sizes = cell (1, n); ports = cell (1, n);
   planar = false (1, n); port_planar = cell (1, n);
+  % A vector parameter of a library block fits a one-dimensional signal of
+  % its length, and a two-dimensional one of its own orientation only.
+  oriented = false (1, n);
   routing = struct ();
   pending = {};
   columns = zeros (0, 2);    % row operands [block port] that pair with a column
@@ -108,6 +111,7 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
         if (block.value <= numel (input_shapes)), sizes{id} = input_shapes{block.value}; endif
       case {'Scope', 'Inport', 'Outport', 'Saturation', 'Dead Zone', 'Transport Delay'}
         if (! isempty (in)), sizes{id} = in{1}; endif
+        if (infer_routes && ob_r2026b () && strcmp (types{id}, 'Transport Delay')), sizes{id} = size (limited_state (block.value)); endif
         if (infer_routes && numel (paths{id}) > 1 && any (strcmp (types{id}, {'Inport','Outport'})))
           % Virtual builders are inlined. Collect the actual incoming
           % dimensions before their provisional selection matrices, then
@@ -118,7 +122,7 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
           if (strcmp (types{id}, 'Inport'))
             routing.(key).inputs{port} = sizes{id};
             routing.(key).planar(port) = is_vector (sizes{id}) && any (planar(sources{id}));
-            if (isempty (failure)), failure = check_history (model, path, sizes{id}); endif
+            if (isempty (failure)), failure = check_history (model, path, sizes{id}, routing.(key).planar(port)); endif
           elseif (any (cellfun (@(body) isequal (body, path), loops)))
             sizes{id} = [];    % known once the body is repeated below
           elseif (isfield (routing, key))
@@ -149,11 +153,12 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
                                   'A condition of %s has %d elements; it must be a scalar', mark.Condition, prod (in{1}));
           endif
           try
-            [unused, arity] = ob_c_function (block.name, numel (in));
+            arity = 2;
+            if (! any (strcmp (block.name, {'rem', 'mod'}))), [unused, arity] = ob_c_function (block.name, numel (in)); endif
             if (arity == 1), sizes{id} = ob_c_unary_shape (block.name, in{1});
             elseif (arity == 2 && numel (in) == 2)
               if (infer_routes && ! is_provisional (given, paths{id}))
-                [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure);
+                [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure, planar(sources{id}) | oriented(sources{id}));
               endif
               sizes{id} = broadcast (in{1}, in{2});
             endif
@@ -162,22 +167,36 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
           end_try_catch
         endif
       case 'Gain'
+        if (infer_routes && ob_r2026b () && ! isscalar (block.value) && is_matrix_block (given, paths{id}))
+          [in, columns, failure] = matrix_factors (in, columns, id, size (block.value), planar(sources{id}), block.name, failure);
+        endif
         if (! isempty (in) && isnumeric (block.value)), sizes{id} = product (size (block.value), in{1}); endif
       case 'Product'
+        if (infer_routes && ob_r2026b () && is_matrix_block (given, paths{id}))
+          [in, columns, failure] = matrix_factors (in, columns, id, [], planar(sources{id}), block.name, failure);
+        endif
         if (numel (in) == 2), sizes{id} = product (in{1}, in{2}); endif
       case 'Sum'
         if (numel (in) == 2)
           if (infer_routes && ! is_provisional (given, paths{id}))
-            [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure);
+            [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure, planar(sources{id}) | oriented(sources{id}));
           endif
           sizes{id} = broadcast (in{1}, in{2});
           if (isempty (sizes{id}) && ! (isempty (loops) && isempty (failure))), sizes{id} = entering_vector (in); endif
         endif
       case 'Switch'
         if (infer_routes && numel (in) == 3 && ! is_provisional (given, paths{id}))
-          [in, columns, failure] = pair_vectors (in, columns, id, [1 3], block.name, failure);
+          [in, columns, failure] = pair_vectors (in, columns, id, [1 3], block.name, failure, planar(sources{id}) | oriented(sources{id}));
+          if (ob_r2026b ())
+            [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure, planar(sources{id}) | oriented(sources{id}));
+            [in, columns, failure] = pair_vectors (in, columns, id, [3 2], block.name, failure, planar(sources{id}) | oriented(sources{id}));
+          endif
         endif
-        if (numel (in) == 3 && isequal (in{1}, in{3})), sizes{id} = in{1};
+        if (infer_routes && ob_r2026b () && numel (in) == 3 && ! any (cellfun (@isempty, in)) ...
+            && prod (in{2}) > 1 && ! is_provisional (given, paths{id}))
+          % A vector control selects each element on its own.
+          sizes{id} = broadcast (broadcast (in{1}, in{3}), in{2});
+        elseif (numel (in) == 3 && isequal (in{1}, in{3})), sizes{id} = in{1};
         elseif (numel (in) == 3 && infer_routes && ! any (cellfun (@isempty, in([1 3]))) ...
                 && ((ob_r2026b () && any (cellfun (@prod, in([1 3])) == 1)) || isfield (loop_mark (given, paths{id}), 'Holds')))
           sizes{id} = broadcast (in{1}, in{3});    % align_vectors expands the scalar
@@ -231,6 +250,11 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
         % the shape is only known by evaluating the block.
     endswitch
     if (infer_routes && is_vector (sizes{id}))
+      if (strcmp (types{id}, 'Constant')), oriented(id) = ob_r2026b () && is_parameter (given, paths{id});
+      elseif (any (strcmp (types{id}, {'Function', 'Gain', 'Sum', 'Switch'})))
+        wide = cellfun (@(shape) prod (shape) > 1, in);
+        oriented(id) = any (wide) && all (oriented(sources{id}(wide)));
+      endif
       planar(id) = is_planar (block, given, paths{id}, in, planar(sources{id}));
       if (strcmp (types{id}, 'External Input')), planar(id) = in_planar(block.value);
       elseif (strcmp (types{id}, 'Conditional Output')), planar(id) = port_planar{sources{id}(1)}(block.value);
@@ -241,7 +265,13 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
     endif
   endfor
   if (infer_routes)
-    [model, widened] = align_vectors (model, given, flat, types, sources, sizes, paths, columns);
+    try
+      [model, widened] = align_vectors (model, given, flat, types, sources, sizes, paths, columns, planar);
+    catch err
+      % A block that refused its inputs says more than the states behind it.
+      if (ob_r2026b () && ! isempty (failure)), err = failure; endif
+      rethrow (err);
+    end_try_catch
     if (widened)
       if (passes > n)
         error ('ob_simulink:RoutingShape', 'Cannot infer the signal widths in a feedback loop');
@@ -347,15 +377,55 @@ function yes = is_planar (block, model, path, in, rows)
   endswitch
 endfunction
 
-function failure = check_history (model, path, shape)
-  % The vector history of a multi-step Delay belongs to one channel.
+function failure = check_history (model, path, shape, planar)
+  % The vector history of a multi-step Delay belongs to one channel. One
+  % with several channels takes a one-dimensional signal. A block with
+  % coefficients has a fixed input width.
   failure = [];
   block = ob_model_at (model, path(1:end-1)).blocks(path(end));
   if (isfield (block.value, 'single_channel') && prod (shape) > 1)
     failure = failure_at ('ob_simulink:InvalidParameter', ...
                           'Delay %s has a [%d %d] input; its InitialCondition needs one row per channel', ...
                           block.name, shape);
+  elseif (isfield (block.value, 'channel_history') && (planar || (numel (shape) == 2 && all (shape > 1))))
+    failure = failure_at ('ob_simulink:InvalidParameter', ...
+                          'Delay %s has a two-dimensional [%d %d] input; an InitialCondition with one row per channel needs a vector', ...
+                          block.name, shape);
+  elseif (isfield (block.value, 'input_rule') && ! isempty (shape))
+    failure = check_rule (block.value.input_rule, block.name, shape, planar);
   endif
+endfunction
+
+function failure = check_rule (rule, name, shape, planar)
+  % The sizes that a block takes at each of its inputs.
+  failure = [];
+  count = prod (shape);
+  matrix = ! any (shape == 1);
+  switch (rule.kind)
+    case 'width'
+      % The columns of a one-dimensional signal or of a column.
+      ok = count == rule.count && (count == 1 || ! (matrix || (planar && shape(2) > 1)));
+      text = sprintf ('a vector of %d elements', rule.count);
+      if (rule.count == 1), text = 'a scalar'; endif
+    case 'elements', ok = count == rule.count && ! matrix; text = sprintf ('a vector of %d elements', rule.count);
+    case 'columns', ok = count > 1 || rule.count == 1; text = sprintf ('a signal with %d columns', rule.count);
+    case 'vector', ok = count >= rule.least && ! matrix; text = 'a vector';
+    otherwise, ok = ! matrix; text = 'a vector';
+  endswitch
+  if (! ok)
+    failure = failure_at ('ob_simulink:InvalidParameter', 'An input of %s has the size [%d %d]; it must be %s', name, shape, text);
+  endif
+endfunction
+
+function yes = is_parameter (model, path)
+  % Whether a Constant holds a parameter of the library block around it. The
+  % comparisons use theirs as one-dimensional.
+  yes = false;
+  if (numel (path) < 2 || any (path == 0)), return; endif
+  block = ob_model_at (model, path(1:end-2)).blocks(path(end-1));
+  yes = isfield (block, 'simulink') && isfield (block.simulink, 'Kind') ...
+        && ! any (strcmp (block.simulink.Kind, {'SubSystem', 'CompareToConstant', 'IntervalTest'})) ...
+        && ! is_provisional (model, path);
 endfunction
 
 function failure = failure_at (identifier, varargin)
@@ -381,13 +451,39 @@ function mark = loop_mark (model, path)
   if (isfield (block, 'simulink') && isstruct (block.simulink)), mark = block.simulink; endif
 endfunction
 
-function [in, columns, failure] = pair_vectors (in, columns, id, ports, name, failure)
+function yes = is_matrix_block (model, path)
+  % A library Gain or Product that multiplies matrices.
+  meta = loop_mark (model, path);
+  yes = isfield (meta, 'Params') && isfield (meta.Params, 'Multiplication') && strncmp (meta.Params.Multiplication, 'Matrix', 6);
+endfunction
+
+function [in, columns, failure] = matrix_factors (in, columns, id, gain, planar, name, failure)
+  % A one-dimensional factor counts as a column. A scalar signal is a 1-by-1
+  % matrix there, not a factor for every element.
+  if (any (cellfun (@isempty, in))), return; endif
+  for k = 1:numel (in)
+    if (in{k}(1) == 1 && in{k}(2) > 1 && ! planar(k))
+      columns(end+1,:) = [id k];
+      in{k} = fliplr (in{k});
+    endif
+  endfor
+  factors = in;
+  if (! isempty (gain)), factors = [{gain} in]; endif
+  if (numel (factors) == 2 && factors{1}(2) != factors{2}(1) && isempty (failure))
+    failure = failure_at ('ob_simulink:InvalidParameter', ...
+                          '%s cannot multiply a [%d %d] by a [%d %d] matrix; a vector signal counts as a column', name, factors{:});
+  endif
+endfunction
+
+function [in, columns, failure] = pair_vectors (in, columns, id, ports, name, failure, planar)
   % Simulink combines two vectors element by element. A signal has no
   % separate one-dimensional form here, so a row can meet a column; the row
   % then becomes a column. Octave would broadcast the two to a matrix.
+  % PLANAR marks the operands that Simulink also knows as two-dimensional.
   shapes = in(ports);
   if (any (cellfun (@isempty, shapes)) || any (cellfun (@prod, shapes) == 1) || isequal (shapes{:})), return; endif
-  if (prod (shapes{1}) != prod (shapes{2}) || ! any (shapes{1} == 1) || ! any (shapes{2} == 1))
+  if (prod (shapes{1}) != prod (shapes{2}) || ! any (shapes{1} == 1) || ! any (shapes{2} == 1) ...
+      || (ob_r2026b () && all (planar(ports))))
     if (isempty (failure))
       failure = failure_at ('ob_simulink:InvalidParameter', ...
                             'The inputs of %s have different dimensions, [%d %d] and [%d %d]', name, shapes{:});
@@ -404,12 +500,17 @@ function state = limited_state (value)
   state = value;
   if (! isstruct (value)), return; endif
   state = [];
+  if (ob_r2026b () && ! isscalar (value.initial))
+    % The library block gives its vector limits the size of the state.
+    state = value.initial;
+    return;
+  endif
   if ((! isfield (value, 'lower') || isscalar (value.lower)) && (! isfield (value, 'upper') || isscalar (value.upper)))
     state = value.initial;
   endif
 endfunction
 
-function [model, changed] = align_vectors (model, given, flat, types, sources, sizes, paths, columns)
+function [model, changed] = align_vectors (model, given, flat, types, sources, sizes, paths, columns, planar)
   % Give each state and its input one common shape, as Simulink does: a
   % scalar takes the width of the other, also at a Switch, and vectors pair element by
   % element. COLUMNS lists the row operands to turn into columns.
@@ -422,9 +523,9 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
     model = insert_before (model, location, columns(k,2), 'Function', [], 'vec');
     changed = true;
   endfor
-  for id = find (ismember (types, {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Limited Integrator', 'Rate Transition'}))
+  for id = find (ismember (types, {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Limited Integrator', 'Rate Transition', 'Transport Delay'}))
     state = flat.blocks(id).value;
-    if (strcmp (types{id}, 'Limited Integrator')), state = limited_state (state); endif
+    if (strcmp (types{id}, 'Limited Integrator') || (strcmp (types{id}, 'Transport Delay') && ob_r2026b ())), state = limited_state (state); endif
     location = paths{id};
     if (strcmp (types{id}, 'Constant'))
       % Only the constant at which an iterator subsystem restarts a state
@@ -447,28 +548,37 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
         changed = true;
       endif
       continue;
-    elseif (any (shape == 1) && isvector (state) && prod (shape) == numel (state))
+    elseif (any (shape == 1) && isvector (state) && prod (shape) == numel (state) && ! (ob_r2026b () && planar(sources{id}(1))))
       state = reshape (state, shape);
     else
       error ('ob_simulink:InvalidParameter', 'The [%d %d] initial condition of %s does not match its [%d %d] input', ...
              size (state), flat.blocks(id).name, shape);
     endif
     diagram = ob_model_at (model, location(1:end-1));
-    if (isstruct (flat.blocks(id).value)), diagram.blocks(location(end)).value.initial = state;
+    if (isstruct (flat.blocks(id).value))
+      whole = diagram.blocks(location(end)).value;
+      whole.initial = state;
+      for field = {'lower', 'upper'}
+        if (isfield (whole, field{1}) && ! isscalar (whole.(field{1}))), whole.(field{1}) = reshape (whole.(field{1}), size (state)); endif
+      endfor
+      diagram.blocks(location(end)).value = whole;
     else diagram.blocks(location(end)).value = state; endif
     model = ob_set_model_at (model, location(1:end-1), diagram);
     changed = true;
   endfor
   if (changed || ! ob_r2026b ()), return; endif
-  % A scalar data input of a Switch takes the width of the other one. It is
-  % still a scalar after every state has its width.
+  % A scalar data input of a Switch takes the width of the other one or of
+  % the control. It is still a scalar after every state has its width.
   for id = find (strcmp (types, 'Switch'))
-    if (numel (sources{id}) != 3 || any (paths{id} == 0)), continue; endif
-    shapes = sizes(sources{id}([1 3]));
+    if (numel (sources{id}) != 3 || any (paths{id} == 0) || is_provisional (given, paths{id})), continue; endif
+    shapes = sizes(sources{id});
     if (any (cellfun (@isempty, shapes))), continue; endif
     scalar = cellfun (@prod, shapes) == 1;
-    if (sum (scalar) != 1), continue; endif
-    model = insert_before (model, paths{id}, 1 + 2 * scalar(2), 'Gain', ones (shapes{! scalar}), 'Scalar width');
+    if (all (scalar) || ! any (scalar([1 3]))), continue; endif
+    wide = shapes{find (! scalar, 1)};
+    for port = find (scalar & [true false true])
+      model = insert_before (model, paths{id}, port, 'Gain', ones (wide), 'Scalar width');
+    endfor
     changed = true;
   endfor
 endfunction
@@ -517,6 +627,12 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
     body.signal_spec = spec;
     outputs = {shape};
     model = ob_set_model_at (model, path, body);
+    return;
+  endif
+  if (isfield (block.value, 'input_rule') && strcmp (block.value.input_rule.kind, 'equal'))
+    if (! any (cellfun (@isempty, inputs)) && prod (inputs{1}) != prod (inputs{2}))
+      error ('ob_simulink:InvalidParameter', 'The inputs of %s have different sizes, [%d %d] and [%d %d]', block.name, inputs{:});
+    endif
     return;
   endif
   if (isfield (block.value, 'pid_shapes'))
@@ -586,13 +702,25 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
     body = block.value;
     storage = body.external_initial_storage;
     shape = size (body.blocks(storage(1)).value);
-    for input = inputs([1 end])
-      if (isempty (input{1}) || prod (input{1}) == 1), continue; endif
-      if (prod (shape) != 1 && ! isequal (shape, input{1}))
-        error ('ob_simulink:InvalidParameter', 'Incompatible data and initial state dimensions at %s', block.name);
+    ends = [1 numel(inputs)];
+    for k = ends
+      if (isempty (inputs{k}) || prod (inputs{k}) == 1), continue; endif
+      if (prod (shape) != 1 && ! isequal (shape, inputs{k}))
+        if (! ob_r2026b () || prod (shape) != prod (inputs{k}) || ! is_vector (shape) || ! is_vector (inputs{k}) || all (flat(ends)))
+          error ('ob_simulink:InvalidParameter', 'Incompatible data and initial state dimensions at %s', block.name);
+        endif
+        shape = [prod(shape) 1];
+        continue;
       endif
-      shape = input{1};
+      shape = inputs{k};
     endfor
+    if (ob_r2026b ())
+      for k = ends
+        if (isempty (inputs{k}) || isequal (inputs{k}, shape)), continue;
+        elseif (prod (inputs{k}) == 1), body = after_port (body, k, 'Gain', ones (shape));
+        else body = after_port (body, k, 'Function', []); endif
+      endfor
+    endif
     for id = storage
       if (isscalar (body.blocks(id).value))
         body.blocks(id).value = repmat (body.blocks(id).value, shape);
@@ -610,6 +738,13 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
     endif
     return;
   endif
+  if (ob_r2026b () && isscalar (inputs) && strcmp (block.simulink.Kind, 'Mux') && isequal (spec, 1))
+    % A Mux with one port passes any signal on.
+    [body, shape, row] = ob_signal_block (struct ('kind', 'copy'), inputs, flat, block.name);
+    outputs = body.signal_sizes = {shape};
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
   if (any (cellfun (@(s) all (s > 1), inputs)))
     error ('ob_simulink:RoutingShape', 'Block %s requires scalar or vector signals', block.name);
   endif
@@ -619,8 +754,14 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
       error ('ob_simulink:MuxWidth', 'Mux %s expects widths %s, received %s', ...
              block.name, mat2str (spec), mat2str (widths));
     endif
-    body = ob_mux (numel (widths), widths);
-    outputs = {[sum(widths) 1]};
+    if (ob_r2026b () && any (flat))
+      % Rows give a row, and a row and a column do not fit together.
+      [body, shape, row] = ob_signal_block (struct ('kind', 'concatenate', 'dimension', 0), inputs, flat, block.name);
+      outputs = body.signal_sizes = {shape};
+    else
+      body = ob_mux (numel (widths), widths);
+      outputs = {[sum(widths) 1]};
+    endif
   else
     % Divide the remaining components among inherited ports. Earlier
     % ports receive the extra components for a nonuniform split.
@@ -642,6 +783,13 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
     body = ob_demux (spec, widths);
     gains = find (strcmp ({body.blocks.type}, 'Gain'));
     outputs = arrayfun (@(g) [rows(body.blocks(g).value) 1], gains, 'uniformoutput', false);
+    if (ob_r2026b () && any (flat))
+      row = true;
+      if (inputs{1}(2) > 1)
+        [body, outputs] = row_parts (cellfun (@prod, outputs));
+        body.signal_sizes = outputs;
+      endif
+    endif
     if (uneven)
       warning ('ob_simulink:NonuniformDemux', ...
                'Demux %s distributes input width %d unevenly across outputs %s', ...
@@ -649,6 +797,35 @@ function [model, outputs, deferred, row] = resolve_route (model, path, inputs, f
     endif
   endif
   model = ob_set_model_at (model, path, body);
+endfunction
+
+function body = after_port (body, port, type, value)
+  % Widen the scalar of an input, or make its row a column.
+  input = find (strcmp ({body.blocks.type}, 'Inport') & cellfun (@(v) isequal (v, port), {body.blocks.value}), 1);
+  lines = body.edges(:,1) == input;
+  if (any (ismember ({body.blocks(body.edges(lines,3)).name}, {'Input shape', 'vec'}))), return; endif
+  name = 'Input shape';
+  if (strcmp (type, 'Function')), name = 'vec'; endif
+  [body, id] = ob_builder_block (body, type, value, name, .05, .5);
+  body.edges(lines,1) = id;
+  body.edges(end+1,:) = [input 1 id 1];
+  if (isfield (body, 'sample_times') && ! isempty (body.sample_times)), body.sample_times(end+1:id,:) = 0; endif
+endfunction
+
+function [body, shapes] = row_parts (widths)
+  % A Demux of a row gives rows.
+  B = @ob_builder_block;
+  [body, u] = B (B (), 'Inport', 1, 'u', .05, .5);
+  first = 0;
+  count = numel (widths);
+  for k = 1:count
+    part = eye (sum (widths))(:,first + (1:widths(k)));
+    first += widths(k);
+    [body, part] = B (body, 'Constant', part, 'Columns', .3, k / (count + 1));
+    [body, y] = B (body, 'Product', [], 'Select', .5, k / (count + 1), [u part]);
+    body = B (body, 'Outport', k, sprintf ('y%d', k), .95, k / (count + 1), y);
+    shapes{k} = [1 widths(k)];
+  endfor
 endfunction
 
 function [model, found] = hide_loops (model, path)

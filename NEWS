@@ -147,6 +147,29 @@ Octave Blocks 1.1.0 (2026-12-29)
  ** Only the Trigger port's ZeroCross setting now decides whether the
     edges of an enabled and triggered subsystem are located.
 
+ ** In the R2026b profile, library blocks give Simulink's results for
+    vector and matrix inputs and for vector parameters, or raise an
+    identified error. This changes results, also for some scalar signals:
+    Derivative, Rate Limiter and Backlash follow the steps of a
+    fixed-step solver, dx/dt of an Integrator, Second-Order Limited
+    returns to zero at a limit of x, a MinMax Running Resettable outputs
+    its initial value while it is reset, and Discrete Derivative,
+    Discrete Filter, Shift Arithmetic and Index Vector use the rules of
+    Simulink. Several blocks have new default parameters. A vector gain
+    of a PID Controller, which gave wrong results, is refused. See
+    doc/SIMULINK_API.md.
+
+ ** In the R2026b profile, Math Function rem, mod and hypot and
+    Trigonometric Function atan2 have two inputs, Interpolation Using
+    Prelookup takes tables with two dimensions, Index Vector and
+    Multiport Switch accept one data port, and a Switch takes one
+    Threshold per element. In the expression of a Fcn block, u alone is
+    the first element of the input.
+
+ ** In the R2026b profile, CompiledSampleTime works for Memory and for the
+    Compare, Detect, Wrap To Zero and Manual Switch blocks. Before, it
+    raised an error or listed extra rates.
+
  ** add_block can copy a subsystem from an open model.
 
  ** The R2026b profile evaluates enabled and resettable subsystems without
@@ -693,6 +716,42 @@ can check the affected blocks and solvers.
     the build it had just made, so a session with more than 64
     accelerated models exported again more often than needed. Results
     do not change.
+
+ ** In the R2026b profile, counters, repeating sequences, sample-based
+    pulses, random number sources, Digital Clock, Tapped Delay, the
+    Detect, Difference and Unit Delay Enabled and Resettable blocks and
+    the other library blocks with one sample time accept a sample time of
+    -1 and inherit it as Simulink does, also inside conditional and
+    function-call subsystems. It is now the default where Simulink has
+    that default or no sample time parameter; before, it was 1. Set the
+    parameter to 1 for the previous behavior. See doc/MULTIRATE.md.
+
+ ** In the R2026b profile, a Zero-Order Hold accepts SampleTime -1, the
+    Constant and Sine Wave blocks have a SampleTime parameter, and a Step
+    accepts a period.
+
+ ** In the R2026b profile, a state with a constant input in an atomic, For
+    Each, iterator or action subsystem runs at the clock of that subsystem.
+    Before, it ran too often if another block of the model was faster. An
+    inherited Step follows the same rule. CompiledSampleTime of a block in
+    an iterator subsystem is now [-1 -1] or, for a constant, [Inf 0].
+
+ ** The R2026b profile accepts the solvers FixedStepDiscrete and
+    VariableStepDiscrete for models without continuous states.
+
+ ** In the R2026b profile with a fixed-step solver, an Integrator with a
+    rising, falling or either reset no longer resets twice when the reset
+    signal is negative, zero and positive at three steps in a row.
+
+ ** In the R2026b profile, these blocks now give Simulink's results for
+    explicit sample times too: Discrete Derivative and the Detect Rise and
+    Detect Fall blocks use their initial conditions as Simulink does, a
+    reset of Unit Delay Resettable also replaces the value that it stores,
+    a reset of MinMax Running Resettable ignores the input, Difference and
+    Discrete Derivative hold their output between samples, Repeating
+    Sequence Interpolated outputs its last value before it repeats, and a
+    sample-based Pulse Generator counts only the samples at which its
+    enabled subsystem runs.
 
 Octave Blocks 1.0.1
 

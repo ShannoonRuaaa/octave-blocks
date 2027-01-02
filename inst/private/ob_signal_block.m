@@ -11,7 +11,8 @@ function [body, shape, planar] = ob_signal_block (spec, shapes, given_planar, na
   % an output of that kind.
   %
   % SPEC.kind is 'concatenate', 'reshape', 'permute', 'width', 'specify',
-  % 'copy' or 'select'; library blocks fill the other fields. A bus that is
+  % 'copy', 'select', 'element' (a switch with one data port), 'reduce' (one
+  % number from all elements) or 'assign'; library blocks fill the other fields. A bus that is
   % read as a vector is a 'concatenate' with the field 'bus'.
   B = @ob_builder_block;
   body = B ();
@@ -82,10 +83,63 @@ function [body, shape, planar] = ob_signal_block (spec, shapes, given_planar, na
       y = sources(1);
     case 'select'
       [body, y, shape, planar] = choose (body, sources, shapes, given_planar, spec, name);
+    case 'element'
+      [body, y, shape, planar] = choose (body, sources([2 1]), shapes([2 1]), given_planar([2 1]), spec, name);
+    case 'reduce'
+      [body, y] = reduce (body, sources(1), given, spec.operation);
+      shape = [1 1];
+    case 'assign'
+      [body, y] = assign (body, sources, shapes, spec.index, name);
+      shape = given;
+      planar = given_planar(1);
   endswitch
   if (any (y == sources)), [body, y] = B (body, 'Gain', 1, 'Copy', .5, .5, y); endif
   [body, port] = B (body, 'Outport', 1, 'y', .95, .5, y);
   if (isfield (spec, 'rate') && spec.rate(1) > 0), body = ob_hold_builder_output (body, port, zeros (shape), spec.rate); endif
+endfunction
+
+function [body, y] = reduce (body, y, shape, operation)
+  % The sum or product of all elements, or its negative or reciprocal.
+  B = @ob_builder_block;
+  n = prod (shape);
+  if (n > 1), [body, y] = B (body, 'Function', [], 'vec', .2, .5, y); endif
+  if (any (operation == '+-'))
+    if (n > 1), [body, y] = B (body, 'Function', [], 'sum', .5, .5, y); endif
+    if (operation == '-'), [body, y] = B (body, 'Gain', -1, 'Negative', .8, .5, y); endif
+    return;
+  endif
+  factors = y;
+  for k = 2:n, factors(k) = factors(1); endfor
+  for k = 1:(n * (n > 1)), [body, factors(k)] = B (body, 'Gain', double (1:n == k), 'Element', .4, k / (n + 1), factors(k)); endfor
+  y = factors(1);
+  for k = 2:n, [body, y] = B (body, 'Function', [], 'times', .5 + .2 * k / n, .5, [y factors(k)]); endfor
+  if (operation == '/')
+    [body, one] = B (body, 'Constant', 1, 'One', .7, .8);
+    [body, y] = B (body, 'Function', [], 'rdivide', .8, .5, [one y]);
+  endif
+endfunction
+
+function [body, y] = assign (body, sources, shapes, index, name)
+  % The first input with the elements INDEX replaced by the second.
+  if (any (cellfun (@(shape) all (shape > 1), shapes)))
+    error ('ob_simulink:UnsupportedFeature', '%s assigns elements of vectors only, not of a matrix', name);
+  endif
+  n = prod (shapes{1}); count = prod (shapes{2});
+  if (max (index) > n)
+    error ('ob_simulink:InvalidParameter', '%s assigns element %d of a signal with %d elements', name, max (index), n);
+  elseif (count != numel (index) && count != 1)
+    error ('ob_simulink:InvalidParameter', '%s has %d indices for %d new elements', name, numel (index), count);
+  endif
+  B = @ob_builder_block;
+  place = eye (n)(:,index);
+  if (count == 1), place = sum (place, 2);
+  elseif (shapes{2}(1) == 1), [body, sources(2)] = B (body, 'Function', [], 'vec', .2, .3, sources(2)); endif
+  [body, put] = B (body, 'Gain', place, 'Put', .4, .3, sources(2));
+  if (shapes{1}(2) > 1), [body, put] = reorder (body, put, [n 1], 1:n); endif
+  keep = ones (shapes{1}); keep(index) = 0;
+  [body, keep] = B (body, 'Constant', keep, 'Kept elements', .2, .9);
+  [body, kept] = B (body, 'Function', [], 'times', .4, .7, [keep sources(1)]);
+  [body, y] = B (body, 'Sum', [], 'Assign', .7, .5, [kept put]);
 endfunction
 
 function check_bus (shapes, planar, name)
