@@ -1192,13 +1192,16 @@ function paths = profile_paths ()
            'built-in/DataTypeConversion', ...
            'simulink/Signal Attributes/Signal Specification', 'built-in/SignalSpecification', ...
            'simulink/Signal Attributes/Signal Conversion', 'built-in/SignalConversion', ...
+           'simulink/Signal Attributes/Bus to Vector', 'built-in/BusToVector', ...
            'simulink/Signal Attributes/Width', 'built-in/Width', ...
            'simulink/Math Operations/Reshape', 'built-in/Reshape', ...
            'simulink/Math Operations/Permute Dimensions', 'built-in/PermuteDimensions', ...
            'simulink/Math Operations/Squeeze', 'built-in/Squeeze', ...
            'simulink/Signal Routing/Vector Concatenate', 'simulink/Math Operations/Vector Concatenate', ...
            'simulink/Commonly Used Blocks/Vector Concatenate', ...
-           'simulink/Math Operations/Matrix Concatenate', 'built-in/Concatenate'};
+           'simulink/Math Operations/Matrix Concatenate', 'built-in/Concatenate', ...
+           'simulink/Signal Routing/Bus Creator', 'simulink/Commonly Used Blocks/Bus Creator', 'built-in/BusCreator', ...
+           'simulink/Signal Routing/Bus Selector', 'simulink/Commonly Used Blocks/Bus Selector', 'built-in/BusSelector'};
 endfunction
 
 function meta = profile_block (path)
@@ -1226,6 +1229,17 @@ function meta = profile_block (path)
   elseif (! isempty (regexp (path, '(Signal Conversion|/SignalConversion)$', 'once')))
     kind = 'SignalConversion';
     params = struct ('ConversionOutput', 'Signal copy', 'OutDataTypeStr', 'Inherit: auto', 'OverrideOpt', 'off');
+  elseif (! isempty (regexp (path, '(Bus to Vector|/BusToVector)$', 'once')))
+    kind = 'BusToVector'; params = struct ();
+  elseif (! isempty (regexp (path, '(Bus Creator|/BusCreator)$', 'once')))
+    kind = 'BusCreator';
+    params = struct ('Inputs', '2', 'DisplayOption', 'bar', 'OutDataTypeStr', 'Inherit: auto', 'NonVirtualBus', 'off', ...
+                     'InheritFromInputs', 'on');
+    if (strncmp (path, 'built-in/', 9)), params.Inputs = '4'; params.DisplayOption = 'none'; endif
+  elseif (! isempty (regexp (path, '(Bus Selector|/BusSelector)$', 'once')))
+    kind = 'BusSelector';
+    params = struct ('OutputSignals', 'signal1,signal2', 'OutputAsBus', 'off');
+    if (strncmp (path, 'built-in/', 9)), params.OutputSignals = 'signal1,signal2,signal3'; endif
   elseif (! isempty (regexp (path, '/Width$', 'once')))
     kind = 'Width';
     params = struct ('OutDataTypeMode', 'Choose intrinsic data type', 'DataType', 'double', ...
@@ -1483,7 +1497,8 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
     error ('ob_simulink:UnsupportedFeature', ['library_block: a Function-Call Subsystem depends on the ' ...
            'Function-Call Generator of its diagram; add it with add_block']);
   endif
-  if (any (strcmp (meta_kind (meta), {'Inport', 'Outport', 'EnablePort', 'TriggerPort', 'ResetPort', 'ActionPort', 'FromWorkspace'})))
+  if (any (strcmp (meta_kind (meta), {'Inport', 'Outport', 'EnablePort', 'TriggerPort', 'ResetPort', 'ActionPort', 'FromWorkspace', ...
+                                      'BusCreator', 'BusSelector'})))
     error ('ob_simulink:UnsupportedFeature', ['library_block: %s blocks depend on their diagram; ' ...
            'add them with add_block or the editor''s own controls'], meta.BlockType);
   endif
@@ -1674,6 +1689,132 @@ function value = signal_interface (spec, inputs)
   value.signal_spec = spec;
 endfunction
 
+function value = bus_block (p, kind, name)
+  % The ports and settings of a Bus Creator or Bus Selector. Its wiring
+  % depends on the rest of the diagram (ob_resolve_buses).
+  if (! ob_r2026b ())
+    error ('ob_simulink:UnsupportedFeature', '%s blocks need ob_simulink (''compatibility'', ''R2026b'')', kind);
+  endif
+  choices = struct ('OutputAsBus', {{'on', 'off'}}, 'NonVirtualBus', {{'on', 'off'}}, 'InheritFromInputs', {{'on', 'off'}}, ...
+                    'DisplayOption', {{'none', 'signals', 'bar'}});
+  for field = fieldnames (choices)'
+    if (isfield (p, field{1}) && ! any (strcmpi (p.(field{1}), choices.(field{1}))))
+      error ('ob_simulink:InvalidParameter', '%s of %s must be one of: %s', field{1}, name, strjoin (choices.(field{1}), ', '));
+    endif
+  endfor
+  if (strcmp (kind, 'BusSelector'))
+    items = bus_items (p.OutputSignals, name);
+    joined = is_true (p.OutputAsBus);
+    value = bus_interface (1, max (1, numel (items) * ! joined));
+    value.bus_outputs = items;
+    value.output_as_bus = joined;
+    return;
+  elseif (is_true (p.NonVirtualBus))
+    error ('ob_simulink:UnsupportedFeature', 'Bus Creator %s makes virtual buses only; set NonVirtualBus to off', name);
+  elseif (! strcmpi (strtrim (p.OutDataTypeStr), 'Inherit: auto'))
+    error ('ob_simulink:UnsupportedFeature', 'Bus Creator %s has the output type ''%s''; only ''Inherit: auto'' is supported, without a bus object', ...
+           name, p.OutDataTypeStr);
+  endif
+  % Inputs is a number of ports or a list of names. Simulink does not
+  % evaluate it as an expression.
+  text = strtrim (p.Inputs);
+  names = {};
+  if (! isempty (regexp (text, '^[-+]?\d+$', 'once')))
+    count = str2double (text);
+  else
+    names = regexprep (strtrim (strsplit (text, ',', 'CollapseDelimiters', false)), '^''(.*)''$', '$1');
+    count = numel (names);
+  endif
+  if (count < 1)
+    error ('ob_simulink:InvalidParameter', 'Inputs of Bus Creator %s must be a positive number of ports or a list of names', name);
+  endif
+  value = bus_interface (count, 1);
+  value.bus_inputs = names;
+endfunction
+
+function items = bus_items (text, name)
+  items = strtrim (strsplit (text, ',', 'CollapseDelimiters', false));
+  if (any (cellfun (@(item) any (cellfun (@isempty, strsplit (item, '.', 'CollapseDelimiters', false))), items)))
+    error ('ob_simulink:InvalidParameter', 'OutputSignals of Bus Selector %s must be names separated by commas', name);
+  endif
+endfunction
+
+function value = bus_interface (inputs, outputs)
+  value = ob_builder_block ();
+  for k = 1:inputs
+    value = ob_builder_block (value, 'Inport', k, sprintf ('u%d', k), .1, 1 - k / (inputs + 1));
+  endfor
+  for k = 1:outputs
+    value = ob_builder_block (value, 'Outport', k, sprintf ('y%d', k), .9, 1 - k / (outputs + 1), 1);
+  endfor
+endfunction
+
+function model = restore_buses (model, carried)
+  % Undo ob_resolve_buses in a loaded diagram. When hidden blocks CARRIED
+  % signals of a bus, the settings of their ports are left and the numbers
+  % of the remaining ports can have gaps.
+  for kind = {'Inport', 'Outport'}
+    if (! carried), break; endif
+    ids = find (strcmp ({model.blocks.type}, kind{1}));
+    [kept, order] = sort ([model.blocks(ids).value]);
+    if (isempty (ids)), continue; endif
+    for k = 1:numel (ids), model.blocks(ids(order(k))).value = k; endfor
+    if (strcmp (kind{1}, 'Inport') && isfield (model, 'port_shapes'))
+      model.port_shapes = model.port_shapes(kept(kept <= numel (model.port_shapes)));
+    elseif (strcmp (kind{1}, 'Outport') && isfield (model, 'execution'))
+      for field = {'initial_outputs', 'outputs'}
+        if (isfield (model.execution, field{1}) && iscell (model.execution.(field{1})) && numel (model.execution.(field{1})) >= kept(end))
+          model.execution.(field{1}) = model.execution.(field{1})(kept);
+        endif
+      endfor
+    endif
+  endfor
+  if (! isfield (model.blocks, 'simulink')), return; endif
+  for id = find (cellfun (@(meta) isstruct (meta) && isfield (meta, 'BusSignals'), {model.blocks.simulink}))
+    model.blocks(id).simulink = rmfield (model.blocks(id).simulink, 'BusSignals');
+  endfor
+  marked = find (cellfun (@(meta) isstruct (meta) && isfield (meta, 'BusPorts'), {model.blocks.simulink}));
+  if (isempty (marked)), return; endif
+  edges = ob_edges (model);
+  for id = marked
+    meta = model.blocks(id).simulink;
+    from = edges(:,1) == id & edges(:,2) <= numel (meta.BusPorts.out);
+    edges(from,2) = meta.BusPorts.out(edges(from,2));
+    into = edges(:,3) == id & edges(:,4) <= numel (meta.BusPorts.in);
+    edges(into,4) = meta.BusPorts.in(edges(into,4));
+    if (isfield (meta, 'BusBlock'))
+      meta.Kind = meta.BusBlock;
+      meta = rmfield (meta, 'BusBlock');
+      model.blocks(id).value = bus_interface (max (meta.BusPorts.in), max (meta.BusPorts.out));
+    endif
+    model.blocks(id).simulink = rmfield (meta, 'BusPorts');
+  endfor
+  model.edges = unique (edges, 'rows', 'stable');
+endfunction
+
+function model = resolve_buses (model, strict)
+  try
+    resolved = ob_resolve_buses (model);
+    if (isequaln (resolved, model)), return; endif
+    model = initial_bus_outputs (resolved, strict);
+  catch err
+    if (strict), rethrow (err); endif    % still being wired
+  end_try_catch
+endfunction
+
+function model = initial_bus_outputs (model, strict)
+  % An Outport with InitialOutput [] can take its first value through a bus,
+  % whose wiring was not known when the bodies were realized.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    if (is_masked (model.blocks(id))), continue; endif
+    body = initial_bus_outputs (model.blocks(id).value, strict);
+    if (! strcmp (ob_execution_mode (body), 'virtual'))
+      body.execution.initial_outputs = ob_execution_options (conditional_outputs (body, strict), false).initial_outputs;
+    endif
+    model.blocks(id).value = body;
+  endfor
+endfunction
+
 function spec = reshape_spec (p, name)
   spec = struct ('kind', 'reshape', 'shape', []);
   switch (lower (p.OutputDimensionality))
@@ -1802,7 +1943,7 @@ function seen = follow_integer (diagrams, owners, id, port, seen, name, type)
   model = diagrams{end};
   edges = ob_edges (model);
   % These pass a value on, or use it without computing in its type.
-  route = {'Mux', 'Demux', 'VectorConcatenate', 'Reshape', 'PermuteDimensions', 'Squeeze', 'SignalConversion', ...
+  route = {'Mux', 'Demux', 'VectorConcatenate', 'Reshape', 'PermuteDimensions', 'Squeeze', 'SignalConversion', 'BusToVector', ...
            'SignalSpecification', 'UnitDelay', 'ZeroOrderHold', 'Memory', 'Delay', 'RateTransition', 'Merge'};
   ends = {'DataTypeConversion', 'Scope', 'Display', 'Terminator', 'ToWorkspace', 'If', 'SwitchCase', 'Width', ...
           'ForIterator', 'WhileIterator', 'Logic'};
@@ -2931,6 +3072,8 @@ function [type, value, extra] = realize (meta, name)
         value = ob_demux (provisional);
       endif
       if (ob_r2026b ()), extra.route_spec = double (spec(:)'); endif
+    case {'BusCreator', 'BusSelector'}
+      type = 'Subsystem'; value = bus_block (p, bt, name);
     case 'SecondOrderIntegrator'
       fixed = {'ICSourceX', 'internal'; 'ICSourceDXDT', 'internal'; 'LimitX', 'off'; 'LimitDXDT', 'off'; ...
                'WrapX', 'off'; 'ExternalReset', 'none'; 'ShowOutput', 'both'};
@@ -2950,12 +3093,15 @@ function [type, value, extra] = realize (meta, name)
       if (! isequal (spec.shape, -1)), spec.shape = signal_dimensions (spec.shape, 'Dimensions', name); endif
       type = 'Subsystem'; value = signal_interface (spec, 1);
     case 'SignalConversion'
-      if (! strcmpi (p.ConversionOutput, 'Signal copy'))
-        error ('ob_simulink:UnsupportedFeature', 'Signal Conversion %s supports ConversionOutput = Signal copy only', name);
+      % ob_resolve_buses checks that a virtual bus is connected.
+      if (! any (strcmpi (p.ConversionOutput, {'Signal copy', 'Virtual bus'})))
+        error ('ob_simulink:UnsupportedFeature', 'Signal Conversion %s cannot make a %s; use Signal copy or Virtual bus', name, lower (p.ConversionOutput));
       endif
       type = 'Subsystem'; value = signal_interface (struct ('kind', 'copy'), 1);
     case 'Squeeze'
       type = 'Subsystem'; value = signal_interface (struct ('kind', 'copy'), 1);
+    case 'BusToVector'
+      type = 'Subsystem'; value = signal_interface (struct ('kind', 'concatenate', 'dimension', 0, 'bus', true), 1);
     case 'Width'
       type = 'Subsystem'; value = signal_interface (struct ('kind', 'width'), 1);
     case 'Reshape'
@@ -4277,6 +4423,7 @@ function [model, needs_clock, solver_clock] = realize_model (model, strict = tru
     endif
   endfor
   if (strict && resolve_clocks && ob_r2026b () && ! isempty (params)), model = open_inputs (model, params.UnconnectedInputMsg); endif
+  if (root && resolve_clocks && ob_r2026b ()), model = resolve_buses (model, strict); endif
   if (root && strict && resolve_clocks && ob_r2026b ()), check_integer_use ({model}, []); endif
   if (root && resolve_clocks && ob_r2026b ())
     needs_clock |= has_iterator (model);
@@ -4674,13 +4821,14 @@ endfunction
 
 function yes = has_activation (model)
   % Action and function-call subsystems and Merge blocks have connection
-  % rules that the native runtime does not check, and a For Each block has
-  % no meaning to it.
+  % rules that the native runtime does not check, and a For Each block or
+  % an unresolved bus has no meaning to it.
   yes = has_for_each (model);
   if (yes), return; endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    yes = is_action_block (block) || is_call_kind (block, {'If', 'SwitchCase', 'Merge', 'FunctionCallSplit', 'ForIterator', 'WhileIterator'}) ...
+    yes = is_action_block (block) || is_call_kind (block, {'If', 'SwitchCase', 'Merge', 'FunctionCallSplit', 'ForIterator', 'WhileIterator', ...
+                                                              'BusCreator', 'BusSelector'}) ...
           || (! is_masked (block) && has_activation (block.value));
     if (yes), return; endif
   endfor
@@ -6215,14 +6363,15 @@ function model = hold_output (model, id, port, rate, target = [], initial = 0)
 endfunction
 
 function model = remove_signal_helpers (model)
-  % Undo hold_output, sample_resets and the blocks that give vectors their
-  % shape (ob_expand_initial_outputs) in a loaded diagram.
+  % Undo hold_output, sample_resets, the blocks that give vectors their
+  % shape (ob_expand_initial_outputs) and those that make a vector of a bus
+  % (ob_resolve_buses) in a loaded diagram.
   if (! isfield (model.blocks, 'simulink')), return; endif
   helper = cellfun (@(meta) isstruct (meta) && (isfield (meta, 'SignalHelper') || isfield (meta, 'ResetMode')), {model.blocks.simulink});
   if (! any (helper)), return; endif
   edges = ob_edges (model);
   for id = find (helper)
-    from = find (edges(:,3) == id, 1);
+    from = find (edges(:,3) == id & edges(:,4) == 1, 1);
     into = edges(:,1) == id;
     if (isfield (model.blocks(id).simulink, 'ResetMode'))
       model.blocks(edges(find (into, 1),3)).value.execution.mode = model.blocks(id).simulink.ResetMode;
@@ -7647,7 +7796,8 @@ function model = restore_ports (model)
   % Saved models keep each conditional subsystem's execution but not its
   % Enable/Trigger/Reset blocks; rebuild them, with Simulink's default
   % names, so get_param/set_param reach them after load_system.
-  model = restore_atomic_units (remove_signal_helpers (ob_join_feedback (model)));
+  carried = isfield (model.blocks, 'simulink') && any (cellfun (@(meta) isfield (meta, 'CarrierOf'), {model.blocks.simulink}));
+  model = restore_buses (restore_atomic_units (remove_signal_helpers (ob_join_feedback (model))), carried);
   for id = 1:numel (model.blocks)
     if (isstruct (model.blocks(id).value) && isfield (model.blocks(id).value, 'repeated'))
       % Only the executable copy has one body per iteration.
@@ -7836,6 +7986,11 @@ function systems = delete_block (systems, path)
     if (! isempty (levels))
       kind = 'input'; if (strcmp (block.type, 'Outport')), kind = 'output'; endif
       model = ob_drop_parent_ports (model, levels, kind, number, number);
+      parent = ob_model_at (model, levels(1:end-1));
+      if (strcmp (kind, 'output') && isfield (parent.blocks, 'signal_names') && numel (parent.blocks(levels(end)).signal_names) >= number)
+        parent.blocks(levels(end)).signal_names(number) = [];
+        model = ob_set_model_at (model, levels(1:end-1), parent);
+      endif
     endif
   else
     model = ob_set_model_at (model, levels, diagram);
@@ -7951,6 +8106,9 @@ function meta = set_block_param (meta, name, value, label = '')
     return;
   endif
   meta.Params.(field) = as_text (value);
+  if (strcmp (meta.BlockType, 'BusSelector') && strcmp (field, 'OutputSignals'))
+    meta.Params.(field) = strjoin (bus_items (meta.Params.(field), label), ',');
+  endif
   if (strcmp (meta.BlockType, 'TriggerPort') && strcmp (field, 'InitialTriggerSignalState'))
     meta.Params.(field) = trigger_state (meta.Params.(field), meta.BlockType, label);
   elseif ((strcmp (meta.BlockType, 'Outport') && strcmp (field, 'OutputWhenDisabled')) ...
@@ -8030,6 +8188,8 @@ function value = canonical_enum (kind, field, value)
       table = struct ('IntegratorMethod', {pid_methods()}, 'FilterMethod', {pid_methods()}, 'UseFilter', {on_off}, ...
                       'ExternalReset', {pid_resets()}, 'TrackingMode', {on_off});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
+    case 'BusCreator', table = struct ('DisplayOption', {{'none', 'signals', 'bar'}}, 'NonVirtualBus', {on_off}, 'InheritFromInputs', {on_off});
+    case 'BusSelector', table = struct ('OutputAsBus', {on_off});
     case 'SecondOrderIntegrator'
       table = struct ('ICSourceX', {{'internal', 'external'}}, 'ICSourceDXDT', {{'internal', 'external'}}, ...
                       'LimitX', {on_off}, 'WrapX', {on_off}, 'LimitDXDT', {on_off}, ...
@@ -8046,6 +8206,8 @@ function systems = set_param (systems, path, varargin)
   if (mod (numel (varargin), 2) || isempty (varargin))
     error ('ob_simulink:Usage', 'set_param: use set_param(object, ''Parameter'', value, ...)');
   endif
+  [owner, kind, port] = port_reference (systems, path);
+  if (! isempty (kind)), systems = set_port_param (systems, owner, kind, port, varargin{:}); return; endif
   parts = split_path (path);
   index = require_entry (systems, parts{1});
   if (numel (parts) == 1)
@@ -8158,6 +8320,8 @@ function value = get_param (systems, path, name)
     value = cellfun (@(item) get_param (systems, item, name), path, 'UniformOutput', false);
     return;
   endif
+  [owner, kind, port] = port_reference (systems, path);
+  if (! isempty (kind)), value = get_port_param (systems, owner, kind, port, name); return; endif
   parts = split_path (path);
   index = require_entry (systems, parts{1});
   if (numel (parts) == 1)
@@ -8211,6 +8375,13 @@ function value = get_param (systems, path, name)
       value = zeros (1, 10);
       if (! ischar (id)), value = port_counts (diagram, id); endif
     otherwise
+      if (ob_r2026b () && ! ischar (id))
+        switch (name)
+          case {'PortHandles', 'LineHandles'}, value = port_handles (systems, path, strcmp (name, 'LineHandles')); return;
+          case 'InputSignalNames', value = port_names (diagram, id, 'input'); return;
+          case 'OutputSignalNames', value = port_names (diagram, id, 'output'); return;
+        endswitch
+      endif
       field = param_field (meta, name);
       if (! isempty (field))
         value = meta.Params.(field);
@@ -8424,7 +8595,7 @@ function value = compiled_times (systems, paths)
     % implementation subsystems with their own internal delay blocks.
     model = realize_entry (systems(index), true, false);
     if (ob_r2026b ())
-      model = assign_action_rates (link_function_calls (clock_atomic_units (model), true), true);
+      model = assign_action_rates (link_function_calls (clock_atomic_units (ob_resolve_buses (model)), true), true);
       resolver = virtual_clock_resolver (model, @common_clock);
       model = seed_enabled_states (model, resolver, virtual_clock_resolver (free_constant_states (model), @common_clock));
       step = fixed_step (model, systems(index).params);
@@ -8455,6 +8626,10 @@ function value = compiled_times (systems, paths)
       else
         clocks = block_clocks (graph, target);
       endif
+      if (target(end) > 0)    % the other signals of a bus
+        for other = carried_signals (model, target)(2:end), clocks = [clocks; block_clocks(graph, other{1})]; endfor
+      endif
+      if (rows (clocks) > 1), clocks = unique (clocks, 'rows'); endif
       if (isempty (clocks) || any (isnan (clocks(:))))
         error ('ob_simulink:UnresolvedClock', 'Cannot determine compiled sample times for %s', paths{k});
       endif
@@ -8517,27 +8692,64 @@ function value = compiled_ports (systems, paths, dimensions)
     config = run_settings (entry.params, model);
     model = external_inputs (model, entry.params, config, entry.name);
     slots = find (indices == index);
-    [unused, outputs, inputs] = ob_check_diagram (model, cellfun (@(path) first_iteration (model, path), targets(slots), 'UniformOutput', false));
+    [found, groups] = cellfun (@(path) carried_signals (model, first_iteration (model, path)), targets(slots), 'UniformOutput', false);
+    [unused, outputs, inputs] = ob_check_diagram (model, [found{:}]);
+    last = 0;
     for j = 1:numel (slots)
       target = targets{slots(j)};
       counts = port_counts (ob_model_at (entry.model, target(1:end-1)), target(end));
-      value{slots(j)} = port_info (counts, outputs{j}, inputs{j}, dimensions);
+      own = last + (1:numel (found{j}));
+      last += numel (own);
+      value{slots(j)} = port_info (counts, vertcat (outputs{own}), vertcat (inputs{own}), groups{j}, dimensions);
     endfor
   endfor
   if (single_query), value = value{1}; endif
 endfunction
 
-function value = port_info (counts, outputs, inputs, dimensions)
+function [paths, groups] = carried_signals (model, path)
+  % A bus has a port for each signal in the compiled model. PATHS are the
+  % blocks with the signals of block PATH, GROUPS the port of each signal
+  % ([] when they are the same).
+  paths = {path}; groups = struct ('in', [], 'out', []);
+  blocks = ob_model_at (model, path(1:end-1)).blocks;
+  meta = block_meta (blocks(path(end)));
+  if (isfield (meta, 'BusPorts')), groups = meta.BusPorts; return; endif
+  if (! isfield (blocks, 'simulink')), return; endif
+  copies = find (cellfun (@(other) isfield (other, 'CarrierOf') && other.CarrierOf == path(end), {blocks.simulink}));
+  if (isempty (copies)), return; endif
+  for id = copies, paths{end+1} = [path(1:end-1) id]; endfor
+  groups.out = ones (1, numel (paths));
+  ports = max (1, ob_block_ports (blocks(path(end))));
+  groups.in = repmat (1:ports, 1, numel (paths));
+  % The copies of a switch share its control input.
+  control = find (strcmp (meta_kind (meta), {'MultiPortSwitch', 'Switch'}));
+  if (! isempty (control)), groups.in(control+ports:ports:end) = 0; endif
+endfunction
+
+function value = port_info (counts, outputs, inputs, groups, dimensions)
   value = struct ('Inport', [], 'Outport', [], 'Enable', [], 'Trigger', [], ...
                   'State', [], 'LConn', [], 'RConn', [], 'Ifaction', [], ...
                   'Reset', [], 'Event', []);
-  if (counts(1)), value.Inport = port_sizes (inputs(1:counts(1),:), dimensions); endif
-  if (counts(2)), value.Outport = port_sizes (outputs(1:counts(2),:), dimensions); endif
+  if (counts(1)), value.Inport = bus_sizes (inputs, groups.in, counts(1), dimensions); endif
+  if (counts(2)), value.Outport = bus_sizes (outputs, groups.out, counts(2), dimensions); endif
   control = port_sizes ([1 1], dimensions);
   if (counts(3)), value.Enable = control; endif
   if (counts(4)), value.Trigger = control; endif
   if (counts(8)), value.Ifaction = control; endif
   if (counts(9)), value.Reset = control; endif
+endfunction
+
+function sizes = bus_sizes (shapes, groups, ports, dimensions)
+  % A bus reports its total width, or -2, its number of signals and the
+  % dimensions of each signal.
+  sizes = [];
+  if (isempty (groups)), sizes = port_sizes (shapes(1:ports,:), dimensions); return; endif
+  for port = 1:ports
+    own = port_sizes (shapes(groups == port,:), dimensions);
+    signals = sum (groups == port);
+    if (! dimensions), own = sum (own); elseif (signals > 1), own = [-2 signals own]; endif
+    sizes = [sizes own];
+  endfor
 endfunction
 
 function sizes = port_sizes (shapes, dimensions)
@@ -9081,6 +9293,8 @@ function varargout = simulate (systems, count, name, varargin)
     elements = dataset_element_list ();
     for k = 1:numel (ports)
       elements(k) = dataset_signal ('', labels{k}, 'inport', 1, result.t(:), signals{k});
+      series = bus_timeseries (model, ports(k), result);
+      if (! isempty (series)), elements(k).Values = series; endif
     endfor
     out.yout = dataset_struct ('yout', elements);
   else
@@ -9102,7 +9316,9 @@ function varargout = simulate (systems, count, name, varargin)
       if (strcmp (format, 'Timeseries'))
         % Keep the original Structure With Time fields at all output times
         % for callers using the old default. The timeseries view logs hits.
-        entry = timeseries_entry (entry, model, item.path);
+        series = bus_timeseries (model, item.path, result);
+        if (isempty (series)), entry = timeseries_entry (entry, model, item.path);
+        else entry = series; endif
       endif
       out.(variable) = entry;
       variables{end+1} = variable;
@@ -9803,17 +10019,7 @@ function entry = timeseries_entry (entry, model, path)
   keep = true (size (t));
   if (isscalar (source))
     clocks = ob_signal_clocks (model, edges);
-    rate = clocks(source, :);
-    if (isinf (rate(1)))
-      keep(2:end) = false;
-    elseif (rate(1) > 0)
-      % The clocks of the executable copy count from the start of the run
-      % (align_sample_times).
-      origin = 0;
-      if (ob_r2026b () && ! isempty (t)), origin = t(1); endif
-      ticks = (t - origin - rate(2)) / rate(1);
-      keep = ticks >= 0 & abs (ticks - round (ticks)) <= 16 * eps (max (1, abs (ticks)));
-    endif
+    keep = clock_hits (t, clocks(source, :));
   endif
   entry.Name = '';
   entry.Time = t(keep);
@@ -9821,6 +10027,52 @@ function entry = timeseries_entry (entry, model, path)
   if (entry.IsTimeFirst), entry.Data = data(keep, :);
   else entry.Data = data(:, :, keep); endif
   entry.Length = numel (entry.Time);
+endfunction
+
+function values = bus_timeseries (model, path, result)
+  % The bus that enters a root Outport or To Workspace block, as a structure
+  % with one timeseries for each signal. [] for an ordinary signal.
+  values = [];
+  diagram = ob_model_at (model, path(1:end-1));
+  meta = block_meta (diagram.blocks(path(end)));
+  if (! isfield (meta, 'BusSignals')), return; endif
+  edges = ob_edges (diagram);
+  sources = edges(edges(:,3) == path(end),1:2);
+  if (isfield (block_meta (diagram.blocks(sources(1))), 'SignalHelper'))
+    % The block that joins the signals to a vector.
+    wires = sortrows (edges(edges(:,3) == sources(1),:), 4);
+    sources = wires(:,1:2);
+  endif
+  clocks = virtual_clock_resolver (model, @common_clock);
+  for k = 1:rows (sources)
+    source = [path(1:end-1) sources(k,1)];
+    item = find (cellfun (@(other) isequal (other, source), {result.signal_map.path}), 1);
+    data = stack (result.flat_values(:,result.signal_map(item).outputs(sources(k,2))));
+    keep = clock_hits (result.t(:), clocks (source, sources(k,2)));
+    if (ndims (data) < 3), data = data(keep,:); else data = data(:,:,keep); endif
+    % valid_name differs from Simulink only for a name without a first letter.
+    parts = strsplit (meta.BusSignals{k}, '.');
+    for j = 1:numel (parts)
+      if (isempty (regexp (parts{j}, '^[A-Za-z]', 'once'))), parts{j} = ['signal_' parts{j}]; endif
+      parts{j} = valid_name (parts{j});
+    endfor
+    values = setfield (values, parts{:}, dataset_signal (parts{end}, '', '', 1, result.t(keep)(:), data).Values);
+  endfor
+endfunction
+
+function keep = clock_hits (t, rate)
+  % The output times at which a signal with clock RATE is computed.
+  keep = true (size (t));
+  if (isinf (rate(1)))
+    keep(2:end) = false;
+  elseif (rate(1) > 0)
+    % The clocks of the executable copy count from the start of the run
+    % (align_sample_times).
+    origin = 0;
+    if (ob_r2026b () && ! isempty (t)), origin = t(1); endif
+    ticks = (t - origin - rate(2)) / rate(1);
+    keep = ticks >= 0 & abs (ticks - round (ticks)) <= 16 * eps (max (1, abs (ticks)));
+  endif
 endfunction
 
 function entry = workspace_entry (data, t, label, format)
@@ -10017,6 +10269,19 @@ endfunction
 function ok = path_exists (systems, p)
   ok = false;
   if (! ischar (p) || isempty (p)), return; endif
+  if (any (p == char (1)))
+    [owner, kind, port] = port_reference (systems, p);
+    if (isempty (kind) || ! path_exists (systems, owner)), return; endif
+    try
+      [index, levels, id] = resolve (systems, owner);
+      counts = port_counts (ob_model_at (systems(index).model, levels), id);
+      if (strcmp (kind, 'inport')), counts(2) = sum (counts([1 3 4 8 9])); endif
+      ok = port <= counts(2);
+    catch
+      ok = false;
+    end_try_catch
+    return;
+  endif
   parts = split_path (p);
   if (isempty (find_entry (systems, parts{1}))), return; endif
   if (numel (parts) == 1), ok = true; return; endif
@@ -10026,6 +10291,134 @@ function ok = path_exists (systems, p)
   catch
     ok = false;
   end_try_catch
+endfunction
+
+%% ------------------------------------------------------- ports and lines
+
+function [owner, kind, port] = port_reference (systems, text)
+  % The block, kind ('inport', 'outport' or 'line') and number behind a
+  % port or line handle, or behind the text that add_line returns. A line
+  % is identified by the output port that drives it. KIND is '' for a block.
+  owner = ''; kind = ''; port = 0;
+  if (! ob_r2026b () || ! ischar (text)), return; endif
+  parts = strsplit (text, char (1));
+  if (numel (parts) == 3)
+    owner = parts{1}; kind = parts{2}; port = str2double (parts{3});
+    return;
+  endif
+  found = regexp (text, '^(.+?):(.+)/(\d+)->.+$', 'tokens', 'once');
+  if (isempty (found) || path_exists (systems, text) || ! path_exists (systems, [found{1} '/' found{2}])), return; endif
+  owner = [found{1} '/' found{2}]; kind = 'line'; port = str2double (found{3});
+endfunction
+
+function value = port_handles (systems, path, lines)
+  % PortHandles or LineHandles of a block, in Simulink's order.
+  [index, levels, id] = resolve (systems, path);
+  diagram = ob_model_at (systems(index).model, levels);
+  counts = port_counts (diagram, id);
+  edges = ob_edges (diagram);
+  names = display_names (diagram);
+  parent = strjoin (split_path (path)(1:end-1), '/');
+  value = struct ('Inport', [], 'Outport', [], 'Enable', [], 'Trigger', [], 'State', [], ...
+                  'LConn', [], 'RConn', [], 'Ifaction', [], 'Reset', [], 'Event', []);
+  input = 0;
+  for field = {'Inport', 'Enable', 'Trigger', 'Ifaction', 'Reset'}
+    for k = 1:counts(strcmp (fieldnames (value), field{1}))
+      input++;
+      if (! lines), value.(field{1})(k) = port_handle (path, 'inport', input); continue; endif
+      wire = edges(edges(:,3) == id & edges(:,4) == input,1:2);
+      value.(field{1})(k) = -1;
+      if (! isempty (wire)), value.(field{1})(k) = port_handle ([parent '/' strrep(names{wire(1)}, '/', '//')], 'line', wire(2)); endif
+    endfor
+  endfor
+  for k = 1:counts(2)
+    if (! lines), value.Outport(k) = port_handle (path, 'outport', k);
+    elseif (any (edges(:,1) == id & edges(:,2) == k)), value.Outport(k) = port_handle (path, 'line', k);
+    else value.Outport(k) = -1; endif
+  endfor
+endfunction
+
+function h = port_handle (path, kind, port)
+  h = handle_of ([path char(1) kind char(1) sprintf('%d', port)]);
+endfunction
+
+function value = get_port_param (systems, owner, kind, port, name)
+  [index, levels, id] = resolve (systems, owner);
+  diagram = ob_model_at (systems(index).model, levels);
+  switch (name)
+    case 'Name'
+      value = '';
+      if (strcmp (kind, 'inport'))
+        wire = ob_edges (diagram);
+        wire = wire(wire(:,3) == id & wire(:,4) == port,1:2);
+        if (! isempty (wire)), value = port_name (diagram.blocks(wire(1)), wire(2)); endif
+      else
+        value = port_name (diagram.blocks(id), port);
+      endif
+    case 'Type', value = {'port', 'line'}{1 + strcmp(kind, 'line')};
+    case 'Parent'
+      value = owner;
+      if (strcmp (kind, 'line')), value = strjoin (split_path (owner)(1:end-1), '/'); endif
+    case 'PortType', value = kind;
+    case 'PortNumber', value = port;
+    otherwise
+      error ('ob_simulink:UnknownParameter', 'get_param: a %s does not have a parameter named ''%s'' (supported: Name, Type, Parent, PortType, PortNumber)', ...
+             kind, name);
+  endswitch
+endfunction
+
+function systems = set_port_param (systems, owner, kind, port, varargin)
+  [index, levels, id] = resolve (systems, owner);
+  model = systems(index).model;
+  diagram = ob_model_at (model, levels);
+  block = diagram.blocks(id);
+  for k = 1:2:numel (varargin)
+    if (! any (strcmp (varargin{k}, {'Name', 'SignalNameFromLabel'})))
+      error ('ob_simulink:UnknownParameter', 'set_param: a %s does not have a parameter named ''%s'' (supported: Name)', kind, varargin{k});
+    elseif (strcmp (kind, 'inport'))
+      error ('ob_simulink:InvalidParameter', 'set_param: the name of a signal belongs to the output port that drives it');
+    elseif (is_call_kind (block, {'BusSelector'}) && ! is_true (block.simulink.Params.OutputAsBus))
+      error ('ob_simulink:InvalidParameter', 'set_param: a line from Bus Selector %s has the name of the element it selects', block.name);
+    endif
+    text = varargin{k+1};
+    if (! ischar (text) || rows (text) > 1)
+      error ('ob_simulink:InvalidParameter', 'set_param: the name of a line must be text');
+    endif
+    names = {};
+    if (isfield (block, 'signal_names') && iscell (block.signal_names)), names = block.signal_names; endif
+    names(end+1:port) = {''};
+    names{port} = strtrim (text);
+    block.signal_names = names;
+  endfor
+  diagram.blocks = ob_store_meta_block (diagram.blocks, id, block);
+  systems(index).model = ob_set_model_at (model, levels, diagram);
+  systems(index).dirty = true;
+endfunction
+
+function name = port_name (block, port)
+  % The name of the line at output PORT. Simulink shows the element that a
+  % Bus Selector selects in angle brackets.
+  name = '';
+  if (is_call_kind (block, {'BusSelector'}) && ! is_true (block.simulink.Params.OutputAsBus))
+    items = bus_items (block.simulink.Params.OutputSignals, block.name);
+    name = ['<' regexp(items{port}, '[^.]*$', 'match', 'once') '>'];
+  elseif (isfield (block, 'signal_names') && iscell (block.signal_names) && numel (block.signal_names) >= port)
+    name = block.signal_names{port};
+  endif
+endfunction
+
+function names = port_names (diagram, id, direction)
+  % Simulink reports the names that a Bus Selector gives only at the other
+  % end of its lines.
+  counts = port_counts (diagram, id);
+  names = repmat ({''}, 1, counts(1 + strcmp (direction, 'output')));
+  if (strcmp (direction, 'output') && is_call_kind (diagram.blocks(id), {'BusSelector'}) && ! is_true (diagram.blocks(id).simulink.Params.OutputAsBus)), return; endif
+  for k = 1:numel (names)
+    if (strcmp (direction, 'output')), names{k} = port_name (diagram.blocks(id), k); continue; endif
+    wire = ob_edges (diagram);
+    wire = wire(wire(:,3) == id & wire(:,4) == k,1:2);
+    if (! isempty (wire)), names{k} = port_name (diagram.blocks(wire(1)), wire(2)); endif
+  endfor
 endfunction
 
 function h = get_block_handle (systems, arg)
@@ -10041,6 +10434,10 @@ function h = get_block_handle (systems, arg)
   if (! ischar (arg) || ! path_exists (systems, arg))
     h = -1; return;
   endif
+  h = handle_of (arg);
+endfunction
+
+function h = handle_of (arg)
   reg = getappdata (0, '__octave_blocks_handles__');
   if (isempty (reg) || ! isstruct (reg))
     reg = struct ('next', 1001, 'paths', {{}}, 'ids', {[]});

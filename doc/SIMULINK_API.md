@@ -451,9 +451,10 @@ data. Checked by `test_ob_external_inputs`.
 of whitespace, including the newlines inside Simulink library names, compare
 as one space.
 Any other path errors like Simulink ("There is no block named ..."); a few
-known Simulink blocks that cannot be realized (Signal Builder, Bus Creator,
+known Simulink blocks that cannot be realized (Signal Builder,
 Integrator, Second-Order Limited, ...) report that they are
-not supported instead. `get_param`
+not supported instead, as do Bus Creator and Bus Selector outside the
+[R2026b profile](#virtual-buses). `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
 defaults are Simulink's (checked by `test_ob_simulink_api_reference`; the
 Discrete FIR Filter path, added after 0.9.0, and the Discrete and Commonly
@@ -592,7 +593,8 @@ reach them:
 | --- | --- | --- |
 | `Signal Attributes/Data Type Conversion`, `Commonly Used Blocks/Data Type Conversion` | DataTypeConversion | `OutDataTypeStr` (inherited, which gives `double`; also `double`, `boolean`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`), `RndMeth` (`Floor`; also `Ceiling`, `Convergent`, `Nearest`, `Round`, `Simplest`, `Zero`), `SaturateOnIntegerOverflow` (`off`, which wraps) |
 | `Signal Attributes/Signal Specification` | SignalSpecification | `Dimensions` (−1; also a length or `[rows columns]`), `SampleTime` (−1; also T or [T offset]) |
-| `Signal Attributes/Signal Conversion` | SignalConversion | `ConversionOutput` (`Signal copy` only) |
+| `Signal Attributes/Signal Conversion` | SignalConversion | `ConversionOutput` (`Signal copy`; also `Virtual bus`, which requires a [bus](#virtual-buses) at the input) |
+| `Signal Attributes/Bus to Vector` | BusToVector | none; a vector or scalar that is not a bus passes through |
 | `Signal Attributes/Width` | Width | none that change the result |
 | `Math Operations/Reshape` | Reshape | `OutputDimensionality` (`1-D array`; also `Column vector (2-D)`, `Row vector (2-D)`, `Customize`, `Derive from reference input port`), `OutputDimensions` (`[1,1]`) |
 | `Math Operations/Permute Dimensions` | PermuteDimensions | `Order` (`[2,1]`) |
@@ -636,6 +638,133 @@ The types `single`, `int64` and `fixdt`, a sample time of the Data Type
 Conversion and Selector blocks, indices that change the output size and
 results with more than two dimensions are not supported.
 The [checks](../tests/audit/test_ob_signal_blocks.m) run in both products.
+
+### Virtual buses
+
+In the R2026b profile, a Bus Creator gathers signals under names and a Bus
+Selector takes them out by name:
+
+| Library path | BlockType | Parameters |
+| --- | --- | --- |
+| `Signal Routing/Bus Creator`, `Commonly Used Blocks/Bus Creator` | BusCreator | `Inputs` (2; also a list of names), `DisplayOption` (`bar`, cosmetic), `NonVirtualBus` (`off` only), `OutDataTypeStr` (`Inherit: auto` only), `InheritFromInputs` (`on`, stored without effect) |
+| `Signal Routing/Bus Selector`, `Commonly Used Blocks/Bus Selector` | BusSelector | `OutputSignals` (`signal1,signal2`), `OutputAsBus` (`off`) |
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+new_system ('car');
+add_block ('simulink/Sources/Sine Wave', 'car/Speed');
+add_block ('simulink/Sources/Constant', 'car/Wheels', 'Value', '[1 2 3 4]');
+add_block ('simulink/Signal Routing/Bus Creator', 'car/Bus');
+line = add_line ('car', 'Speed/1', 'Bus/1');
+set_param (line, 'Name', 'speed');
+ports = get_param ('car/Wheels', 'PortHandles');
+set_param (ports.Outport(1), 'Name', 'wheels');
+add_line ('car', 'Wheels/1', 'Bus/2');
+add_block ('simulink/Signal Routing/Bus Selector', 'car/Pick', ...
+           'OutputSignals', 'wheels');
+add_line ('car', 'Bus/1', 'Pick/1');
+```
+
+**Names.** An element has the name of the line at its input, or `signal1`,
+`signal2` and so on by position. An unnamed line passes on the name that
+reaches it through a subsystem port, a Goto and From pair, a Signal
+Specification or a Bus Selector. A dot in a name becomes `:` and a comma
+`;`, because both separate names in `OutputSignals`. When two inputs of a
+Bus Creator have the same name, all its elements get a suffix, such as
+`speed (signal 1)`. Simulink also warns about these two changes; Octave
+Blocks does not. `get_param` returns the line names at a block as
+`InputSignalNames` and `OutputSignalNames`. A list of names in `Inputs`
+requires exactly these names, in this order.
+
+Names belong to output ports and stay when a line is deleted. Deleting the
+source block removes the name; Simulink keeps it on the open line. `PortHandles`
+and `LineHandles` have the fields that Simulink has, and the handles accept
+`Name`, `Type`, `Parent`, `PortType` and `PortNumber`. Simulink returns a
+handle from `add_line`; Octave Blocks returns text that `get_param` and
+`set_param` accept in the same way.
+
+**Selection.** `OutputSignals` is a list separated by commas. Write
+`inner.speed` for an element of a nested bus. The same element can appear
+more than once, and selecting a nested bus gives a bus. With `OutputAsBus`
+`on`, the selected elements leave as one bus; a single one leaves as it is.
+
+**Where a bus can go.** Bus Creator, Bus Selector, Signal Conversion, Goto
+and Terminator blocks accept a bus, and so do the data ports of virtual,
+atomic, enabled, triggered, resettable, action, function-call, For Iterator
+and While Iterator subsystems. Other blocks do one of two things, as in
+Simulink with the default settings of a new model:
+
+- These blocks pass a bus on and work on each element by itself, at its own
+  sample time: Unit Delay, Memory, Delay, Zero-Order Hold, Rate Transition,
+  Signal Specification, Switch, Manual Switch, Multiport Switch and Merge. A
+  Bus Selector after them finds the same names. A scalar initial condition
+  applies to every element. The blocks with more than one data input do this
+  only when each of those inputs is a bus with the same names.
+- Most other blocks read the bus as a vector, without a message: its elements
+  in order, with those of a nested bus in its place. The block then runs at
+  the rate of the fastest element, as it does after a Mux. This includes the
+  blocks above when they have an initial condition that is not a scalar, or
+  data inputs that are not such buses. A bus with a matrix, or with both a row
+  and a column, does not fit in a vector and raises `ob_simulink:BusInput`. A
+  bus with one signal passes as it is. The Bus to Vector block makes the
+  conversion visible in the diagram.
+
+These blocks refuse a bus with more than one signal
+(`ob_simulink:BusInput`): State-Space, Transfer Fcn, Zero-Pole and their
+discrete forms, Tapped Delay, PWM and Coulomb & Viscous Friction; the control
+inputs of the switches and of Index Vector; and Dead Zone Dynamic and
+Saturation Dynamic when more than one input is a bus.
+
+**Logged buses.** A root Out1 block stores a bus as a vector with
+`SaveFormat` `Array`, `Structure` or `StructureWithTime`. In a `Dataset`, the
+`Values` of its element is a structure with a field for each element of the
+bus, nested like the bus. Each field holds the timeseries of that element,
+with a sample at each of its own sample hits. To Workspace does the same with
+`SaveFormat` `Timeseries` and stores a vector in the other formats. Characters
+that a field name cannot have become `_`. Scope always stores a vector.
+
+`sim` replaces each bus line by one line for each signal before it runs the
+model. Elements therefore keep their widths and sample times, a loop through
+one element does not involve the others, and `get_model`, the accelerator and
+exported C see ordinary signals. Saved diagrams have only the blocks that you
+added. `CompiledPortWidths` gives the total width of a bus, and
+`CompiledPortDimensions` gives −2, the number of signals and the dimensions
+of each, as in Simulink. Blocks that read the bus as a vector report a
+vector.
+
+**Not supported:**
+
+- Bus objects, nonvirtual buses and arrays of buses.
+- A structure as the initial condition of a block that passes a bus on, and
+  `Dimensions` other than −1 in a Signal Specification with a bus. Simulink
+  accepts a structure with the names of the elements, and the total width.
+- A Merge block for buses with different names, which Simulink merges as
+  vectors (`ob_simulink:ActionConnection`).
+- A bus at a control port of a subsystem, and into If, Switch Case, Hit
+  Crossing, Combinatorial Logic, Unit Delay Enabled and Unit Delay Resettable
+  blocks.
+- A bus with a matrix into To Workspace, which Simulink stores when
+  `SaveFormat` is `Timeseries`.
+- Data types. Simulink refuses to make a vector of elements with different
+  data types; Octave Blocks makes a `double` vector.
+- Logging a bus line itself, and the model parameters that change these
+  rules (`StrictBusMsg`, `NonBusSignalsTreatedAsBus`).
+- A bus that enters or leaves a For Each subsystem, which Simulink also
+  rejects.
+- Simulink's repair of a wrong path: when `OutputSignals` names an element
+  under the wrong nested bus, Simulink can select the one with the same last
+  name and warn. Octave Blocks raises `ob_simulink:BusElementNotFound`.
+- In Bus and In Bus Element blocks, and Bus Assignment.
+
+`CompiledSampleTime` of a block with a bus lists the sample times of the
+signals at its ports. Simulink omits some of them, for example constants in
+some nested buses. Two details of `CompiledPortDimensions` differ: Mux and To
+Workspace report a vector at their inputs, where Simulink reports the bus, and
+a block whose bus is read as a vector by another block still reports the bus
+at its output, where Simulink reports the vector.
+
+The [checks](../tests/audit/test_ob_buses.m) run in both products.
 
 ### PID states and anti-windup
 
@@ -755,6 +884,10 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |
 | `ob_simulink:MultiportDefault` | with the model parameter `OctaveMultiportDiagnostics` `on` (1.1.0), a recorded Multiport Switch control selects the default port after truncation: an error for `DiagnosticForDefault` `Error`, a warning with this identifier for `Warning` |
 | `ob_simulink:MuxWidth`, `ob_simulink:DemuxWidth`, `ob_simulink:RoutingWidth` | a Mux or Demux width does not match its signals |
+| `ob_simulink:BusElementNotFound` | `OutputSignals` of a [Bus Selector](#virtual-buses) names an element that its input bus does not have |
+| `ob_simulink:BusExpected` | The input of a Bus Selector, or of a Signal Conversion with `ConversionOutput` `Virtual bus`, is not a bus |
+| `ob_simulink:BusInput` | A bus enters a block that cannot use it, or a bus with a matrix enters a block that reads it as a vector. Add a Bus Selector before it. |
+| `ob_simulink:BusNameMismatch` | `Inputs` of a Bus Creator lists names that differ from those of its input lines |
 | `ob_simulink:DatasetIndex` | a Dataset element index is out of range |
 
 Library builders (`ob_backlash`, `ob_mux`, ...) use `ob_<name>:` identifiers
@@ -778,7 +911,7 @@ model compiler identify every error they raise (1.1.0). Errors from
 | `octave_blocks:InvalidGotoTag` | a `Goto` or `From` block has an empty or non-string tag |
 | `octave_blocks:DuplicateGotoTag` | two local `Goto` blocks in the same diagram share a tag |
 | `octave_blocks:MissingGotoTag` | a `From` block references a tag with no local `Goto` writer in the same diagram |
-| `octave_blocks:AlgebraicLoop` | local `Goto`/`From` tags form a direct cycle without state |
+| `octave_blocks:AlgebraicLoop` | local `Goto`/`From` tags form a direct cycle without state, or a virtual bus contains itself |
 
 ## Differences from Simulink
 
@@ -849,8 +982,8 @@ as an explicit exception in `test_ob_simulink_api_reference`.
 **Blocks and parameters**
 
 - Only the blocks and parameters above are recognized; anything else is an
-  error that names the supported parameters. There is no bus,
-  Stateflow, model reference or variant support (Mux and Demux need
+  error that names the supported parameters. There are no
+  [buses](#virtual-buses) in native mode, and no bus objects, Stateflow, model reference or variant support (Mux and Demux need
   declared widths), and no Signal Builder
   (which Simulink still adds, as a deprecated masked subsystem). Unsupported Simulink
   parameters include Gain/Sum/Product data types,

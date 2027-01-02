@@ -366,7 +366,7 @@ size (S/M/L/XL).
     conditional and event models, single-input MinMax and logical reductions, nonfinite C-mapped
     signals fail accelerated runs, while nonfinite user Function results fall
     back under `'auto'`)
-  - each major unsupported Simulink feature with a workaround: buses,
+  - each major unsupported Simulink feature with a workaround: bus objects,
     non-double types, logical and relational outputs as double 0/1, `ode1` to
     `ode3`, Fcn expressions and the MATLAB Function block,
     function-call/atomic/If/Switch Case subsystems, `.slx`/`.mdl`, unconnected
@@ -694,7 +694,8 @@ unless noted.
   documented subset.
 - Simulink `.slx`/`.mdl` load and save. These are proprietary, versioned
   formats, and the native `.mat` format is the 1.x contract.
-- Buses, non-double data types (boolean, integer, single, fixed-point) and
+- Bus objects and nonvirtual buses (the R2026b profile has virtual buses),
+  non-double data types (boolean, integer, single, fixed-point) and
   complex signals. These change the real-double signal model that every block
   and the C emitter assume, so they are a 2.x line.
 - Stateflow, Simscape, toolbox libraries, model reference and variant

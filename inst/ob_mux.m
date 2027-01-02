@@ -17,8 +17,8 @@ function model = ob_mux (inputs = 2, widths = [])
 %   be declared. In R2026b compatibility mode, wider inputs also
 %   accept rows and are flattened in column-major
 %   order with vec. Use this builder to bundle signals
-%   into a vector (the role of a virtual Bus Creator, which Octave Blocks
-%   does not provide).
+%   into a vector without element names. For named elements, use the Bus
+%   Creator block of the command API in R2026b compatibility mode.
 %
 %   Input k is scaled by the selection matrix that places it in rows
 %   OFFSET+1..OFFSET+WIDTHS(k), and the products are added by a chain of

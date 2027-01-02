@@ -11,7 +11,8 @@ function [body, shape, planar] = ob_signal_block (spec, shapes, given_planar, na
   % an output of that kind.
   %
   % SPEC.kind is 'concatenate', 'reshape', 'permute', 'width', 'specify',
-  % 'copy' or 'select'; library blocks fill the other fields.
+  % 'copy' or 'select'; library blocks fill the other fields. A bus that is
+  % read as a vector is a 'concatenate' with the field 'bus'.
   B = @ob_builder_block;
   body = B ();
   count = numel (shapes);
@@ -33,6 +34,7 @@ function [body, shape, planar] = ob_signal_block (spec, shapes, given_planar, na
   n = prod (given);
   switch (spec.kind)
     case 'concatenate'
+      if (isfield (spec, 'bus')), check_bus (shapes, given_planar, name); endif
       [body, y, shape, planar] = concatenate (body, sources, shapes, given_planar, spec.dimension, name);
     case {'reshape', 'permute'}
       order = reshape (1:n, given);
@@ -84,6 +86,18 @@ function [body, shape, planar] = ob_signal_block (spec, shapes, given_planar, na
   if (any (y == sources)), [body, y] = B (body, 'Gain', 1, 'Copy', .5, .5, y); endif
   [body, port] = B (body, 'Outport', 1, 'y', .95, .5, y);
   if (isfield (spec, 'rate') && spec.rate(1) > 0), body = ob_hold_builder_output (body, port, zeros (shape), spec.rate); endif
+endfunction
+
+function check_bus (shapes, planar, name)
+  % A bus that is read as a vector: a scalar fits everywhere, a matrix nowhere.
+  sizes = vertcat (shapes{:});
+  matrix = find (all (sizes > 1, 2), 1);
+  if (! isempty (matrix))
+    error ('ob_simulink:BusInput', '%s: signal %d of the bus is a [%d %d] matrix, which does not fit in a vector; add a Bus Selector', ...
+           name, matrix, sizes(matrix,:));
+  elseif (any (sizes(:,1) > 1 & planar(:)) && any (sizes(:,2) > 1 & planar(:)))
+    error ('ob_simulink:BusInput', '%s: a bus with a row and a column does not fit in a vector; add a Bus Selector', name);
+  endif
 endfunction
 
 function [body, y, shape, planar] = concatenate (body, sources, shapes, given_planar, dimension, name)
