@@ -5746,6 +5746,12 @@ function check_called_body (model, label, conditional = false)
                  'Sample time %s of %s is not allowed inside a function-call subsystem; use -1', meta.Params.(fields{k}), name);
         endif
       endfor
+      % The limiter needs elapsed time between calls. Its provisional
+      % library body may have no sampled state until clocks are resolved.
+      if (strcmp (meta_kind (meta), 'RateLimiter'))
+        error ('ob_simulink:UnsupportedFeature', ...
+               'Rate Limiter %s cannot track elapsed time inside a function-call subsystem', name);
+      endif
       if (isfield (block.value, 'needs_period'))
         error ('ob_simulink:UnsupportedFeature', ...
                ['%s supports one input, Forward Euler methods and UseFilter on inside a function-call subsystem, ' ...
