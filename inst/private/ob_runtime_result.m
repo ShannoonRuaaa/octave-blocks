@@ -14,4 +14,9 @@ function result = ob_runtime_result (runtime, t, values, options, fallback)
   result.values = ob_root_values (values, runtime.signal_map, runtime.root_block_count);
   result.accelerated = false;
   result.accelerate_fallback = fallback;
+  if (isfield (runtime, 'stops'))
+    % The Stop Simulation block that ended the run, or [].
+    [~, result.stop_path] = ob_stop_requested (runtime);
+    result.stop_time = runtime.time;
+  endif
 endfunction

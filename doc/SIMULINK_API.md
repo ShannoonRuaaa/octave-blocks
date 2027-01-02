@@ -297,6 +297,11 @@ object) with:
   `VariableStepDiscrete` (variable-step) for a model without continuous
   states, whatever solver was chosen; otherwise it is the chosen solver,
   with `FixedStepAuto` reported as `ode4` and `VariableStepAuto` as `ode45`.
+  In the R2026b profile, `ExecutionInfo` also has `StopEvent`
+  (`ReachedStopTime`, or `ModelStop` after a
+  [Stop Simulation](#stop-simulation) block), `StopEventTime`,
+  `StopEventSource` and `StopEventDescription`. The source is the path of
+  the block as text, where Simulink gives a `BlockPath` object.
 - `result`, the full `ob_run` result.
 
 ### Dataset output
@@ -453,8 +458,8 @@ as one space.
 Any other path errors like Simulink ("There is no block named ..."); a few
 known Simulink blocks that cannot be realized (Signal Builder,
 Integrator, Second-Order Limited, ...) report that they are
-not supported instead, as do Bus Creator and Bus Selector outside the
-[R2026b profile](#virtual-buses). `get_param`
+not supported instead, as do Bus Creator, Bus Selector and Stop Simulation
+outside the [R2026b profile](#virtual-buses). `get_param`
 returns the BlockType and MaskType Simulink reports, and parameter names and
 defaults are Simulink's (checked by `test_ob_simulink_api_reference`; the
 Discrete FIR Filter path, added after 0.9.0, and the Discrete and Commonly
@@ -485,7 +490,8 @@ case-insensitive and stored with Simulink's spelling (`'MAX'` reads back as
 | `Discrete/Unit Delay` | UnitDelay | `InitialCondition`, `SampleTime` (−1) | Unit Delay |
 | `Discrete/Discrete-Time Integrator`, `Commonly Used Blocks/Discrete-Time Integrator` | DiscreteIntegrator | `InitialCondition`, `InitialConditionSource`, `InitialConditionSetting`, `SampleTime` (−1), `IntegratorMethod`, `LimitOutput`, `LowerSaturationLimit`, `UpperSaturationLimit`, `ExternalReset` | Integration or accumulation with forward Euler, backward Euler or trapezoidal updates, [limits](MULTIRATE.md#discrete-integrator-limits), [sampled reset](MULTIRATE.md#discrete-integrator-reset) and [initial state or output](MULTIRATE.md#initial-state-or-initial-output) |
 | `Discrete/Zero-Order Hold` | ZeroOrderHold | `SampleTime` (−1) | a Rate Transition hold at that rate. In the R2026b profile −1 takes the [clock of the input](MULTIRATE.md#inherited-clocks-of-library-blocks). `sim` refuses −1 in the other profiles and 0 in all of them (`ob_simulink:InvalidParameter`) |
-| `Discrete/Memory` | Memory | `InitialCondition` (0) | an inherited-rate Unit Delay (one output-schedule step); `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`) |
+| `Discrete/Memory` | Memory | `InitialCondition` (0); in the R2026b profile also `InheritSampleTime` (`off`) | an inherited-rate Unit Delay (one output-schedule step); outside the R2026b profile `sim` refuses it in a model with continuous states (`ob_simulink:UnsupportedFeature`). See [Memory and solver steps](#memory-and-solver-steps) |
+| `Sinks/Stop Simulation` (R2026b profile) | Stop | — | A sink that ends the run; see [Stop Simulation](#stop-simulation) |
 | `Discrete/Delay`, `Commonly Used Blocks/Delay` | Delay | `DelayLength` (2 for Discrete, 1 for Commonly Used), `InitialCondition` (0), `SampleTime` (−1). R2026b adds `DelayLengthSource` and `InitialConditionSource` (Dialog) and `DelayLengthUpperLimit` (100). | In the legacy profile, a zero or non-integer length is refused (`ob_simulink:InvalidParameter`). The R2026b profile supports zero fixed length, per-stage histories, [external initial histories](MULTIRATE.md#external-delay-initialization) and [variable delay length](MULTIRATE.md#variable-delay-length). Reset remains unsupported. |
 | `Signal Attributes/Rate Transition` | RateTransition | `OutPortSampleTime`, `InitialCondition`, `Integrity` (`on`), `Deterministic` (`on`), `OctaveInputSampleTime` (−1; Octave extension: −1, a numeric input rate, or `auto`) | Native hold by default. A numeric input rate, or `auto` (1.1.0; inferred from the driving block's clock, see [MULTIRATE.md](MULTIRATE.md#rate-transition)), with a positive `OutPortSampleTime` selects the `ob_rate_transition` modes |
 | `Discontinuities/Saturation`, `Commonly Used Blocks/Saturation`; `Discontinuities/Dead Zone` | Saturate; DeadZone | `UpperLimit`/`LowerLimit`; `LowerValue`/`UpperValue` | Native blocks |
@@ -855,6 +861,83 @@ Differences that remain:
 
 The [checks](../tests/audit/test_ob_vector_blocks.m) run in both products.
 
+### Stop Simulation
+
+In the R2026b profile, a Stop Simulation block ends the run after the first
+step at which any element of its input is not zero. The sign and the size do
+not matter, and NaN counts as not zero:
+
+```octave
+ob_simulink ('compatibility', 'R2026b');
+new_system ('fall');
+add_block ('simulink/Sources/Constant', 'fall/Speed', 'Value', '-2');
+add_block ('simulink/Continuous/Integrator', 'fall/Height', 'InitialCondition', '1');
+add_block ('simulink/Logic and Bit Operations/Compare To Constant', 'fall/Ground', ...
+           'relop', '<=', 'const', '0');
+add_block ('simulink/Sinks/Stop Simulation', 'fall/Stop');
+add_line ('fall', 'Speed/1', 'Height/1');
+add_line ('fall', 'Height/1', 'Ground/1');
+add_line ('fall', 'Ground/1', 'Stop/1');
+out = sim ('fall', 'StopTime', '10');
+out.tout(end)                                                 % 0.5
+out.SimulationMetadata.ExecutionInfo.StopEventDescription     % Stop requested by fall/Stop
+```
+
+**The last row.** `tout`, `yout` and the logged signals end at the time of
+the stop, with the values of that step. A fixed-step solver stops at one of
+its steps. A variable-step solver first locates the instant at which the
+condition changes, as the [next section](#memory-and-solver-steps) describes.
+If `OutputTimes` asks for specified times only, the time of the stop is not
+added to them.
+
+**Where it can be.** In the top diagram and in virtual, atomic, enabled,
+triggered, function-call, resettable and action subsystems. Inside a
+conditional subsystem it acts only while the subsystem runs. Several blocks
+can be used, and the first one that gets a nonzero input ends the run. The
+bodies of For Each and iterator subsystems refuse it
+(`ob_simulink:UnsupportedFeature`).
+
+**Other ways to run the model.** `ob_run` ends at the stop and returns
+`stop_path` and `stop_time`, and `ob_runtime_step` does not go past it. The
+accelerated modes interpret the model and say so in
+`ExecutionInfo.WarningDiagnostics`. `ob_codegen` (`ob_codegen:Unsupported`),
+`ob_run_logged` (`ob_native:Unsupported`) and `ob_accelerate`
+(`octave_blocks:accelerate_unsupported`) refuse it.
+
+### Memory and solver steps
+
+In the R2026b profile, a Memory block outputs its input of the previous
+solver step, in models with and without continuous states. With
+`InheritSampleTime` `on` and a sampled input, it runs at the sample hits of
+that input instead. In triggered, function-call, iterator and periodic atomic
+subsystems, `InheritSampleTime` must be `on`.
+
+With a fixed-step solver the steps are those of Simulink. With a
+variable-step solver the result depends on the steps that the solver takes.
+Models with a Memory or Stop Simulation block therefore follow these rules,
+which were measured in Simulink:
+
+- No step is longer than `MaxStep`, which is a fiftieth of the run time when
+  it is `auto`. A model with sampled blocks only steps from hit to hit
+  unless `MaxStep` is set.
+- Every sample hit and every requested output time ends a step.
+- A step ends just before and at the instant at which a comparison, sign,
+  absolute value, limit, dead zone, switch, relay, minimum or maximum, If or
+  Switch Case condition, step or ramp changes, or at which a subsystem or
+  integrator is enabled, triggered or reset. Setting `ZeroCross` of the block
+  to `off`, or `ZeroCrossControl` to `DisableAll`, turns this off.
+
+Where `MaxStep` limits the steps, they agree with Simulink. Where the error
+control limits them, as with a large `MaxStep` or a fast state, they can
+differ, and so can the values of a Memory block. A time located on a curved
+signal can differ within the tolerance of the solver. Use a fixed-step solver
+or a Unit Delay with a sample time when the delay itself matters. `ob_run`
+does not follow these rules: for a model from `get_model`, it takes the
+output times as the steps.
+
+The Stop Simulation [checks](../tests/audit/test_ob_stop_simulation.m) and the
+Memory [checks](../tests/audit/test_ob_memory_steps.m) run in both products.
+
 ### PID states and anti-windup
 
 In the R2026b profile the PID Controller, Discrete PID Controller and PID
@@ -962,7 +1045,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:InvalidName` | a system name is not a valid identifier |
 | `ob_simulink:UnsavedChanges` | `close_system` without a save flag on a changed model |
 | `ob_simulink:ActionConnection` | An If or Switch Case output does not drive the action port of exactly one action subsystem, an action port is driven by another block, or a Merge input is not the unbranched, held output of a different conditional subsystem. Connect them directly within one diagram. |
-| `ob_simulink:ActionSampleTime` | A block inside an action subsystem has a different sample time from the If or Switch Case block that activates it, or a block inside an atomic subsystem has a different one from its `SystemSampleTime`. Use an inherited sample time (−1), or the same period and offset. Inside a function-call subsystem only inherited sample times are allowed. |
+| `ob_simulink:ActionSampleTime` | A block inside an action subsystem has a different sample time from the If or Switch Case block that activates it, or a block inside an atomic subsystem has a different one from its `SystemSampleTime`. Use an inherited sample time (−1), or the same period and offset. Inside a function-call subsystem only inherited sample times are allowed. A Memory block in a triggered, function-call or periodic atomic subsystem needs `InheritSampleTime` `on`. |
 | `ob_simulink:InputNotConnected` | An input has no line and `UnconnectedInputMsg` is `error`. With `warning` it is the identifier of the warning. Connect the input or set the parameter to `none`. |
 | `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input is wired to something other than its caller. Use a Function-Call Split to call several subsystems. |
 | `ob_simulink:FunctionCallLoop` | An input of a function-call subsystem depends on the outputs of the same call. Put a delay outside the subsystem. |

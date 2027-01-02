@@ -771,6 +771,7 @@ function meta = library_block (source)
       kind = 'ZeroOrderHold'; params = P('SampleTime', '-1');
     case {'simulink/Discrete/Memory', 'built-in/Memory'}
       kind = 'Memory'; params = P('InitialCondition', '0');
+      if (ob_r2026b ()), params.InheritSampleTime = 'off'; endif
     case {'simulink/Discrete/Delay', 'built-in/Delay'}
       kind = 'Delay'; params = P('DelayLength', '2', 'InitialCondition', '0.0', 'SampleTime', '-1');
     case 'simulink/Commonly Used Blocks/Delay'
@@ -1230,6 +1231,7 @@ function paths = profile_paths ()
            'simulink/Discrete/Discrete Filter', ...
            'simulink/Discrete/Transfer Fcn First Order', ...
            'simulink/Continuous/Integrator, Second-Order Limited', ...
+           'simulink/Sinks/Stop Simulation', 'built-in/Stop', ...
            'simulink/Ports & Subsystems/Function-Call Subsystem', ...
            'simulink/Ports & Subsystems/Function-Call Generator', ...
            'simulink/Ports & Subsystems/Function-Call Split', ...
@@ -1285,6 +1287,8 @@ function meta = profile_block (path)
   elseif (! isempty (regexp (path, '(Signal Conversion|/SignalConversion)$', 'once')))
     kind = 'SignalConversion';
     params = struct ('ConversionOutput', 'Signal copy', 'OutDataTypeStr', 'Inherit: auto', 'OverrideOpt', 'off');
+  elseif (any (strcmp (path, {'simulink/Sinks/Stop Simulation', 'built-in/Stop'})))
+    kind = 'StopSimulation'; block_type = 'Stop'; params = struct ();
   elseif (! isempty (regexp (path, '(Bus to Vector|/BusToVector)$', 'once')))
     kind = 'BusToVector'; params = struct ();
   elseif (! isempty (regexp (path, '(Bus Creator|/BusCreator)$', 'once')))
@@ -2007,7 +2011,7 @@ function seen = follow_integer (diagrams, owners, id, port, seen, name, type)
   % These pass a value on, or use it without computing in its type.
   route = {'Mux', 'Demux', 'VectorConcatenate', 'Reshape', 'PermuteDimensions', 'Squeeze', 'SignalConversion', 'BusToVector', ...
            'SignalSpecification', 'UnitDelay', 'ZeroOrderHold', 'Memory', 'Delay', 'RateTransition', 'Merge'};
-  ends = {'DataTypeConversion', 'Scope', 'Display', 'Terminator', 'ToWorkspace', 'If', 'SwitchCase', 'Width', ...
+  ends = {'DataTypeConversion', 'Scope', 'Display', 'Terminator', 'StopSimulation', 'ToWorkspace', 'If', 'SwitchCase', 'Width', ...
           'ForIterator', 'WhileIterator', 'Logic'};
   for line = edges(edges(:,1) == id & edges(:,2) == port,:)'
     target = model.blocks(line(3));
@@ -2321,8 +2325,10 @@ function body = check_iterated_body (body, label)
         endif
       endfor
     endif
-    if (any (strcmp (block.type, {'Time', 'Step', 'Integrator', 'Limited Integrator', 'Transport Delay'})) || strcmp (kind, 'Memory'))
+    if (any (strcmp (block.type, {'Time', 'Step', 'Integrator', 'Limited Integrator', 'Transport Delay'})) || follows_steps (meta))
       error ('ob_simulink:ActionSampleTime', '%s is not allowed inside an iterator subsystem', name);
+    elseif (strcmp (kind, 'StopSimulation'))
+      error ('ob_simulink:UnsupportedFeature', 'Stop Simulation block %s is not supported in an iterator subsystem; place it outside', name);
     elseif (strcmp (block.type, 'Discrete Integrator'))
       error ('ob_simulink:UnsupportedFeature', '%s needs the time between its updates, but an iteration takes no time', name);
     elseif (strcmp (kind, 'Goto') && ! strcmp (meta.Params.TagVisibility, 'local'))
@@ -2759,6 +2765,13 @@ function [type, value, extra] = realize (meta, name, direct = false)
     case 'Memory'
       % A fixed solver's output schedule is the major-step clock.
       type = 'Unit Delay'; value = state_value (E('InitialCondition')); extra.rate = [0 0];
+      if (isfield (p, 'InheritSampleTime'))
+        % It can also take the clock of its input, like a Unit Delay.
+        if (! any (strcmpi (p.InheritSampleTime, {'on', 'off'})))
+          error ('ob_simulink:InvalidParameter', 'ob_simulink: Memory InheritSampleTime must be on or off');
+        endif
+        extra.inherit_state = ob_r2026b () && is_true (p.InheritSampleTime);
+      endif
     case {'UnitDelay','Delay'}
       n = 1;
       variable = false;
@@ -2934,6 +2947,12 @@ function [type, value, extra] = realize (meta, name, direct = false)
                                     strcmp (p.Deterministic, 'on'), strcmp (p.Integrity, 'on'));
       endif
     case {'Scope', 'Display', 'Terminator'}, type = 'Scope'; value = [];
+    case 'StopSimulation'
+      % Every backend recognizes the value: see ob_is_stop.
+      if (! ob_r2026b ())
+        error ('ob_simulink:UnsupportedBlock', 'Stop Simulation block %s needs the R2026b compatibility profile', name);
+      endif
+      type = 'Scope'; value = 'stop';
     case 'FromWorkspace'
       % A placeholder source keeps the public In1 numbering independent
       % of workspace data. Only the executable graph needs input tables.
@@ -4835,6 +4854,7 @@ function [model, needs_clock, solver_clock] = realize_model (model, strict = tru
   endif
   if (root && is_function_call (model)), model.execution = called_execution (model); endif
   if (strict && resolve_clocks && ob_r2026b ()), check_reset_outputs (model); endif
+  if (root && strict && resolve_clocks && ob_r2026b ()), check_memory_clocks (model); endif
   if (isfield (model, 'simulink_ports'))
     % Only the settings that differ from Simulink's default need a record.
     off = {};
@@ -4992,6 +5012,31 @@ endfunction
 function yes = is_idle_block (block)
   % An action or function-call subsystem whose control port is open.
   yes = isfield (block, 'simulink') && isstruct (block.simulink) && isfield (block.simulink, 'Idle');
+endfunction
+
+function yes = follows_steps (meta)
+  % A Memory block that does not take the clock of its input.
+  yes = ! isempty (meta) && strcmp (meta_kind (meta), 'Memory') ...
+        && ! (isfield (meta.Params, 'InheritSampleTime') && is_true (meta.Params.InheritSampleTime));
+endfunction
+
+function check_memory_clocks (model, label = '', clocked = false)
+  % Bodies that run at a trigger or at their own period do not see every
+  % step, which a Memory block needs.
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    name = [label block.name];
+    if (clocked && follows_steps (block_meta (block)))
+      error ('ob_simulink:ActionSampleTime', 'Memory block %s in a triggered or periodic subsystem needs InheritSampleTime on', name);
+    endif
+    if (! strcmp (block.type, 'Subsystem') || is_masked (block)), continue; endif
+    mode = ob_execution_mode (block.value);
+    meta = block_meta (block);
+    inner = clocked || ob_is_combined_mode (mode) || any (strcmp (mode, {'rising', 'falling', 'either'})) ...
+            || (! isempty (meta) && isfield (meta.Params, 'TreatAsAtomicUnit') && is_true (meta.Params.TreatAsAtomicUnit) ...
+                && atomic_clock (meta) > 0);
+    check_memory_clocks (block.value, [name '/'], inner);
+  endfor
 endfunction
 
 function check_reset_outputs (model)
@@ -5684,7 +5729,7 @@ function check_called_body (model, label, conditional = false)
   % Every block of a called body inherits its clock from the calls, even
   % when an explicit sample time would be the same. CONDITIONAL is true in
   % a conditional subsystem of the body, which some calls do not run.
-  verified = {'UnitDelay', 'Delay', 'DiscreteIntegrator', 'DiscreteFir', 'DiscreteFilter', 'DiscreteTransferFcn', ...
+  verified = {'UnitDelay', 'Memory', 'Delay', 'DiscreteIntegrator', 'DiscreteFir', 'DiscreteFilter', 'DiscreteTransferFcn', ...
               'DiscreteStateSpace', 'PIDController', 'Relay', 'Backlash', 'ZeroOrderHold'};
   for id = 1:numel (model.blocks)
     block = model.blocks(id);
@@ -5711,8 +5756,8 @@ function check_called_body (model, label, conditional = false)
         error ('ob_simulink:UnsupportedFeature', ...
                ['%s supports one input, Forward Euler methods and UseFilter on inside a function-call subsystem, ' ...
                 'without ExternalReset or TrackingMode'], name);
-      elseif (strcmp (meta_kind (meta), 'Memory'))
-        error ('ob_simulink:ActionSampleTime', 'Memory block %s is not allowed inside a function-call subsystem', name);
+      elseif (follows_steps (meta))
+        error ('ob_simulink:ActionSampleTime', 'Memory block %s in a function-call subsystem needs InheritSampleTime on', name);
       elseif (is_masked (block) && ! any (strcmp (meta_kind (meta), verified)) && has_sampled_state (block) ...
               && (isempty (clock_parameter (meta)) || strcmp (meta_kind (meta), 'DiscreteDerivative')))
         error ('ob_simulink:UnsupportedFeature', '%s block %s is not supported inside a function-call subsystem', meta_kind (meta), name);
@@ -6735,7 +6780,8 @@ function rates = fill_clocks (flat, graph, paths, model)
   for id = find (strcmp ({flat.blocks.type}, 'Unit Delay') & flat.sample_times(:,1)' == 0 & open)
     % A Memory block runs at every major step.
     meta = block_meta (ob_model_at (model, paths{id}(1:end-1)).blocks(paths{id}(end)));
-    states(id) = ! isempty (meta) && strcmp (meta_kind (meta), 'Memory');
+    states(id) = ! isempty (meta) && strcmp (meta_kind (meta), 'Memory') ...
+                 && ! (isfield (meta, 'InheritState') && meta.InheritState);
   endfor
   source = cellfun (@isempty, graph.sources(:))';
   rates(open & (states | source),:) = 0;
@@ -7582,7 +7628,7 @@ function [rates, map, flat, paths, clock_parent, boundary, requests] = virtual_c
     block = parent.blocks(p(end));
     if (isfield (block, 'simulink')), flat.blocks(k).simulink = block.simulink; endif
     if (! isempty (merge_rates) && strcmp (block.type, 'Unit Delay') && flat.sample_times(k,1) == 0 && isfield (block, 'simulink') ...
-        && isfield (block.simulink, 'Kind') && strcmp (block.simulink.Kind, 'Memory'))
+        && isfield (block.simulink, 'Kind') && follows_steps (block.simulink))
       % It runs at every step of the solver.
       boundary(k,:) = [0 0];
       if (isfield (block.simulink, 'MajorStep')), boundary(k,1) = block.simulink.MajorStep; endif
@@ -8899,6 +8945,7 @@ function value = canonical_enum (kind, field, value)
                       'InitialConditionSetting', {{'Auto','Output'}}, ...
                       'ExternalReset', {{'none','rising','falling','either','level'}});
     case {'Signum', 'EnablePort', 'TriggerPort', 'ResetPort'}, table = struct ('ZeroCross', {on_off});
+    case 'Memory', table = struct ('InheritSampleTime', {on_off});
     case 'If', table = struct ('ShowElse', {on_off}, 'EnsureIfElseCode', {on_off}, 'ZeroCross', {on_off});
     case 'SwitchCase', table = struct ('ShowDefaultCase', {on_off}, 'ZeroCross', {on_off});
     case 'SubSystem', table = struct ('TreatAsAtomicUnit', {on_off});
@@ -10025,8 +10072,15 @@ function varargout = simulate (systems, count, name, varargin)
     endif
     times = unique ([config(1) requested config(2)]);
   endif
+  % Memory and Stop Simulation blocks depend on every step of the solver.
+  stepped = ob_r2026b () && (ob_has_stop (model) || ! isempty (library_blocks (model, name, 'Memory')));
+  if (stepped && ! isempty (times) && fixed_solver (options.solver))
+    % A fixed-step solver keeps its own steps between the given end times.
+    config(1:2) = times([1 end]); times = [];
+  endif
   fixed_grid = ob_r2026b () && isempty (times) && fixed_solver (options.solver);
-  library_context (model, name, fixed_grid);
+  stepped = stepped && ! fixed_solver (options.solver);
+  library_context (model, name, fixed_grid || stepped);
   if (fixed_grid)
     [config, times] = solver_grid (config);
   endif
@@ -10038,7 +10092,12 @@ function varargout = simulate (systems, count, name, varargin)
   if (! solver_clock), model = align_sample_times (model, input_config(1)); endif
   watched = [];
   if (ob_r2026b ()), [model, watched] = watch_merges (model, [], name); endif
-  [model, options] = prepare_solver (model, options, params.ZeroCrossControl, false);
+  steps = [];
+  if (stepped), [steps, options] = major_step_policy (model, options, params.ZeroCrossControl, input_config, ! isempty (times)); endif
+  stepped = ! isempty (steps);
+  crossings = params.ZeroCrossControl;
+  if (stepped), crossings = 'DisableAll'; endif    % the policy locates them
+  [model, options] = prepare_solver (model, options, crossings, false);
   prepared = model;
   model = open_feedback (prepared, options);
   % Keep the native fixed-step scheduling options. The selected tableau
@@ -10047,7 +10106,9 @@ function varargout = simulate (systems, count, name, varargin)
   if (! ode3), substitution_warning (params.Solver, options.solver, model); endif
   if (isempty (times) && config(1) == config(2)), times = config(1); endif
   mesh_bound = []; control_events = [];
-  if (isempty (times))
+  if (stepped)
+    if (isempty (times)), times = config(1:2); endif
+  elseif (isempty (times))
     adaptive = ob_r2026b () && any (strcmp (params.Solver, {'ode23','ode45','ode15s'})) ...
                && ! options.zero_crossings && ob_has_continuous (model);
     if (adaptive)
@@ -10097,7 +10158,7 @@ function varargout = simulate (systems, count, name, varargin)
   endif
   if (isempty (mesh_bound))
     % The adaptive mesh locates the controls that it supports itself.
-    [prepared, options, located] = locate_controls (prepared, options, params.ZeroCrossControl);
+    [prepared, options, located] = locate_controls (prepared, options, crossings);
     if (located), model = open_feedback (prepared, options); endif
     if (located && times(end) > times(1) && (! isfield (options, 'maxstep') || ! isfinite (options.maxstep)))
       options.maxstep = (times(end) - times(1)) / 50;
@@ -10109,14 +10170,17 @@ function varargout = simulate (systems, count, name, varargin)
   [routing, switches] = routing_blocks (model, [], name, checks);
   try
     rows = [];
-    if (ob_r2026b ())
+    if (stepped)
+      [candidate, ~, ~, resets] = ob_simulink_flow_policy (model, times, options, crossings, false, @delay_mesh_controls);
+      if (isempty (resets)), model = candidate; endif
+    elseif (ob_r2026b ())
       [model, times, options, rows] = ob_simulink_flow_policy (model, times, options, params.ZeroCrossControl, false, @delay_mesh_controls);
     else
       model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
-    if (isempty (mesh_bound) && ! isfield (options, 'simulink_delay45')), unlocated_warning (prepared, options, params.ZeroCrossControl); endif
-    if (! fixed_solver (options.solver)), solver_step_warning (prepared); endif
-    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events);
+    if (isempty (mesh_bound) && ! isfield (options, 'simulink_delay45')), unlocated_warning (prepared, options, crossings); endif
+    if (! fixed_solver (options.solver) && ! stepped), solver_step_warning (prepared); endif
+    [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events, steps);
     if (! isempty (rows))
       result.t = result.t(rows);
       result.values = result.values(rows,:);
@@ -10198,6 +10262,17 @@ function varargout = simulate (systems, count, name, varargin)
   out.SimulationMetadata.Accelerated = accelerated;
   if (! isempty (note)), diagnostics(end+1).Diagnostic = struct ('message', note); endif
   out.SimulationMetadata.ExecutionInfo = struct ('WarningDiagnostics', diagnostics);
+  if (ob_r2026b ())
+    info = out.SimulationMetadata.ExecutionInfo;
+    info.StopEvent = 'ReachedStopTime'; info.StopEventTime = result.t(end); info.StopEventSource = '';
+    info.StopEventDescription = sprintf ('Reached stop time of %.15g', result.t(end));
+    if (isfield (result, 'stop_path') && ! isempty (result.stop_path))
+      info.StopEvent = 'ModelStop'; info.StopEventTime = result.stop_time;
+      info.StopEventSource = [name '/' sink_label(systems(index).model, result.stop_path)];
+      info.StopEventDescription = ['Stop requested by ' info.StopEventSource];
+    endif
+    out.SimulationMetadata.ExecutionInfo = info;
+  endif
   out.result = result;
   if (! legacy)
     varargout{1} = out;
@@ -10642,7 +10717,123 @@ function held = sampled_workspace (model, compiled = false)
   held = all (strcmp (types(targets), 'Rate Transition'));
 endfunction
 
-function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events)
+function [steps, options] = major_step_policy (model, options, crossings, span, requested)
+  % The solver steps for ob_major_steps, or [] if the output times of the
+  % ordinary runners already are the steps of Simulink's solver.
+  steps = struct ('bound', Inf, 'hits', [], 'jumps', [], 'requested', requested, ...
+                  'watch', struct ('path', {}, 'port', {}, 'other', {}, 'level', {}, 'direction', {}));
+  steps = watch_diagram (steps, model, [], crossings, span);
+  continuous = ob_has_continuous (model);
+  if (span(1) == span(2)), steps = []; return; endif
+  [periods, fastest] = discrete_times (model);
+  if (! continuous && ! requested && ! ob_has_stop (model) && isempty ([steps.hits steps.jumps]) && isempty (steps.watch) ...
+      && isempty (periods) && ! isfinite (options.maxstep))
+    steps = []; return;
+  endif
+  if (continuous || isempty (periods) || (! isempty (fastest) && fastest(1) == 0))
+    steps.bound = (span(2) - span(1)) / 50;
+  endif
+  if (isfinite (options.maxstep)), steps.bound = options.maxstep; endif
+  options.zero_crossings = false;
+endfunction
+
+function steps = watch_diagram (steps, model, prefix, crossings, span)
+  % Add the times and signals at which Simulink ends a step in this diagram.
+  edges = ob_edges (model);
+  rates = ob_sample_times (model);
+  for id = 1:numel (model.blocks)
+    block = model.blocks(id);
+    if (rates(id,1) > 0), continue; endif
+    meta = block_meta (block);
+    kind = '';
+    if (! isempty (meta)), kind = meta_kind (meta); endif
+    wired = @(port) edges(find (edges(:,3) == id & edges(:,4) == port, 1),1:2);
+    if (isfield (meta, 'PulseTimes') && strcmp (kind, 'DiscretePulseGenerator') && span(2) > span(1))
+      first = evaluate (meta.Params.PhaseDelay, kind, 'PhaseDelay');
+      count = ceil ((span(2) - first) / meta.PulseTimes(1));
+      if (count > 1e6), error ('ob_simulink:UnsupportedFeature', 'sim: Pulse Generator %s has more than 1e6 periods', block.name); endif
+      rises = first + (floor ((span(1) - first) / meta.PulseTimes(1)):count) * meta.PulseTimes(1);
+      steps.hits = [steps.hits rises rises+meta.PulseTimes(2)];
+    endif
+    plain = strcmp (block.type, 'Subsystem') && (isempty (meta) || strcmp (kind, 'SubSystem'));
+    if (plain)
+      mode = ob_execution_mode (block.value);
+      clocked = is_action_block (block) && block.simulink.ActionRate(1) > 0;
+      if (! strcmp (mode, 'virtual') && ! is_action_block (block) && ! strcmpi (crossings, 'DisableAll') ...
+          && (strcmpi (crossings, 'EnableAll') || local_crossings (block.value)))
+        ports = sum (strcmp ({block.value.blocks.type}, 'Inport'));
+        for port = ports+1:ob_block_ports (block)
+          steps = watch_signal (steps, prefix, wired (port), [], 0, edge_direction (mode, port - ports));
+        endfor
+      endif
+      if (clocked), continue; endif
+      if (strcmp (mode, 'virtual')), steps = watch_diagram (steps, block.value, [prefix id], crossings, span);
+      elseif (strcmp (mode, 'enabled') || ob_is_resettable_mode (mode))
+        steps = watch_diagram (steps, block.value, [prefix id 0], crossings, span);
+      endif
+      continue;
+    endif
+    if (strcmpi (crossings, 'DisableAll') ...
+        || (isfield (meta, 'Params') && isfield (meta.Params, 'ZeroCross') && ! is_true (meta.Params.ZeroCross) ...
+            && ! strcmpi (crossings, 'EnableAll')))
+      continue;
+    endif
+    P = @(field) double (evaluate (meta.Params.(field), kind, field));
+    switch (kind)
+      case 'Step', if (strcmp (block.type, 'Step')), steps.jumps(end+1) = block.value(1); endif
+      case 'RelationalOperator'
+        if (ob_block_ports (block) == 2), steps = watch_signal (steps, prefix, wired (1), wired (2), 0); endif
+      case 'CompareToConstant', steps = watch_signal (steps, prefix, wired (1), [], P('const'));
+      case {'CompareToZero', 'Signum', 'Abs', 'CoulombViscousFriction'}, steps = watch_signal (steps, prefix, wired (1), [], 0);
+      case 'Ramp', steps.jumps(end+1) = P('start');
+      case 'SaturationDynamic'
+        steps = watch_signal (steps, prefix, wired (2), wired (1), 0);
+        steps = watch_signal (steps, prefix, wired (2), wired (3), 0);
+      case 'Switch'
+        level = 0;
+        if (! strcmp (strrep (meta.Params.Criteria, ' ', ''), 'u2~=0')), level = P('Threshold'); endif
+        steps = watch_signal (steps, prefix, wired (2), [], level);
+      case 'Saturate'
+        steps = watch_signal (steps, prefix, wired (1), [], P('LowerLimit'));
+        steps = watch_signal (steps, prefix, wired (1), [], P('UpperLimit'));
+      case 'DeadZone'
+        steps = watch_signal (steps, prefix, wired (1), [], P('LowerValue'));
+        steps = watch_signal (steps, prefix, wired (1), [], P('UpperValue'));
+      case 'MinMax'
+        % The selected input stops being equal to the output.
+        for port = 1:ob_block_ports (block), steps = watch_signal (steps, prefix, [id 1], wired (port), NaN); endfor
+      case {'If', 'SwitchCase'}
+        for port = unique (edges(edges(:,1) == id,2))', steps = watch_signal (steps, prefix, [id port], [], []); endfor
+      case 'Relay', steps = watch_signal (steps, prefix, [id 1], [], []);
+      case 'Integrator'
+        if (strcmp (block.type, 'Limited Integrator'))
+          limits = [block.value.lower(:); block.value.upper(:)];
+          for level = limits(isfinite (limits))', steps = watch_signal (steps, prefix, [id 1], [], level); endfor
+          if (! strcmp (block.value.reset, 'none'))
+            steps = watch_signal (steps, prefix, wired (2), [], 0, edge_direction (['reset_' block.value.reset], 1));
+          endif
+        endif
+    endswitch
+  endfor
+endfunction
+
+function direction = edge_direction (mode, port)
+  % Only the edge that acts on a subsystem or an Integrator is located.
+  direction = 0;
+  if (port == 2 || ! strncmp (mode, 'enabled', 7))
+    if (! isempty (strfind (mode, 'rising'))), direction = 1;
+    elseif (! isempty (strfind (mode, 'falling'))), direction = -1; endif
+  endif
+endfunction
+
+function steps = watch_signal (steps, prefix, source, other, level, direction = 0)
+  if (isempty (source)), return; endif
+  if (! isempty (other)), other = {[prefix other(1)], other(2)}; endif
+  if (! isscalar (level)), level = level(:); endif
+  steps.watch(end+1) = struct ('path', [prefix source(1)], 'port', source(2), 'other', {other}, 'level', {level}, 'direction', direction);
+endfunction
+
+function [result, accelerated, note] = run_model (model, times, options, mode, ode3, mesh_bound, crossings, control_events, steps = [])
   if (ob_r2026b ()), model.simulink_controls = true; endif
   % Normal mode interprets.  Accelerator modes run ob_run with
   % accelerate = true first, so that a fallback can be reported, and then,
@@ -10672,7 +10863,7 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
   stiff = strcmp (options.solver,'ode15s');
   jumps = []; endings = [];
   delayed = isfield (model,'simulink_delay45');
-  if ((delayed || ! isempty (mesh_bound)) && ! stiff && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
+  if ((((delayed || ! isempty (mesh_bound)) && ! stiff) || ! isempty (steps)) && ! strcmpi (crossings, 'DisableAll') && isfield (model,'inputs'))
     for id = from_workspace_ids (model)
       source = model.blocks(id);
       if (source.simulink.WorkspaceRate(1) != 0), continue; endif
@@ -10686,6 +10877,15 @@ function [result, accelerated, note] = run_model (model, times, options, mode, o
     endfor
   endif
   jumps = [jumps; endings];
+  if (! isempty (steps))
+    if (! isequal (options.accelerate, false))
+      note = 'Memory and Stop Simulation blocks use the interpreter with a variable-step solver.';
+      options.accelerate = false;
+    endif
+    steps.jumps = [steps.jumps jumps'];
+    result = ob_major_steps (model, times, options, steps);
+    return;
+  endif
   if (delayed && ! isempty (jumps))
     model.ob_mesh_events = struct ('jumps', jumps(jumps > times(1) & jumps < times(end)), ...
                                    'endings', endings(endings > times(1) & endings < times(end)));
@@ -11090,6 +11290,18 @@ function [block, label, variable, format, shown] = block_at (model, path)
   elseif (strcmp (meta_kind (meta), 'Scope'))
     block = current;
   endif
+endfunction
+
+function label = sink_label (model, path)
+  names = {};
+  for id = path(path > 0)
+    block = model.blocks(id);
+    names{end+1} = block.name;
+    meta = block_meta (block);
+    if (! isempty (meta) && isfield (meta, 'DisplayName')), names{end} = meta.DisplayName; endif
+    model = block.value;
+  endfor
+  label = strjoin (names, '/');
 endfunction
 
 function name = evaluate_name (text)

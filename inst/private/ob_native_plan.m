@@ -29,6 +29,7 @@ function plan = ob_native_plan (model)
   % Inports and Outports are identity operations on the flattened graph.
   % Top-level Inports have become External Input and remain unsupported.
   ports = ismember ({blocks.type}, {'Inport', 'Outport'});
+  supported &= ! arrayfun (@ob_is_stop, reshape (blocks, 1, []));
   for id = find (ports)
     spec = blocks(id).value;
     if (numel (spec) == 3)

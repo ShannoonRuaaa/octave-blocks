@@ -133,6 +133,26 @@ Octave Blocks 1.1.0 (2026-12-29)
     model, like other inherited states. Before, it ran at the output
     times.
 
+ ** The R2026b profile supports the Stop Simulation block. sim ends after
+    the step in which an input element is not zero, and ExecutionInfo of
+    the metadata tells which block stopped the run. ob_run and
+    ob_runtime_step end there too. The accelerator interprets such models
+    and reports it. C export and native logging refuse them. See
+    doc/SIMULINK_API.md.
+
+ ** In the R2026b profile, Memory blocks run in models with continuous
+    states. They output their input of the previous solver step, and have
+    the InheritSampleTime parameter. With a variable-step solver, models
+    with a Memory or Stop Simulation block now end a step at the instants
+    at which comparisons, limits, switches and similar blocks change. This
+    changes the results of discrete models with a Memory block under a
+    variable-step solver. A Memory block in a triggered, function-call or
+    periodic atomic subsystem needs InheritSampleTime on.
+
+ ** In the R2026b profile, inherited blocks behind library blocks such as
+    Compare To Constant now find the clock of their sampled input. Before,
+    they could run at every step.
+
  ** In the R2026b profile, an input without a line reads zero, with a
     warning. A conditional subsystem with an open control port never runs.
     The model parameter UnconnectedInputMsg (none, warning or error)
