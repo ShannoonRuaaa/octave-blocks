@@ -83,6 +83,8 @@ function varargout = ob_simulink (command, varargin)
         mode = ob_r2026b ();
         if (isempty (catalog) || profile != mode)
           catalog = library_paths ();
+          % Built-in aliases are command syntax. Only library paths can be inserted.
+          catalog = catalog(strncmp (catalog, 'simulink/', 9));
           profile = mode;
         endif
         varargout{1} = [catalog {presets.path}];
