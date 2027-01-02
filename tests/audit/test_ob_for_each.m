@@ -16,6 +16,8 @@ function test_ob_for_each ()
   check_bodies (octave);
   check_inputs_and_outputs (octave);
   check_parents (octave);
+  check_variable_step (octave);
+  check_late_input (octave);
   check_parameters (octave);
   check_rejections (octave);
   if octave, check_index (); check_root_input (); check_saved (); check_generated_code (); end
@@ -248,6 +250,35 @@ function check_parents (octave)
     check_run (name, expected, octave);
     clear cleanup;
   end
+end
+
+function check_variable_step (octave)
+  % One integrator per iteration: each output is a ramp of the input's slope.
+  name = new_model (octave);
+  cleanup = onCleanup (@() close_system (name, 0));
+  if ~ octave, set_param (name, 'SolverType', 'Variable-step'); end
+  set_param (name, 'Solver', 'ode45', 'OutputOption', 'SpecifiedOutputTimes', 'OutputTimes', '0:.5:2');
+  add_block ('simulink/Sources/Constant', [name '/U'], 'Value', '[2 -3 5]');
+  body = add_body (name, 'U/1');
+  put (body, 'Continuous/Integrator', 'InitialCondition', '1');
+  finish (name);
+  y = run_output (name);
+  assert (isequal (size (y), [5 3]));
+  assert (max (max (abs (y - (1 + (0:.5:2).' * [2 -3 5])))) < 1e-9);
+end
+
+function check_late_input (octave)
+  % The output is zero until the first hit of a sampled input.
+  name = new_model (octave);
+  cleanup = onCleanup (@() close_system (name, 0));
+  add_block ('simulink/Sources/Repeating Sequence Stair', [name '/S'], 'OutValues', '[4 2 3]', 'tsamp', '[.5 .25]');
+  add_block ('simulink/Math Operations/Gain', [name '/U'], 'Gain', '[1;-2]');
+  add_line (name, 'S/1', 'U/1');
+  body = add_body (name, 'U/1');
+  put (body, 'Math Operations/Bias', 'Bias', '1');
+  finish (name);
+  set_param (name, 'StopTime', '1');
+  assert (isequal (run_output (name), [0 0;5 -7;5 -7;3 -3;3 -3]));
 end
 
 function check_parameters (octave)

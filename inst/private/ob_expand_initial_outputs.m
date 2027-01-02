@@ -130,6 +130,11 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         endif
       case 'Function'
         if (infer_routes && ! isempty (in) && ! any (cellfun (@isempty, in)))
+          mark = loop_mark (given, paths{id});
+          if (isempty (failure) && isfield (mark, 'Condition') && prod (in{1}) > 1)
+            failure = failure_at ('ob_simulink:InvalidParameter', ...
+                                  'A condition of %s has %d elements; it must be a scalar', mark.Condition, prod (in{1}));
+          endif
           try
             [unused, arity] = ob_c_function (block.name, numel (in));
             if (arity == 1), sizes{id} = ob_c_unary_shape (block.name, in{1});
@@ -164,7 +169,8 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         if (infer_routes && numel (in) == 3 && ! is_provisional (given, paths{id}))
           [in, columns, failure] = pair_vectors (in, columns, id, [1 3], block.name, failure);
         endif
-        if (numel (in) == 3 && isequal (in{1}, in{3})), sizes{id} = in{1}; endif
+        if (numel (in) == 3 && isequal (in{1}, in{3})), sizes{id} = in{1};
+        elseif (numel (in) == 3 && infer_routes && isfield (loop_mark (given, paths{id}), 'Holds')), sizes{id} = broadcast (in{1}, in{3}); endif
       case 'Conditional Subsystem'
         % Expand the body (and its own nested bodies) with the input shapes
         % reaching it, then publish its port shapes to its outputs.
@@ -297,6 +303,14 @@ function yes = is_provisional (model, path)
         || any (isfield (block.value, {'fir_spec', 'selector_spec', 'for_each_join', 'scalar_inputs', 'element_index', 'delay_history', 'external_initial_storage'}));
 endfunction
 
+function mark = loop_mark (model, path)
+  % Metadata of a block that ob_unroll_iterator added.
+  mark = [];
+  if (isempty (path) || any (path == 0)), return; endif
+  block = ob_model_at (model, path(1:end-1)).blocks(path(end));
+  if (isfield (block, 'simulink') && isstruct (block.simulink)), mark = block.simulink; endif
+endfunction
+
 function [in, columns, failure] = pair_vectors (in, columns, id, ports, name, failure)
   % Simulink combines two vectors element by element. A signal has no
   % separate one-dimensional form here, so a row can meet a column; the row
@@ -328,9 +342,16 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
     model = insert_before (model, location, columns(k,2), 'Function', [], 'vec');
     changed = true;
   endfor
-  for id = find (ismember (types, {'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'}))
+  for id = find (ismember (types, {'Constant', 'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'}))
     state = flat.blocks(id).value;
     location = paths{id};
+    if (strcmp (types{id}, 'Constant'))
+      % Only the constant at which an iterator subsystem restarts a state
+      % has an input to match: the next value of that state.
+      mark = loop_mark (given, location);
+      if (! isfield (mark, 'StartOf')), continue; endif
+      sources{id} = find (cellfun (@(path) isequal (path, [location(1:end-1) mark.StartOf]), paths), 1);
+    endif
     if (! isnumeric (state) || isempty (state) || isempty (sources{id}) || any (location == 0) ...
         || is_provisional (given, location))
       continue;
@@ -660,7 +681,7 @@ function model = repeat_body (model, path, shapes)
     body.edges(body.edges(:,3) == joined,2) = k;
     body = B (body, 'Outport', k, port.name, .95, y, joined);
   endfor
-  body.for_each = struct ('template', template, 'copy', copies(1));
+  body.repeated = struct ('template', template, 'copy', copies(1));
   model = ob_set_model_at (model, path, body);
 endfunction
 

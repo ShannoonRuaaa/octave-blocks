@@ -953,7 +953,7 @@ function meta = library_block (source)
                  'Table', '[4 5 6; 16 19 20; 10 18 23]', ...
                  'InterpMethod', 'Linear point-slope', 'ExtrapMethod', 'Clip');
     case {'built-in/If', 'built-in/SwitchCase', 'built-in/ActionPort', 'built-in/Merge', 'built-in/ForEach', ...
-          'built-in/FunctionCallGenerator', 'built-in/FunctionCallSplit'}
+          'built-in/ForIterator', 'built-in/WhileIterator', 'built-in/FunctionCallGenerator', 'built-in/FunctionCallSplit'}
       if (! ob_r2026b ())
         error ('ob_simulink:UnsupportedBlock', 'add_block: library block ''%s'' is not supported by Octave Blocks in native mode', source);
       endif
@@ -1183,7 +1183,9 @@ function paths = profile_paths ()
            'simulink/Ports & Subsystems/Switch Case Action Subsystem/Action Port', ...
            'simulink/Signal Routing/Merge', ...
            'simulink/Ports & Subsystems/Atomic Subsystem', ...
-           'simulink/Ports & Subsystems/For Each Subsystem', 'built-in/ForEach'};
+           'simulink/Ports & Subsystems/For Each Subsystem', 'built-in/ForEach', ...
+           'simulink/Ports & Subsystems/For Iterator Subsystem', 'built-in/ForIterator', ...
+           'simulink/Ports & Subsystems/While Iterator Subsystem', 'built-in/WhileIterator'};
 endfunction
 
 function meta = profile_block (path)
@@ -1229,6 +1231,19 @@ function meta = profile_block (path)
     params = struct ('ShowIterationIndex', 'off', 'InputPartition', {none}, 'InputPartitionDimension', {none}, ...
                      'InputPartitionWidth', {none}, 'InputPartitionOffset', {none}, ...
                      'OutputConcatenationDimension', {none}, 'SpecifiedNumIters', '-1');
+  elseif (! isempty (regexp (path, 'For Iterator Subsystem$', 'once')))
+    kind = 'SubSystem'; params = struct ('Mode', 'for-iterator');
+  elseif (! isempty (regexp (path, 'While Iterator Subsystem$', 'once')))
+    kind = 'SubSystem'; params = struct ('Mode', 'while-iterator');
+  elseif (strcmp (path, 'built-in/ForIterator'))
+    kind = 'ForIterator';
+    params = struct ('ResetStates', 'held', 'IterationSource', 'internal', 'IterationLimit', '5', ...
+                     'ExternalIncrement', 'off', 'ShowIterationPort', 'on', 'IndexMode', 'One-based', ...
+                     'IterationVariableDataType', 'int32');
+  elseif (strcmp (path, 'built-in/WhileIterator'))
+    kind = 'WhileIterator';
+    params = struct ('MaxIters', '5', 'WhileBlockType', 'while', 'ResetStates', 'held', ...
+                     'ShowIterationPort', 'off', 'OutputDataType', 'int32');
   elseif (! isempty (regexp (path, 'Action Subsystem$', 'once')))
     kind = 'SubSystem'; params = struct ('Mode', 'action');
   else
@@ -1460,6 +1475,7 @@ function paths = unsupported_library_paths ()
            'simulink/Continuous/Variable Transport Delay', ...
            'simulink/Lookup Tables/n-D Lookup Table', ...
            'simulink/Ports & Subsystems/For Each Subsystem', ...
+           'simulink/Ports & Subsystems/For Iterator Subsystem', 'simulink/Ports & Subsystems/While Iterator Subsystem', ...
            'simulink/Ports & Subsystems/Model', 'simulink/Ports & Subsystems/Variant Subsystem', ...
            'simulink/User-Defined Functions/MATLAB Function', 'simulink/User-Defined Functions/S-Function'};
 endfunction
@@ -1624,6 +1640,211 @@ function check_repeated_body (model, label)
   endfor
 endfunction
 
+function id = iterator_block (model)
+  % Number of the For Iterator or While Iterator block in a diagram, or 0.
+  id = 0;
+  if (! isfield (model.blocks, 'simulink')), return; endif
+  id = find (cellfun (@(meta) isstruct (meta) && isfield (meta, 'Kind') ...
+                              && any (strcmp (meta.Kind, {'ForIterator', 'WhileIterator'})), {model.blocks.simulink}), 1);
+  if (isempty (id)), id = 0; endif
+endfunction
+
+function [value, spec] = iterator_ports (params, kind)
+  % The ports of an iterator block, and its settings for ob_unroll_iterator.
+  option = @(field, choices) find (strcmp (params.(field), choices), 1) - 1;
+  names = struct ('ResetStates', {{'held', 'reset'}}, 'ShowIterationPort', {{'off', 'on'}});
+  if (strcmp (kind, 'ForIterator'))
+    names.IterationSource = {'internal', 'external'}; names.ExternalIncrement = {'off', 'on'};
+    names.IndexMode = {'Zero-based', 'One-based'};
+    type = 'IterationVariableDataType'; limit = 'IterationLimit';
+  else
+    names.WhileBlockType = {'while', 'do-while'};
+    type = 'OutputDataType'; limit = 'MaxIters';
+  endif
+  names.(type) = {'int32', 'uint32', 'int16', 'uint16', 'int8', 'uint8', 'double'};
+  chosen = struct ();
+  for field = fieldnames (names)'
+    chosen.(field{1}) = option (field{1}, names.(field{1}));
+    if (isempty (chosen.(field{1})))
+      error ('ob_simulink:InvalidParameter', 'ob_simulink: %s of a %s block must be %s', ...
+             field{1}, kind, strjoin (names.(field{1}), ', '));
+    endif
+  endfor
+  spec = struct ('count', NaN, 'first', 1, 'while', strcmp (kind, 'WhileIterator'), 'always', false, ...
+                 'reset', chosen.ResetStates == 1, 'type', params.(type));
+  inputs = 0;
+  if (! spec.while && chosen.ExternalIncrement)
+    error ('ob_simulink:UnsupportedFeature', 'A For Iterator block does not support ExternalIncrement yet');
+  elseif (! spec.while && chosen.IterationSource)
+    inputs = 1;
+  else
+    count = double (evaluate (params.(limit), kind, limit));
+    if (isequal (count, -1) && spec.while)
+      error ('ob_simulink:UnsupportedFeature', 'A While Iterator block needs a finite MaxIters');
+    elseif (! isreal (count) || ! isscalar (count) || ! isfinite (count) || count < 0 || count != fix (count))
+      error ('ob_simulink:InvalidParameter', 'ob_simulink: %s of a %s block must be a nonnegative integer', limit, kind);
+    elseif (spec.while && chosen.WhileBlockType == 1 && count == 0)
+      error ('ob_simulink:InvalidParameter', 'ob_simulink: MaxIters of a do-while WhileIterator block must be positive');
+    endif
+    spec.count = count;
+  endif
+  if (spec.while)
+    spec.always = chosen.WhileBlockType == 1 && spec.count > 0;
+    inputs = 2 - chosen.WhileBlockType;
+  else
+    spec.first = chosen.IndexMode;
+    spec.always = spec.count > 0;
+  endif
+  value = ob_builder_block ();
+  for k = 1:inputs, value = ob_builder_block (value, 'Inport', k, sprintf ('u%d', k), .1, k / 3); endfor
+  [value, id] = ob_builder_block (value, 'Constant', 0, 'Iteration', .5, .5);
+  if (chosen.ShowIterationPort)
+    value = ob_builder_block (value, 'Outport', 1, 'y', .9, .5, id);
+  endif
+endfunction
+
+function [body, source] = prepare_iterator (parent, id, label)
+  % Check the body of an iterator subsystem, block ID of PARENT, and fill
+  % in the settings that depend on its surroundings. SOURCE is the block
+  % and port that give the initial condition of a while loop.
+  body = parent.blocks(id).value;
+  source = [];
+  control = iterator_block (body);
+  name = [label '/' body.blocks(control).name];
+  if (isfield (body, 'simulink_ports') || ! strcmp (ob_execution_mode (body), 'virtual'))
+    error ('ob_simulink:UnsupportedFeature', 'The iterator subsystem %s cannot have other control ports', label);
+  elseif (for_each_block (body))
+    error ('ob_simulink:UnsupportedFeature', 'The iterator subsystem %s cannot contain a For Each block', label);
+  endif
+  spec = body.blocks(control).simulink.IteratorSpec;
+  body = ground_inputs (body, control);
+  edges = ob_edges (body);
+  port = 0;
+  if (spec.while && ! spec.always && strcmp (body.blocks(control).simulink.Params.WhileBlockType, 'while')), port = 2;
+  elseif (! spec.while && isnan (spec.count)), port = 1; endif
+  if (port > 0)
+    into = edges(edges(:,3) == control & edges(:,4) == port,1);
+    outer = ob_edges (parent);
+    if (! isempty (into) && strcmp (body.blocks(into).type, 'Inport'))
+      source = outer(outer(:,3) == id & outer(:,4) == body.blocks(into).value,1:2);
+    endif
+    if (isempty (source))
+      error ('ob_simulink:UnsupportedFeature', 'Input %d of %s must come directly from an input port of %s', port, name, label);
+    endif
+  endif
+  if (port == 1)
+    limit = parent.blocks(source(1));
+    if (! strcmp (limit.type, 'Constant') || is_call_kind (limit, {'ForIterator'}) || ! isscalar (limit.value))
+      error ('ob_simulink:UnsupportedFeature', ...
+             'The external iteration limit of %s must come from a scalar Constant block', name);
+    endif
+    spec.count = max (0, floor (double (limit.value)));
+    spec.always = spec.count > 0;
+    source = [];
+  endif
+  if (! strcmp (spec.type, 'double') && spec.count + spec.first - 1 > intmax (spec.type))
+    error ('ob_simulink:InvalidParameter', 'The iteration number of %s does not fit in %s', name, spec.type);
+  endif
+  spec.name = name;
+  body.blocks(control).simulink.IteratorSpec = spec;
+  body = check_iterated_body (body, label);
+endfunction
+
+function model = ground_inputs (model, id)
+  % An open input of a loop reads zero. open_inputs has done this before a
+  % simulation, but not before a query of sample times.
+  for port = 1:ob_block_ports (model.blocks(id))
+    edges = ob_edges (model);
+    if (any (edges(:,3) == id & edges(:,4) == port)), continue; endif
+    [model, zero] = add_hidden (model, 'Constant', 0, sprintf ('Open input %d of %s', port, model.blocks(id).name));
+    model.edges = [edges; zero 1 id port];
+  endfor
+endfunction
+
+function body = check_iterated_body (body, label)
+  % All blocks run at the clock of the loop. One iteration takes no time.
+  for id = 1:numel (body.blocks)
+    block = body.blocks(id);
+    name = [label '/' block.name];
+    meta = block_meta (block);
+    kind = '';
+    if (! isempty (meta)), kind = meta_kind (meta); endif
+    if (isstruct (meta) && isfield (meta, 'Params'))
+      fields = fieldnames (meta.Params);
+      for k = find (ismember (lower (fields), {'sampletime', 'sample_time', 'samptime', 'tsamp', 'systemsampletime'}))'
+        if (strcmp (kind, 'Constant')), continue; endif
+        timing = evaluate (meta.Params.(fields{k}), kind, fields{k});
+        if (isnumeric (timing) && ! isempty (timing) && isfinite (timing(1)) && timing(1) >= 0)
+          error ('ob_simulink:ActionSampleTime', ...
+                 'Sample time %s of %s is not allowed inside an iterator subsystem; use -1', meta.Params.(fields{k}), name);
+        endif
+      endfor
+    endif
+    if (any (strcmp (block.type, {'Time', 'Step', 'Integrator', 'Limited Integrator', 'Transport Delay'})) || strcmp (kind, 'Memory'))
+      error ('ob_simulink:ActionSampleTime', '%s is not allowed inside an iterator subsystem', name);
+    elseif (strcmp (block.type, 'Discrete Integrator'))
+      error ('ob_simulink:UnsupportedFeature', '%s needs the time between its updates, but an iteration takes no time', name);
+    elseif (strcmp (kind, 'Goto') && ! strcmp (meta.Params.TagVisibility, 'local'))
+      error ('ob_simulink:UnsupportedFeature', 'Goto block %s in an iterator subsystem must be local', name);
+    elseif (strcmp (kind, 'Terminator'))
+      body.blocks(id).type = 'Gain'; body.blocks(id).value = 1;
+    elseif (strcmp (block.type, 'Outport'))
+      if (isfield (meta, 'Params') && isfield (meta.Params, 'InitialOutput'))
+        text = strtrim (meta.Params.InitialOutput);
+        body.blocks(id).simulink.InitialValue = 0;
+        if (! strcmp (text, '[]')), body.blocks(id).simulink.InitialValue = double (evaluate (text, 'Outport', 'InitialOutput')); endif
+      endif
+    elseif (strcmp (block.type, 'Subsystem'))
+      child = block.value;
+      if (any (strcmp (kind, {'If', 'SwitchCase'}))), check_action_outputs (body, ob_edges (body), id); endif
+      if (strcmp (kind, 'Merge'))
+        body.blocks(id).value.initial = merged_branch_check (body, id, name);
+      elseif (is_masked (block) && (strcmp (kind, 'FunctionCallSplit') ...
+          || any (isfield (child, {'fir_spec', 'delay_history', 'external_initial_storage', 'single_channel'}))))
+        error ('ob_simulink:UnsupportedFeature', '%s block %s is not supported in an iterator subsystem', kind, name);
+      elseif (isfield (child, 'simulink_ports') || ! (strcmp (ob_execution_mode (child), 'virtual') || is_held_branch (body, id)))
+        error ('ob_simulink:UnsupportedFeature', ...
+               'Conditional subsystem %s is not supported in an iterator subsystem; use an enabled or action subsystem that holds its states and outputs', name);
+      elseif (! is_masked (block) && for_each_block (child))
+        error ('ob_simulink:UnsupportedFeature', 'For Each Subsystem %s is not supported in an iterator subsystem', name);
+      elseif (! is_masked (block) && iterator_block (child))
+        body.blocks(id).value = prepare_iterator (body, id, name);
+      elseif (! any (strcmp (kind, {'ForIterator', 'WhileIterator'})))
+        body.blocks(id).value = check_iterated_body (child, name);
+      endif
+    elseif (strcmp (block.type, 'Rate Transition') && ! any (strcmp (kind, {'', 'ZeroOrderHold'})) ...
+            || ! any (strcmp (block.type, {'Constant', 'Gain', 'Sum', 'Product', 'Function', 'Switch', 'Saturation', 'Dead Zone', ...
+                                           'Unit Delay', 'Rate Transition', 'Inport', 'Goto', 'From', 'Multiple Function', 'Function Output'})))
+      error ('ob_simulink:UnsupportedFeature', 'Block %s is not supported in an iterator subsystem', name);
+    endif
+  endfor
+endfunction
+
+function yes = is_held_branch (model, id)
+  % An enabled or action subsystem without anything that resets.
+  block = model.blocks(id);
+  options = ob_execution_options (block.value, false);
+  yes = strcmp (options.mode, 'enabled') && strcmp (options.states, 'held') ...
+        && all (strcmp (options.outputs, 'held')) && ! is_called_block (block);
+  if (yes && is_action_block (block)), check_activation (model, ob_edges (model), id); endif
+endfunction
+
+function initial = merged_branch_check (model, id, name)
+  % The branches of a Merge in an iterator subsystem. Returns InitialOutput.
+  edges = ob_edges (model);
+  for source = edges(edges(:,3) == id,1)'
+    branch = model.blocks(source);
+    if (! strcmp (branch.type, 'Subsystem') || is_masked (branch) || ! is_held_branch (model, source))
+      error ('ob_simulink:ActionConnection', 'The inputs of Merge block %s must come directly from action or enabled subsystems', name);
+    elseif (sum (edges(:,1) == source & edges(:,3) != id) > 0)
+      error ('ob_simulink:ActionConnection', 'The signals into Merge block %s cannot branch', name);
+    endif
+  endfor
+  text = strtrim (model.blocks(id).simulink.Params.InitialOutput);
+  initial = 0;
+  if (! strcmp (text, '[]')), initial = double (evaluate (text, 'Merge', 'InitialOutput')); endif
+endfunction
+
 function text = as_text (value)
   if (ischar (value)), text = value;
   elseif (isnumeric (value) || islogical (value)), text = mat2str (value, 17);
@@ -1731,6 +1952,12 @@ function [type, value, extra] = realize (meta, name)
       % The iteration number in the copies of the body.
       type = 'Constant'; value = 0;
       extra.for_each = partition_spec (p, name);
+    case {'ForIterator', 'WhileIterator'}
+      if (! ob_r2026b ())
+        error ('ob_simulink:UnsupportedFeature', '%s blocks need ob_simulink (''compatibility'', ''R2026b'')', bt);
+      endif
+      type = 'Subsystem';
+      [value, extra.iterator] = iterator_ports (p, bt);
     case 'Step'
       ts = 0;
       if (isfield (p, 'SampleTime'))
@@ -3150,6 +3377,10 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: a For Each block belongs inside a subsystem'); endif
     if (for_each_block (diagram)), error ('ob_simulink:Usage', 'add_block: this subsystem already contains a For Each block'); endif
   endif
+  if (any (strcmp (kind, {'ForIterator', 'WhileIterator'})))
+    if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: a %s block belongs inside a subsystem', kind); endif
+    if (iterator_block (diagram)), error ('ob_simulink:Usage', 'add_block: this subsystem already contains an iterator block'); endif
+  endif
   if (any (strcmp (kind, {'EnablePort', 'TriggerPort', 'ResetPort', 'ActionPort'})))
     if (isempty (levels)), error ('ob_simulink:Usage', 'add_block: %s blocks belong inside a subsystem', meta.BlockType); endif
     systems(index).model = add_control_port (model, levels, name, meta, options);
@@ -3171,7 +3402,9 @@ function [systems, path] = add_block (systems, source, destination, varargin)
     child = empty_model ();
     mode = meta.Params.Mode;
     each = strcmp (mode, 'for-each');
-    if (strcmp (mode, 'atomic') || each), mode = 'virtual'; endif
+    iterated = any (strcmp (mode, {'for-iterator', 'while-iterator'}));
+    while_loop = strcmp (mode, 'while-iterator');
+    if (strcmp (mode, 'atomic') || each || iterated), mode = 'virtual'; endif
     if (strcmp (mode, 'empty'))
       mode = 'virtual';                  % built-in/SubSystem starts without ports
     else
@@ -3210,6 +3443,19 @@ function [systems, path] = add_block (systems, source, destination, varargin)
       child.blocks = ob_store_meta_block (child.blocks, 3, control);
       child = match_partitions (child);
       child.blocks(3).simulink.Params.InputPartition = {'on'};
+    elseif (iterated)
+      path = {'built-in/ForIterator', 'built-in/WhileIterator'}{1 + while_loop};
+      control = leaf ('Constant', 0, {'For Iterator', 'While Iterator'}{1 + while_loop}, 0.3, 0.1);
+      control.simulink = library_block (path);
+      child.blocks = ob_store_meta_block (child.blocks, 3, control);
+      child = realize_block (child, 3);
+      if (while_loop)
+        start = leaf ('Inport', 2, 'IC', 0.1, 0.1);
+        start.simulink = port_meta ('Inport');
+        start.simulink.Params.Port = '2';
+        child.blocks = ob_store_meta_block (child.blocks, 4, start);
+        child.edges(end+1,:) = [4 1 3 2];
+      endif
     endif
     meta.Params = rmfield (meta.Params, 'Mode');
     block.simulink = meta;
@@ -3349,6 +3595,7 @@ function diagram = realize_block (diagram, id)
   if (isfield (extra, 'switch_keys')), block.simulink.SwitchKeys = extra.switch_keys; endif
   if (isfield (extra, 'route_spec')), block.simulink.RouteSpec = extra.route_spec; endif
   if (isfield (extra, 'for_each')), block.simulink.ForEachSpec = extra.for_each; endif
+  if (isfield (extra, 'iterator')), block.simulink.IteratorSpec = extra.iterator; endif
   if (isfield (extra, 'inherit_state')), block.simulink.InheritState = extra.inherit_state; endif
   if (ob_r2026b () && has_input_clock (block.simulink)), block.simulink.InheritInput = true;
   elseif (isfield (block.simulink, 'InheritInput')), block.simulink = rmfield (block.simulink, 'InheritInput'); endif
@@ -3542,7 +3789,9 @@ function [model, needs_clock, solver_clock] = realize_model (model, strict = tru
     endif
   endfor
   if (strict && resolve_clocks && ob_r2026b () && ! isempty (params)), model = open_inputs (model, params.UnconnectedInputMsg); endif
-  if (root && resolve_clocks && ob_r2026b ()), model = link_function_calls (clock_atomic_units (model), strict);
+  if (root && resolve_clocks && ob_r2026b ())
+    needs_clock |= has_iterator (model);
+    model = link_function_calls (clock_atomic_units (model, strict), strict);
   elseif (root && strict && ! ob_r2026b ()), check_native_units (model); endif
   if (root)
     % From Workspace blocks are root Inports numbered after the In1 ports.
@@ -3786,7 +4035,7 @@ function meta = subsystem_params (meta)
   endif
 endfunction
 
-function model = clock_atomic_units (model)
+function model = clock_atomic_units (model, strict = true)
   % An atomic subsystem without its own sample time gives the same signals
   % as a virtual one. SystemSampleTime makes it run as one unit at that
   % clock: an enabled subsystem whose control is always on.
@@ -3794,7 +4043,11 @@ function model = clock_atomic_units (model)
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     meta = block_meta (model.blocks(id));
     if (! isempty (meta) && ! strcmp (meta_kind (meta), 'SubSystem')), continue; endif
-    model.blocks(id).value = clock_atomic_units (model.blocks(id).value);
+    if (iterator_block (model.blocks(id).value))
+      model = run_iterator (model, id, strict);
+      continue;
+    endif
+    model.blocks(id).value = clock_atomic_units (model.blocks(id).value, strict);
     if (isempty (meta) || ! isfield (meta.Params, 'TreatAsAtomicUnit') ...
         || ! is_true (meta.Params.TreatAsAtomicUnit))
       continue;
@@ -3833,6 +4086,63 @@ function model = clock_atomic_units (model)
   model.edges = edges;
 endfunction
 
+function model = run_iterator (model, id, strict)
+  % An iterator subsystem runs as one unit, with all iterations at one
+  % instant, by default at the common clock of its inputs.
+  block = model.blocks(id);
+  try
+    model = ground_inputs (model, id);
+    [body, source] = prepare_iterator (model, id, block.name);
+    [period, offset] = atomic_clock (subsystem_params (block_meta (block)));
+    unit = ob_unroll_iterator (body, loop_delay ());
+  catch err
+    if (strict), rethrow (err); endif    % still being wired
+    return;
+  end_try_catch
+  unit.repeated.template = block.value;
+  outputs = body.blocks(strcmp ({body.blocks.type}, 'Outport'));
+  initial = repmat ({0}, 1, numel (outputs));
+  for k = 1:numel (outputs)
+    if (isfield (outputs(k).simulink, 'InitialValue')), initial{outputs(k).value} = outputs(k).simulink.InitialValue; endif
+  endfor
+  unit.execution = struct ('mode', 'enabled', 'states', 'held', 'outputs', 'held', 'initial_outputs', {initial}, 'control', 'sampled');
+  spec = body.blocks(iterator_block (body)).simulink.IteratorSpec;
+  if (isempty (source) || spec.count == 0)
+    [model, control] = add_hidden (model, 'Constant', double (spec.always), 'Iterator control');
+  else
+    % Any nonzero initial condition starts the loop.
+    [model, control] = add_hidden (model, 'Function', [], 'abs');
+    model.blocks(control).simulink.Condition = spec.name;
+    model.edges = [ob_edges(model); source control 1];
+  endif
+  model.blocks(id).value = unit;
+  model.blocks(id).simulink.AtomicUnit = true;
+  model.blocks(id).simulink.ActionRate = [period offset];
+  if (period == 0)
+    model.blocks(id).simulink.ActionRate = [NaN NaN];    % see update_action_rates
+    model.blocks(id).simulink.InputClock = true;
+  endif
+  if (! isfield (model, 'sample_times') || isempty (model.sample_times)), model.sample_times = zeros (numel (model.blocks), 2); endif
+  model.sample_times(id,:) = [period offset];
+  model.edges = [ob_edges(model); control, 1, id, sum(strcmp ({body.blocks.type}, 'Inport')) + 1];
+endfunction
+
+function delay = loop_delay ()
+  % A Unit Delay that inherits its clock.
+  delay = leaf ('Constant', 0, 'State', .5, .5);
+  delay.simulink = library_block ('simulink/Discrete/Unit Delay');
+  delay = realize_block (struct ('blocks', delay, 'edges', zeros (0, 4)), 1).blocks(1);
+  delay.simulink.ContinuousInputStep = 0;
+  delay.simulink.ConstantInputRate = [0 0];
+endfunction
+
+function yes = has_iterator (model)
+  yes = iterator_block (model) > 0;
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    yes = yes || has_iterator (model.blocks(id).value);
+  endfor
+endfunction
+
 function [period, offset] = atomic_clock (meta)
   [period, offset] = discrete_rate (evaluate (meta.Params.SystemSampleTime, 'SubSystem', 'SystemSampleTime'));
   if (! isfinite (period)), error ('ob_simulink:InvalidParameter', 'ob_simulink: SystemSampleTime must be finite'); endif
@@ -3864,7 +4174,7 @@ function yes = has_activation (model)
   if (yes), return; endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    yes = is_action_block (block) || is_call_kind (block, {'If', 'SwitchCase', 'Merge', 'FunctionCallSplit'}) ...
+    yes = is_action_block (block) || is_call_kind (block, {'If', 'SwitchCase', 'Merge', 'FunctionCallSplit', 'ForIterator', 'WhileIterator'}) ...
           || (! is_masked (block) && has_activation (block.value));
     if (yes), return; endif
   endfor
@@ -3907,6 +4217,7 @@ function model = restore_atomic_units (model)
     body.execution = struct ('mode', 'virtual');
     model.blocks(id).value = body;
     model.blocks(id).simulink = rmfield (model.blocks(id).simulink, {'ActionRate', 'AtomicUnit'});
+    if (isfield (model.blocks(id).simulink, 'InputClock')), model.blocks(id).simulink = rmfield (model.blocks(id).simulink, 'InputClock'); endif
     model.sample_times(id,:) = 0;
     edges = ob_edges (model);
     model.edges = edges(edges(:,3) != id | edges(:,4) <= sum (strcmp ({body.blocks.type}, 'Inport')),:);
@@ -4434,7 +4745,10 @@ function [model, changed] = update_action_rates (model, graph, strict, prefix = 
     block = model.blocks(id);
     meta = block_meta (block);
     if (isempty (meta) || strcmp (meta_kind (meta), 'SubSystem'))
-      if (is_idle_block (block))
+      if (isfield (meta, 'InputClock'))
+        [model, inner] = set_input_rate (model, graph, [prefix id]);
+        changed |= inner;
+      elseif (is_idle_block (block))
         [model, inner] = set_idle_rate (model, graph, [prefix id]);
         changed |= inner;
       elseif (strict && is_action_block (block) && ! is_atomic_block (block) && ! is_called_block (block))
@@ -4481,6 +4795,19 @@ function [model, changed] = set_idle_rate (model, graph, path)
   model.blocks(id).simulink.ActionRate = rate;
   if (! isfield (model, 'sample_times') || isempty (model.sample_times)), model.sample_times = zeros (numel (model.blocks), 2); endif
   model.sample_times(id,:) = rate;
+endfunction
+
+function [model, changed] = set_input_rate (model, graph, path)
+  % An iterator subsystem runs at every hit of any of its inputs.
+  id = path(end);
+  rates = zeros (sum (strcmp ({model.blocks(id).value.blocks.type}, 'Inport')), 2);
+  for k = 1:rows (rates), rates(k,:) = graph_input_rate (graph, path, k); endfor
+  rate = merge_input_clocks (rates);
+  changed = ! isequal (model.blocks(id).simulink.ActionRate, rate);
+  if (! changed), return; endif
+  model.blocks(id).simulink.ActionRate = rate;
+  model.sample_times(id,:) = 0;
+  if (isfinite (rate(1))), model.sample_times(id,:) = rate; endif
 endfunction
 
 function rate = activation_clock (graph, path, block)
@@ -5295,6 +5622,33 @@ function yes = locates_events (model, options, crossings)
   catch
     yes = false;
   end_try_catch
+endfunction
+
+function solver_step_warning (model, label = '')
+  % Simulink advances the states of a loop at each step that its
+  % variable-step solver chooses; here they advance at the output times.
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    block = model.blocks(id);
+    if (is_masked (block)), continue; endif
+    name = [label block.name];
+    % Blocks inside a generated body, such as a For Each, have no metadata.
+    if (isfield (block, 'simulink') && isfield (block.simulink, 'InputClock') && ! (isfinite (block.simulink.ActionRate(1)) && block.simulink.ActionRate(1) > 0) ...
+        && (any (strcmp ({block.value.blocks.type}, 'Unit Delay')) || stops (model, id)))
+      warning ('ob_simulink:SolverStepStates', ...
+               ['sim: %s has no sampled input, so in Simulink its states and output advance at every step of the variable-step solver; ' ...
+                'here they advance at the output times. Use a fixed-step solver or a sampled input'], name);
+    endif
+    solver_step_warning (block.value, [name '/']);
+  endfor
+endfunction
+
+function yes = stops (model, id)
+  % Can the initial condition of loop ID change during the run?
+  edges = ob_edges (model);
+  [~, ~, control] = ob_block_ports (model.blocks(id));
+  source = edges(edges(:,3) == id & edges(:,4) == control,1);
+  yes = strcmp (model.blocks(source).type, 'Function') ...
+        && ! strcmp (model.blocks(edges(edges(:,3) == source,1)).type, 'Constant');
 endfunction
 
 function unlocated_warning (model, options, crossings)
@@ -6556,9 +6910,9 @@ function model = restore_ports (model)
   % names, so get_param/set_param reach them after load_system.
   model = restore_atomic_units (remove_signal_helpers (ob_join_feedback (model)));
   for id = 1:numel (model.blocks)
-    if (isstruct (model.blocks(id).value) && isfield (model.blocks(id).value, 'for_each'))
+    if (isstruct (model.blocks(id).value) && isfield (model.blocks(id).value, 'repeated'))
       % Only the executable copy has one body per iteration.
-      model.blocks(id).value = model.blocks(id).value.for_each.template;
+      model.blocks(id).value = model.blocks(id).value.repeated.template;
     elseif (isstruct (model.blocks(id).value) && isfield (model.blocks(id).value, 'for_each_body'))
       % The widths did not give a number of iterations.
       model.blocks(id).value = model.blocks(id).value.for_each_body;
@@ -6901,6 +7255,11 @@ function value = canonical_enum (kind, field, value)
     case 'FunctionCallSplit'
       table = struct ('IconShape', {{'distinctive', 'round'}}, 'OutputPortLayout', {{'default', 'reverse'}});
     case 'TriggerPort', table = struct ('SampleTimeType', {{'triggered', 'periodic'}});
+    case 'ForIterator'
+      table = struct ('ResetStates', {{'held', 'reset'}}, 'IterationSource', {{'internal', 'external'}}, ...
+                      'ExternalIncrement', {on_off}, 'ShowIterationPort', {on_off}, 'IndexMode', {{'Zero-based', 'One-based'}});
+    case 'WhileIterator'
+      table = struct ('ResetStates', {{'held', 'reset'}}, 'WhileBlockType', {{'while', 'do-while'}}, 'ShowIterationPort', {on_off});
     case 'ActionPort'
       table = struct ('PropagateVarSize', {{'Only when execution is resumed', 'During execution'}});
     case 'Delay', table = struct ('InitialConditionSource', {{'Dialog','Input port'}});
@@ -7245,12 +7604,14 @@ function value = compiled_times (systems, paths)
 endfunction
 
 function found = first_iteration (model, path)
-  % A block of a For Each body stands for its copy in the first iteration.
+  % A block of a For Each or iterator body stands for its copy in the first iteration.
   found = [];
   body = model;
   for id = path
-    if (isfield (body, 'for_each'))
-      found(end+1) = body.for_each.copy;
+    if (isfield (body, 'repeated') && isfield (body.repeated, 'offset'))
+      if (id > 0), id += body.repeated.offset; endif
+    elseif (isfield (body, 'repeated'))
+      found(end+1) = body.repeated.copy;
       body = body.blocks(found(end)).value;
     endif
     found(end+1) = id;
@@ -7809,6 +8170,7 @@ function varargout = simulate (systems, count, name, varargin)
       model.step_endpoint = fixed_solver (options.solver) && ! ob_legacy_solver ();
     endif
     if (isempty (mesh_bound) && ! isfield (options, 'simulink_delay45')), unlocated_warning (prepared, options, params.ZeroCrossControl); endif
+    if (! fixed_solver (options.solver)), solver_step_warning (prepared); endif
     [result, accelerated, note] = run_model (model, times, options, params.SimulationMode, ode3, mesh_bound, params.ZeroCrossControl, control_events);
     if (! isempty (rows))
       result.t = result.t(rows);

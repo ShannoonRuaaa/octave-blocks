@@ -961,6 +961,79 @@ These cases differ from Simulink:
 
 The [comparison](../tests/audit/test_ob_for_each.m) runs in both products.
 
+### For and While Iterator subsystems
+
+In the R2026b command profile, a `For Iterator Subsystem` or `While Iterator
+Subsystem` runs its body several times at each hit. All iterations happen at
+the same instant, and a Unit Delay hands its value to the next iteration. This
+loop computes the factorial of 5:
+
+```octave
+ob_simulink_setup ();
+ob_simulink ('compatibility', 'R2026b');
+new_system ('factorial');
+add_block ('simulink/Ports & Subsystems/For Iterator Subsystem', 'factorial/Loop');
+delete_line ('factorial/Loop', 'In1/1', 'Out1/1');
+delete_block ('factorial/Loop/In1');
+set_param ('factorial/Loop/For Iterator', 'IterationLimit', '5', 'ResetStates', 'reset');
+add_block ('simulink/Math Operations/Product', 'factorial/Loop/Times');
+add_block ('simulink/Discrete/Unit Delay', 'factorial/Loop/Last', ...
+           'SampleTime', '-1', 'InitialCondition', '1');
+add_line ('factorial/Loop', 'For Iterator/1', 'Times/1');
+add_line ('factorial/Loop', 'Last/1', 'Times/2');
+add_line ('factorial/Loop', 'Times/1', 'Last/1');
+add_line ('factorial/Loop', 'Times/1', 'Out1/1');
+add_block ('simulink/Sinks/Out1', 'factorial/Out1');
+add_line ('factorial', 'Loop/1', 'Out1/1');
+out = sim ('factorial', 'StopTime', '1', 'Solver', 'ode4', 'FixedStep', '.25');
+out.yout(end)    % 120
+```
+
+Set these parameters on the `For Iterator` or `While Iterator` block inside:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `IterationLimit` (For) | `5` | Number of iterations, zero or more |
+| `IterationSource` (For) | `internal` | `external` takes the number from an input of the block. It must come from a scalar Constant; a fraction is cut off, and a negative number means none. |
+| `IndexMode` (For) | `One-based` | First iteration number: 1, or 0 with `Zero-based` |
+| `MaxIters` (While) | `5` | Largest number of iterations |
+| `WhileBlockType` (While) | `while` | `while` tests the initial condition input `IC` before the first iteration. `do-while` has no such input and always runs once. |
+| `ResetStates` | `held` | `held` continues with the states of the last hit. `reset` starts each hit from the initial conditions. |
+| `ShowIterationPort` | `on` (For), `off` (While) | Give the block an output with the iteration number |
+
+- **Condition.** The first input of a While Iterator is tested after each
+  iteration. Any value except zero continues the loop. Both conditions must be
+  scalars, and `IC` must come directly from an Inport of the subsystem.
+- **No iterations.** The output keeps its last value. Before that it shows
+  `InitialOutput` of the Outport, or zero for `[]`.
+- **Clock.** The subsystem runs at every hit of any of its inputs, as an
+  atomic unit. Blocks in the body need the sample time -1.
+- **Nested subsystems.** `ResetStates` also resets the states of virtual and
+  atomic subsystems in the body. Inner loops, enabled subsystems and action
+  subsystems keep theirs.
+- **Blocks that need time to pass**, such as Memory, Discrete-Time Integrator,
+  Clock and continuous blocks, are refused, as in Simulink.
+- **Files and C export.** `get_model`, saved files and exported C contain one
+  copy of the body per iteration, so their size and the run time grow with the
+  largest number of iterations. `load_system` restores the single body.
+
+These cases differ from Simulink:
+
+- The iteration number is a double. The data type parameters only check that
+  the limit fits.
+- `MaxIters` -1 (no limit), `ExternalIncrement`, a limit that changes during
+  the run, and these blocks in the body are refused: For Each, triggered,
+  resettable and function-call subsystems, enabled or action subsystems that
+  reset, Discrete FIR Filter, a Delay with an external initial condition,
+  Scope, To Workspace and From Workspace.
+- With a variable-step solver and no sampled input, Simulink runs the loop at
+  every step that the solver chooses, so held states, and the output that
+  remains when a loop stops, depend on those steps. Here they advance at the
+  output times, and `sim` warns with
+  `ob_simulink:SolverStepStates`.
+
+The [comparison](../tests/audit/test_ob_iterators.m) runs in both products.
+
 ### Outputs and controls without a setting
 
 In the R2026b profile:
