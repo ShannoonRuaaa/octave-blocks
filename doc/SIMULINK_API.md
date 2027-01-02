@@ -151,10 +151,10 @@ before reopening a saved model.
   first; use one row per channel for a vector input. The
   [vector comparison](../tests/audit/test_ob_vector_states.m) runs in both
   products. Unlike Simulink, a `1`-by-`N` matrix signal also combines with
-  an `N`-by-`1` one, because signals here have no separate one-dimensional
-  form. Complex signals, the Constant parameter `VectorParams1D`, initial
-  conditions with more than two dimensions and infinite or NaN initial
-  conditions are not supported.
+  an `N`-by-`1` one, because signals have no separate one-dimensional
+  form here; the [blocks that depend on it](#signal-conversion-shape-and-selection)
+  keep track of it. Complex signals, initial conditions with more than two
+  dimensions and infinite or NaN initial conditions are not supported.
 - Deterministic protected
   Rate Transition can target a continuous output from a discrete input.
 - Fixed-step runs use grid-aligned times, stage-local integrator limits
@@ -579,6 +579,60 @@ Multiport Switches saved by 1.0.0 gain `DataPortIndices` `{1,2,3}`, the
 library default, after `Inputs`, so `get_param`, `set_param` and
 `DataPortOrder` `Specify indices` work on them.
 
+### Signal conversion, shape and selection
+
+In the R2026b profile these blocks find their sizes from the signals that
+reach them:
+
+| Library path | BlockType | Parameters |
+| --- | --- | --- |
+| `Signal Attributes/Data Type Conversion`, `Commonly Used Blocks/Data Type Conversion` | DataTypeConversion | `OutDataTypeStr` (inherited, which gives `double`; also `double`, `boolean`, `int8`, `uint8`, `int16`, `uint16`, `int32`, `uint32`), `RndMeth` (`Floor`; also `Ceiling`, `Convergent`, `Nearest`, `Round`, `Simplest`, `Zero`), `SaturateOnIntegerOverflow` (`off`, which wraps) |
+| `Signal Attributes/Signal Specification` | SignalSpecification | `Dimensions` (−1; also a length or `[rows columns]`), `SampleTime` (−1; also T or [T offset]) |
+| `Signal Attributes/Signal Conversion` | SignalConversion | `ConversionOutput` (`Signal copy` only) |
+| `Signal Attributes/Width` | Width | none that change the result |
+| `Math Operations/Reshape` | Reshape | `OutputDimensionality` (`1-D array`; also `Column vector (2-D)`, `Row vector (2-D)`, `Customize`, `Derive from reference input port`), `OutputDimensions` (`[1,1]`) |
+| `Math Operations/Permute Dimensions` | PermuteDimensions | `Order` (`[2,1]`) |
+| `Math Operations/Squeeze` | Squeeze | none |
+| `Math Operations/Vector Concatenate` (also under Signal Routing and Commonly Used Blocks) | Concatenate | `NumInputs` (2), `Mode` (`Vector`; also `Multidimensional array`), `ConcatenateDimension` (1; also 2) |
+| `Math Operations/Matrix Concatenate` | Concatenate | The same, with `Mode` `Multidimensional array` and `ConcatenateDimension` 2 |
+| `Signal Routing/Selector` | Selector | `NumberOfDimensions` (1; also 2), `IndexMode` (`One-based`; also `Zero-based`), `IndexOptions`, `Indices`, `OutputSizes`, `InputPortWidth` (−1, any width) |
+
+The Selector parameters `IndexOptions`, `Indices` and `OutputSizes` have
+one entry per dimension, separated by commas. An index option is `Select
+all`, `Index vector (dialog)`, `Index vector (port)`, `Starting index
+(dialog)` or `Starting index (port)`. `IndexOptionArray`, `IndexParamArray`
+and `OutputSizeArray` set the same entries as cell arrays; `get_param` returns
+them as text. Each port option adds an input. An index that arrives there
+loses its fractional part, and one outside the range stops `sim` with
+`ob_simulink:IndexOutOfRange`. Exported C does not make this check and
+selects the nearest element. The defaults of `Indices` (1) and
+`InputPortWidth` (−1) are those of the native profile, not Simulink's
+`[1 3]` and 3.
+
+```octave
+add_block ('simulink/Signal Routing/Selector', 'loop/Pick', ...
+           'NumberOfDimensions', '2', 'OutputSizes', '1,2', ...
+           'IndexOptions', 'Index vector (dialog),Starting index (port)', ...
+           'Indices', '[3 1],1');
+```
+
+Simulink distinguishes a vector with one dimension from a row or column
+with two. Matrix Concatenate treats the first kind as a column, and a
+two-dimensional Selector treats it as a row unless its indices need a
+column. The profile follows this distinction from its source: a Constant
+gives one dimension unless `VectorParams1D` is `off`, and a part of a
+matrix has two. `yout` still stores each kind with one row per sample.
+
+Signals are double here, also after a conversion to an integer type.
+Simulink would compute with such a signal in its integer type, so
+`sim` rejects a model in which one reaches an arithmetic block, with
+`ob_simulink:UnsupportedFeature`; convert it back to `double` first.
+Routing blocks, delays, displays, index ports and block conditions accept it.
+The types `single`, `int64` and `fixdt`, a sample time of the Data Type
+Conversion and Selector blocks, indices that change the output size and
+results with more than two dimensions are not supported.
+The [checks](../tests/audit/test_ob_signal_blocks.m) run in both products.
+
 ### PID states and anti-windup
 
 In the R2026b profile the PID Controller, Discrete PID Controller and PID
@@ -644,6 +698,7 @@ tables below or from [CODEGEN.md](CODEGEN.md#error-identifiers).
 | `ob_simulink:FunctionCallConnection` | A Function-Call Generator or Split output branches or drives something other than a function-call input, or a function-call input is wired to something other than its caller. Use a Function-Call Split to call several subsystems. |
 | `ob_simulink:FunctionCallLoop` | An input of a function-call subsystem depends on the outputs of the same call. Put a delay outside the subsystem. |
 | `ob_simulink:InconsistentSampleTimes` | In the R2026b profile, inherited clocks conflict in a feedback loop, or the weights of an inherited [Discrete FIR Filter](MULTIRATE.md#inherited-fir-clocks) run ahead of its data. Specify the block's sample time. |
+| `ob_simulink:IndexOutOfRange` | In the R2026b profile, an index at a port of a [Selector](#signal-conversion-shape-and-selection) was outside the range of its input at an output time of the run. |
 | `ob_simulink:MergeConflict` | In the R2026b profile, two inputs of a Merge block ran in the same step. Make sure that only one of its [enabled or triggered subsystems](CONDITIONAL.md#if-and-switch-case-subsystems) runs at a time. |
 | `ob_simulink:RoutingShape` | The R2026b profile cannot infer a routing width or FIR input shape. Connect fixed-size data and use a row or column vector for external FIR weights. |
 | `ob_simulink:Usage` | a command is called with the wrong arguments or outputs |

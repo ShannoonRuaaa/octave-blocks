@@ -1,4 +1,4 @@
-function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes = [], infer_routes = false, passes = 0)
+function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (model, input_shapes = [], infer_routes = false, passes = 0, in_planar = [])
   % [MODEL, SHAPES] = ob_expand_initial_outputs (MODEL, INPUT_SHAPES)
   % INFER_ROUTES resolves command-API Mux/Demux widths on an executable
   % copy. Native builders retain the widths supplied at construction.
@@ -20,9 +20,13 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   % callers that start a run (the editor, sim) apply it to the root model.
   % ROOT_SHAPES optionally exposes first-output sizes by root block ID
   % for command-API sample buffers, without evaluating user functions.
+  % IN_PLANAR(k) and OUT_PLANAR(p) mark ports whose vector signal is known
+  % to be a two-dimensional row or column in Simulink (see ob_signal_block);
+  % any other vector counts as one-dimensional.
   if (nargout >= 3), root_shapes = cell (1, numel (model.blocks)); endif
   out_ids = reshape (find (strcmp ({model.blocks.type}, 'Outport')), 1, []);
   shapes = cell (1, numel (out_ids));
+  out_planar = false (1, numel (out_ids));
   if (! infer_routes && nargout < 2 && ! scalar_conditional (model)), return; endif
   in_ids = reshape (find (strcmp ({model.blocks.type}, 'Inport')), 1, []);
   if (isempty (input_shapes) && ! iscell (input_shapes))
@@ -39,6 +43,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
     endif
   endif
   input_shapes(end+1:numel (in_ids)) = {[]};
+  in_planar(end+1:numel (in_ids)) = false;
   % Only a positive [rows cols] is a shape (an empty value is a model error
   % the run reports).
   valid = @(s) isnumeric (s) && numel (s) == 2 && all (s >= 1) && all (s == fix (s));
@@ -70,6 +75,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
     sources{edges(k, 2)}(end+1) = edges(k, 1);
   endfor
   sizes = cell (1, n); ports = cell (1, n);
+  planar = false (1, n); port_planar = cell (1, n);
   routing = struct ();
   pending = {};
   columns = zeros (0, 2);    % row operands [block port] that pair with a column
@@ -109,17 +115,19 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
           port = block.value(1);
           if (strcmp (types{id}, 'Inport'))
             routing.(key).inputs{port} = sizes{id};
+            routing.(key).planar(port) = is_vector (sizes{id}) && any (planar(sources{id}));
             if (isempty (failure)), failure = check_history (model, path, sizes{id}); endif
           elseif (any (cellfun (@(body) isequal (body, path), loops)))
             sizes{id} = [];    % known once the body is repeated below
           elseif (isfield (routing, key))
             if (! isfield (routing.(key), 'outputs'))
               try
-                [model, routing.(key).outputs, deferred] = resolve_route (model, path, routing.(key).inputs);
+                [model, routing.(key).outputs, deferred, routing.(key).row] = resolve_route (model, path, routing.(key).inputs, routing.(key).planar);
               catch err
                 % A state can still take its width from its input below.
                 if (isempty (failure)), failure = err; endif
-                routing.(key).outputs = {}; deferred = false;
+                [routing.(key).outputs, routing.(key).row] = declared_outputs (model, path, routing.(key));
+                deferred = false;
               end_try_catch
               if (deferred), pending(end+1,:) = {key, path}; endif
             endif
@@ -129,6 +137,9 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
           endif
         endif
       case 'Function'
+        if (infer_routes && ! isempty (failure) && any (strcmp (block.name, {'plus', 'minus', 'times', 'rdivide', 'max', 'min'})))
+          sizes{id} = entering_vector (in);
+        endif
         if (infer_routes && ! isempty (in) && ! any (cellfun (@isempty, in)))
           mark = loop_mark (given, paths{id});
           if (isempty (failure) && isfield (mark, 'Condition') && prod (in{1}) > 1)
@@ -158,12 +169,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
             [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure);
           endif
           sizes{id} = broadcast (in{1}, in{2});
-          if (isempty (sizes{id}) && ! isempty (loops) && xor (isempty (in{1}), isempty (in{2})))
-            % A feedback loop through a For Each Subsystem gets its width
-            % from the vector that enters the loop.
-            known = [in{1} in{2}];
-            if (prod (known) > 1), sizes{id} = known; endif
-          endif
+          if (isempty (sizes{id}) && ! (isempty (loops) && isempty (failure))), sizes{id} = entering_vector (in); endif
         endif
       case 'Switch'
         if (infer_routes && numel (in) == 3 && ! is_provisional (given, paths{id}))
@@ -181,7 +187,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         diagram = ob_model_at (model, location(1:end-1));
         body = diagram.blocks(location(end)).value;
         try
-          [body, inner] = ob_expand_initial_outputs (body, sizes(data), infer_routes);
+          [body, inner, unused, port_planar{id}] = ob_expand_initial_outputs (body, sizes(data), infer_routes, 0, planar(data));
         catch err
           % The widths behind an unfinished For Each Subsystem come later.
           if (isempty (loops) || ! any (cellfun (@isempty, sizes(data)))), rethrow (err); endif
@@ -216,6 +222,15 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         % Multiple Function, Function Output, Limited Integrator:
         % the shape is only known by evaluating the block.
     endswitch
+    if (infer_routes && is_vector (sizes{id}))
+      planar(id) = is_planar (block, given, paths{id}, in, planar(sources{id}));
+      if (strcmp (types{id}, 'External Input')), planar(id) = in_planar(block.value);
+      elseif (strcmp (types{id}, 'Conditional Output')), planar(id) = port_planar{sources{id}(1)}(block.value);
+      elseif (strcmp (types{id}, 'Outport') && numel (paths{id}) > 1)
+        key = ['r' sprintf('_%d', paths{id}(1:end-1))];
+        if (isfield (routing, key) && isfield (routing.(key), 'outputs') && ! isempty (routing.(key).outputs)), planar(id) = routing.(key).row; endif
+      endif
+    endif
   endfor
   if (infer_routes)
     [model, widened] = align_vectors (model, given, flat, types, sources, sizes, paths, columns);
@@ -223,7 +238,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
       if (passes > n)
         error ('ob_simulink:RoutingShape', 'Cannot infer the signal widths in a feedback loop');
       endif
-      [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes, true, passes + 1);
+      [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (model, input_shapes, true, passes + 1, in_planar);
       return;
     endif
   endif
@@ -237,7 +252,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
     repeated = true;
   endfor
   if (repeated)
-    [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes, true);
+    [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (model, input_shapes, true, 0, in_planar);
     return;
   endif
   if (! isempty (failure)), rethrow (failure); endif
@@ -250,11 +265,11 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   resolved = false;
   for k = 1:rows (pending)
     entry = routing.(pending{k,1});
-    [model, result] = resolve_route (model, pending{k,2}, entry.inputs);
+    [model, result] = resolve_route (model, pending{k,2}, entry.inputs, entry.planar);
     resolved |= ! isempty (result);
   endfor
   if (resolved)
-    [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes, infer_routes);
+    [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (model, input_shapes, infer_routes, 0, in_planar);
     return;
   endif
   if (nargout >= 3)
@@ -270,11 +285,58 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
       if (isequal (item.path, out_ids(k)))
         if (isnumeric (port) && isscalar (port) && port >= 1 && port == fix (port))
           shapes{port} = sizes{item.outputs(1)};
+          out_planar(port) = planar(item.outputs(1));
         endif
         break;
       endif
     endfor
   endfor
+endfunction
+
+function shape = entering_vector (in)
+  % A feedback loop whose width is not known yet, such as one through a For
+  % Each Subsystem or a Selector, gets it from the vector that enters it.
+  shape = [];
+  if (numel (in) == 2 && xor (isempty (in{1}), isempty (in{2})) && prod ([in{1} in{2}]) > 1), shape = [in{1} in{2}]; endif
+endfunction
+
+function [outputs, row] = declared_outputs (model, path, route)
+  % The output size of a Selector that waits for the width of a state in
+  % its feedback loop: its InputPortWidth says what will arrive.
+  outputs = {}; row = false;
+  block = ob_model_at (model, path(1:end-1)).blocks(path(end));
+  if (! isfield (block.value, 'signal_spec') || ! isfield (block.value.signal_spec, 'width')), return; endif
+  spec = block.value.signal_spec;
+  if (any (cellfun (@isempty, route.inputs)) || prod (route.inputs{1}) != 1 || spec.width < 1), return; endif
+  route.inputs{1} = [spec.width 1];
+  try
+    [~, shape, row] = ob_signal_block (spec, route.inputs, route.planar, block.name);
+    outputs = {shape};
+  catch
+    % The original error remains.
+  end_try_catch
+endfunction
+
+function yes = is_vector (shape)
+  yes = numel (shape) == 2 && any (shape == 1) && prod (shape) > 1;
+endfunction
+
+function yes = is_planar (block, model, path, in, rows)
+  % Whether the vector that BLOCK gives is two-dimensional in Simulink: a
+  % Constant with VectorParams1D off, a part of a matrix, or a block that
+  % passes on such a vector.
+  wide = cellfun (@(shape) prod (shape) > 1, in);
+  switch (block.type)
+    case 'Constant'
+      meta = loop_mark (model, path);
+      yes = isfield (meta, 'Params') && isfield (meta.Params, 'VectorParams1D') && strcmp (meta.Params.VectorParams1D, 'off');
+    case {'Gain', 'Product'}
+      % A matrix times a one-dimensional vector is one-dimensional.
+      vectors = cellfun (@is_vector, in);
+      yes = any (rows(vectors)) || (any (wide) && ! any (vectors));
+    otherwise
+      yes = any (rows(wide));
+  endswitch
 endfunction
 
 function failure = check_history (model, path, shape)
@@ -300,7 +362,7 @@ function yes = is_provisional (model, path)
   if (numel (path) < 2 || any (path == 0)), return; endif
   block = ob_model_at (model, path(1:end-2)).blocks(path(end-1));
   yes = (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
-        || any (isfield (block.value, {'fir_spec', 'selector_spec', 'for_each_join', 'scalar_inputs', 'element_index', 'delay_history', 'external_initial_storage'}));
+        || any (isfield (block.value, {'fir_spec', 'signal_spec', 'for_each_join', 'scalar_inputs', 'element_index', 'delay_history', 'external_initial_storage'}));
 endfunction
 
 function mark = loop_mark (model, path)
@@ -396,8 +458,8 @@ function model = insert_before (model, location, port, type, value, name)
   model = ob_set_model_at (model, location(1:end-1), diagram);
 endfunction
 
-function [model, outputs, deferred] = resolve_route (model, path, inputs)
-  outputs = {}; deferred = false;
+function [model, outputs, deferred, row] = resolve_route (model, path, inputs, flat)
+  outputs = {}; deferred = false; row = false;
   parent = ob_model_at (model, path(1:end-1));
   block = parent.blocks(path(end));
   if (isfield (block.value, 'fir_spec'))
@@ -415,22 +477,13 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
     model = ob_set_model_at (model, path, body);
     return;
   endif
-  if (isfield (block.value, 'selector_spec'))
-    % A one-dimensional Selector takes a row or a column.
-    spec = block.value.selector_spec;
-    if (isempty (inputs{1})), return; endif
-    width = prod (inputs{1});
-    if (all (inputs{1} > 1) || max (spec.indices) > width || (! isempty (spec.width) && spec.width != width))
-      error ('ob_simulink:InvalidParameter', 'Selector %s cannot select its elements from a [%d %d] input', block.name, inputs{1});
-    endif
-    body = ob_selector (spec.indices, width, 'column');
-    if (inputs{1}(1) == 1 && width > 1)
-      last = numel (body.blocks) + 1;
-      body.blocks(last) = struct ('type', 'Function', 'value', [], 'name', 'vec', 'x', .3, 'y', .5);
-      body.edges(body.edges(:,1) == 1,1) = last;
-      body.edges = [body.edges; 1 1 last 1];
-    endif
-    outputs = {[numel(spec.indices) 1]};
+  if (isfield (block.value, 'signal_spec'))
+    if (any (cellfun (@isempty, inputs))), return; endif
+    spec = block.value.signal_spec;
+    [body, shape, row] = ob_signal_block (spec, inputs, flat, block.name);
+    % A state in a feedback loop can still become wider.
+    body.signal_spec = spec;
+    outputs = {shape};
     model = ob_set_model_at (model, path, body);
     return;
   endif

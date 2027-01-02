@@ -697,7 +697,9 @@ function meta = library_block (source)
   path = regexprep (strtrim (source), '\s+', ' ');
   P = @(varargin) struct (varargin{:});
   block_type = ''; mask_type = '';
-  if (any (strcmp (path, profile_paths ())))
+  % Native mode has its own Vector Concatenate at these two paths.
+  native = ! ob_r2026b () && any (strcmp (path, {'simulink/Signal Routing/Vector Concatenate', 'built-in/Concatenate'}));
+  if (! native && any (strcmp (path, profile_paths ())))
     if (! ob_r2026b ())
       error ('ob_simulink:UnsupportedBlock', 'add_block: library block ''%s'' is not supported by Octave Blocks in native mode', source);
     endif
@@ -1112,6 +1114,8 @@ function meta = library_block (source)
     params.DelayLengthUpperLimit = '100';
     params.InitialConditionSource = 'Dialog';
   endif
+  if (strcmp (kind, 'Selector') && ob_r2026b ()), params = selector_params (params); endif
+  if (strcmp (kind, 'Constant') && ob_r2026b ()), params.VectorParams1D = 'on'; endif
   if (strncmp (path, 'built-in/', 9)), params = builtin_defaults (path, params); endif
   if (isempty (block_type)), block_type = kind; endif
   meta = struct ('BlockType', block_type, 'MaskType', mask_type, 'Kind', kind, 'Params', params);
@@ -1185,7 +1189,18 @@ function paths = profile_paths ()
            'simulink/Ports & Subsystems/Atomic Subsystem', ...
            'simulink/Ports & Subsystems/For Each Subsystem', 'built-in/ForEach', ...
            'simulink/Ports & Subsystems/For Iterator Subsystem', 'built-in/ForIterator', ...
-           'simulink/Ports & Subsystems/While Iterator Subsystem', 'built-in/WhileIterator'};
+           'simulink/Ports & Subsystems/While Iterator Subsystem', 'built-in/WhileIterator', ...
+           'simulink/Signal Attributes/Data Type Conversion', 'simulink/Commonly Used Blocks/Data Type Conversion', ...
+           'built-in/DataTypeConversion', ...
+           'simulink/Signal Attributes/Signal Specification', 'built-in/SignalSpecification', ...
+           'simulink/Signal Attributes/Signal Conversion', 'built-in/SignalConversion', ...
+           'simulink/Signal Attributes/Width', 'built-in/Width', ...
+           'simulink/Math Operations/Reshape', 'built-in/Reshape', ...
+           'simulink/Math Operations/Permute Dimensions', 'built-in/PermuteDimensions', ...
+           'simulink/Math Operations/Squeeze', 'built-in/Squeeze', ...
+           'simulink/Signal Routing/Vector Concatenate', 'simulink/Math Operations/Vector Concatenate', ...
+           'simulink/Commonly Used Blocks/Vector Concatenate', ...
+           'simulink/Math Operations/Matrix Concatenate', 'built-in/Concatenate'};
 endfunction
 
 function meta = profile_block (path)
@@ -1200,6 +1215,36 @@ function meta = profile_block (path)
     kind = 'SecondOrderIntegratorLimited'; block_type = 'SecondOrderIntegrator';
     params = struct ('ICX', '0', 'ICDXDT', '0', 'LowerLimitX', '-inf', 'UpperLimitX', 'inf', ...
                      'LowerLimitDXDT', '-inf', 'UpperLimitDXDT', 'inf');
+  elseif (! isempty (regexp (path, '(Data Type Conversion|/DataTypeConversion)$', 'once')))
+    kind = 'DataTypeConversion';
+    params = struct ('OutMin', '[]', 'OutMax', '[]', 'OutDataTypeStr', 'Inherit: Inherit via back propagation', ...
+                     'LockScale', 'off', 'ConvertRealWorld', 'Real World Value (RWV)', 'RndMeth', 'Floor', ...
+                     'SaturateOnIntegerOverflow', 'off', 'SampleTime', '-1');
+  elseif (! isempty (regexp (path, '(Signal Specification|/SignalSpecification)$', 'once')))
+    kind = 'SignalSpecification';
+    params = struct ('OutMin', '[]', 'OutMax', '[]', 'OutDataTypeStr', 'Inherit: auto', 'LockScale', 'off', ...
+                     'BusOutputAsStruct', 'off', 'Unit', 'inherit', 'Dimensions', '-1', 'VarSizeSig', 'Inherit', ...
+                     'SampleTime', '-1', 'SignalType', 'auto');
+  elseif (! isempty (regexp (path, '(Signal Conversion|/SignalConversion)$', 'once')))
+    kind = 'SignalConversion';
+    params = struct ('ConversionOutput', 'Signal copy', 'OutDataTypeStr', 'Inherit: auto', 'OverrideOpt', 'off');
+  elseif (! isempty (regexp (path, '/Width$', 'once')))
+    kind = 'Width';
+    params = struct ('OutDataTypeMode', 'Choose intrinsic data type', 'DataType', 'double', ...
+                     'AlwaysUseConstantSampleTime', 'on');
+  elseif (! isempty (regexp (path, '/Reshape$', 'once')))
+    kind = 'Reshape'; params = struct ('OutputDimensionality', '1-D array', 'OutputDimensions', '[1,1]');
+  elseif (! isempty (regexp (path, '(Permute Dimensions|/PermuteDimensions)$', 'once')))
+    kind = 'PermuteDimensions'; params = struct ('Order', '[2,1]');
+  elseif (! isempty (regexp (path, '/Squeeze$', 'once')))
+    kind = 'Squeeze'; params = struct ();
+  elseif (! isempty (regexp (path, 'Concatenate$', 'once')))
+    % Widths is the parameter of the native Vector Concatenate.
+    kind = 'VectorConcatenate'; block_type = 'Concatenate';
+    params = struct ('NumInputs', '2', 'Mode', 'Vector', 'ConcatenateDimension', '1', 'Widths', '[]');
+    if (! isempty (regexp (path, 'Matrix Concatenate$', 'once')))
+      params.Mode = 'Multidimensional array'; params.ConcatenateDimension = '2';
+    endif
   elseif (strcmp (path, 'simulink/Math Operations/Rounding Function'))
     kind = 'Rounding'; params = struct ('Operator', 'floor');
   elseif (any (strcmp (path, {'simulink/Ports & Subsystems/If', 'built-in/If'})))
@@ -1409,7 +1454,7 @@ function paths = library_paths ()
     'simulink/Signal Routing/Index Vector', ...
     'simulink/Lookup Tables/Prelookup', ...
     'simulink/Lookup Tables/Interpolation Using Prelookup'};
-  if (ob_r2026b ()), paths = [paths profile_paths()]; endif
+  if (ob_r2026b ()), paths = unique ([paths profile_paths()], 'stable'); endif
 endfunction
 
 function [block, params, rate] = library_insert (source, name = '', varargin)
@@ -1502,6 +1547,301 @@ function field = param_field (meta, name)
   fields = fieldnames (meta.Params);
   match = find (strcmpi (fields, name), 1);
   if (! isempty (match)), field = fields{match}; endif
+endfunction
+
+function params = selector_params (params)
+  % The Selector parameters that the R2026b profile adds. Each cell array
+  % parameter mirrors a text parameter; see sync_selector.
+  added = struct ('IndexOptions', 'Index vector (dialog)', 'OutputSizeArray', '{''1''}', 'OutputSizes', '1', ...
+                  'SampleTime', '-1', 'RuntimeRangeChecks', 'on');
+  for field = fieldnames (added)'
+    if (! isfield (params, field{1})), params.(field{1}) = added.(field{1}); endif
+  endfor
+endfunction
+
+function pairs = selector_pairs ()
+  pairs = {'IndexOptionArray', 'IndexOptions'; 'IndexParamArray', 'Indices'; 'OutputSizeArray', 'OutputSizes'};
+endfunction
+
+function params = sync_selector (params, field)
+  % IndexOptions, Indices and OutputSizes list one entry per dimension,
+  % separated by commas. Their Array parameters hold the same entries.
+  pairs = selector_pairs ();
+  k = find (strcmp (pairs, field), 1);
+  if (isempty (k)), return; endif
+  [row, side] = ind2sub (size (pairs), k);
+  if (side == 1)
+    list = params.(field);
+    if (ischar (list)), list = evaluate (list, 'Selector', field); endif
+    if (! iscell (list) || ! all (cellfun (@(entry) ischar (entry) || isnumeric (entry), list)))
+      error ('ob_simulink:InvalidParameter', 'set_param: %s of a Selector block must be a cell array of text values', field);
+    endif
+    list = cellfun (@as_text, list(:)', 'UniformOutput', false);
+    params.(pairs{row,2}) = strjoin (list, ',');
+  else
+    list = split_entries (params.(field));
+  endif
+  quote = @(text) ['''' strrep(text, '''', '''''') ''''];
+  params.(pairs{row,1}) = ['{' strjoin(cellfun (quote, list, 'UniformOutput', false), ',') '}'];
+endfunction
+
+function list = split_entries (text)
+  % Split at the commas outside brackets.
+  depth = cumsum ((text == '[' | text == '(' | text == '{') - (text == ']' | text == ')' | text == '}'));
+  cuts = [0 find(text == ',' & depth == 0) (numel (text) + 1)];
+  list = arrayfun (@(k) strtrim (text(cuts(k)+1:cuts(k+1)-1)), 1:numel (cuts) - 1, 'UniformOutput', false);
+endfunction
+
+function spec = selector_spec (p, name)
+  % Numeric form of the Selector parameters for ob_signal_block.
+  p = selector_params (p);
+  nd = evaluate (p.NumberOfDimensions, 'Selector', 'NumberOfDimensions');
+  if (! isnumeric (nd) || ! isscalar (nd) || nd < 1 || nd != fix (nd))
+    error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector NumberOfDimensions must be a positive integer');
+  elseif (nd > 2)
+    error ('ob_simulink:UnsupportedFeature', 'Selector %s: signals have at most two dimensions here', name);
+  endif
+  modes = {'Zero-based', 'One-based'};
+  base = find (strcmpi (modes, p.IndexMode), 1) - 1;
+  if (isempty (base)), error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector IndexMode must be Zero-based or One-based'); endif
+  check_inherited_rate (p.SampleTime, 'Selector', name);
+  known = {'Select all', 'Index vector (dialog)', 'Index vector (port)', 'Starting index (dialog)', ...
+           'Starting index (port)', 'Starting and ending indices (port)'};
+  entries = {split_entries(p.IndexOptions), split_entries(p.Indices), split_entries(p.OutputSizes)};
+  fill = {'Index vector (dialog)', '1', '1'};
+  for k = 1:3
+    if (numel (entries{k}) > nd && k == 1)
+      error ('ob_simulink:InvalidParameter', 'Selector %s has %d IndexOptions for %d dimensions', name, numel (entries{k}), nd);
+    endif
+    entries{k}(end+1:nd) = fill(k);
+  endfor
+  spec = struct ('kind', 'select', 'base', base, 'width', 0, 'options', {cell(1, nd)}, ...
+                 'indices', {cell(1, nd)}, 'sizes', ones (1, nd), 'ports', 0);
+  if (nd == 1)
+    width = evaluate (p.InputPortWidth, 'Selector', 'InputPortWidth');
+    if (! isequal (width, -1))
+      if (! isnumeric (width) || ! isscalar (width) || width < 1 || width != fix (width))
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector InputPortWidth must be -1 or a positive integer');
+      endif
+      spec.width = double (width);
+    endif
+  endif
+  for d = 1:nd
+    option = find (strcmpi (known, entries{1}{d}), 1);
+    if (isempty (option))
+      error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector IndexOptions has the unknown entry ''%s''', entries{1}{d});
+    elseif (option == 6)
+      error ('ob_simulink:UnsupportedFeature', 'Selector %s: Starting and ending indices give a signal of variable size', name);
+    endif
+    spec.options{d} = {'all', 'vector', 'vector', 'start', 'start'}{option};
+    spec.ports += any (option == [3 5]);
+    if (any (option == [2 4]))
+      index = double (evaluate (entries{2}{d}, 'Selector', 'Indices'));
+      if (isequal (index, -1)), spec.options{d} = 'all'; continue; endif
+      if (isempty (index) || ! isreal (index) || ! isvector (index) || any (! isfinite (index) | index != fix (index)) || any (index < base))
+        error ('ob_simulink:InvalidParameter', 'Selector %s has the invalid Indices %s', name, entries{2}{d});
+      endif
+      spec.indices{d} = index(:)' + 1 - base;
+    endif
+    if (option >= 4)
+      extent = double (evaluate (entries{3}{d}, 'Selector', 'OutputSizes'));
+      if (! isscalar (extent) || ! isreal (extent) || ! isfinite (extent) || extent < 1 || extent != fix (extent))
+        error ('ob_simulink:InvalidParameter', 'Selector %s has the invalid OutputSizes %s', name, entries{3}{d});
+      endif
+      spec.sizes(d) = extent;
+      if (option == 4)
+        if (! isscalar (spec.indices{d}))
+          error ('ob_simulink:InvalidParameter', 'The starting index of Selector %s must be a scalar', name);
+        endif
+        spec.indices{d} += 0:extent-1;
+        spec.options{d} = 'vector';
+      endif
+    endif
+  endfor
+endfunction
+
+function check_inherited_rate (text, kind, name)
+  if (! isequal (evaluate (text, kind, 'SampleTime'), -1))
+    error ('ob_simulink:UnsupportedFeature', '%s block %s supports only an inherited sample time (-1)', kind, name);
+  endif
+endfunction
+
+function value = signal_interface (spec, inputs)
+  % The ports and the clock of a block whose body ob_signal_block builds
+  % later, from the widths of its inputs.
+  value = ob_mux (inputs, ones (1, inputs));
+  if (isfield (spec, 'rate') && spec.rate(1) > 0)
+    value = ob_hold_builder_output (value, find (strcmp ({value.blocks.type}, 'Outport')), 0, spec.rate);
+  endif
+  value.signal_spec = spec;
+endfunction
+
+function spec = reshape_spec (p, name)
+  spec = struct ('kind', 'reshape', 'shape', []);
+  switch (lower (p.OutputDimensionality))
+    case '1-d array', spec.shape = 'vector';
+    case 'column vector (2-d)', spec.shape = 'column';
+    case 'row vector (2-d)', spec.shape = 'row';
+    case 'derive from reference input port', spec.shape = [];
+    case 'customize'
+      spec.shape = signal_dimensions (evaluate (p.OutputDimensions, 'Reshape', 'OutputDimensions'), 'OutputDimensions', name);
+    otherwise
+      error ('ob_simulink:InvalidParameter', 'ob_simulink: Reshape has the unknown OutputDimensionality ''%s''', p.OutputDimensionality);
+  endswitch
+endfunction
+
+function value = signal_dimensions (value, field, name)
+  if (! isnumeric (value) || ! isreal (value) || ! isvector (value) || any (value < 1 | value != fix (value) | ! isfinite (value)))
+    error ('ob_simulink:InvalidParameter', '%s of %s must be positive integers', field, name);
+  elseif (numel (value) > 2)
+    error ('ob_simulink:UnsupportedFeature', '%s of %s: signals have at most two dimensions here', field, name);
+  endif
+  value = double (value(:)');
+endfunction
+
+function value = conversion_body (p, name)
+  % Signals stay double. An integer type rounds and then wraps or saturates.
+  B = @ob_builder_block;
+  type = strtrim (p.OutDataTypeStr);
+  value = B ();
+  [value, y] = B (value, 'Inport', 1, 'u', .05, .5);
+  limits = integer_range (type);
+  if (any (strcmp (type, {'boolean', 'logical'})))
+    [value, y] = B (value, 'Function', [], 'sign', .4, .5, y);
+    [value, y] = B (value, 'Function', [], 'abs', .6, .5, y);
+  elseif (any (strcmp (type, {'double', 'Inherit: Inherit via back propagation', 'Inherit: auto'})))
+    [value, y] = B (value, 'Gain', 1, 'Copy', .5, .5, y);
+  elseif (isempty (limits))
+    error ('ob_simulink:UnsupportedFeature', ['OutDataTypeStr of %s: %s is not supported; use double, boolean, ' ...
+           'int8, uint8, int16, uint16, int32 or uint32'], name, type);
+  else
+    switch (lower (p.RndMeth))
+      case 'floor', [value, y] = B (value, 'Function', [], 'floor', .2, .5, y);
+      case 'ceiling', [value, y] = B (value, 'Function', [], 'ceil', .2, .5, y);
+      case 'round', [value, y] = B (value, 'Function', [], 'round', .2, .5, y);
+      case {'zero', 'simplest'}
+        [value, side] = B (value, 'Function', [], 'sign', .15, .6, y);
+        [value, y] = B (value, 'Function', [], 'abs', .15, .4, y);
+        [value, y] = B (value, 'Function', [], 'floor', .2, .4, y);
+        [value, y] = B (value, 'Function', [], 'times', .25, .5, [y side]);
+      case {'nearest', 'convergent'}
+        input = y;
+        [value, half] = B (value, 'Constant', .5, 'Half', .1, .7);
+        [value, y] = B (value, 'Sum', [], 'Shift', .15, .5, [y half]);
+        [value, y] = B (value, 'Function', [], 'floor', .2, .5, y);
+        if (strcmpi (p.RndMeth, 'convergent'))
+          % A tie went up; take 1 off when that gave an odd number.
+          [value, step] = B (value, 'Function', [], 'minus', .25, .7, [y input]);
+          [value, step] = B (value, 'Function', [], 'minus', .28, .7, [step half]);
+          [value, step] = B (value, 'Function', [], 'abs', .3, .7, step);
+          [value, step] = B (value, 'Function', [], 'ceil', .32, .7, step);
+          [value, one] = B (value, 'Constant', 1, 'One', .3, .8);
+          [value, tie] = B (value, 'Function', [], 'minus', .35, .7, [one step]);
+          [value, even] = B (value, 'Gain', .5, 'Halve', .3, .9, y);
+          [value, even] = B (value, 'Function', [], 'floor', .33, .9, even);
+          [value, even] = B (value, 'Gain', 2, 'Even', .35, .9, even);
+          [value, odd] = B (value, 'Function', [], 'minus', .38, .9, [y even]);
+          [value, odd] = B (value, 'Function', [], 'times', .4, .8, [odd tie]);
+          [value, y] = B (value, 'Function', [], 'minus', .43, .5, [y odd]);
+        endif
+      otherwise
+        error ('ob_simulink:InvalidParameter', 'ob_simulink: %s has the unknown RndMeth ''%s''', name, p.RndMeth);
+    endswitch
+    if (is_true (p.SaturateOnIntegerOverflow))
+      [value, y] = B (value, 'Saturation', limits, 'Range', .7, .5, y);
+    else
+      span = limits(2) - limits(1) + 1;
+      [value, low] = B (value, 'Constant', -limits(1), 'Low', .5, .8);
+      [value, turns] = B (value, 'Sum', [], 'From low', .55, .7, [y low]);
+      [value, turns] = B (value, 'Gain', 1 / span, 'Ranges', .6, .7, turns);
+      [value, turns] = B (value, 'Function', [], 'floor', .65, .7, turns);
+      [value, turns] = B (value, 'Gain', span, 'Wrapped', .7, .7, turns);
+      [value, y] = B (value, 'Function', [], 'minus', .8, .5, [y turns]);
+    endif
+  endif
+  value = B (value, 'Outport', 1, 'y', .95, .5, y);
+endfunction
+
+function limits = integer_range (type)
+  limits = [];
+  if (any (strcmp (type, {'int8', 'uint8', 'int16', 'uint16', 'int32', 'uint32'})))
+    limits = double ([intmin(type) intmax(type)]);
+  endif
+endfunction
+
+function check_specification (p, name)
+  % The settings of a Signal Specification block that cannot hold here.
+  fixed = {'OutDataTypeStr', {'Inherit: auto', 'double'}; ...
+           'VarSizeSig', {'Inherit', 'No'}; 'SignalType', {'auto', 'real'}; 'BusOutputAsStruct', {'off'}};
+  for k = 1:rows (fixed)
+    if (! any (strcmpi (strtrim (p.(fixed{k,1})), fixed{k,2})))
+      error ('ob_simulink:UnsupportedFeature', 'Signal Specification %s supports %s = %s only', ...
+             name, fixed{k,1}, strjoin (fixed{k,2}, ' or '));
+    endif
+  endfor
+endfunction
+
+function check_integer_use (diagrams, owners)
+  % Simulink computes with the integer output of a Data Type Conversion in
+  % that type; signals are double here. Refuse a block whose result can
+  % depend on that. DIAGRAMS{k+1} is the body of block OWNERS(k).
+  model = diagrams{end};
+  for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
+    block = model.blocks(id);
+    if (is_call_kind (block, {'DataTypeConversion'}))
+      type = strtrim (block.simulink.Params.OutDataTypeStr);
+      if (! isempty (integer_range (type))), follow_integer (diagrams, owners, id, 1, {}, block.name, type); endif
+    elseif (! is_masked (block))
+      check_integer_use ([diagrams {block.value}], [owners id]);
+    endif
+  endfor
+endfunction
+
+function seen = follow_integer (diagrams, owners, id, port, seen, name, type)
+  key = sprintf ('%d ', owners, id, port);
+  if (any (strcmp (seen, key))), return; endif
+  seen{end+1} = key;
+  model = diagrams{end};
+  edges = ob_edges (model);
+  % These pass a value on, or use it without computing in its type.
+  route = {'Mux', 'Demux', 'VectorConcatenate', 'Reshape', 'PermuteDimensions', 'Squeeze', 'SignalConversion', ...
+           'SignalSpecification', 'UnitDelay', 'ZeroOrderHold', 'Memory', 'Delay', 'RateTransition', 'Merge'};
+  ends = {'DataTypeConversion', 'Scope', 'Display', 'Terminator', 'ToWorkspace', 'If', 'SwitchCase', 'Width', ...
+          'ForIterator', 'WhileIterator', 'Logic'};
+  for line = edges(edges(:,1) == id & edges(:,2) == port,:)'
+    target = model.blocks(line(3));
+    input = line(4);
+    if (strcmp (target.type, 'Outport'))
+      if (! isempty (owners))
+        seen = follow_integer (diagrams(1:end-1), owners(1:end-1), owners(end), target.value, seen, name, type);
+      endif
+    elseif (strcmp (target.type, 'Goto'))
+      for level = 1:numel (diagrams)
+        blocks = diagrams{level}.blocks;
+        for from = find (strcmp ({blocks.type}, 'From'))
+          if (isequal (blocks(from).value, target.value))
+            seen = follow_integer (diagrams(1:level), owners(1:level-1), from, 1, seen, name, type);
+          endif
+        endfor
+      endfor
+    elseif (strcmp (target.type, 'Subsystem') && ! is_masked (target))
+      inner = target.value;
+      into = find (strcmp ({inner.blocks.type}, 'Inport') & cellfun (@(v) isequal (v, input), {inner.blocks.value}));
+      if (! isempty (into))
+        seen = follow_integer ([diagrams {inner}], [owners line(3)], into, 1, seen, name, type);
+      endif
+    elseif (is_call_kind (target, route) || (is_call_kind (target, {'Selector'}) && input == 1) ...
+            || (is_call_kind (target, {'Switch', 'ManualSwitch'}) && input != 2) ...
+            || (is_call_kind (target, {'MultiPortSwitch', 'IndexVector'}) && input > 1))
+      if (is_call_kind (target, {'Reshape'}) && input == 2), continue; endif
+      [unused, count] = ob_block_ports (target);
+      for out = 1:count, seen = follow_integer (diagrams, owners, line(3), out, seen, name, type); endfor
+    elseif (! is_call_kind (target, [ends {'Selector', 'MultiPortSwitch', 'IndexVector'}]))
+      names = display_names (model);
+      error ('ob_simulink:UnsupportedFeature', ['Block %s would compute with the %s output of %s. Signals are double here, so its ' ...
+             'result could differ; convert the signal back to double first'], names{line(3)}, type, name);
+    endif
+  endfor
 endfunction
 
 function meta = upgrade_meta (meta)
@@ -2490,7 +2830,40 @@ function [type, value, extra] = realize (meta, name)
         endif
       endfor
       type = 'Subsystem'; value = ob_second_order_integrator (E('ICX'), E('ICDXDT'));
+    case 'DataTypeConversion'
+      check_inherited_rate (p.SampleTime, bt, name);
+      type = 'Subsystem'; value = conversion_body (p, name);
+    case 'SignalSpecification'
+      check_specification (p, name);
+      spec = struct ('kind', 'specify', 'shape', E('Dimensions'), 'rate', sample_rate (E('SampleTime')));
+      if (! isequal (spec.shape, -1)), spec.shape = signal_dimensions (spec.shape, 'Dimensions', name); endif
+      type = 'Subsystem'; value = signal_interface (spec, 1);
+    case 'SignalConversion'
+      if (! strcmpi (p.ConversionOutput, 'Signal copy'))
+        error ('ob_simulink:UnsupportedFeature', 'Signal Conversion %s supports ConversionOutput = Signal copy only', name);
+      endif
+      type = 'Subsystem'; value = signal_interface (struct ('kind', 'copy'), 1);
+    case 'Squeeze'
+      type = 'Subsystem'; value = signal_interface (struct ('kind', 'copy'), 1);
+    case 'Width'
+      type = 'Subsystem'; value = signal_interface (struct ('kind', 'width'), 1);
+    case 'Reshape'
+      spec = reshape_spec (p, name);
+      type = 'Subsystem'; value = signal_interface (spec, 1 + isempty (spec.shape));
+    case 'PermuteDimensions'
+      order = double (E('Order')(:)');
+      if (numel (order) < 2 || ! isequal (sort (order), 1:numel (order)))
+        error ('ob_simulink:InvalidParameter', 'Order of %s must be a permutation of its dimensions', name);
+      elseif (any (order(3:end) < 3))
+        error ('ob_simulink:UnsupportedFeature', 'Order of %s gives more than two dimensions', name);
+      endif
+      type = 'Subsystem'; value = signal_interface (struct ('kind', 'permute', 'order', order), 1);
     case 'Selector'
+      if (ob_r2026b ())
+        spec = selector_spec (p, name);
+        type = 'Subsystem'; value = signal_interface (spec, 1 + spec.ports);
+        return;
+      endif
       if (! strcmpi (p.IndexMode, 'One-based'))
         error ('ob_simulink:InvalidParameter', 'ob_simulink: Selector supports only IndexMode = ''One-based''');
       endif
@@ -2535,7 +2908,6 @@ function [type, value, extra] = realize (meta, name)
       w = E('InputPortWidth');
       if (isequal (w, -1)), w = []; endif
       type = 'Subsystem'; value = ob_selector (idx, w, orient);
-      if (ob_r2026b () && nd == 1), value.selector_spec = struct ('indices', double (idx(:)'), 'width', w); endif
     case 'Goto'
       if (! strcmpi (p.TagVisibility, 'local'))
         error ('ob_simulink:UnsupportedFeature', 'ob_simulink: Goto supports only TagVisibility = ''local''');
@@ -2716,7 +3088,27 @@ function [type, value, extra] = realize (meta, name)
     case 'PWM'
       type = 'Subsystem'; value = ob_pwm (E('Period'), E('Amplitude'), p.Carrier);
     case 'VectorConcatenate'
-      type = 'Subsystem'; value = ob_vector_concatenate (E('Widths'));
+      type = 'Subsystem';
+      if (! isfield (p, 'NumInputs') || ! strcmp (strtrim (p.Widths), '[]'))
+        value = ob_vector_concatenate (E('Widths'));
+        return;
+      endif
+      count = E('NumInputs');
+      if (! isnumeric (count) || ! isscalar (count) || count < 1 || count != fix (count))
+        error ('ob_simulink:InvalidParameter', 'NumInputs of %s must be a positive integer', name);
+      endif
+      dimension = 0;
+      if (strcmpi (p.Mode, 'Multidimensional array'))
+        dimension = E('ConcatenateDimension');
+        if (! isnumeric (dimension) || ! isscalar (dimension) || dimension < 1 || dimension != fix (dimension))
+          error ('ob_simulink:InvalidParameter', 'ConcatenateDimension of %s must be a positive integer', name);
+        elseif (dimension > 2)
+          error ('ob_simulink:UnsupportedFeature', '%s cannot concatenate along dimension %d', name, dimension);
+        endif
+      elseif (! strcmpi (p.Mode, 'Vector'))
+        error ('ob_simulink:InvalidParameter', 'Mode of %s must be Vector or Multidimensional array', name);
+      endif
+      value = signal_interface (struct ('kind', 'concatenate', 'dimension', double (dimension)), double (count));
     case 'Assignment'
       type = 'Subsystem'; value = ob_assignment (E('Indices'), E('OutputLength'));
     case 'ManualSwitch'
@@ -3789,6 +4181,7 @@ function [model, needs_clock, solver_clock] = realize_model (model, strict = tru
     endif
   endfor
   if (strict && resolve_clocks && ob_r2026b () && ! isempty (params)), model = open_inputs (model, params.UnconnectedInputMsg); endif
+  if (root && strict && resolve_clocks && ob_r2026b ()), check_integer_use ({model}, []); endif
   if (root && resolve_clocks && ob_r2026b ())
     needs_clock |= has_iterator (model);
     model = link_function_calls (clock_atomic_units (model, strict), strict);
@@ -4007,10 +4400,18 @@ function value = initial_source (diagrams, owners, id, port)
         whole = initial_source (diagrams, owners, id, 1);
         if (isempty (whole)), return; endif
         if (strcmp (kind, 'Demux')), value = whole(demux_elements (block.simulink.RouteSpec, numel (whole), port));
-        elseif (isfield (block.value, 'selector_spec')), value = whole(block.value.selector_spec.indices); endif
+        elseif (isfield (block.value, 'signal_spec')), value = selected_elements (block.value.signal_spec, whole); endif
         value = value(:);
       endif
   endswitch
+endfunction
+
+function value = selected_elements (spec, whole)
+  % What a Selector with fixed indices takes from the vector WHOLE.
+  value = [];
+  if (numel (spec.options) > 1 || spec.ports > 0 || ! any (size (whole) == 1)), return; endif
+  value = whole(:);
+  if (strcmp (spec.options{1}, 'vector')), value = value(spec.indices{1}); endif
 endfunction
 
 function elements = demux_elements (spec, width, port)
@@ -5345,6 +5746,9 @@ function [moved, late] = clock_changes (model, start)
 endfunction
 
 function model = shift_clocks (model, start)
+  if (isfield (model, 'signal_spec') && isfield (model.signal_spec, 'rate') && model.signal_spec.rate(1) > 0)
+    model.signal_spec.rate(2) = clock_phase (model.signal_spec.rate, start);
+  endif
   if (isfield (model, 'sample_times') && ! isempty (model.sample_times))
     sampled = model.sample_times(:,1) > 0;
     model.sample_times(sampled,2) = clock_phase (model.sample_times(sampled,:), start);
@@ -5412,7 +5816,13 @@ function model = hold_late_outputs (model, start, inputs = [])
     meta = block_meta (parent.blocks(path(end)));
     % The output of a transfer has its declared rate.
     if (isfield (meta, 'TransferRate') && meta.TransferRate(1) > 0), rate = meta.TransferRate; endif
-    if (quiet(outputs(k)) || ! isfinite (rate(1)) || rate(1) <= 0 || clock_phase (rate, start) == 0), continue; endif
+    late = isfinite (rate(1)) && rate(1) > 0 && clock_phase (rate, start) > 0;
+    if (late && ! isempty (meta) && strcmp (meta_kind (meta), 'Selector') && isfield (parent.blocks(path(end)).value, 'signal_spec'))
+      % It reads its index from the first hit on.
+      parent.blocks(path(end)).value.signal_spec.first = start + clock_phase (rate, start) - 1e-9 * rate(1);
+      model = ob_set_model_at (model, path(1:end-1), parent);
+    endif
+    if (! late || quiet(outputs(k))), continue; endif
     parent = hold_output (parent, path(end), port, rate);
     model = ob_set_model_at (model, path(1:end-1), parent);
   endfor
@@ -6382,7 +6792,7 @@ function yes = has_width_routes (model)
   endif
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
-    if (any (isfield (block.value, {'single_channel', 'selector_spec'})) || isfield (block.value, 'fir_spec') || isfield (block.value, 'scalar_inputs') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
+    if (any (isfield (block.value, {'single_channel', 'signal_spec'})) || isfield (block.value, 'fir_spec') || isfield (block.value, 'scalar_inputs') || isfield (block.value, 'external_initial_storage') || isfield (block.value, 'delay_history') ...
         || (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
         || has_width_routes (block.value))
       yes = true;
@@ -7200,6 +7610,12 @@ function meta = set_block_param (meta, name, value, label = '')
     meta.Params.(field) = partition_values (value, meta.Params.(field), field, label);
     return;
   endif
+  if (strcmp (meta.BlockType, 'Selector') && isfield (meta.Params, 'IndexOptions') && ismember (field, selector_pairs ()))
+    meta.Params.(field) = value;
+    if (! iscell (value)), meta.Params.(field) = as_text (value); endif
+    meta.Params = sync_selector (meta.Params, field);
+    return;
+  endif
   meta.Params.(field) = as_text (value);
   if (strcmp (meta.BlockType, 'TriggerPort') && strcmp (field, 'InitialTriggerSignalState'))
     meta.Params.(field) = trigger_state (meta.Params.(field), meta.BlockType, label);
@@ -7263,6 +7679,18 @@ function value = canonical_enum (kind, field, value)
     case 'ActionPort'
       table = struct ('PropagateVarSize', {{'Only when execution is resumed', 'During execution'}});
     case 'Delay', table = struct ('InitialConditionSource', {{'Dialog','Input port'}});
+    case 'Constant', table = struct ('VectorParams1D', {on_off});
+    case 'Selector', table = struct ('IndexMode', {{'Zero-based', 'One-based'}}, 'RuntimeRangeChecks', {on_off});
+    case 'VectorConcatenate', table = struct ('Mode', {{'Vector', 'Multidimensional array'}});
+    case 'Reshape'
+      table = struct ('OutputDimensionality', {{'1-D array', 'Column vector (2-D)', 'Row vector (2-D)', 'Customize', ...
+                                                'Derive from reference input port'}});
+    case 'DataTypeConversion'
+      table = struct ('RndMeth', {{'Ceiling', 'Convergent', 'Floor', 'Nearest', 'Round', 'Simplest', 'Zero'}}, ...
+                      'SaturateOnIntegerOverflow', {on_off}, 'LockScale', {on_off}, ...
+                      'ConvertRealWorld', {{'Real World Value (RWV)', 'Stored Integer (SI)'}});
+    case 'SignalConversion'
+      table = struct ('ConversionOutput', {{'Signal copy', 'Virtual bus', 'Nonvirtual bus'}}, 'OverrideOpt', {on_off});
     case 'DiscreteFir', table = struct ('CoefSource', {{'Dialog parameters', 'Input port'}});
     case {'Mux', 'Demux'}, table = struct ('DisplayOption', {{'none', 'signals', 'bar'}});
     case 'SecondOrderIntegrator'
@@ -8302,17 +8730,18 @@ endfunction
 
 function [model, watched] = watch_merges (model, prefix, label)
   % The time at which each Merge block last had two inputs running in one
-  % step. The body of a conditional subsystem has no signals of its own in
-  % the result, so an extra output of the executable copy carries them.
-  watched = struct ('path', {}, 'port', {}, 'label', {});
+  % step, and at which a Selector has an index outside its range. The body
+  % of a conditional subsystem has no signals of its own in the result, so
+  % an extra output of the executable copy carries them.
+  watched = struct ('path', {}, 'port', {}, 'label', {}, 'kind', {});
   names = display_names (model);
   for id = find (strcmp ({model.blocks.type}, 'Subsystem'))
     block = model.blocks(id);
     here = [label '/' names{id}];
     if (is_masked (block))
       node = find (strcmp ({block.value.blocks.name}, 'Conflict'));
-      if (strcmp (meta_kind (block.simulink), 'Merge') && ! isempty (node))
-        watched(end+1) = struct ('path', [prefix id node], 'port', 1, 'label', here);
+      if (any (strcmp (meta_kind (block.simulink), {'Merge', 'Selector'})) && ! isempty (node))
+        watched(end+1) = struct ('path', [prefix id node], 'port', 1, 'label', here, 'kind', meta_kind (block.simulink));
       endif
       continue;
     endif
@@ -8364,14 +8793,16 @@ endfunction
 function merge_conflicts (watched, result)
   if (isempty (watched)), return; endif
   matches = routing_matches (watched, struct ('path', {}), result);
-  first = Inf; label = '';
+  first = Inf; label = ''; kind = '';
   for k = 1:numel (watched)
     if (! matches(k)), continue; endif
     times = [result.flat_values{:, result.signal_map(matches(k)).outputs(watched(k).port)}];
     times = times(times > -1e300);
-    if (! isempty (times) && times(1) < first), first = times(1); label = watched(k).label; endif
+    if (! isempty (times) && times(1) < first), first = times(1); label = watched(k).label; kind = watched(k).kind; endif
   endfor
-  if (isfinite (first))
+  if (strcmp (kind, 'Selector'))
+    error ('ob_simulink:IndexOutOfRange', 'An index of Selector block %s is outside its range at t = %.15g', label, first);
+  elseif (isfinite (first))
     error ('ob_simulink:MergeConflict', ...
            'Two inputs of Merge block %s run in the same step, at t = %.15g. Only one of its subsystems may run at a time', label, first);
   endif
