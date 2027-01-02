@@ -100,6 +100,25 @@ Octave Blocks 1.1.0 (2026-12-29)
     stops sim with ob_simulink:IndexOutOfRange. The Constant block has
     the VectorParams1D parameter.
 
+ ** The R2026b profile supports Bus Creator and Bus Selector blocks for
+    virtual buses, in simulation, the accelerator and C export. Each
+    element keeps its own width and sample time. Buses can be nested and
+    can cross subsystems and Goto/From pairs. Elements take their names
+    from the lines: set the Name of a handle from PortHandles or
+    LineHandles, or of the text that add_line returns. Signal Conversion
+    accepts ConversionOutput Virtual bus. Blocks such as Gain, Mux, Scope
+    and Out1 read a bus as a vector, and so does the new Bus to Vector
+    block. Unit Delay, Memory, Delay, Zero-Order Hold, Rate Transition,
+    Signal Specification, Merge and the switches pass a bus on, signal by
+    signal. Out1 in a Dataset and To Workspace store one timeseries per
+    element. Bus objects and nonvirtual buses raise an error. See
+    doc/SIMULINK_API.md.
+
+ ** In the R2026b profile, a Switch, Manual Switch or Multiport Switch
+    accepts a scalar next to a vector at its data inputs, as Simulink does.
+    Such models stopped with an error before. A Unit Delay with a scalar
+    initial condition can therefore hold a vector through a switch.
+
  ** In the R2026b profile, an output of an enabled or resettable
     subsystem changes, and is reset, only at the hits of the blocks that
     drive it. Before, it also changed when the control input did. This

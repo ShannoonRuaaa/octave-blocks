@@ -178,7 +178,10 @@ function [model, shapes, root_shapes, out_planar] = ob_expand_initial_outputs (m
           [in, columns, failure] = pair_vectors (in, columns, id, [1 3], block.name, failure);
         endif
         if (numel (in) == 3 && isequal (in{1}, in{3})), sizes{id} = in{1};
-        elseif (numel (in) == 3 && infer_routes && isfield (loop_mark (given, paths{id}), 'Holds')), sizes{id} = broadcast (in{1}, in{3}); endif
+        elseif (numel (in) == 3 && infer_routes && ! any (cellfun (@isempty, in([1 3]))) ...
+                && ((ob_r2026b () && any (cellfun (@prod, in([1 3])) == 1)) || isfield (loop_mark (given, paths{id}), 'Holds')))
+          sizes{id} = broadcast (in{1}, in{3});    % align_vectors expands the scalar
+        endif
       case 'Conditional Subsystem'
         % Expand the body (and its own nested bodies) with the input shapes
         % reaching it, then publish its port shapes to its outputs.
@@ -408,7 +411,7 @@ endfunction
 
 function [model, changed] = align_vectors (model, given, flat, types, sources, sizes, paths, columns)
   % Give each state and its input one common shape, as Simulink does: a
-  % scalar takes the width of the other, and vectors pair element by
+  % scalar takes the width of the other, also at a Switch, and vectors pair element by
   % element. COLUMNS lists the row operands to turn into columns.
   % resolve_route sizes the states of the bodies it replaces, and it numbers
   % their blocks anew, so FLAT says nothing about them.
@@ -454,6 +457,21 @@ function [model, changed] = align_vectors (model, given, flat, types, sources, s
     if (isstruct (flat.blocks(id).value)), diagram.blocks(location(end)).value.initial = state;
     else diagram.blocks(location(end)).value = state; endif
     model = ob_set_model_at (model, location(1:end-1), diagram);
+    changed = true;
+  endfor
+  if (changed || ! ob_r2026b ()), return; endif
+  % A scalar data input of a Switch takes the width of the other one. It is
+  % still a scalar after every state has its width.
+  for id = find (strcmp (types, 'Switch'))
+    if (numel (sources{id}) != 3 || any (paths{id} == 0)), continue; endif
+    % A resolved Delay replaces its seed matrix with individual samples.
+    % Its provisional Switch widths no longer describe the new wiring.
+    if (is_provisional (given, paths{id})), continue; endif
+    shapes = sizes(sources{id}([1 3]));
+    if (any (cellfun (@isempty, shapes))), continue; endif
+    scalar = cellfun (@prod, shapes) == 1;
+    if (sum (scalar) != 1), continue; endif
+    model = insert_before (model, paths{id}, 1 + 2 * scalar(2), 'Gain', ones (shapes{! scalar}), 'Scalar width');
     changed = true;
   endfor
 endfunction

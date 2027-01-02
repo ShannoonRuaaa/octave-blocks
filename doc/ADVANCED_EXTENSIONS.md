@@ -126,8 +126,10 @@ indexed by Inport number. For example, `{[], [3 1]}` leaves port 1
 unconstrained and requires a 3-by-1 column on port 2. Omitted trailing
 ports are unconstrained. Keep this list aligned when renumbering ports.
 
-Other gaps include Bus Creator/Selector (use `ob_mux`/`ob_demux`, which carry no
-element names).
+There are no native builders for Bus Creator and Bus Selector. The R2026b
+command profile has both blocks for
+[virtual buses](SIMULINK_API.md#virtual-buses). In native models use
+`ob_mux` and `ob_demux`, which carry no element names.
 
 ## Linearization and analysis
 

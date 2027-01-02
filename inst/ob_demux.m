@@ -17,9 +17,9 @@ function model = ob_demux (outputs = 2, input_width = [])
 %   differs from N. Supply columns in native mode. In R2026b
 %   compatibility mode, wider inputs are flattened in column-major
 %   order with vec. Outputs of width 1 are scalars, wider outputs are
-%   column vectors.  Use it to take a vector apart again
-%   (the role of a Bus Selector on a virtual bus, which Octave Blocks does
-%   not provide).
+%   column vectors.  Use it to take a vector apart again. To select by
+%   name, use the Bus Selector block of the command API in R2026b
+%   compatibility mode.
 %
 %   Output k is the matching block of identity rows times the input (a
 %   native Gain), so it works with ob_run, zero crossings, strict C99
