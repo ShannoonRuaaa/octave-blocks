@@ -45,6 +45,7 @@ function ob_release_audit (group)
       test_ob_for_each ();
       test_ob_iterators ();
       test_ob_signal_blocks ();
+      test_ob_enabled_clocks ();
       test_ob_atomic_subsystems ();
       test_ob_unit_feedback ();
       test_ob_function_calls ();

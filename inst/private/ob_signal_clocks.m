@@ -27,6 +27,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
   arithmetic = ismember (types, {'Gain', 'Sum', 'Product'});
   state_nodes = false (1, n);
   continuous_step = zeros (1, n);
+  floating = false (1, n);
   elementwise = stateless = false (1, n);
   if (! isempty (merge_rates))
     elementwise = strcmp (types, 'Function') & ismember ({model.blocks.name}, {'times','rdivide'});
@@ -61,6 +62,7 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
         arithmetic(id) = true;
         state_nodes(id) = true;
         if (isfield (meta, 'ContinuousInputStep')), continuous_step(id) = meta.ContinuousInputStep; endif
+        if (isfield (meta, 'ConstantInputRate')), floating(id) = isinf (meta.ConstantInputRate(1)); endif
       endif
       if (! isempty (merge_rates) && isfield (meta, 'Stateless') && explicit(id,1) == 0)
         arithmetic(id) = combine(id) = stateless(id) = true;
@@ -126,11 +128,21 @@ function [clocks, arithmetic] = ob_signal_clocks (model, edges, infer_transfer =
       if (next > numel (groups)), break; endif
       ids = groups{next};
       next += 1;
-      rate = feedback_clock (ids, membership, sources, remaining, clocks, combine, merge_rates);
-      if (isempty (rate)), continue; endif
-      clocks(ids,:) = repmat (rate, numel (ids), 1);
-      queue(tail+(1:numel (ids))) = ids;
-      tail += numel (ids);
+      rate = feedback_clock (ids, membership, sources, remaining, clocks, combine, merge_rates, floating);
+      if (isempty (rate) && enters_continuously (ids, membership, sources, remaining, clocks))
+        % Only the states in the loop run at the solver step. The other
+        % blocks find their clocks from there.
+        ids = ids(state_nodes(ids) & continuous_step(ids) > 0);
+        clocks(ids,:) = [continuous_step(ids)(:), zeros(numel (ids), 1)];
+        queue(tail+(1:numel (ids))) = ids;
+        tail += numel (ids);
+        if (head > tail), continue; endif
+      elseif (isempty (rate)), continue;
+      else
+        clocks(ids,:) = repmat (rate, numel (ids), 1);
+        queue(tail+(1:numel (ids))) = ids;
+        tail += numel (ids);
+      endif
     endif
     source = queue(head);
     head += 1;
@@ -181,7 +193,18 @@ function [groups, membership] = feedback_groups (n, edges, pending, state_nodes)
   endfor
 endfunction
 
-function rate = feedback_clock (ids, membership, sources, remaining, clocks, combine, merge_rates)
+function yes = enters_continuously (ids, membership, sources, remaining, clocks)
+  % Are all signals that enter a loop known, and is one of them continuous?
+  yes = false;
+  for id = ids
+    src = sources{id};
+    internal = membership(src) == membership(id);
+    if (remaining(id) != sum (internal)), yes = false; return; endif
+    yes = yes || any (clocks(src(! internal),1) == 0);
+  endfor
+endfunction
+
+function rate = feedback_clock (ids, membership, sources, remaining, clocks, combine, merge_rates, floating)
   % Only a complete, externally clocked state loop can seed a rate.
   % Constants impose no constraint. Unconnected and unknown inputs
   % must not be mistaken for feedback from the same component.
@@ -200,7 +223,12 @@ function rate = feedback_clock (ids, membership, sources, remaining, clocks, com
     count += 1;
     anchors(count,:) = merge_rates (inputs);
   endfor
-  if (! count), return; endif
+  if (! count)
+    % A loop that only constants enter, such as a counter, has no clock of
+    % its own. The caller gives its states the clock of what they feed.
+    if (any (floating(ids))), rate = [Inf 0]; endif
+    return;
+  endif
   if (any (any (anchors(1:count,:) != anchors(1,:))))
     error ('ob_simulink:InconsistentSampleTimes', ...
            'Inconsistent sample times in inherited feedback. Combine the inputs before the loop or specify the state block sample time.');

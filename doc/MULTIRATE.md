@@ -532,7 +532,8 @@ input:
   signals from Sine Wave, Ramp, Signal Generator, Chirp Signal and time-based
   Pulse Generator blocks and paths through stateless library blocks. Before,
   only Clock and continuous states were recognized, and other states updated
-  at every output time.
+  at every output time. A Unit Delay that accumulates a continuous
+  signal, so that it is in a loop with a Sum, follows the same rule.
 - **Constant input.** The block takes the clock of the blocks it feeds. For
   example, a filter of a Constant whose output is added to a 0.5 s signal
   runs every 0.5 s. When nothing downstream has a clock, it runs at the

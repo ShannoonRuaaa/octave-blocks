@@ -93,6 +93,20 @@ Octave Blocks 1.1.0 (2026-12-29)
     stops sim with ob_simulink:IndexOutOfRange. The Constant block has
     the VectorParams1D parameter.
 
+ ** In the R2026b profile, an output of an enabled or resettable
+    subsystem changes, and is reset, only at the hits of the blocks that
+    drive it. Before, it also changed when the control input did. This
+    changes results when the data is sampled more slowly than the control
+    input. A state with a constant input, such as a counter, takes its
+    clock from the subsystem around it or from the blocks that it feeds.
+    A Merge block whose branches have different sample times now raises
+    ob_simulink:InconsistentSampleTimes. See doc/CONDITIONAL.md.
+
+ ** In the R2026b profile, a Unit Delay that accumulates a continuous
+    signal under a variable-step solver runs at the common period of the
+    model, like other inherited states. Before, it ran at the output
+    times.
+
  ** In the R2026b profile, an input without a line reads zero, with a
     warning. A conditional subsystem with an open control port never runs.
     The model parameter UnconnectedInputMsg (none, warning or error)
