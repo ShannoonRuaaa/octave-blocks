@@ -1564,7 +1564,11 @@ function [block, params, rate] = library_insert (source, name = '', varargin)
   scratch = new_entry ('ob_library', empty_model (), default_params (), '');
   scratch = add_block (scratch, source, ['ob_library/' strrep(name, '/', '//')], varargin{:});
   % A Merge block has no branches to check before it is wired.
-  model = realize_model (scratch.model, ! strcmp (meta_kind (meta), 'Merge'));
+  % Standalone insertion has no source from which to inherit a clock.
+  % Resolve it on the wired diagram, keeping parameter validation here.
+  strict = ! any (strcmp (meta_kind (meta), {'Merge', 'ZeroOrderHold'})) ...
+           && isempty (clock_parameter (meta));
+  model = realize_model (scratch.model, strict);
   block = model.blocks(1);
   if (isstruct (block.value) && isfield (block.value, 'fir_spec'))
     % A standalone editor block has no wiring from which to infer sizes.
