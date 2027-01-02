@@ -1,4 +1,4 @@
-function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes = [], infer_routes = false)
+function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes = [], infer_routes = false, passes = 0)
   % [MODEL, SHAPES] = ob_expand_initial_outputs (MODEL, INPUT_SHAPES)
   % INFER_ROUTES resolves command-API Mux/Demux widths on an executable
   % copy. Native builders retain the widths supplied at construction.
@@ -47,6 +47,7 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   if (! infer_routes && nargout < 2 && ! ob_conditional_may_widen (model, input_shapes)), return; endif
   % Compile a copy with placeholder inputs; the shapes of unknown inputs are
   % tracked here, not taken from the placeholders.
+  given = model;    % block numbers of FLAT refer to these bodies
   work = model;
   work.inputs = cell (1, numel (in_ids));
   for k = 1:numel (in_ids)
@@ -69,6 +70,8 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   sizes = cell (1, n); ports = cell (1, n);
   routing = struct ();
   pending = {};
+  columns = zeros (0, 2);    % row operands [block port] that pair with a column
+  failure = [];
   for id = reshape (order, 1, [])
     block = flat.blocks(id);
     in = sizes(sources{id});
@@ -104,9 +107,16 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
           port = block.value(1);
           if (strcmp (types{id}, 'Inport'))
             routing.(key).inputs{port} = sizes{id};
+            if (isempty (failure)), failure = check_history (model, path, sizes{id}); endif
           elseif (isfield (routing, key))
             if (! isfield (routing.(key), 'outputs'))
-              [model, routing.(key).outputs, deferred] = resolve_route (model, path, routing.(key).inputs);
+              try
+                [model, routing.(key).outputs, deferred] = resolve_route (model, path, routing.(key).inputs);
+              catch err
+                % A state can still take its width from its input below.
+                if (isempty (failure)), failure = err; endif
+                routing.(key).outputs = {}; deferred = false;
+              end_try_catch
               if (deferred), pending(end+1,:) = {key, path}; endif
             endif
             if (! isempty (routing.(key).outputs))
@@ -119,7 +129,12 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
           try
             [unused, arity] = ob_c_function (block.name, numel (in));
             if (arity == 1), sizes{id} = ob_c_unary_shape (block.name, in{1});
-            elseif (arity == 2 && numel (in) == 2), sizes{id} = broadcast (in{1}, in{2}); endif
+            elseif (arity == 2 && numel (in) == 2)
+              if (infer_routes && ! is_provisional (given, paths{id}))
+                [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure);
+              endif
+              sizes{id} = broadcast (in{1}, in{2});
+            endif
           catch err
             if (! strcmp (err.identifier, 'ob_codegen:Unsupported')), rethrow (err); endif
           end_try_catch
@@ -129,8 +144,16 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
       case 'Product'
         if (numel (in) == 2), sizes{id} = product (in{1}, in{2}); endif
       case 'Sum'
-        if (numel (in) == 2), sizes{id} = broadcast (in{1}, in{2}); endif
+        if (numel (in) == 2)
+          if (infer_routes && ! is_provisional (given, paths{id}))
+            [in, columns, failure] = pair_vectors (in, columns, id, [1 2], block.name, failure);
+          endif
+          sizes{id} = broadcast (in{1}, in{2});
+        endif
       case 'Switch'
+        if (infer_routes && numel (in) == 3 && ! is_provisional (given, paths{id}))
+          [in, columns, failure] = pair_vectors (in, columns, id, [1 3], block.name, failure);
+        endif
         if (numel (in) == 3 && isequal (in{1}, in{3})), sizes{id} = in{1}; endif
       case 'Conditional Subsystem'
         % Expand the body (and its own nested bodies) with the input shapes
@@ -162,6 +185,17 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
         % the shape is only known by evaluating the block.
     endswitch
   endfor
+  if (infer_routes)
+    [model, widened] = align_vectors (model, given, flat, types, sources, sizes, paths, columns);
+    if (widened)
+      if (passes > n)
+        error ('ob_simulink:RoutingShape', 'Cannot infer the signal widths in a feedback loop');
+      endif
+      [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_shapes, true, passes + 1);
+      return;
+    endif
+  endif
+  if (! isempty (failure)), rethrow (failure); endif
   % A fixed Delay can publish before its data input has been visited.
   % Finish those bodies with the complete input table. Recompute downstream
   % widths only if a delay_history marker was consumed, ensuring progress.
@@ -195,6 +229,110 @@ function [model, shapes, root_shapes] = ob_expand_initial_outputs (model, input_
   endfor
 endfunction
 
+function failure = check_history (model, path, shape)
+  % The vector history of a multi-step Delay belongs to one channel.
+  failure = [];
+  block = ob_model_at (model, path(1:end-1)).blocks(path(end));
+  if (isfield (block.value, 'single_channel') && prod (shape) > 1)
+    failure = failure_at ('ob_simulink:InvalidParameter', ...
+                          'Delay %s has a [%d %d] input; its InitialCondition needs one row per channel', ...
+                          block.name, shape);
+  endif
+endfunction
+
+function failure = failure_at (identifier, varargin)
+  % An error for rethrow; Octave cannot construct an MException.
+  failure = struct ('message', sprintf (varargin{:}), 'identifier', identifier);
+endfunction
+
+function yes = is_provisional (model, path)
+  % The body of a Mux, Demux or similar block has its final widths only
+  % after resolve_route has replaced it.
+  yes = false;
+  if (numel (path) < 2 || any (path == 0)), return; endif
+  block = ob_model_at (model, path(1:end-2)).blocks(path(end-1));
+  yes = (isfield (block, 'simulink') && isfield (block.simulink, 'RouteSpec')) ...
+        || any (isfield (block.value, {'fir_spec', 'selector_spec', 'scalar_inputs', 'element_index', 'delay_history', 'external_initial_storage'}));
+endfunction
+
+function [in, columns, failure] = pair_vectors (in, columns, id, ports, name, failure)
+  % Simulink combines two vectors element by element. A signal has no
+  % separate one-dimensional form here, so a row can meet a column; the row
+  % then becomes a column. Octave would broadcast the two to a matrix.
+  shapes = in(ports);
+  if (any (cellfun (@isempty, shapes)) || any (cellfun (@prod, shapes) == 1) || isequal (shapes{:})), return; endif
+  if (prod (shapes{1}) != prod (shapes{2}) || ! any (shapes{1} == 1) || ! any (shapes{2} == 1))
+    if (isempty (failure))
+      failure = failure_at ('ob_simulink:InvalidParameter', ...
+                            'The inputs of %s have different dimensions, [%d %d] and [%d %d]', name, shapes{:});
+    endif
+    return;
+  endif
+  row = ports(1 + (shapes{1}(1) != 1));
+  columns(end+1,:) = [id row];
+  in{row} = fliplr (in{row});
+endfunction
+
+function [model, changed] = align_vectors (model, given, flat, types, sources, sizes, paths, columns)
+  % Give each state and its input one common shape, as Simulink does: a
+  % scalar takes the width of the other, and vectors pair element by
+  % element. COLUMNS lists the row operands to turn into columns.
+  % resolve_route sizes the states of the bodies it replaces, and it numbers
+  % their blocks anew, so FLAT says nothing about them.
+  changed = false;
+  for k = 1:rows (columns)
+    location = paths{columns(k,1)};
+    if (any (location == 0)), continue; endif
+    model = insert_before (model, location, columns(k,2), 'Function', [], 'vec');
+    changed = true;
+  endfor
+  for id = find (ismember (types, {'Unit Delay', 'Discrete Integrator', 'Integrator', 'Rate Transition'}))
+    state = flat.blocks(id).value;
+    location = paths{id};
+    if (! isnumeric (state) || isempty (state) || isempty (sources{id}) || any (location == 0) ...
+        || is_provisional (given, location))
+      continue;
+    endif
+    shape = sizes{sources{id}(1)};
+    if (isempty (shape) || isequal (shape, size (state))), continue; endif
+    if (isscalar (state))
+      state = repmat (state, shape);
+    elseif (prod (shape) == 1)
+      if (! strcmp (types{id}, 'Rate Transition'))
+        model = insert_before (model, location, 1, 'Gain', ones (size (state)), 'State width');
+        changed = true;
+      endif
+      continue;
+    elseif (any (shape == 1) && isvector (state) && prod (shape) == numel (state))
+      state = reshape (state, shape);
+    else
+      error ('ob_simulink:InvalidParameter', 'The [%d %d] initial condition of %s does not match its [%d %d] input', ...
+             size (state), flat.blocks(id).name, shape);
+    endif
+    diagram = ob_model_at (model, location(1:end-1));
+    diagram.blocks(location(end)).value = state;
+    model = ob_set_model_at (model, location(1:end-1), diagram);
+    changed = true;
+  endfor
+endfunction
+
+function model = insert_before (model, location, port, type, value, name)
+  % Put a stateless block on the line that ends at PORT of a block. Loading
+  % a saved diagram takes it out again (remove_signal_helpers).
+  diagram = ob_model_at (model, location(1:end-1));
+  edges = ob_edges (diagram);
+  line = edges(:,3) == location(end) & edges(:,4) == port;
+  id = numel (diagram.blocks) + 1;
+  diagram.blocks(id).type = type; diagram.blocks(id).value = value; diagram.blocks(id).name = name;
+  diagram.blocks(id).x = 0; diagram.blocks(id).y = 0;
+  diagram.blocks(id).simulink = struct ('BlockType', 'Hidden', 'MaskType', '', 'Kind', 'Hidden', 'SignalHelper', true, 'Params', struct ());
+  diagram.edges = [edges(! line,:); edges(line,1:2) id 1; id 1 location(end) port];
+  if (isfield (diagram, 'sample_times') && ! isempty (diagram.sample_times))
+    diagram.sample_times(end+1:numel (diagram.blocks),:) = 0;
+  endif
+  model = ob_set_model_at (model, location(1:end-1), diagram);
+endfunction
+
 function [model, outputs, deferred] = resolve_route (model, path, inputs)
   outputs = {}; deferred = false;
   parent = ob_model_at (model, path(1:end-1));
@@ -202,6 +340,25 @@ function [model, outputs, deferred] = resolve_route (model, path, inputs)
   if (isfield (block.value, 'fir_spec'))
     body = ob_fir_from_ports (block.value.fir_spec, inputs);
     outputs = inputs(1);
+    model = ob_set_model_at (model, path, body);
+    return;
+  endif
+  if (isfield (block.value, 'selector_spec'))
+    % A one-dimensional Selector takes a row or a column.
+    spec = block.value.selector_spec;
+    if (isempty (inputs{1})), return; endif
+    width = prod (inputs{1});
+    if (all (inputs{1} > 1) || max (spec.indices) > width || (! isempty (spec.width) && spec.width != width))
+      error ('ob_simulink:InvalidParameter', 'Selector %s cannot select its elements from a [%d %d] input', block.name, inputs{1});
+    endif
+    body = ob_selector (spec.indices, width, 'column');
+    if (inputs{1}(1) == 1 && width > 1)
+      last = numel (body.blocks) + 1;
+      body.blocks(last) = struct ('type', 'Function', 'value', [], 'name', 'vec', 'x', .3, 'y', .5);
+      body.edges(body.edges(:,1) == 1,1) = last;
+      body.edges = [body.edges; 1 1 last 1];
+    endif
+    outputs = {[numel(spec.indices) 1]};
     model = ob_set_model_at (model, path, body);
     return;
   endif
